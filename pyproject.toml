@@ -426,13 +426,14 @@ omit = [
 ]
 
 [tool.coverage.report]
+# Ratchet: real total is 59 % (2026-11-29). Raise as coverage grows; never lower.
+fail_under = 57
 exclude_lines = [
   "pragma: no cover",
   "def __repr__",
   "raise NotImplementedError",
-  "raise ValueError",
-  "raise TypeError",
-  "raise RuntimeError",
+  "if TYPE_CHECKING:",
+  '^\s*\.\.\.$',
 ]
 
 [tool.semantic_release]

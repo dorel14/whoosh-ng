@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[FastAPI]** `search_timeout` option (default 10 s, `None` disables): search runs in a
+  worker thread under `TimeLimitCollector` and returns 504 `search_timeout` when exceeded.
+  Errors use a stable body `{"error": {"code", "message"}}`: 400 `invalid_query`,
+  503 `index_unavailable` / `index_locked`, 500 `internal_error` (details only logged).
+- **[Tests]** Relevance regression harness (`tests/relevance/`): 60-doc corpus, 20 graded
+  queries, NDCG@10 / MRR / Recall@10 checked against `baseline.json` (tolerance 0.01).
+
 - **[Schema]** Contractual schema: `overrides`/`exclude` on `SchemaDiscovery` and JSON/CSV/
   REST/GraphQL/SQL/SQLAlchemy sources (aliases `text`, `keyword`, `id`, `numeric`,
   `datetime`, `boolean`, `stored`), type coercion at index time, `schema_fingerprint()`,
@@ -100,6 +107,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `TypeMapper` now log at debug level and catch narrower exceptions.
 
 ### Changed
+
+- **[FastAPI]** `/suggest` no longer swallows errors and returns `[]`: it uses the same
+  error mapping as `/search`.
+- **[Build]** Coverage no longer excludes `raise ValueError/TypeError/RuntimeError` lines;
+  real total is 59 % and CI fails under 57 % (`fail_under`, ratchet).
 
 - **[Modern]** `SearchView`/`SearchApplication` now raise `SchemaMismatchError`
   when an existing index's schema differs from the configured one
