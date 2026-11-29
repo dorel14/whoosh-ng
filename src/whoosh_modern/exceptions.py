@@ -37,6 +37,19 @@ class SchemaDiscoveryError(DataSourceError):
     """Failed to discover schema from source."""
 
 
+class SchemaMismatchError(WhooshError):
+    """Stored index schema differs from the configured/discovered schema.
+
+    Attributes:
+        diff: The ``whoosh_modern.schema_discovery.SchemaDiff``.
+    """
+
+    def __init__(self, message: str, diff: object | None = None) -> None:
+        """Initialize with a message and the schema diff."""
+        super().__init__(message)
+        self.diff = diff
+
+
 class DocumentIterationError(DataSourceError):
     """Error during document iteration."""
 

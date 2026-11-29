@@ -8,7 +8,7 @@ Version: 3.0.0
 import asyncio
 import logging
 import re
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -132,12 +132,16 @@ class SQLSource:
         incremental_field: str | None = None,
         id_field: str | None = None,
         pool_size: int = 5,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self.connection = connection
         self.query = query
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.pool_size = pool_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self.last_sync_value: Any = None
         self._schema: Schema | None = None
         self._pool: _ConnectionPool | None = None
@@ -259,7 +263,9 @@ class SQLSource:
                 )
             _validate_identifier(self.incremental_field)
 
-        self._schema = SchemaDiscovery.from_result_set(columns)
+        self._schema = SchemaDiscovery.from_result_set(
+            columns, overrides=self.overrides, exclude=self.exclude
+        )
         return self._schema
 
     @staticmethod

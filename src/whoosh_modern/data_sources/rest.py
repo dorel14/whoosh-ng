@@ -8,7 +8,7 @@ import asyncio
 import json
 import logging
 import urllib.request
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
@@ -143,6 +143,8 @@ class RESTSource:
         document_path: str | None = None,
         incremental_field: str | None = None,
         timeout: int = DEFAULT_TIMEOUT,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self.url = url
         self.method = method
@@ -154,6 +156,8 @@ class RESTSource:
         self.document_path = document_path
         self.incremental_field = incremental_field
         self.timeout = timeout
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self._schema: Schema | None = None
         self._http_client = _get_http_client(timeout)
         self._total_count: int | None = None
@@ -180,7 +184,9 @@ class RESTSource:
         documents = list(self.iter_documents())
         if not documents:
             return Schema()
-        self._schema = SchemaDiscovery.from_sample(documents)
+        self._schema = SchemaDiscovery.from_sample(
+            documents, overrides=self.overrides, exclude=self.exclude
+        )
         return self._schema
 
     def _extract_results(self, data: dict[str, Any]) -> list[Any]:
