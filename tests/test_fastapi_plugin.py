@@ -102,3 +102,137 @@ def test_websocket_auth_rejects():
     client = _client(autocomplete=_provider(), auth=_deny)
     with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/v1/autocomplete/ws"):
         pass
+
+
+def _patch_search(monkeypatch, fn):
+    import whoosh_fastapi
+
+    monkeypatch.setattr(whoosh_fastapi, "_run_search", fn)
+
+
+def _assert_error(resp, status, code):
+    assert resp.status_code == status
+    body = resp.json()
+    assert set(body) == {"error"}
+    assert body["error"]["code"] == code
+    assert body["error"]["message"]
+
+
+def test_search_timeout_returns_504(monkeypatch):
+    import time
+
+    def slow(index, query, timelimit=None, **kwargs):
+        time.sleep(1.0)
+        return [], 0
+
+    _patch_search(monkeypatch, slow)
+    monkeypatch.setattr("whoosh_fastapi._TIMEOUT_GRACE", 0.0)
+    client = _client(search_timeout=0.1)
+    _assert_error(client.post("/api/v1/search", json={"q": "hello"}), 504, "search_timeout")
+
+
+def test_search_timelimit_collector_returns_504(monkeypatch):
+    from whoosh.searching import TimeLimit
+
+    def raiser(index, query, timelimit=None, **kwargs):
+        raise TimeLimit
+
+    _patch_search(monkeypatch, raiser)
+    _assert_error(_client().post("/api/v1/search", json={"q": "hello"}), 504, "search_timeout")
+
+
+def test_search_with_and_without_timeout_real_path():
+    for timeout in (None, 5.0):
+        resp = _client(search_timeout=timeout).post("/api/v1/search", json={"q": "hello"})
+        assert resp.status_code == 200
+        assert resp.json()["hits"][0]["fields"]["title"] == "hello world"
+
+
+def test_invalid_query_returns_400(monkeypatch):
+    from whoosh.qparser.common import QueryParserError
+
+    def bad(index, query, timelimit=None, **kwargs):
+        raise QueryParserError("bad")
+
+    _patch_search(monkeypatch, bad)
+    _assert_error(_client().post("/api/v1/search", json={"q": "x"}), 400, "invalid_query")
+
+
+def test_unknown_field_returns_400(monkeypatch):
+    from whoosh.fields import UnknownFieldError
+
+    def bad(index, query, timelimit=None, **kwargs):
+        raise UnknownFieldError("nofield")
+
+    _patch_search(monkeypatch, bad)
+    _assert_error(_client().post("/api/v1/search", json={"q": "x"}), 400, "invalid_query")
+
+
+@pytest.mark.parametrize("exc_name", ["IndexCorruptedError", "EmptyIndexError", "IndexError"])
+def test_index_unavailable_returns_503(monkeypatch, exc_name):
+    import whoosh.index as wi
+
+    exc_cls = getattr(wi, exc_name)
+
+    def broken(index, query, timelimit=None, **kwargs):
+        raise exc_cls("segment missing /secret/path")
+
+    _patch_search(monkeypatch, broken)
+    resp = _client().post("/api/v1/search", json={"q": "x"})
+    _assert_error(resp, 503, "index_unavailable")
+    assert "secret" not in resp.text
+
+
+def test_lock_error_returns_503(monkeypatch):
+    from whoosh.index import LockError
+
+    def locked(index, query, timelimit=None, **kwargs):
+        raise LockError("held")
+
+    _patch_search(monkeypatch, locked)
+    _assert_error(_client().post("/api/v1/search", json={"q": "x"}), 503, "index_locked")
+
+
+def test_unexpected_error_hides_details(monkeypatch, caplog):
+    def boom(index, query, timelimit=None, **kwargs):
+        raise RuntimeError("db password hunter2")
+
+    _patch_search(monkeypatch, boom)
+    resp = _client().post("/api/v1/search", json={"q": "x"})
+    _assert_error(resp, 500, "internal_error")
+    assert "hunter2" not in resp.text
+    assert "Traceback" not in resp.text
+    assert "hunter2" in caplog.text
+
+
+def test_suggest_error_mapped():
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
+    from whoosh_fastapi import create_app
+
+    ix = _make_index()
+    ix.close = lambda: None  # type: ignore[method-assign]
+
+    def _broken_searcher(*a, **k):
+        from whoosh.index import IndexCorruptedError
+
+        raise IndexCorruptedError("gone")
+
+    ix.searcher = _broken_searcher  # type: ignore[method-assign]
+    resp = TestClient(create_app(ix)).get("/api/v1/suggest?q=hel")
+    _assert_error(resp, 503, "index_unavailable")
+
+
+def test_auth_checked_before_search(monkeypatch):
+    called = []
+
+    def spy(index, query, timelimit=None, **kwargs):
+        called.append(1)
+        return [], 0
+
+    _patch_search(monkeypatch, spy)
+    client = _client(auth=_deny)
+    assert client.post("/api/v1/search", json={"q": "x"}).status_code == 403
+    assert not called

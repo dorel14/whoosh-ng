@@ -139,4 +139,6 @@ admin = create_admin_app(ix, auth=require_token, allow_write=False)
 - `auth` : dépendance FastAPI appliquée à toutes les routes (sauf `/health` pour l'API). `create_admin_app` émet un `UserWarning` si elle est absente.
 - `allow_write` : les endpoints d'administration qui modifient l'état (synonymes) répondent `403` sauf si `allow_write=True`.
 - `max_limit` (100 par défaut) : un `limit` hors de `1..max_limit` ou une requête de plus de 1000 caractères renvoie `422`.
+- `search_timeout` (`10.0` s par défaut, `None` désactive) : la recherche s'exécute dans un thread sous un `TimeLimitCollector` ; à l'expiration l'API répond `504` (pas de résultats partiels).
+- Les erreurs de recherche/suggestion ont la forme `{"error": {"code", "message"}}` : `400 invalid_query`, `503 index_unavailable` / `index_locked`, `504 search_timeout`, `500 internal_error` (détails journalisés, jamais renvoyés).
 - Écoutez sur `127.0.0.1` (`uvicorn app:api --host 127.0.0.1`) sauf si un reverse proxy contrôle l'accès.
