@@ -82,7 +82,7 @@ jobs:
           cache-suffix: ${{ matrix.python-version }}
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
       - name: Run pytest
         run: uv run pytest tests
 
@@ -95,7 +95,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
       - name: Ruff
         run: uv run ruff check .
       - name: Ruff format
