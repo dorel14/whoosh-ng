@@ -7,8 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **[Core]** Opening an index no longer runs arbitrary code from a tampered
+  schema/TOC: they are now unpickled with a restricted allowlist unpickler
+  (`whoosh.util.safe_pickle`). Custom analyzers/fields need
+  `register_safe_module("pkg")`; `WHOOSH_NG_UNSAFE_PICKLE=1` opts out.
+  Stored fields and postings still use plain pickle. Only classes, plus
+  functions from `whoosh.lang`/`whoosh.analysis`/`whoosh.support`, may be
+  referenced from built-in packages.
+- **[Admin]** `create_admin_app` accepts an `auth` dependency applied to every
+  route and warns when none is given. Write endpoints (synonyms) return 403
+  unless `allow_write=True`. Request bodies are validated with Pydantic.
+- **[FastAPI]** `create_app`/`mount` accept an `auth` dependency (all routes
+  except `/health`, WebSocket included) and `max_limit` (default 100); `limit`
+  outside `1..max_limit` or queries over 1000 characters return 422.
+
 ### Fixed
 
+- **[Plugins]** Entry-point discovery was broken: `pyproject.toml` declared
+  `whoosh_ng.plugins` while `PluginManager` only scanned `whoosh.*` groups, and
+  targets were not `Plugin` subclasses. `whoosh_ng.plugins` is now canonical
+  (legacy groups still scanned, with `DeprecationWarning`), entry points resolve
+  to `FastAPIPlugin`/`AdminPlugin`/`ObservabilityPlugin`, and a failing plugin is
+  logged and skipped unless `load_plugins(strict=True)`.
 - **[Vector]** `HnswlibProvider.search` returned an empty list when `k` exceeded
   the number of indexed vectors ("Cannot return the results in a contiguous 2D
   array"). The query size is now capped to live elements and `ef >= k`.
