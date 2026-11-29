@@ -1,7 +1,7 @@
 """Engine for building an ``EmbeddingProvider`` from ``WhooshNGConfig.embedding``.
 
 Author: dorel14
-Version: 3.1.0
+Version: 3.2.0
 """
 
 from __future__ import annotations
@@ -56,6 +56,13 @@ class EmbeddingEngine:
                     pooling=embedding_config.pooling or "mean",
                     batch_size=embedding_config.batch_size,
                     cache_size=256 if embedding_config.cache else None,
+                    truncate_dim=embedding_config.truncate_dim,
+                    cache_dir=embedding_config.cache_dir,
+                    offline=embedding_config.offline,
+                    max_length=embedding_config.max_length,
+                    backend=embedding_config.backend,
+                    show_download_progress=embedding_config.show_download_progress,
+                    preferred_quantization=embedding_config.preferred_quantization,
                 )
             except ImportError as exc:
                 raise ImportError(

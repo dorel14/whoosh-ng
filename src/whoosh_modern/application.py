@@ -3,7 +3,7 @@
 Orchestrates DataSource -> SchemaDiscovery -> Index -> search/autocomplete/synonyms/plugins.
 
 Author: dorel14
-Version: 3.2.0
+Version: 3.3.0
 """
 
 from __future__ import annotations
@@ -100,6 +100,19 @@ class SearchApplication:
         self._embedding_fields = embedding_fields
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
+
+    def close(self) -> None:
+        """Release resources owned by the application (embedding provider)."""
+        provider = self._embedding_provider
+        close = getattr(provider, "close", None)
+        if callable(close):
+            close()
+
+    def __enter__(self) -> SearchApplication:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     def _resolve_searcher_config(self, searcher: Any | None) -> Any | None:
         """Resolve the searcher configuration.

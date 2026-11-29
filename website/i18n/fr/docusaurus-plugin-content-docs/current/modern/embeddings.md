@@ -98,6 +98,23 @@ Arguments du constructeur :
 - `cache_size`: taille de cache LRU optionnelle (0 = désactivé)
 - `quantization`: mode de quantification optionnel (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
 
+Options nommées (toutes facultatives) :
+
+| Option | Défaut | Description |
+|---|---|---|
+| `truncate_dim` | `None` | Troncature Matryoshka : garde les N premières composantes (ex. `128`) ; `dimension` en tient compte |
+| `cache_dir` | `None` | Répertoire de cache des modèles |
+| `offline` | `False` | Aucun accès réseau (le modèle doit déjà être en cache) |
+| `max_length` | `None` | Longueur maximale en tokens (défaut du modèle) |
+| `backend` | `None` | Backend libembedding (`"auto"` par défaut) |
+| `show_download_progress` | `False` | Affiche la barre de téléchargement (désactivée : une bibliothèque ne doit pas écrire dans la console de l'hôte) |
+| `preferred_quantization` | `None` | Quantification préférée quand `quantization` est automatique |
+
+Le provider détient des ressources natives : appelez `provider.close()` ou
+utilisez-le comme gestionnaire de contexte (`with LibEmbeddingProvider(...) as p:`).
+`SearchApplication` ferme son provider d'embedding via `close()` / en gestionnaire
+de contexte. Les mêmes options existent dans le bloc de config `embedding:`.
+
 - Zéro dépendance PyTorch.
 - CPU-only.
 - Téléchargement automatique et cache des modèles.

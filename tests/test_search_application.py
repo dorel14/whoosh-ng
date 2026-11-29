@@ -273,3 +273,15 @@ class TestSearchApplicationSearcherConfig:
 
         results = app.search("title:hello")
         assert len(results) == 1
+
+
+def test_application_closes_embedding_provider() -> None:
+    """close() and the context manager close the embedding provider."""
+    from unittest.mock import MagicMock
+
+    provider = MagicMock()
+    with SearchApplication(embedding_provider=provider) as app:
+        assert app is not None
+    provider.close.assert_called_once_with()
+    app.close()
+    assert provider.close.call_count == 2

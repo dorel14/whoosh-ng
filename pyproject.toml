@@ -159,6 +159,12 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 whoosh = ["py.typed"]
+whoosh_modern = ["py.typed"]
+"whoosh_modern.data_sources" = ["py.typed"]
+"whoosh_modern.facets" = ["py.typed"]
+"whoosh_modern.views" = ["py.typed"]
+whoosh_fastapi = ["py.typed"]
+whoosh_admin = ["py.typed"]
 
 [tool.ruff]
 target-version = "py311"
@@ -406,6 +412,17 @@ omit = [
   "docs/*",
   "benchmark/*",
   "stress/*",
+  # Whoosh 1.x storage island: nothing in src/ or tests/ imports it (only
+  # stress/test_hugeindex.py). Excluded from the metric until its removal in
+  # the next major version.
+  "*/whoosh/filedb/fileindex.py",
+  "*/whoosh/filedb/filereading.py",
+  "*/whoosh/filedb/filewriting.py",
+  "*/whoosh/filedb/filepostings.py",
+  "*/whoosh/filedb/pools.py",
+  "*/whoosh/filedb/gae.py",
+  "*/whoosh/support/bitvector.py",
+  "*/whoosh/automata/reg.py",
 ]
 
 [tool.coverage.report]

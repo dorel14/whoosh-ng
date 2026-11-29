@@ -4,7 +4,7 @@ These models define the schema for ``whoosh-ng.yml`` / ``whoosh-ng.json``
 configuration files, enabling validation, IDE support, and hierarchical merging.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -210,6 +210,13 @@ class EmbeddingConfig(BaseModel):
             ``source_field`` and ``target_field`` defaults are ignored.
         expected_sha256: Optional SHA256 checksum for model integrity
             verification when downloading via ``EmbeddingModelManager``.
+        truncate_dim: libembedding only. Matryoshka truncation dimension.
+        cache_dir: libembedding only. Model cache directory.
+        offline: libembedding only. Never access the network.
+        max_length: libembedding only. Maximum token length.
+        backend: libembedding only. Backend selection (``"auto"``, ...).
+        show_download_progress: libembedding only. Show download progress.
+        preferred_quantization: libembedding only. Preferred quantization.
     """
 
     provider: str | None = "libembedding"
@@ -225,6 +232,13 @@ class EmbeddingConfig(BaseModel):
     target_field: str = "embedding"
     embedding_fields: list[dict[str, str]] | None = None
     expected_sha256: str | None = None
+    truncate_dim: int | None = None
+    cache_dir: str | None = None
+    offline: bool = False
+    max_length: int | None = None
+    backend: str | None = None
+    show_download_progress: bool = False
+    preferred_quantization: str | None = None
 
 
 class WhooshNGConfig(BaseModel):
