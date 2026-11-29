@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Packaging]** `py.typed` markers for `whoosh_fastapi` and `whoosh_admin`;
+  CI job `wheel-smoke` installs the wheel without extras on Linux and Windows.
+- **[Tests]** Crash-safety (process killed during commit/merge, corrupted TOC)
+  and reader/writer concurrency suites.
+- **[Modern]** `LibEmbeddingProvider` (and the `embedding` config block) expose
+  `truncate_dim` (Matryoshka), `cache_dir`, `offline`, `max_length`, `backend`,
+  `show_download_progress` (off by default) and `preferred_quantization`;
+  `dimension` now comes from the model's `dim`; new `close()` / context-manager
+  support, also on `SearchApplication`.
 - **[Modern]** `BatchIndexWriter` supports upserts and deletes: `update_batch`,
   `delete_batch`, `apply_changes` (with `Change` / `ChangeStats` in
   `whoosh_modern.indexing`) and a `unique_field` parameter (auto-detected from
@@ -16,6 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Core]** `Searcher.refresh()` re-added the previous reader's segments to
+  the new generation: refreshing an empty index raised `TypeError`, and
+  segments removed by a merge could be resurrected.
+- **[Core]** A corrupted or truncated `_MAIN_N.toc` now raises
+  `IndexCorruptedError` naming the file instead of an opaque `TypeError` /
+  `UnpicklingError`.
+- **[Core]** Closing a reader now releases the mmap of compound segment files
+  (`BufferFile.close`). On Windows, old segment files stayed locked and were
+  never deleted after a merge.
+- **[Modern]** `import whoosh_modern` failed without optional extras
+  (`ModuleNotFoundError: pydantic`). Public names are now imported lazily
+  (PEP 562); `whoosh_admin` reports the missing `whoosh-ng[api]` extra.
 - **[Core]** Concurrency: `AsyncLock` no longer binds to the event loop that
   created it (usable from any loop or thread); `AsyncWriter` guards its event
   buffer and `commit(timeout=...)` raises `LockError` instead of a racy
