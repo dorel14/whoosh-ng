@@ -661,6 +661,7 @@ class FileIndex(Index):
         retries = 10
         while retries > 0:
             # Read the information from the TOC file
+            info = None
             try:
                 info = self._read_toc()
                 # Validate segment integrity before opening readers so that
@@ -675,7 +676,13 @@ class FileIndex(Index):
                     reuse=reuse,
                 )
             except IndexCorruptedError:
-                # Genuine corruption is persistent, so don't retry it.
+                # A concurrent commit may have deleted a segment of the TOC we
+                # just read (merge + cleanup): that is not corruption if a newer
+                # generation now exists, so re-read it. Genuine corruption of the
+                # latest generation is persistent, so don't retry it.
+                if info is not None and retries > 1 and self.latest_generation() > info.generation:
+                    retries -= 1
+                    continue
                 raise
             except OSError:
                 # Presume that we got a "file not found error" because a writer
