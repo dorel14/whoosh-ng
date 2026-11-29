@@ -18,10 +18,14 @@ concurrency:
 
 jobs:
   release:
+    # Only a successful CI run on master may release. workflow_run executes in
+    # the default-branch context, so without the head_branch guard a CI run on
+    # dev would trigger a release of master.
     if: |
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event_name == 'workflow_run')
+       github.event.workflow_run.head_branch == 'master' &&
+       github.event.workflow_run.event == 'push')
     name: Release
     runs-on: ubuntu-latest
     permissions:
