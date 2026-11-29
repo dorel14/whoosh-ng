@@ -31,6 +31,7 @@ an index.
 """
 
 import asyncio
+import logging
 import os.path
 import pickle
 import re
@@ -44,6 +45,8 @@ from whoosh.fields import ensure_schema
 from whoosh.legacy import toc_loaders
 from whoosh.system import _FLOAT_SIZE, _INT_SIZE, _LONG_SIZE
 from whoosh.util.safe_pickle import UnsafePickleError, safe_load, safe_loads
+
+_log = logging.getLogger(__name__)
 
 _DEF_INDEX_NAME = "MAIN"
 _CURRENT_TOC_VERSION = -111
@@ -113,7 +116,7 @@ def create_in(dirname, schema, indexname=None):
     return FileIndex.create(storage, schema, indexname)
 
 
-def open_dir(dirname, indexname=None, readonly=False, schema=None):
+def open_dir(dirname, indexname=None, readonly=False, schema=None, recover=False):
     """Convenience function for opening an index in a directory. Takes care of
     creating a FileStorage object for you. dirname is the filename of the
     directory in containing the index. indexname is the name of the index to
@@ -124,6 +127,13 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None):
         index.
     :param indexname: the name of the index to create; you only need to specify
         this if you have multiple indexes within the same storage object.
+    :param recover: if ``True`` and the latest TOC file is corrupted, fall back
+        to the newest older generation whose TOC and segment files are still
+        readable, and log a warning. The next commit writes a new generation on
+        top of it. Default ``False``: a corrupted TOC raises
+        :class:`IndexCorruptedError`. Older generations usually survive only
+        when a commit was interrupted before cleanup, so recovery is not
+        guaranteed.
 
     .. warning::
         Security: index files are trusted input. The schema and TOC are
@@ -142,7 +152,7 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None):
     if indexname is None:
         indexname = _DEF_INDEX_NAME
     storage = FileStorage(dirname, readonly=readonly)
-    return FileIndex(storage, schema=schema, indexname=indexname)
+    return FileIndex(storage, schema=schema, indexname=indexname, recover=recover)
 
 
 def exists_in(dirname, indexname=None):
@@ -460,7 +470,7 @@ def clean_files(storage, indexname, gen, segments):
 
 
 class FileIndex(Index):
-    def __init__(self, storage, schema=None, indexname=_DEF_INDEX_NAME):
+    def __init__(self, storage, schema=None, indexname=_DEF_INDEX_NAME, recover=False):
         from whoosh.filedb.filestore import Storage
 
         if not isinstance(storage, Storage):
@@ -474,9 +484,11 @@ class FileIndex(Index):
         self.storage = storage
         self._schema = schema
         self.indexname = indexname
+        self._recover = bool(recover)
+        self._recovered_from = None
 
         # Try reading the TOC to see if it's possible
-        TOC.read(self.storage, self.indexname, schema=self._schema)
+        self._read_toc()
 
     @classmethod
     def create(cls, storage, schema, indexname=_DEF_INDEX_NAME):
@@ -530,7 +542,47 @@ class FileIndex(Index):
         return self.storage.lock(self.indexname + "_" + name)
 
     def _read_toc(self):
-        return TOC.read(self.storage, self.indexname, schema=self._schema)
+        try:
+            return TOC.read(self.storage, self.indexname, schema=self._schema)
+        except IndexCorruptedError:
+            if not getattr(self, "_recover", False):
+                raise
+            return self._recover_toc()
+
+    def _recover_toc(self):
+        """Return the newest readable older generation, or re-raise."""
+        latest = TOC._latest_generation(self.storage, self.indexname)
+        pattern = TOC._pattern(self.indexname)
+        gens = sorted(
+            (int(m.group(1)) for m in map(pattern.match, self.storage) if m),
+            reverse=True,
+        )
+        for gen in gens:
+            if gen >= latest:
+                continue
+            try:
+                toc = TOC.read(self.storage, self.indexname, gen=gen, schema=self._schema)
+                for segment in toc.segments:
+                    segment.validate(self.storage)
+            except (IndexCorruptedError, OSError):
+                continue
+            if self._recovered_from != latest:
+                self._recovered_from = latest
+                _log.warning(
+                    "Index %r: TOC generation %d is corrupted; recovered generation %d. "
+                    "Commit to repair the index.",
+                    self.indexname,
+                    latest,
+                    gen,
+                )
+            # Report the corrupted generation number so the next commit writes
+            # latest + 1 instead of colliding with the damaged file.
+            toc.generation = latest
+            return toc
+        raise IndexCorruptedError(
+            f"Index {self.indexname!r}: TOC generation {latest} is corrupted and no "
+            "older readable generation exists"
+        )
 
     def _segments(self):
         return self._read_toc().segments
