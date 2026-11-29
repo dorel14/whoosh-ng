@@ -193,14 +193,18 @@ class HnswlibProvider(VectorProvider):
 
         allowed = set(filter_ids) if filter_ids else None
 
-        # Adaptive ef based on k
-        ef = max(k * 3, 50)
-        self._index.set_ef(ef)
+        # Over-fetch to survive filtering/deleted labels, but hnswlib cannot
+        # return more neighbours than live elements, and ef must be >= k or
+        # knn_query fails with "contiguous 2D array" errors.
+        query_k = min(max(k * 3, 100), len(self._labels))
+        if query_k <= 0:
+            return []
+        index.set_ef(max(query_k, 50))
 
         try:
-            labels, distances = index.knn_query(query.reshape(1, -1), k=max(k * 3, 100))
-        except Exception as exc:
-            logger.error("HNSW search failed: %s", exc)
+            labels, distances = index.knn_query(query.reshape(1, -1), k=query_k)
+        except Exception:
+            logger.exception("HNSW search failed (k=%d, query_k=%d)", k, query_k)
             return []
 
         hits: list[VectorHit] = []

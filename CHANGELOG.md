@@ -5,6 +5,32 @@ All notable changes to Whoosh-NG are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **[Vector]** `HnswlibProvider.search` returned an empty list when `k` exceeded
+  the number of indexed vectors ("Cannot return the results in a contiguous 2D
+  array"). The query size is now capped to live elements and `ef >= k`.
+- **[Core]** `EventBus.publish` now logs listener exceptions instead of silently
+  discarding them. Listener isolation is unchanged.
+- **[Core]** Bare `except:` clauses in `fields/schema.py`, `fields/numeric.py`,
+  `qparser/default.py`, `util/filelock.py` and `codec/whoosh2.py` no longer
+  swallow `KeyboardInterrupt` / `SystemExit`.
+- **[Modern]** Silent fallbacks in `SQLAlchemySource`, `OnnxEmbeddingProvider`
+  and `TypeMapper` now log at debug level and catch narrower exceptions.
+
+### Changed
+
+- **[Embeddings]** Minimum `libembedding-ng` version raised to `>=1.17.3,<2`
+  (extras `embeddings` and `libembedding`).
+
+### Added
+
+- **[Tests]** Real-model integration tests for `LibEmbeddingProvider`
+  (`tests/test_libembedding_integration.py`, opt-in with
+  `WHOOSH_NG_RUN_MODEL_TESTS=1`).
+
 ## [5.1.0] - Unreleased
 
 ### Added

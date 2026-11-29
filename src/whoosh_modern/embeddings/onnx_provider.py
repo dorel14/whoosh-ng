@@ -208,8 +208,8 @@ class ONNXEmbeddingProvider:
             shape = output.shape
             if shape and shape[-1] is not None:
                 self._dimension = int(shape[-1])
-        except Exception:
-            pass
+        except (IndexError, AttributeError, TypeError, ValueError):
+            logger.debug("Could not infer embedding dimension from ONNX output", exc_info=True)
         self._dimension_inferred = True
 
     @property

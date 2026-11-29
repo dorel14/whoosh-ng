@@ -3,7 +3,7 @@
 > **Repository**: [whoosh-ng](https://github.com/dorel14/whoosh-ng)
 > **Current branch**: `master` (development: `dev`)
 > **Python**: 3.11+ required
-> **Last updated**: 2026-08-08
+> **Last updated**: 2026-11-29
 
 ---
 
@@ -65,21 +65,26 @@ whoosh-ng/
 │   ├── whoosh_modern/          # Modern extensions (data sources, views, etc.)
 │   │   ├── analysis/           # Stemmer providers
 │   │   ├── autocomplete/       # Autocomplete providers
+│   │   ├── columns/            # Vector columns
+│   │   ├── config/             # Config engine
 │   │   ├── data_sources/       # DataSource protocol + implementations
+│   │   ├── embeddings/         # Embedding providers (incl. libembedding-ng)
 │   │   ├── facets/             # FacetManager
+│   │   ├── fields/             # Modern field types
 │   │   ├── indexing/           # BatchIndexWriter, AnalyzerCache
 │   │   ├── linguistics/        # Linguistic engine (stemmers, synonyms)
 │   │   ├── middleware/         # Retry, Cache, Logging middleware
 │   │   ├── models/             # Pydantic, SQLAlchemy, SQLModel integrations
 │   │   ├── profiling/          # Benchmarking utilities
+│   │   ├── searching/          # Hybrid and vector searchers
 │   │   ├── storage/            # Storage providers
 │   │   ├── vector/             # NumpyProvider
 │   │   ├── views/              # SearchView
 │   │   ├── writer/             # Modern writers
 │   │   ├── application.py      # SearchApplication
 │   │   └── ...
-│   ├── whoosh_fastapi/         # FastAPI REST API integration
-│   └── whoosh_admin/           # Admin UI plugin
+│   ├── whoosh_fastapi/         # FastAPI REST API integration (single-module package: `__init__.py` only)
+│   └── whoosh_admin/           # Admin UI plugin (single-module package: `__init__.py` only)
 ├── tests/                      # Test suite (pytest)
 ├── benchmark/                  # Benchmarking scripts
 ├── stress/                     # Stress tests
@@ -108,7 +113,8 @@ whoosh-ng/
 ├── README.md                   # Project README
 ├── CONTRIBUTING.md             # Contributor guide
 ├── AGENTS.md                   # ← This file
-└── LICENSE.txt                 # BSD-2-Clause
+├── LICENSE                     # MIT AND BSD-2-Clause (third-party notice at the end)
+└── LICENSES/                   # BSD-2-Clause text of the original Whoosh (© Matt Chaput)
 ```
 
 **Key packages**:
@@ -414,14 +420,15 @@ Located in `.github/workflows/`:
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | PR to `dev`, push to `dev` | Lint (ruff/pyright), test matrix (3.11/3.12/3.13), build |
+| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows/macos × Python 3.11–3.14, quality (ruff check/format, pyright `src/`, build, twine check) |
+| `ci-validation.yml` | Push, PR (all branches) | Legacy code validation: pytest + coverage ≥50% on `whoosh` |
+| `sync-dev.yml` | Push to `master` | Merge `master` into `dev` |
+| `auto-merge.yml` | PR | Enable auto-merge for Dependabot PRs |
 | `legacy-typecheck.yml` | PR to `dev` | Permissive type checking for legacy `src/whoosh/` modules |
 | `semantic-release.yml` | Push to `master` | Auto-version bump, changelog, PyPI release |
 | `pages.yml` | Push to `master` | Build and deploy Docusaurus site to GitHub Pages |
 | `sync-changelog.yml` | Push to `dev` (CHANGELOG.md changes) | Auto-translate changelog to French via Gemini |
-| `sync-version.yml` | Push to `master` | Synchronize version strings across files |
 | `llms-doc.yml` | Push to `master` | Regenerate `llms.txt` / `llms-full.txt` |
-| `api-docs.yml` | Push to `master` | Generate API reference docs (pydoctor) |
 | `benchmark.yml` | Scheduled (weekly) | Run performance benchmarks |
 | `codeql.yml` | Push/PR | Security code analysis |
 | `first-interaction.yml` | New issue/PR | Welcome and label first-time contributors |
@@ -479,6 +486,8 @@ The `.kilo/` directory contains project-specific Kilo configuration:
 
 - `.kilo/kilo.jsonc` — Kilo configuration (indexing, snapshot settings)
 - `.kilo/plans/` — Planning documents, specs, and roadmaps (not published)
+- `.kilo/plans/archive/` — Executed or superseded plans
+- `.kilo/plans/1786400000000-production-readiness-review.md` — Current production readiness review and fix plan
 - `.kilo/agent-manager.json` — Agent Manager session state (UI persistence, do not edit manually)
 - `.kilo/.gitignore` — Ignores `node_modules`, `package.json`, etc.
 

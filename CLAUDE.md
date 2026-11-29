@@ -1,0 +1,46 @@
+# CLAUDE.md
+
+Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for conventions** (module docstrings, typing, Google docstrings, commits, docs policy). This file adds only what AGENTS.md lacks or gets wrong.
+
+## Environment
+
+- Windows. Use `.venv/Scripts/python.exe -m <tool>` (ruff, pyright, pytest). No `python -m build` installed.
+- Work on `dev`. PRs target `dev`. Conventional Commits. Never push or commit without being asked.
+- Full test run: ~3.5 min (`pytest -q --no-cov`). Coverage run: ~3 min more. Prefer targeted runs: `pytest tests/<file> -q --no-cov`.
+
+## Quality gates (state 2026-11-29)
+
+| Gate | State |
+|---|---|
+| `ruff check .` | 0 errors |
+| `pyright src/` | 0 errors, 2 warnings (`sqlalchemy_ds.py:151`, `embedding_writer.py:374`) |
+| `pytest` | 1512 pass, 6 skip (real-model tests opt-in: `WHOOSH_NG_RUN_MODEL_TESTS=1`) |
+| Coverage | 55 % total (target 95 %). Many legacy modules at 0 % |
+
+Do not regress any of these. Fix the warnings you touch.
+
+## Architecture (real, verified)
+
+- `src/whoosh/` (~68k LOC): legacy Whoosh core. Entry points: `index.py` (`create_in`/`open_dir`, `FileIndex`), `filedb/filestore.py` (`FileStorage`, `RamStorage`), `writing/` (`IndexWriter`, `SegmentWriter`, `BufferedWriter`), `reading/`, `searching/searcher.py`, `qparser/`, `query/`, `scoring.py` (BM25F). Default codec: `codec/whoosh3.py` (`W3Codec`).
+  - `backends/` (File/SQLite/LMDB/Encryption) is **not wired** into `index.py`. `SQLiteBackend` has `NotImplementedError` methods.
+  - `plugins/manager.py`: `PluginManager`. `middleware/`: `MiddlewareChain`, wrappers, Prometheus. `event_bus.py`, `hooks.py`.
+  - `__version__` is a tuple `(5, 4, 0)` (legacy compat). Keep it a tuple.
+- `src/whoosh_modern/` (~26k LOC): `application.py` (`SearchApplication`), `config/` (`WhooshNGConfig`, engines), `data_sources/` (12 sources), `models/`, `indexing/` (`BatchIndexWriter`: add-only), `embeddings/` (ONNX, fastembed, libembedding, sentence-transformers), `vector/`, `searching/hybrid.py` (RRF), `linguistics/`, `analysis/`, `autocomplete/`, `storage/` (S3, hybrid), `profiling/`.
+- `src/whoosh_fastapi/__init__.py` and `src/whoosh_admin/__init__.py`: one file each, thin. Admin has no auth.
+
+## Known traps
+
+- **Plugin entry points are broken**: `pyproject.toml` declares group `whoosh_ng.plugins`, `PluginManager.STANDARD_GROUPS` loads `whoosh.*` groups. Targets also are not `Plugin` subclasses.
+- Duplicates exist. Before adding code, check: `whoosh/util` vs `whoosh/utils` vs `whoosh/support`; `whoosh/async_writer.py` vs `whoosh/writing/async_writer.py` (both `AsyncWriter`); two `CacheMiddleware` (core `middleware/base.py`, modern `middleware/resilience.py`); storage in `plugins/storage_base.py`, `whoosh_modern/storage/`, `whoosh_modern/middleware/storage.py`.
+- Index files use `pickle` (schema in TOC, codecs). An index directory is trusted input. Never load indexes from untrusted sources in tests or examples.
+- `EventBus.publish` isolates listeners: errors are logged, never raised to the publisher.
+- Legacy core files start with `# type: ignore`. Do not add new type errors; do not remove the header without typing the file.
+- Core `src/whoosh/` must not import optional deps at module level.
+- Roadmap status in `.kilo/plans/1786003980063-whoosh-ng-roadmap.md` is **not reliable** (e.g. Query Expansion EPIC 5.7 marked DONE, absent from code). Verify in code before trusting a status.
+- License: `MIT AND BSD-2-Clause`. Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
+- CI: `test.yml` (name "CI") is the only CI workflow; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI).
+
+## Plans
+
+- Production readiness review and fix plan: `.kilo/plans/1786400000000-production-readiness-review.md`.
+- Specs per sprint: `.kilo/plans/specs/`.
