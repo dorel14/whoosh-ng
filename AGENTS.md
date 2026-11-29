@@ -113,7 +113,8 @@ whoosh-ng/
 ├── README.md                   # Project README
 ├── CONTRIBUTING.md             # Contributor guide
 ├── AGENTS.md                   # ← This file
-└── LICENSE                     # MIT (core derived from Whoosh, BSD-2-Clause © Matt Chaput — see file headers)
+├── LICENSE                     # MIT AND BSD-2-Clause (third-party notice at the end)
+└── LICENSES/                   # BSD-2-Clause text of the original Whoosh (© Matt Chaput)
 ```
 
 **Key packages**:
@@ -419,8 +420,7 @@ Located in `.github/workflows/`:
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows/macos × Python 3.11–3.14, quality (ruff check/format, pyright `src/whoosh`, build, twine check) |
-| `ci.yml` | PR to `dev`, push to `dev` | Legacy CI (duplicate of `test.yml`, to be removed) |
+| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows/macos × Python 3.11–3.14, quality (ruff check/format, pyright `src/`, build, twine check) |
 | `ci-validation.yml` | Push, PR (all branches) | Legacy code validation: pytest + coverage ≥50% on `whoosh` |
 | `sync-dev.yml` | Push to `master` | Merge `master` into `dev` |
 | `auto-merge.yml` | PR | Enable auto-merge for Dependabot PRs |

@@ -95,13 +95,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install dependencies
-        run: uv sync --extra dev --extra vector
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings
       - name: Ruff
         run: uv run ruff check .
       - name: Ruff format
-        run: uv run ruff format .
+        run: uv run ruff format --check .
       - name: Pyright
-        run: uv run pyright src/whoosh
+        run: uv run pyright src/
       - name: Build distributions
         run: uv run python -m build
       - name: Check distributions

@@ -14,7 +14,7 @@ Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for convent
 |---|---|
 | `ruff check .` | 0 errors |
 | `pyright src/` | 0 errors, 2 warnings (`sqlalchemy_ds.py:151`, `embedding_writer.py:374`) |
-| `pytest` | 1510 pass, 1 fail (`test_vector_providers.py::test_hnswlib_provider_search`), 3 skip |
+| `pytest` | 1512 pass, 6 skip (real-model tests opt-in: `WHOOSH_NG_RUN_MODEL_TESTS=1`) |
 | Coverage | 55 % total (target 95 %). Many legacy modules at 0 % |
 
 Do not regress any of these. Fix the warnings you touch.
@@ -33,11 +33,12 @@ Do not regress any of these. Fix the warnings you touch.
 - **Plugin entry points are broken**: `pyproject.toml` declares group `whoosh_ng.plugins`, `PluginManager.STANDARD_GROUPS` loads `whoosh.*` groups. Targets also are not `Plugin` subclasses.
 - Duplicates exist. Before adding code, check: `whoosh/util` vs `whoosh/utils` vs `whoosh/support`; `whoosh/async_writer.py` vs `whoosh/writing/async_writer.py` (both `AsyncWriter`); two `CacheMiddleware` (core `middleware/base.py`, modern `middleware/resilience.py`); storage in `plugins/storage_base.py`, `whoosh_modern/storage/`, `whoosh_modern/middleware/storage.py`.
 - Index files use `pickle` (schema in TOC, codecs). An index directory is trusted input. Never load indexes from untrusted sources in tests or examples.
-- `EventBus.publish` swallows listener exceptions (`event_bus.py:56`).
+- `EventBus.publish` isolates listeners: errors are logged, never raised to the publisher.
 - Legacy core files start with `# type: ignore`. Do not add new type errors; do not remove the header without typing the file.
 - Core `src/whoosh/` must not import optional deps at module level.
 - Roadmap status in `.kilo/plans/1786003980063-whoosh-ng-roadmap.md` is **not reliable** (e.g. Query Expansion EPIC 5.7 marked DONE, absent from code). Verify in code before trusting a status.
-- AGENTS.md errors: license is MIT in `LICENSE`/pyproject (not BSD-2 `LICENSE.txt`), but core files keep Matt Chaput BSD headers; workflows `sync-version.yml` and `api-docs.yml` do not exist; `test.yml` duplicates `ci.yml` name "CI".
+- License: `MIT AND BSD-2-Clause`. Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
+- CI: `test.yml` (name "CI") is the only CI workflow; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI).
 
 ## Plans
 
