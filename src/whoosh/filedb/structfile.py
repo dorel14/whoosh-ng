@@ -369,6 +369,16 @@ class BufferFile(StructFile):
         self.is_real = False
         self.is_closed = False
 
+    def close(self):
+        super().close()
+        # Why: a memoryview slice over an mmap keeps the mmap "exported", so
+        # CompoundStorage.close() hit BufferError and left the mmap (and thus
+        # the segment file handle) open until GC. On Windows that blocked
+        # deleting old segment files for as long as the reader's garbage lived.
+        buf, self._buf = self._buf, None
+        if isinstance(buf, memoryview):
+            buf.release()
+
     def subset(self, position, length, name=None):
         name = name or self._name
         return BufferFile(self.get(position, length), name=name)

@@ -34,6 +34,7 @@ import asyncio
 import os.path
 import pickle
 import re
+import struct
 import sys
 from time import sleep, time
 from typing import Any
@@ -42,7 +43,7 @@ from whoosh import __version__, __version_string__
 from whoosh.fields import ensure_schema
 from whoosh.legacy import toc_loaders
 from whoosh.system import _FLOAT_SIZE, _INT_SIZE, _LONG_SIZE
-from whoosh.util.safe_pickle import safe_load, safe_loads
+from whoosh.util.safe_pickle import UnsafePickleError, safe_load, safe_loads
 
 _DEF_INDEX_NAME = "MAIN"
 _CURRENT_TOC_VERSION = -111
@@ -553,12 +554,19 @@ class FileIndex(Index):
     def _reader(cls, storage, schema, segments, generation, reuse=None):
         # Returns a reader for the given segments, possibly reusing already
         # opened readers
+        from whoosh.codec.memory import MemSegment
         from whoosh.reading import EmptyReader, MultiReader, SegmentReader
 
+        # Keep only the in-memory segments of the reader being refreshed: they
+        # hold a BufferedWriter's uncommitted docs, which are in no TOC yet.
+        # On-disk segments missing from the new TOC were merged away and must
+        # not be resurrected (double-counted docs, missing files). Reuse of
+        # still-valid readers goes through the ``reusable`` dict below.
         if reuse:
-            # Merge segments with reuse segments
-            segments.extend([segment for segment in reuse.segments() if segment not in segments])
-
+            old_segments = reuse.segments() or []
+            segments = list(segments) + [
+                s for s in old_segments if isinstance(s, MemSegment) and s not in segments
+            ]
         reusable = {}
         try:
             if len(segments) == 0:
@@ -723,7 +731,32 @@ class TOC:
         # Read the content of this index from the .toc file.
         tocfilename = cls._filename(indexname, gen)
         stream = storage.open_file(tocfilename)
+        try:
+            return cls._read_stream(stream, indexname, gen, schema)
+        except (IndexError, UnsafePickleError):
+            # IndexError covers version/architecture errors; UnsafePickleError
+            # is a security signal. Neither is corruption.
+            raise
+        except (
+            TypeError,
+            ValueError,
+            EOFError,
+            AssertionError,
+            struct.error,
+            pickle.UnpicklingError,
+        ) as e:
+            # Why: a TOC truncated or overwritten by a crash/disk fault made the
+            # varint/pickle readers fail with opaque TypeError/UnpicklingError
+            # deep in the parser. Whoosh never falls back to an older
+            # generation, so report the damaged file clearly instead.
+            raise IndexCorruptedError(
+                f"Index TOC file {tocfilename!r} is corrupted or truncated: {e!r}"
+            ) from e
+        finally:
+            stream.close()
 
+    @classmethod
+    def _read_stream(cls, stream, indexname, gen, schema):
         def check_size(name, target):
             sz = stream.read_varint()
             if sz != target:
@@ -764,7 +797,6 @@ class TOC:
             _ = stream.read_int()  # Unused
             segments = safe_load(stream.file)
 
-        stream.close()
         return cls(schema, segments, gen, version=version, release=release)  # pyright: ignore[reportArgumentType]
 
     def write(self, storage, indexname):
