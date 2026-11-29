@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Schema]** Contractual schema: `overrides`/`exclude` on `SchemaDiscovery` and JSON/CSV/
+  REST/GraphQL/SQL/SQLAlchemy sources (aliases `text`, `keyword`, `id`, `numeric`,
+  `datetime`, `boolean`, `stored`), type coercion at index time, `schema_fingerprint()`,
+  `compare_schemas()` and `SearchApplication(on_schema_change="error"|"rebuild"|"warn"|"ignore")`
+  raising `SchemaMismatchError` on drift.
 - **[Packaging]** `py.typed` markers for `whoosh_fastapi` and `whoosh_admin`;
   CI job `wheel-smoke` installs the wheel without extras on Linux and Windows.
 - **[Tests]** Crash-safety (process killed during commit/merge, corrupted TOC)
@@ -25,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **[Core]** Indexes written by Whoosh 2.x (protocol-2 schema pickles referencing
+  `__builtin__.long`) were rejected by the restricted unpickler; Python 2 names
+  are now remapped before the allowlist check.
+- **[Linguistics]** `LangDetectProvider` ignored its constructor kwargs and
+  raised on empty or featureless text; `seed` is honoured, unknown kwargs raise
+  `TypeError`, blank text returns `""`, and `min_confidence` was added.
+- **[Metrics]** Creating a second `PrometheusMiddleware` raised a duplicate
+  timeseries error; collectors are now shared per registry (`registry=` param).
 - **[Core]** `Searcher.refresh()` re-added the previous reader's segments to
   the new generation: refreshing an empty index raised `TypeError`, and
   segments removed by a merge could be resurrected.
@@ -48,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **[Vector]** `EmbeddingCache` now writes a pickle-free `.npz` (unicode `texts`
+  array) and loads with `allow_pickle=False`; old pickle caches are refused
+  unless `allow_legacy_pickle=True` or converted with `EmbeddingCache.migrate()`.
+  `HNSWProvider` stores labels in `<path>.labels.json`; legacy `<path>.labels`
+  pickles load only through the restricted unpickler (plain builtins).
 - **[Core]** Opening an index no longer runs arbitrary code from a tampered
   schema/TOC: they are now unpickled with a restricted allowlist unpickler
   (`whoosh.util.safe_pickle`). Custom analyzers/fields need
@@ -83,6 +101,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **[Modern]** `SearchView`/`SearchApplication` now raise `SchemaMismatchError`
+  when an existing index's schema differs from the configured one
+  (`on_schema_change="error"` by default; `"rebuild"`, `"warn"`, `"ignore"`
+  available). Previously the old index was reused silently.
 - **[Embeddings]** Minimum `libembedding-ng` version raised to `>=1.17.3,<2`
   (extras `embeddings` and `libembedding`).
 

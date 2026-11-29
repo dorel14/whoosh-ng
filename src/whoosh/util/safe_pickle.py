@@ -19,6 +19,7 @@ Version: 1.0.0
 
 from __future__ import annotations
 
+import _compat_pickle
 import io
 import logging
 import os
@@ -147,6 +148,13 @@ class RestrictedUnpickler(pickle.Unpickler):
     """Unpickler that only resolves allowlisted globals."""
 
     def find_class(self, module: str, name: str) -> Any:
+        # Python 2 / protocol<3 pickles (Whoosh 2.7.x indexes) reference
+        # ``__builtin__.long`` etc. Apply the same renaming pickle itself will
+        # do so the allowlist is checked against the real target.
+        if (module, name) in _compat_pickle.NAME_MAPPING:
+            module, name = _compat_pickle.NAME_MAPPING[(module, name)]
+        elif module in _compat_pickle.IMPORT_MAPPING:
+            module = _compat_pickle.IMPORT_MAPPING[module]
         check_global(module, name)
         obj = super().find_class(module, name)
         # Reject names re-exported from untrusted modules (e.g. ``from os import

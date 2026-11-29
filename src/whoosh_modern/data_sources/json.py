@@ -7,7 +7,7 @@ Version: 3.0.0
 import json
 import logging
 import os
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
@@ -47,6 +47,8 @@ class JSONSource:
         incremental_field: str | None = None,
         id_field: str | None = None,
         sample_size: int = 5,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self.path = path
         self.document_path = document_path
@@ -54,6 +56,8 @@ class JSONSource:
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self._schema: Schema | None = None
         self._compiled_mapper: Any = None
         self._cached_data: Any = None
@@ -243,7 +247,12 @@ class JSONSource:
         if not documents:
             return Schema()
 
-        self._schema = SchemaDiscovery.from_sample(documents, sample_size=self.sample_size)
+        self._schema = SchemaDiscovery.from_sample(
+            documents,
+            sample_size=self.sample_size,
+            overrides=self.overrides,
+            exclude=self.exclude,
+        )
         return self._schema
 
     def iter_documents(self) -> Iterator[Document]:

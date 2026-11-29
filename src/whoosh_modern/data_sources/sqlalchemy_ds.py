@@ -6,7 +6,7 @@ Version: 3.0.0
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Iterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import TEXT, Schema
@@ -59,12 +59,16 @@ class SQLAlchemySource:
         id_field: str | None = None,
         schema: Schema | None = None,
         sample_size: int = 5,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self._engine = engine
         self.query = query
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self._schema = schema
         self._last_sync_value: Any = None
 
@@ -148,7 +152,9 @@ class SQLAlchemySource:
                     sql_types = [None] * len(columns)
 
                 self._schema = SchemaDiscovery.from_result_set(
-                    list(zip(columns, sql_types, strict=True))
+                    list(zip(columns, sql_types, strict=True)),
+                    overrides=self.overrides,
+                    exclude=self.exclude,
                 )
                 return self._schema
         except Exception:
@@ -163,10 +169,16 @@ class SQLAlchemySource:
                 inspector = inspect(self._engine)
                 dialect = self._engine.dialect
                 type_map = self._build_type_map(inspector, dialect, columns)
-                self._schema = Schema(**type_map)
+                self._schema = SchemaDiscovery.apply_contract(
+                    Schema(**type_map), self.overrides, self.exclude
+                )
                 return self._schema
             except Exception:
-                self._schema = Schema(**{col: TEXT(stored=True) for col in columns})
+                self._schema = SchemaDiscovery.apply_contract(
+                    Schema(**{col: TEXT(stored=True) for col in columns}),
+                    self.overrides,
+                    self.exclude,
+                )
                 return self._schema
 
         self._schema = Schema()

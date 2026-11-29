@@ -8,7 +8,7 @@ import csv
 import logging
 import os
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
@@ -73,6 +73,8 @@ class FastCSVSource:
         incremental_field: str | None = None,
         id_field: str | None = None,
         sample_size: int = 5,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self.path = path
         self.delimiter = delimiter
@@ -80,6 +82,8 @@ class FastCSVSource:
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self._schema: Schema | None = None
         self._column_map: list[tuple[int, str]] | None = None
 
@@ -178,7 +182,12 @@ class FastCSVSource:
                     break
                 samples.append(self._row_to_doc(row))
 
-        self._schema = SchemaDiscovery.from_sample(samples, sample_size=self.sample_size)
+        self._schema = SchemaDiscovery.from_sample(
+            samples,
+            sample_size=self.sample_size,
+            overrides=self.overrides,
+            exclude=self.exclude,
+        )
         return self._schema
 
     def iter_documents(self) -> Iterator[Document]:

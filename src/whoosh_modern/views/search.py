@@ -17,8 +17,9 @@ from typing import Any, cast
 from whoosh.fields import Schema
 from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.context import MiddlewareContext
-from whoosh_modern.exceptions import ValidationError
+from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
+from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
 from whoosh_modern.validation import ValidationFramework, ValidationResult
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class SearchView:
         strict: bool = False,
         middleware: list[Middleware] | None = None,
         schema_version: str | None = None,
+        on_schema_change: str = "error",
     ) -> None:
         """Initialize a SearchView.
 
@@ -64,6 +66,8 @@ class SearchView:
             strict: If True, raises ValidationError on failed validation.
             middleware: List of Middleware instances applied during processing.
             schema_version: Schema version string; defaults to "1.0".
+            on_schema_change: Behaviour when an existing index has a different
+                schema: ``"error"`` (default), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
         """
         self.name = name
         self.source = source
@@ -73,6 +77,11 @@ class SearchView:
         self.strict = strict
         self.middleware = middleware or []
         self.schema_version = schema_version or "1.0"
+        if on_schema_change not in ("error", "rebuild", "warn", "ignore"):
+            raise ValueError(
+                f"on_schema_change must be error|rebuild|warn|ignore, got {on_schema_change!r}"
+            )
+        self.on_schema_change = on_schema_change
         self._validator = ValidationFramework()
         self._validation_results: list[ValidationResult] = []
         self._index: Any | None = None
@@ -119,7 +128,21 @@ class SearchView:
 
         # Create index
         if exists_in(index_path):
-            self._index = open_dir(index_path)
+            existing = open_dir(index_path)
+            diff = compare_schemas(existing.schema, schema)
+            if not diff or self.on_schema_change == "ignore":
+                self._index = existing
+            elif self.on_schema_change == "warn":
+                logger.warning("Index schema differs from source schema: %s", diff.summary())
+                self._index = existing
+            elif self.on_schema_change == "rebuild":
+                self._index = create_in(index_path, schema)
+            else:
+                raise SchemaMismatchError(
+                    f"Index at {index_path!r} has a different schema ({diff.summary()}). "
+                    "Use on_schema_change='rebuild' or 'ignore' to proceed.",
+                    diff=diff,
+                )
         else:
             self._index = create_in(index_path, schema)
 
@@ -219,7 +242,7 @@ class SearchView:
             fields[field_name] = field_type
 
         for field_name, field_type in self.fields.items():
-            fields[field_name] = field_type
+            fields[field_name] = resolve_field_type(field_type)
 
         for middleware in self.middleware:
             embedding_fields = getattr(middleware, "_embedding_fields", None)
@@ -269,12 +292,10 @@ class SearchView:
             handed back through ``drain_ready()``.
         """
         prepared: dict[str, Any] = {}
-        for field_name, _field_type in schema.items():
+        for field_name, field_type in schema.items():
             if field_name in doc:
-                value = doc[field_name]
-                if value is not None and not isinstance(value, str | bytes | list | tuple):
-                    value = str(value)
-                prepared[field_name] = value
+                # Coerce to the declared type so the contract holds at index time.
+                prepared[field_name] = coerce_for_field(doc[field_name], field_type, field_name)
 
         deferred = False
         if self.middleware:

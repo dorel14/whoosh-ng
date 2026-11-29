@@ -183,3 +183,13 @@ def test_allows_stemmer_function_reference() -> None:
     from whoosh.lang.porter import stem
 
     assert safe_loads(pickle.dumps(stem)) is stem
+
+
+def test_python2_builtin_names_are_remapped() -> None:
+    """Whoosh 2.7 pickles (protocol 2) reference ``__builtin__.long``."""
+    payload = b"\x80\x02c__builtin__\nlong\nq\x00."
+    assert safe_loads(payload) is int
+    with pytest.raises(UnsafePickleError):
+        safe_loads(b"\x80\x02c__builtin__\neval\nq\x00.")
+    with pytest.raises(UnsafePickleError):
+        safe_loads(b"\x80\x02cos\nsystem\nq\x00.")

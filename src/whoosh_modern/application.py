@@ -58,6 +58,8 @@ class SearchApplication:
         embedding_fields: list[dict[str, str]] | None = None,
         config: Any | None = None,
         searcher: Any | None = None,
+        fields: dict[str, Any] | None = None,
+        on_schema_change: str = "error",
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -87,8 +89,15 @@ class SearchApplication:
                 or a ``dict`` that will be converted to ``SearcherConfig``.
                 When provided, ``search()`` uses the configured weighting
                 model instead of the default.
+            fields: Optional field type overrides (field types or aliases such as
+                ``"text"``/``"numeric"``) that win over schema inference.
+            on_schema_change: What to do when an existing index was built with a
+                different schema: ``"error"`` (default, raises
+                :class:`SchemaMismatchError`), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
         """
         self._source = source
+        self._fields = fields
+        self._on_schema_change = on_schema_change
         self._storage = storage
         self._index: Index | None = None
         self._schema: Any = None
@@ -208,7 +217,12 @@ class SearchApplication:
 
         index_path = self._resolve_index_path()
 
-        view = SearchView(name="search_application", source=self._source)
+        view = SearchView(
+            name="search_application",
+            source=self._source,
+            fields=self._fields,
+            on_schema_change=self._on_schema_change,
+        )
         if self._embedding_provider is not None:
             from whoosh_modern.middleware.embedding import EmbeddingMiddleware
 
