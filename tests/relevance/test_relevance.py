@@ -16,7 +16,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from tests.relevance.metrics import mrr, ndcg_at_k, recall_at_k
+
+from .metrics import mrr, ndcg_at_k, recall_at_k
 
 HERE = Path(__file__).parent
 DATA = HERE / "data"
