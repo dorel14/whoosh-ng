@@ -1,7 +1,7 @@
 """LibEmbedding-based embedding provider.
 
 Author: dorel14
-Version: 2.0.0
+Version: 2.1.0
 
 Wraps ``libembedding.TextEmbedding`` behind the ``EmbeddingProvider``
 protocol. Models are downloaded automatically on first use and cached
@@ -15,8 +15,10 @@ Presets:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
+from types import TracebackType
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -45,6 +47,14 @@ class LibEmbeddingProvider:
         cache_size: int | None = None,
         threads: int | None = None,
         quantization: str | None = None,
+        *,
+        truncate_dim: int | None = None,
+        cache_dir: str | os.PathLike[str] | None = None,
+        offline: bool = False,
+        max_length: int | None = None,
+        backend: str | None = None,
+        show_download_progress: bool = False,
+        preferred_quantization: str | None = None,
     ) -> None:
         """Initialize the libembedding provider.
 
@@ -64,6 +74,19 @@ class LibEmbeddingProvider:
             quantization: Optional quantization mode forwarded to
                 libembedding (``"none"``, ``"static"``, ``"dynamic"``,
                 ``"fp16"``, ``"auto"``).
+            truncate_dim: Optional Matryoshka truncation: keep only the
+                first ``truncate_dim`` components of each vector.
+            cache_dir: Optional model cache directory.
+            offline: If True, never touch the network (model must be cached).
+            max_length: Optional maximum token length. ``None`` keeps the
+                model default.
+            backend: Optional libembedding backend (``"auto"`` by default).
+            show_download_progress: Show the model download progress bar.
+                Defaults to False because a library should not write to the
+                console of the host application (libembedding itself
+                defaults to True).
+            preferred_quantization: Optional preferred quantization used when
+                ``quantization`` selects automatically.
 
         Raises:
             ImportError: If ``libembedding`` is not installed.
@@ -85,6 +108,19 @@ class LibEmbeddingProvider:
             kwargs["cache_size"] = cache_size
         if quantization is not None:
             kwargs["quantization"] = quantization
+        if truncate_dim is not None:
+            kwargs["truncate_dim"] = truncate_dim
+        if cache_dir is not None:
+            kwargs["cache_dir"] = str(cache_dir)
+        if offline:
+            kwargs["offline"] = True
+        if max_length is not None:
+            kwargs["max_length"] = max_length
+        if backend is not None:
+            kwargs["backend"] = backend
+        if preferred_quantization is not None:
+            kwargs["preferred_quantization"] = preferred_quantization
+        kwargs["show_download_progress"] = show_download_progress
         self._model = self._load_model(resolved, **kwargs)
         self._dimension = self._infer_dimension()
 
@@ -144,11 +180,17 @@ class LibEmbeddingProvider:
         return TextEmbedding(model_name=model_name, **kwargs)
 
     def _infer_dimension(self) -> int:
-        """Infer the embedding dimension by probing the model with a short text.
+        """Return the embedding dimension.
+
+        Prefers the model's ``dim`` property (already reflects
+        ``truncate_dim``); falls back to probing with a short text.
 
         Returns:
-            The embedding dimension inferred from the model output.
+            The embedding dimension.
         """
+        dim = getattr(self._model, "dim", None)
+        if isinstance(dim, int) and not isinstance(dim, bool) and dim > 0:
+            return dim
         try:
             result = self._model.embed(["__whoosh_dim_probe__"])
             first = result[0] if isinstance(result, list) else next(iter(result))
@@ -195,6 +237,30 @@ class LibEmbeddingProvider:
             return []
         result = self._model.embed(texts)
         return [[float(x) for x in vec.tolist()] for vec in result]
+
+    def close(self) -> None:
+        """Release the underlying native resources. Safe to call repeatedly."""
+        model = getattr(self, "_model", None)
+        if model is None or getattr(self, "_closed", False):
+            return
+        self._closed = True
+        model.close()
+
+    def __enter__(self) -> LibEmbeddingProvider:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        # Never raise from a finalizer (interpreter shutdown, half-built object).
+        with contextlib.suppress(Exception):
+            self.close()
 
     def __repr__(self) -> str:
         return f"LibEmbeddingProvider(model_name={self._model_name!r}, dimension={self._dimension})"

@@ -59,3 +59,18 @@ def test_semantic_ordering(provider: LibEmbeddingProvider) -> None:
         return sum(x * y for x, y in zip(a, b, strict=True))
 
     assert dot(query, near) > dot(query, far)
+
+
+def test_truncate_dim_matryoshka() -> None:
+    """``truncate_dim=128`` yields 128-dim vectors and reports it."""
+    with LibEmbeddingProvider(model_name="fast", truncate_dim=128) as small:
+        assert small.dimension == 128
+        assert len(small.embed("matryoshka")) == 128
+        assert all(len(v) == 128 for v in small.embed_batch(["a", "b"]))
+
+
+def test_close_is_idempotent() -> None:
+    """close() can be called twice without raising."""
+    p = LibEmbeddingProvider(model_name="fast")
+    p.close()
+    p.close()

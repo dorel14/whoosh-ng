@@ -36,7 +36,9 @@ def test_libembedding_provider_init_with_model_name() -> None:
         mock_cls.return_value.embed.return_value = np.array([[0.0] * 256])
         provider = LibEmbeddingProvider(model_name="custom/model")
         assert provider.model_name == "custom/model"
-        mock_cls.assert_called_once_with(model_name="custom/model", pooling="mean")
+        mock_cls.assert_called_once_with(
+            model_name="custom/model", pooling="mean", show_download_progress=False
+        )
 
 
 def test_libembedding_provider_embed() -> None:
@@ -105,3 +107,59 @@ def test_libembedding_provider_missing_libembedding() -> None:
         pytest.raises(ImportError, match="requires libembedding"),
     ):
         LibEmbeddingProvider(model_name="balanced")
+
+
+def test_libembedding_provider_forwards_new_options() -> None:
+    """New keyword-only options are forwarded to TextEmbedding."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.dim = 128
+        LibEmbeddingProvider(
+            model_name="custom/model",
+            truncate_dim=128,
+            cache_dir="/tmp/models",
+            offline=True,
+            max_length=256,
+            backend="cpu",
+            show_download_progress=True,
+            preferred_quantization="fp16",
+        )
+        mock_cls.assert_called_once_with(
+            model_name="custom/model",
+            pooling="mean",
+            truncate_dim=128,
+            cache_dir="/tmp/models",
+            offline=True,
+            max_length=256,
+            backend="cpu",
+            show_download_progress=True,
+            preferred_quantization="fp16",
+        )
+
+
+def test_libembedding_provider_dimension_from_dim_without_probe() -> None:
+    """``dimension`` uses the model ``dim`` and does not embed a probe text."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.dim = 128
+        provider = LibEmbeddingProvider(model_name="custom/model")
+        assert provider.dimension == 128
+        mock_cls.return_value.embed.assert_not_called()
+
+
+def test_libembedding_provider_close_and_context_manager() -> None:
+    """close() is idempotent and the context manager closes the model."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.dim = 8
+        with LibEmbeddingProvider(model_name="custom/model") as provider:
+            assert provider.dimension == 8
+        provider.close()
+        provider.__del__()
+        mock_cls.return_value.close.assert_called_once_with()
+
+
+def test_libembedding_provider_del_never_raises() -> None:
+    """A failing close() must not propagate from the finalizer."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.dim = 8
+        mock_cls.return_value.close.side_effect = RuntimeError("boom")
+        provider = LibEmbeddingProvider(model_name="custom/model")
+        provider.__del__()

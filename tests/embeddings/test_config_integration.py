@@ -31,12 +31,17 @@ def test_embedding_engine_libembedding() -> None:
         mock.return_value = MagicMock()
         result = EmbeddingEngine(config).build()
         assert result is not None
-        mock.assert_called_once_with(
-            model_name="fast",
-            pooling="mean",
-            batch_size=16,
-            cache_size=256,
-        )
+        mock.assert_called_once()
+        kwargs = mock.call_args.kwargs
+        assert {k: kwargs[k] for k in ("model_name", "pooling", "batch_size", "cache_size")} == {
+            "model_name": "fast",
+            "pooling": "mean",
+            "batch_size": 16,
+            "cache_size": 256,
+        }
+        # libembedding-ng options default to "not set", except progress bars.
+        assert kwargs["truncate_dim"] is None
+        assert kwargs["show_download_progress"] is False
 
 
 def test_embedding_engine_libembedding_defaults() -> None:
@@ -48,12 +53,17 @@ def test_embedding_engine_libembedding_defaults() -> None:
         mock.return_value = MagicMock()
         result = EmbeddingEngine(config).build()
         assert result is not None
-        mock.assert_called_once_with(
-            model_name="balanced",
-            pooling="mean",
-            batch_size=32,
-            cache_size=256,
-        )
+        mock.assert_called_once()
+        kwargs = mock.call_args.kwargs
+        assert {k: kwargs[k] for k in ("model_name", "pooling", "batch_size", "cache_size")} == {
+            "model_name": "balanced",
+            "pooling": "mean",
+            "batch_size": 32,
+            "cache_size": 256,
+        }
+        # libembedding-ng options default to "not set", except progress bars.
+        assert kwargs["truncate_dim"] is None
+        assert kwargs["show_download_progress"] is False
 
 
 def test_embedding_engine_fastembed() -> None:
