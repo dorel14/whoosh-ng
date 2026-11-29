@@ -95,7 +95,7 @@ def update_baseline() -> dict[str, float]:
     """
     means, _ = evaluate()
     rounded = {m: round(v, 4) for m, v in means.items()}
-    BASELINE.write_text(json.dumps(rounded, indent=2) + "\n", encoding="utf-8")
+    BASELINE.write_text(json.dumps(rounded, indent=2) + "\n", encoding="utf-8", newline="\n")
     return rounded
 
 
