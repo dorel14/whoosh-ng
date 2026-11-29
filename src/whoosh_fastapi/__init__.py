@@ -152,11 +152,11 @@ try:
         from whoosh.qparser.common import QueryParserError
         from whoosh.searching import TimeLimit
 
-        if isinstance(exc, (TimeLimit, TimeoutError)):
+        if isinstance(exc, TimeLimit | TimeoutError):
             return _error(504, "search_timeout", "Search timed out")
-        if isinstance(exc, (QueryParserError, UnknownFieldError)):
+        if isinstance(exc, QueryParserError | UnknownFieldError):
             return _error(400, "invalid_query", "Invalid query")
-        if isinstance(exc, (WhooshIndexError, FileNotFoundError)):
+        if isinstance(exc, WhooshIndexError | FileNotFoundError):
             logger.error("Index unavailable: %s", exc)
             return _error(503, "index_unavailable", "Index unavailable")
         if isinstance(exc, LockError):
