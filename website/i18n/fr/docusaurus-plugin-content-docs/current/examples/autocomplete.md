@@ -10,7 +10,7 @@ Cet exemple démontre la fonctionnalité **autocomplete/suggestion** avec le plu
 ## 1. Installation
 
 ```bash
-pip install "whoosh-ng[autocomplete]"
+pip install whoosh-ng
 ```
 
 ## 2. Schéma avec champ Keyword pour les termes
@@ -63,7 +63,7 @@ print(suggestions)  # ['python', 'programming']
 
 ## Points clés
 
-- Installez avec `pip install whoosh-ng[autocomplete]`.
+- Installez avec `pip install whoosh-ng`.
 - Utilisez des champs `KEYWORD` pour les tags/mots-clés.
 - Enregistrez `AutocompletePlugin` pour activer les suggestions.
 - Le provider inverted supporte les correspondances floues (`maxdist`).

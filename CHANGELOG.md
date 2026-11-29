@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **[Core]** `open_dir(..., recover=True)` / `FileIndex(recover=True)`: when the latest TOC is
+  corrupted, serve the newest older readable generation and log a warning; the next commit
+  writes a new generation on top. Default unchanged (`IndexCorruptedError`).
+- **[Tests]** Hypothesis property tests (`tests/test_properties.py`): query parser never
+  raises and `normalize()` is idempotent, index/delete roundtrip vs brute force, varint and
+  sortable `NUMERIC` encodings (roundtrip + order), stored fields roundtrip.
+- **[CI]** `perf-gate` job in `benchmark.yml`: micro-benchmarks in `perf/` run on base and
+  head in the same job; fails when a median regresses more than `BENCH_MAX_REGRESSION`
+  (25 %). Comparison script: `scripts/bench_compare.py`.
+
 - **[FastAPI]** `search_timeout` option (default 10 s, `None` disables): search runs in a
   worker thread under `TimeLimitCollector` and returns 504 `search_timeout` when exceeded.
   Errors use a stable body `{"error": {"code", "message"}}`: 400 `invalid_query`,
@@ -36,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the schema).
 
 ### Fixed
+
+- **[Docs]** Installation pages listed `autocomplete` and `all` extras that do not exist
+  (`pip install whoosh-ng[all]` silently installed nothing extra). The table now matches
+  `pyproject.toml`; `postgres` is documented as SQLAlchemy driver convenience.
 
 - **[Core]** Indexes written by Whoosh 2.x (protocol-2 schema pickles referencing
   `__builtin__.long`) were rejected by the restricted unpickler; Python 2 names
