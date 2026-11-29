@@ -6,6 +6,8 @@ Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for convent
 
 - Windows. Use `.venv/Scripts/python.exe -m <tool>` (ruff, pyright, pytest). No `python -m build` installed.
 - Work on `dev`. PRs target `dev`. Conventional Commits. Never push or commit without being asked.
+- `llms-doc.yml` auto-commits `llms*.txt` to `dev` after each push: always `git fetch` and merge `origin/dev` before pushing.
+- Line endings are LF everywhere (`.gitattributes`). Never write CRLF; check `git diff --stat` for whole-file rewrites before committing.
 - Full test run: ~3.5 min (`pytest -q --no-cov`). Coverage run: ~3 min more. Prefer targeted runs: `pytest tests/<file> -q --no-cov`.
 
 ## Quality gates (state 2026-11-29)
