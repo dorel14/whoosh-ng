@@ -11692,14 +11692,25 @@ pip install whoosh-ng
 
 | Extra | Description |
 |-------|-------------|
-| `vector` | NumPy-based vector providers |
-| `autocomplete` | Autocomplete plugin |
-| `api` | FastAPI plugin |
-| `metrics` | Prometheus metrics integration |
-| `all` | Install everything |
+| `models` | Pydantic, msgspec, SQLAlchemy and SQLModel integration (`whoosh_modern` models and SQL sources) |
+| `vector` | NumPy vector providers |
+| `hnsw` / `faiss` | HNSW (hnswlib) and Faiss approximate vector indexes |
+| `embeddings` | Embedding providers: libembedding-ng and fastembed |
+| `libembedding` / `fastembed` | A single embedding backend |
+| `embeddings-onnx` / `embeddings-sentence-transformers` | ONNX Runtime or sentence-transformers backends |
+| `api` | FastAPI plugin (`whoosh_fastapi`, `whoosh_admin`) |
+| `metrics` | Prometheus metrics |
+| `postgres` | PostgreSQL drivers (psycopg 3, asyncpg) for `SQLAlchemyDataSource`; no Whoosh-NG code imports them |
+| `s3` | S3 storage (boto3) |
+| `lmdb` | LMDB backend |
+| `linguistic` / `fuzzy` / `phonetic` | Language detection, fuzzy matching, phonetic encoders |
+| `fast-stemming` | PyStemmer (C stemmers) |
+| `watch` / `yaml` | File watching (watchdog), YAML configuration |
+
+There is no `all` extra: list the ones you need.
 
 ```bash
-pip install whoosh-ng[all]
+pip install "whoosh-ng[models,vector,embeddings,api]"
 ```
 
 ## Development install
@@ -11714,9 +11725,9 @@ uv sync --extra dev
 
 ```bash
 uv run pytest tests/ -q
-uv run ruff check src/ tests/
+uv run ruff check .
 uv run ruff format --check .
-uv run mypy src/whoosh
+uv run pyright src/
 ```
 
 ## Next Steps
@@ -12056,7 +12067,7 @@ schema = (
 
 3. **Update optional deps** (if using plugins):
    ```bash
-   pip install whoosh-ng[all]
+   pip install "whoosh-ng[models,vector,embeddings,api]"
    ```
 
 4. **Review middleware**: Consider adding middleware for cross-cutting concerns
@@ -13754,7 +13765,7 @@ Whoosh-NG provides autocomplete functionality through the `whoosh_modern.autocom
 ## Install
 
 ```bash
-pip install "whoosh-ng[autocomplete]"
+pip install whoosh-ng
 ```
 
 ## Schema with Keyword Field for Terms
@@ -13821,7 +13832,7 @@ async def suggest(q: str, limit: int = 5):
 
 ## Key Points
 
-- Install with `pip install whoosh-ng[autocomplete]`.
+- Install with `pip install whoosh-ng`.
 - Use `KEYWORD` fields to store multi-value tags/terms.
 - Use `create_autocomplete("inverted")` to create a provider.
 - The `InvertedIndexAutocomplete` provider supports prefix matching with scoring.
@@ -16569,7 +16580,7 @@ An optional edge-ngram style autocomplete layer for Whoosh-NG.
 ## Install
 
 ```bash
-pip install whoosh-ng[autocomplete]
+pip install whoosh-ng
 ```
 
 ## Minimal index
@@ -32391,14 +32402,25 @@ pip install whoosh-ng
 
 | Extra | Description |
 |-------|-------------|
-| `vector` | Providers de recherche vectorielle (NumPy, HNSW, Faiss) |
-| `autocomplete` | Plugin d'autocomplétion |
-| `api` | Plugin FastAPI |
-| `metrics` | Intégration Prometheus |
-| `all` | Installer tout |
+| `models` | Intégration Pydantic, msgspec, SQLAlchemy et SQLModel (modèles et sources SQL de `whoosh_modern`) |
+| `vector` | Providers vectoriels NumPy |
+| `hnsw` / `faiss` | Index vectoriels approchés HNSW (hnswlib) et Faiss |
+| `embeddings` | Providers d'embeddings : libembedding-ng et fastembed |
+| `libembedding` / `fastembed` | Un seul backend d'embeddings |
+| `embeddings-onnx` / `embeddings-sentence-transformers` | Backends ONNX Runtime ou sentence-transformers |
+| `api` | Plugin FastAPI (`whoosh_fastapi`, `whoosh_admin`) |
+| `metrics` | Métriques Prometheus |
+| `postgres` | Drivers PostgreSQL (psycopg 3, asyncpg) pour `SQLAlchemyDataSource` ; aucun code de Whoosh-NG ne les importe |
+| `s3` | Stockage S3 (boto3) |
+| `lmdb` | Backend LMDB |
+| `linguistic` / `fuzzy` / `phonetic` | Détection de langue, correspondance approchée, encodeurs phonétiques |
+| `fast-stemming` | PyStemmer (stemmers en C) |
+| `watch` / `yaml` | Surveillance de fichiers (watchdog), configuration YAML |
+
+Il n'existe pas d'extra `all` : listez ceux dont vous avez besoin.
 
 ```bash
-pip install whoosh-ng[all]
+pip install "whoosh-ng[models,vector,embeddings,api]"
 ```
 
 ## Installation pour le développement
@@ -32413,9 +32435,9 @@ uv sync --extra dev
 
 ```bash
 uv run pytest tests/ -q
-uv run ruff check src/ tests/
+uv run ruff check .
 uv run ruff format --check .
-uv run mypy src/whoosh
+uv run pyright src/
 ```
 
 ## Prochaines étapes
@@ -32753,7 +32775,7 @@ writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 
 3. **Mettre à jour les dépendances optionnelles** (si plugins utilisés):
    ```bash
-   pip install whoosh-ng[all]
+   pip install "whoosh-ng[models,vector,embeddings,api]"
    ```
 
 4. **Revoir le middleware**: Envisagez d'ajouter du middleware pour les préoccupations transverses
@@ -34374,7 +34396,7 @@ Cet exemple démontre la fonctionnalité **autocomplete/suggestion** avec le plu
 ## 1. Installation
 
 ```bash
-pip install "whoosh-ng[autocomplete]"
+pip install whoosh-ng
 ```
 
 ## 2. Schéma avec champ Keyword pour les termes
@@ -34427,7 +34449,7 @@ print(suggestions)  # ['python', 'programming']
 
 ## Points clés
 
-- Installez avec `pip install whoosh-ng[autocomplete]`.
+- Installez avec `pip install whoosh-ng`.
 - Utilisez des champs `KEYWORD` pour les tags/mots-clés.
 - Enregistrez `AutocompletePlugin` pour activer les suggestions.
 - Le provider inverted supporte les correspondances floues (`maxdist`).
@@ -37789,7 +37811,7 @@ Couche optionnelle d'autocomplétion par edge-ngram pour Whoosh-NG.
 ## Installer
 
 ```bash
-pip install whoosh-ng[autocomplete]
+pip install whoosh-ng
 ```
 
 ## Index minimal
