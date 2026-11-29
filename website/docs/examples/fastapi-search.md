@@ -175,3 +175,25 @@ ws.send(JSON.stringify({ q: "pyth", limit: 5 }));
 
 When no autocomplete provider is configured, the endpoint returns an empty
 suggestions list instead of raising.
+
+## Security
+
+Neither the REST API nor the admin UI is authenticated by default.
+
+```python
+from fastapi import Header, HTTPException
+from whoosh_fastapi import create_app
+from whoosh_admin import create_admin_app
+
+def require_token(authorization: str = Header(default="")) -> None:
+    if authorization != "Bearer s3cret":
+        raise HTTPException(status_code=401)
+
+api = create_app(ix, auth=require_token, max_limit=50)       # /health stays open
+admin = create_admin_app(ix, auth=require_token, allow_write=False)
+```
+
+- `auth`: FastAPI dependency applied to every route (except `/health` for the API). `create_admin_app` emits a `UserWarning` when it is omitted.
+- `allow_write`: admin endpoints that mutate state (synonyms) answer `403` unless `allow_write=True`.
+- `max_limit` (default 100): `limit` outside `1..max_limit` or a query longer than 1000 characters returns `422`.
+- Bind to `127.0.0.1` (`uvicorn app:api --host 127.0.0.1`) unless a reverse proxy enforces access control.

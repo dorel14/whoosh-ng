@@ -118,3 +118,25 @@ async def index_docs(docs: list[dict]):
 - Tous les appels bloquants s'exécutent hors boucle d'événements via `run_sync`.
 - Utilisez `BufferedWriter` pour l'indexation en masse.
 - `WhooshFastAPI` classe offre une enregistrement par endpoint pour les intégrations personnalisées.
+
+## Sécurité
+
+Ni l'API REST ni l'interface d'administration ne sont authentifiées par défaut.
+
+```python
+from fastapi import Header, HTTPException
+from whoosh_fastapi import create_app
+from whoosh_admin import create_admin_app
+
+def require_token(authorization: str = Header(default="")) -> None:
+    if authorization != "Bearer s3cret":
+        raise HTTPException(status_code=401)
+
+api = create_app(ix, auth=require_token, max_limit=50)       # /health reste ouvert
+admin = create_admin_app(ix, auth=require_token, allow_write=False)
+```
+
+- `auth` : dépendance FastAPI appliquée à toutes les routes (sauf `/health` pour l'API). `create_admin_app` émet un `UserWarning` si elle est absente.
+- `allow_write` : les endpoints d'administration qui modifient l'état (synonymes) répondent `403` sauf si `allow_write=True`.
+- `max_limit` (100 par défaut) : un `limit` hors de `1..max_limit` ou une requête de plus de 1000 caractères renvoie `422`.
+- Écoutez sur `127.0.0.1` (`uvicorn app:api --host 127.0.0.1`) sauf si un reverse proxy contrôle l'accès.

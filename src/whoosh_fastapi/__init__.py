@@ -17,6 +17,7 @@ Version: 3.0.0
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
@@ -26,7 +27,7 @@ from whoosh.util.async_utils import run_sync
 logger = logging.getLogger(__name__)
 
 try:
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
     from pydantic import BaseModel
 
     class SearchRequest(BaseModel):
@@ -101,11 +102,28 @@ try:
             ]
             return hits, len(results)
 
+    #: Maximum accepted length of a query string.
+    MAX_QUERY_LENGTH = 1000
+
+    def _check_query(q: str) -> None:
+        """Reject over-long query strings with HTTP 422."""
+        if len(q) > MAX_QUERY_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
+            )
+
+    def _check_limit(limit: int, max_limit: int) -> None:
+        """Reject a ``limit`` outside ``1..max_limit`` with HTTP 422."""
+        if limit < 1 or limit > max_limit:
+            raise HTTPException(status_code=422, detail=f"limit must be between 1 and {max_limit}")
+
     def create_app(
         index: Index,
         *,
         prefix: str = "/api/v1",
         autocomplete: Any = None,
+        auth: Callable[..., Any] | None = None,
+        max_limit: int = 100,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -114,12 +132,18 @@ try:
             prefix: API endpoint prefix (default: ``/api/v1``).
             autocomplete: Optional AutocompleteProvider for the autocomplete
                 endpoint.
+            auth: Optional FastAPI dependency applied to every route except
+                ``/health``. It should raise ``HTTPException`` (401/403) to
+                reject a request.
+            max_limit: Upper bound for ``limit`` parameters; larger or
+                non-positive values are rejected with HTTP 422.
 
         Returns:
             A configured FastAPI application with search, autocomplete,
             suggest, and health routes mounted under the given prefix.
         """
         app = FastAPI(title="Whoosh-NG API", version="5.1.0")
+        guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)
         async def health_check() -> dict[str, str]:
@@ -130,7 +154,7 @@ try:
             """
             return {"status": "ok"}
 
-        @app.post(f"{prefix}/search", response_model=SearchResponse)
+        @app.post(f"{prefix}/search", response_model=SearchResponse, dependencies=guard)
         async def search_endpoint(request: SearchRequest) -> dict[str, Any]:
             """Search endpoint.
 
@@ -138,24 +162,28 @@ try:
             description: Executes a search query against the configured Whoosh-NG
                 index and returns matching documents with scores and total count.
             """
+            _check_query(request.q)
+            _check_limit(request.limit, max_limit)
             kwargs: dict[str, Any] = {"limit": request.limit}
             hits, total = await run_sync(_run_search, index, request.q, **kwargs)
             return {"hits": hits, "total": total, "limit": request.limit, "offset": request.offset}
 
-        @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse)
-        async def autocomplete_endpoint(q: str) -> dict[str, Any]:
+        @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
+        async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
             """Autocomplete endpoint.
 
             summary: Autocomplete
             description: Returns autocomplete suggestions for the given query
                 prefix using the configured AutocompleteProvider.
             """
+            _check_query(q)
+            _check_limit(limit, max_limit)
             if autocomplete is None:
                 return {"suggestions": []}
-            hits = autocomplete.search(q, limit=10)
+            hits = autocomplete.search(q, limit=limit)
             return {"suggestions": [hit.text for hit in hits]}
 
-        @app.websocket(f"{prefix}/autocomplete/ws")
+        @app.websocket(f"{prefix}/autocomplete/ws", dependencies=guard)
         async def autocomplete_ws(websocket: WebSocket) -> None:
             """WebSocket autocomplete endpoint.
 
@@ -190,6 +218,14 @@ try:
                             {"error": "Invalid 'limit' value. Must be an integer."}
                         )
                         continue
+                    if not 1 <= limit <= max_limit:
+                        await websocket.send_json(
+                            {"error": f"'limit' must be between 1 and {max_limit}."}
+                        )
+                        continue
+                    if not isinstance(query, str) or len(query) > MAX_QUERY_LENGTH:
+                        await websocket.send_json({"error": "Invalid or too long 'q'."})
+                        continue
                     if autocomplete is None:
                         await websocket.send_json({"suggestions": []})
                     else:
@@ -202,7 +238,7 @@ try:
                 with suppress(RuntimeError):
                     await websocket.send_json({"error": "Internal server error"})
 
-        @app.get(f"{prefix}/suggest")
+        @app.get(f"{prefix}/suggest", dependencies=guard)
         async def suggest_endpoint(q: str) -> dict[str, Any]:
             """Suggest endpoint.
 
@@ -210,6 +246,7 @@ try:
             description: Returns spelling suggestions for the given query term
                 using the Whoosh-NG spell-checker.
             """
+            _check_query(q)
             try:
                 with index.searcher() as searcher:
                     fieldname = index.schema.names()[0] if index.schema.names() else "content"
@@ -220,15 +257,24 @@ try:
 
         return app
 
-    def mount(app: FastAPI, index: Index, *, prefix: str = "/api/v1") -> None:
+    def mount(
+        app: FastAPI,
+        index: Index,
+        *,
+        prefix: str = "/api/v1",
+        auth: Callable[..., Any] | None = None,
+        max_limit: int = 100,
+    ) -> None:
         """Mount Whoosh-NG API routes onto an existing FastAPI application.
 
         Args:
             app: Existing FastAPI application to mount routes on.
             index: Index instance to expose via the mounted routes.
             prefix: API endpoint prefix (default: ``/api/v1``).
+            auth: Optional auth dependency, see :func:`create_app`.
+            max_limit: Upper bound for ``limit`` parameters.
         """
-        api_app = create_app(index, prefix=prefix)
+        api_app = create_app(index, prefix=prefix, auth=auth, max_limit=max_limit)
         app.mount(prefix, api_app)
 
 except ImportError as exc:

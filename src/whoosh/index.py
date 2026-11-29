@@ -42,6 +42,7 @@ from whoosh import __version__, __version_string__
 from whoosh.fields import ensure_schema
 from whoosh.legacy import toc_loaders
 from whoosh.system import _FLOAT_SIZE, _INT_SIZE, _LONG_SIZE
+from whoosh.util.safe_pickle import safe_load, safe_loads
 
 _DEF_INDEX_NAME = "MAIN"
 _CURRENT_TOC_VERSION = -111
@@ -122,6 +123,17 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None):
         index.
     :param indexname: the name of the index to create; you only need to specify
         this if you have multiple indexes within the same storage object.
+
+    .. warning::
+        Security: index files are trusted input. The schema and TOC are
+        unpickled with a restricted unpickler that only resolves ``whoosh`` /
+        ``whoosh_modern`` classes and a few harmless stdlib types; anything
+        else raises ``whoosh.util.safe_pickle.UnsafePickleError``. Custom
+        analyzers or fields from your own package must be allowed with
+        ``whoosh.util.safe_pickle.register_safe_module("mypackage")``. Setting
+        ``WHOOSH_NG_UNSAFE_PICKLE=1`` disables the check (unsafe). Stored
+        fields and postings are still decoded with plain pickle: never open an
+        index directory from an untrusted source.
     """
 
     from whoosh.filedb.filestore import FileStorage
@@ -742,7 +754,7 @@ class TOC:
             if schema:
                 stream.skip_string()
             else:
-                schema = pickle.loads(stream.read_string())
+                schema = safe_loads(stream.read_string())
             schema = ensure_schema(schema)
 
             # Generation
@@ -750,7 +762,7 @@ class TOC:
             assert gen == index_gen
 
             _ = stream.read_int()  # Unused
-            segments = stream.read_pickle()
+            segments = safe_load(stream.file)
 
         stream.close()
         return cls(schema, segments, gen, version=version, release=release)  # pyright: ignore[reportArgumentType]

@@ -9,15 +9,48 @@ Version: 3.0.0
 
 from __future__ import annotations
 
+import warnings
+from collections.abc import Callable
 from typing import Any
 
 from whoosh.index import Index
 
 try:
-    from fastapi import FastAPI  # pyright: ignore[reportMissingImports]
+    from fastapi import Depends, FastAPI, HTTPException  # pyright: ignore[reportMissingImports]
     from fastapi.responses import HTMLResponse  # pyright: ignore[reportMissingImports]
+    from pydantic import BaseModel, Field  # pyright: ignore[reportMissingImports]
 
-    def create_admin_app(index: Index, *, prefix: str = "/admin") -> FastAPI:
+    class QueryRequest(BaseModel):
+        """Body of the query playground endpoint.
+
+        Attributes:
+            q: Query string.
+            field: Optional default field; the first schema field if omitted.
+            limit: Maximum number of hits (1-100).
+        """
+
+        q: str = Field(default="", max_length=1000)
+        field: str | None = None
+        limit: int = Field(default=10, ge=1, le=100)
+
+    class SynonymRequest(BaseModel):
+        """Body of the synonym write endpoint.
+
+        Attributes:
+            word: Target word.
+            synonyms: Synonyms to add.
+        """
+
+        word: str = Field(min_length=1, max_length=200)
+        synonyms: list[str] = Field(default_factory=list, max_length=100)
+
+    def create_admin_app(
+        index: Index,
+        prefix: str = "/admin",
+        *,
+        auth: Callable[..., Any] | None = None,
+        allow_write: bool = False,
+    ) -> FastAPI:
         """Create the Admin UI FastAPI application.
 
         Builds and configures a FastAPI application that exposes endpoints for
@@ -27,6 +60,11 @@ try:
         Args:
             index: An Index instance to manage.
             prefix: API endpoint prefix.
+            auth: FastAPI dependency applied to every admin route. It should
+                raise ``HTTPException`` (401/403) to reject a request. When
+                ``None`` a ``UserWarning`` is emitted: the UI is open.
+            allow_write: Enable state-mutating endpoints. When ``False``
+                (default) they answer HTTP 403.
 
         Returns:
             A configured FastAPI application with admin routes registered.
@@ -34,9 +72,16 @@ try:
         Raises:
             ImportError: If the ``fastapi`` package is not installed.
         """
+        if auth is None:
+            warnings.warn(
+                "admin UI exposed without authentication; pass auth=... and bind to 127.0.0.1",
+                UserWarning,
+                stacklevel=2,
+            )
         app = FastAPI(title="Whoosh-NG Admin", version="5.1.0")
+        guard: list[Any] = [Depends(auth)] if auth is not None else []
 
-        @app.get(f"{prefix}/", response_class=HTMLResponse)
+        @app.get(f"{prefix}/", response_class=HTMLResponse, dependencies=guard)
         async def index_page() -> str:
             """Render the admin landing page.
 
@@ -45,7 +90,7 @@ try:
             """
             return "<h1>Whoosh-NG Admin</h1>"
 
-        @app.get(f"{prefix}/stats")
+        @app.get(f"{prefix}/stats", dependencies=guard)
         async def stats() -> dict[str, Any]:
             """Retrieve high-level index statistics.
 
@@ -60,7 +105,7 @@ try:
                 }
             }
 
-        @app.get(f"{prefix}/explore")
+        @app.get(f"{prefix}/explore", dependencies=guard)
         async def explore() -> dict[str, Any]:
             """Browse documents in the index.
 
@@ -75,7 +120,7 @@ try:
                     documents.append(dict(hit))
                 return {"documents": documents}
 
-        @app.get(f"{prefix}/schema")
+        @app.get(f"{prefix}/schema", dependencies=guard)
         async def schema_explorer() -> dict[str, Any]:
             """Inspect the index schema.
 
@@ -88,14 +133,12 @@ try:
                 ]
             }
 
-        @app.post(f"{prefix}/query")
-        async def query_playground(request: dict[str, Any]) -> dict[str, Any]:
+        @app.post(f"{prefix}/query", dependencies=guard)
+        async def query_playground(request: QueryRequest) -> dict[str, Any]:
             """Execute a query against the index.
 
             Args:
-                request: A dictionary with keys ``q`` (query string),
-                    ``field`` (optional target field), and ``limit``
-                    (optional maximum number of hits).
+                request: Validated query parameters (``q``, ``field``, ``limit``).
 
             Returns:
                 A dictionary with matching hits (including docnum, score,
@@ -103,21 +146,21 @@ try:
             """
             from whoosh.qparser import QueryParser
 
-            query_string = request.get("q", "")
-            field = request.get(
-                "field", index.schema.names()[0] if index.schema.names() else "content"
+            query_string = request.q
+            field = request.field or (
+                index.schema.names()[0] if index.schema.names() else "content"
             )
             parser = QueryParser(field, index.schema)
             query = parser.parse(query_string)
             with index.searcher() as searcher:
-                results = searcher.search(query, limit=request.get("limit", 10))
+                results = searcher.search(query, limit=request.limit)
                 hits = [
                     {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)}
                     for hit in results
                 ]
                 return {"hits": hits, "total": len(results)}
 
-        @app.get(f"{prefix}/synonyms")
+        @app.get(f"{prefix}/synonyms", dependencies=guard)
         async def synonym_manager() -> dict[str, Any]:
             """List synonyms for a default word.
 
@@ -130,29 +173,30 @@ try:
             word = "test"
             return {"word": word, "synonyms": manager.get_synonyms(word)}
 
-        @app.post(f"{prefix}/synonyms")
-        async def synonym_manager_add(request: dict[str, Any]) -> dict[str, Any]:
+        @app.post(f"{prefix}/synonyms", dependencies=guard)
+        async def synonym_manager_add(request: SynonymRequest) -> dict[str, Any]:
             """Add synonyms for a given word.
 
             Args:
-                request: A dictionary with keys ``word`` (the target word)
-                    and ``synonyms`` (a list of synonyms to add).
+                request: Validated body with ``word`` and ``synonyms``.
 
             Returns:
                 A dictionary confirming the operation and listing the
                 updated synonyms for the word.
             """
+            if not allow_write:
+                raise HTTPException(status_code=403, detail="Admin writes are disabled")
             from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 
             manager = SynonymManager()
-            word = request.get("word", "")
-            synonyms = request.get("synonyms", [])
+            word = request.word
+            synonyms = request.synonyms
             manager.add_synonyms(word, synonyms)
             return {"status": "ok", "word": word, "synonyms": manager.get_synonyms(word)}
 
         return app
 
-    __all__ = ["create_admin_app"]
+    __all__ = ["QueryRequest", "SynonymRequest", "create_admin_app"]
 
 except ImportError as exc:
     raise ImportError(

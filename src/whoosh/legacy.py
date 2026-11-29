@@ -31,6 +31,7 @@ index formats.
 """
 
 from whoosh.util.loading import RenamingUnpickler
+from whoosh.util.safe_pickle import safe_load
 
 
 def load_110_toc(stream, gen, schema, version):
@@ -61,7 +62,7 @@ def load_110_toc(stream, gen, schema, version):
             "%(wsn)s.float_to_text": "%(wcw2)s.float_to_text",
             "%(wsn)s.text_to_float": "%(wcw2)s.text_to_float",
         }
-        ru = RenamingUnpickler(stream, objmap, shortcuts=scuts)
+        ru = RenamingUnpickler(stream, objmap, shortcuts=scuts, safe=True)
         schema = ru.load()
     # Read the generation number
     index_gen = stream.read_int()
@@ -69,7 +70,7 @@ def load_110_toc(stream, gen, schema, version):
     # Unused number
     _ = stream.read_int()
     # Unpickle the list of segment objects
-    segments = stream.read_pickle()
+    segments = safe_load(stream.file)
     return schema, segments
 
 
