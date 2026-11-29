@@ -54,7 +54,7 @@ faiss = [
 ]
 embeddings = [
   "fastembed",
-  "libembedding-ng>=1.5",
+  "libembedding-ng>=1.17.3,<2",
 ]
 embeddings-sentence-transformers = [
   "sentence-transformers",
@@ -68,9 +68,11 @@ fastembed = [
   "fastembed",
 ]
 libembedding = [
-  "libembedding-ng>=1.5",
+  "libembedding-ng>=1.17.3,<2",
 ]
+# Kept for backward compatibility: async support needs no extra deps.
 async = []
+# Kept for backward compatibility: sqlite3 is in the stdlib.
 sqlite = []
 postgres = [
   "psycopg[binary]>=3",
@@ -111,7 +113,6 @@ dev = [
   "pytest>=9",
   "pytest-cov>=6",
   "pytest-asyncio>=1",
-  "pre-commit>=4",
   "build>=1.2",
   "twine>=6",
   "python-semantic-release>=10.5",
