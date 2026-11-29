@@ -457,6 +457,10 @@ version_toml = [
 ]
 
 [tool.semantic_release.changelog]
+# CHANGELOG.md is written by python-semantic-release from conventional commits
+# at release time: never edit it by hand. New versions go under the flag.
+mode = "update"
+insertion_flag = "<!-- version list -->"
 exclude_commit_patterns = [
   '''chore(?:\([^)]*?\))?: .+''',
   '''ci(?:\([^)]*?\))?: .+''',
@@ -467,6 +471,9 @@ exclude_commit_patterns = [
   '''^Merge''',
   '''^\d+\.\d+\.\d+''',
 ]
+
+[tool.semantic_release.changelog.default_templates]
+changelog_file = "CHANGELOG.md"
 
 [tool.semantic_release.branches.master]
 match = "^master$"

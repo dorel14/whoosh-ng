@@ -148,3 +148,33 @@ def test_refresh_from_empty_index_and_after_merge_counts_exactly(tmp_path: Path)
     assert s.doc_count() == 4
     assert len(s.ixreader.segments()) == 1
     s.close()
+
+
+def test_reader_retries_when_commit_deletes_segment_after_toc_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A merge committed between TOC read and segment validation is not corruption.
+
+    Reproduces the race seen on macOS CI: the reader read generation N, then a
+    writer merged and deleted N's segments before ``validate`` ran.
+    """
+    from whoosh.codec.base import Segment
+
+    ix = create_in(str(tmp_path), _SCHEMA)
+    for i in range(3):
+        with ix.writer() as w:
+            w.add_document(id=str(i), body="alpha")
+
+    original = Segment.validate
+    fired = {"done": False}
+
+    def validate_after_merge(self, storage):
+        if not fired["done"]:
+            fired["done"] = True
+            ix.optimize()  # new generation; old segment files are deleted
+        return original(self, storage)
+
+    monkeypatch.setattr(Segment, "validate", validate_after_merge)
+    with ix.reader() as r:
+        assert r.doc_count() == 3
+    assert fired["done"]

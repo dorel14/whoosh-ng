@@ -142,6 +142,40 @@ def test_async_writer_concurrent_buffering(tmp_path: Path) -> None:
         holder.cancel()
 
 
+
+@pytest.mark.asyncio
+async def test_async_writer_event_recorded_during_commit_is_not_lost(tmp_path: Path) -> None:
+    """A write recorded after the replay but before commit reaches the index.
+
+    Before the fix the background writer was never published, so such a write
+    was buffered after the replay snapshot and silently dropped.
+    """
+    ix = _make_index(tmp_path)
+    holder = ix.writer()  # force buffering mode
+    w = AsyncWriter(ix, delay=0.02)
+    w.add_document(id="1", text="hello")
+
+    real_writer = ix.writer
+
+    def writer_with_late_event(**kwargs: Any) -> Any:
+        inner = real_writer(**kwargs)
+        real_commit = inner.commit
+
+        def commit(*a: Any, **k: Any) -> None:
+            w.add_document(id="2", text="late")
+            real_commit(*a, **k)
+
+        inner.commit = commit
+        return inner
+
+    ix.writer = writer_with_late_event  # type: ignore[method-assign]
+    holder.cancel()
+    await w.commit(timeout=5)
+    assert w.events == []
+    with ix.searcher() as s:
+        assert sorted(d["id"] for d in s.documents()) == ["1", "2"]
+
+
 # --- hooks / event bus ---------------------------------------------------------
 
 

@@ -31,6 +31,11 @@ Do not regress any of these. Fix the warnings you touch.
 - `src/whoosh_modern/` (~26k LOC): `application.py` (`SearchApplication`), `config/` (`WhooshNGConfig`, engines), `data_sources/` (12 sources), `models/`, `indexing/` (`BatchIndexWriter`: add-only), `embeddings/` (ONNX, fastembed, libembedding, sentence-transformers), `vector/`, `searching/hybrid.py` (RRF), `linguistics/`, `analysis/`, `autocomplete/`, `storage/` (S3, hybrid), `profiling/`.
 - `src/whoosh_fastapi/__init__.py` and `src/whoosh_admin/__init__.py`: one file each, thin. Admin has no auth.
 
+## Workflow rules (maintainer)
+
+- **Never write `CHANGELOG.md` by hand**: python-semantic-release generates it from conventional commits (`mode = "update"`, flag `<!-- version list -->`). Put behaviour changes in a `BREAKING CHANGE:` footer.
+- **Merge into `dev` through a PR**: push the feature branch, open a PR to `dev`, wait for CI, then read and answer every Kilo Code (`kilo-code-bot`) and Gemini review comment (fix or reply with the reason) before merging.
+
 ## Known traps
 
 - **Plugin entry points are broken**: `pyproject.toml` declares group `whoosh_ng.plugins`, `PluginManager.STANDARD_GROUPS` loads `whoosh.*` groups. Targets also are not `Plugin` subclasses.
