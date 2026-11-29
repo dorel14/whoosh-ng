@@ -152,7 +152,9 @@ class SQLAlchemySource:
                 )
                 return self._schema
         except Exception:
-            pass
+            logger.debug(
+                "Streaming schema discovery failed; falling back to inspection", exc_info=True
+            )
 
         if columns:
             try:

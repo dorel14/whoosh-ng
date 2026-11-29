@@ -465,7 +465,7 @@ class DATETIME(NUMERIC):
 
         try:
             at = self._parse_datestring(qstring)
-        except:
+        except Exception:
             e = sys.exc_info()[1]
             return query.error_query(e)
 

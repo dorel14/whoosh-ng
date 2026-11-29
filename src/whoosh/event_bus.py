@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, TypeVar
@@ -10,6 +11,8 @@ from typing import Any, TypeVar
 class Event:
     pass
 
+
+logger = logging.getLogger(__name__)
 
 _E = TypeVar("_E", bound=Event)
 
@@ -53,7 +56,8 @@ class EventBus:
                 if hasattr(res, "__await__"):
                     coros.append(res)
             except Exception:
-                pass
+                # Isolate listeners: one failure must not block others or the publisher.
+                logger.exception("Event listener %r failed for %r", listener, event)
 
         if not coros:
             return
