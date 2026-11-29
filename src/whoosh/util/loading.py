@@ -41,17 +41,24 @@ class RenamingUnpickler(pickle.Unpickler):
         f: BinaryIO,
         objmap: dict[str, str],
         shortcuts: dict[str, str] | None = None,
+        safe: bool = False,
     ) -> None:
         pickle.Unpickler.__init__(self, f)
 
         if shortcuts:
             objmap = {k % shortcuts: v % shortcuts for k, v in objmap.items()}
         self._objmap = objmap
+        self._safe = safe
 
     def find_class(self, modulename: str, objname: str) -> Any:
         fqname = f"{modulename}.{objname}"
         if fqname in self._objmap:
             fqname = self._objmap[fqname]
+        if self._safe:
+            from whoosh.util.safe_pickle import check_global
+
+            mod, _, attr = fqname.rpartition(".")
+            check_global(mod, attr)
         try:
             obj = find_object(fqname)
         except ImportError:

@@ -34,6 +34,7 @@ from whoosh.index import (
 )
 from whoosh.support.bitvector import BitVector
 from whoosh.system import _FLOAT_SIZE, _INT_SIZE
+from whoosh.util.safe_pickle import safe_load, safe_loads
 
 _INDEX_VERSION = -105
 
@@ -197,12 +198,12 @@ class FileIndex(SegmentDeletionMixin, Index):
             self.schema = schema
             stream.skip_string()
         else:
-            self.schema = pickle.loads(stream.read_string())
+            self.schema = safe_loads(stream.read_string())
 
         generation = stream.read_int()
         assert generation == self.generation
         self.segment_counter = stream.read_int()
-        self.segments = stream.read_pickle()
+        self.segments = safe_load(stream.file)
         stream.close()
 
     def _next_segment_name(self):
