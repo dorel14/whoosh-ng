@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -28,8 +29,15 @@ class AsyncLock:
     :class:`whoosh.index.LockError` without corrupting the index.
     """
 
+    # Why threading.Lock + polling instead of asyncio.Lock: an asyncio.Lock binds
+    # to the loop that first awaits it, so reuse from another loop or thread
+    # raises or deadlocks. A threading.Lock is loop-agnostic, and polling with
+    # non-blocking attempts stays cancellation-safe (no orphaned worker thread
+    # that could acquire the lock after its waiter was cancelled).
+    _POLL_INTERVAL = 0.005
+
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
+        self._lock = threading.Lock()
 
     @property
     def locked(self) -> bool:
@@ -38,18 +46,10 @@ class AsyncLock:
     async def acquire_nowait(self) -> bool:
         """Try to acquire the lock without blocking.
 
-        Implemented via ``asyncio.wait_for(..., 0)`` so it relies only on
-        public, stubbed ``asyncio`` APIs (avoids ``asyncio.Lock.acquire_nowait``
-        which is missing from some type stubs).
-
         :returns: ``True`` if the lock was acquired, ``False`` otherwise.
         """
 
-        try:
-            await asyncio.wait_for(self._lock.acquire(), 0)
-        except TimeoutError:
-            return False
-        return True
+        return self._lock.acquire(blocking=False)
 
     async def acquire(self, blocking: bool = True, timeout: float | None = None) -> bool:
         """Acquire the lock.
@@ -63,10 +63,11 @@ class AsyncLock:
 
         if not blocking or (timeout is not None and timeout <= 0):
             return await self.acquire_nowait()
-        try:
-            await asyncio.wait_for(self._lock.acquire(), timeout)
-        except TimeoutError:
-            return False
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while not self._lock.acquire(blocking=False):
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            await asyncio.sleep(self._POLL_INTERVAL)
         return True
 
     def release(self) -> None:

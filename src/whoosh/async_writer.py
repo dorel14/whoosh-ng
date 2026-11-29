@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from typing import Any
 
@@ -52,6 +53,9 @@ class AsyncWriter(IndexWriter):
         self.events: list[tuple[str, tuple[Any, ...], dict]] = []
 
         self._lock = AsyncLock()
+        # Guards ``events``: add_document may be called from several threads
+        # while the worker thread replays the buffer.
+        self._events_lock = threading.Lock()
         self._started = False
         self._committed = False
         self._cancelled = False
@@ -77,11 +81,15 @@ class AsyncWriter(IndexWriter):
     # -- buffering ----------------------------------------------------------
 
     def _record(self, method: str, args: tuple[Any, ...], kwargs: dict) -> None:
-        if self._writer is not None:
-            # We already hold the underlying writer, so apply immediately.
-            getattr(self._writer, method)(*args, **kwargs)
-        else:
-            self.events.append((method, args, kwargs))
+        # Check and buffer under one lock so no event slips in between the
+        # writer check and the append.
+        with self._events_lock:
+            writer = self._writer
+            if writer is None:
+                self.events.append((method, args, kwargs))
+                return
+        # We already hold the underlying writer, so apply immediately.
+        getattr(writer, method)(*args, **kwargs)
 
     def delete_document(self, *args, **kwargs):
         self._record("delete_document", args, kwargs)
@@ -103,11 +111,7 @@ class AsyncWriter(IndexWriter):
 
     def add_reader(self, reader):
         # Passed straight through; replaying a reader is not buffered.
-        if self._writer is not None:
-            self._writer.add_reader(reader)
-        else:
-            # Buffer as a closure so it can be replayed on the real writer.
-            self.events.append(("add_reader", (reader,), {}))
+        self._record("add_reader", (reader,), {})
 
     # -- background work ----------------------------------------------------
 
@@ -131,9 +135,15 @@ class AsyncWriter(IndexWriter):
                 except LockError:
                     if deadline is not None and time.monotonic() >= deadline:
                         raise LockError("Could not acquire the index writer within the timeout")
-                    time.sleep(self.delay)
+                    # Never sleep past the deadline so LockError surfaces promptly.
+                    pause = self.delay
+                    if deadline is not None:
+                        pause = max(0.0, min(pause, deadline - time.monotonic()))
+                    time.sleep(pause)
 
-            for method, args, kwargs in self.events:
+            with self._events_lock:
+                pending = list(self.events)
+            for method, args, kwargs in pending:
                 getattr(writer, method)(*args, **kwargs)
             writer.commit(*commit_args, **commit_kwargs)
             self._committed = True
@@ -177,7 +187,11 @@ class AsyncWriter(IndexWriter):
             self._done = loop.run_in_executor(None, self._run, args, kwargs, timeout)
             assert self._done is not None
             try:
-                await asyncio.wait_for(asyncio.shield(self._done), timeout)
+                # The worker enforces ``timeout`` itself for lock acquisition
+                # and raises LockError; the outer wait gets a grace period so
+                # LockError wins the race against a generic TimeoutError.
+                outer = None if timeout is None else timeout + self.delay + 1.0
+                await asyncio.wait_for(asyncio.shield(self._done), outer)
             except TimeoutError:
                 # The commit is still running in the worker thread; surface the
                 # timeout but do not leave the object in an inconsistent state.

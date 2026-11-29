@@ -12,6 +12,7 @@ Version: 2.0.0
 from __future__ import annotations
 
 import logging
+import threading
 import warnings
 from abc import ABC
 from collections.abc import Coroutine
@@ -105,6 +106,8 @@ class QueryRewritePlugin(Plugin):
 
 class PluginManager:
     default: ClassVar[PluginManager | None] = None
+    # Guards lazy creation of ``default`` (double-checked locking).
+    _default_lock: ClassVar[threading.Lock] = threading.Lock()
 
     def __init__(self) -> None:
         self._plugins: dict[str, Plugin] = {}
@@ -131,7 +134,9 @@ class PluginManager:
             RuntimeError: In strict mode, when a plugin cannot be loaded.
         """
         if cls.default is None:
-            cls.default = cls()
+            with cls._default_lock:
+                if cls.default is None:
+                    cls.default = cls()
         groups = STANDARD_GROUPS if group is None else (group,)
         for name in groups:
             cls.default._load(name, strict=strict)
