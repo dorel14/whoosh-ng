@@ -4,7 +4,7 @@ Provides a modern batch writing path that optimizes document ingestion
 for large datasets without modifying the whoosh core library.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 
 Key optimizations:
 - Pre-filters document fields to only those in the schema
@@ -16,11 +16,12 @@ Key optimizations:
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from whoosh.index import Index
 from whoosh.writing import SegmentWriter
+from whoosh_modern.indexing.changes import Change, ChangeStats
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +56,7 @@ class BatchIndexWriter:
         multisegment: bool = True,
         callback: Callable[..., None] | None = None,
         commit_profiler: Any = None,
+        unique_field: str | None = None,
         **writer_kwargs: Any,
     ) -> None:
         """Initialize the batch index writer.
@@ -70,6 +72,10 @@ class BatchIndexWriter:
             callback: Optional callback invoked after each commit. Defaults to None.
             commit_profiler: Optional profiler object called before each commit.
                 Defaults to None.
+            unique_field: Name of the schema field with ``unique=True`` used
+                by updates and deletes. Auto-detected when the schema has a
+                single unique field. Only validated when an update or delete
+                is requested. Defaults to None.
             **writer_kwargs: Additional keyword arguments forwarded to
                 ``index.writer()``.
         """
@@ -85,6 +91,10 @@ class BatchIndexWriter:
         self._doc_count = 0
         self._batch_count = 0
         self._schema_fields: set[str] | None = None
+        self._unique_field = unique_field
+        self._track_resolved = False
+        # Unique ids written since the last commit (only when a unique field is known).
+        self._pending_ids: set[Any] = set()
 
     def _get_schema_fields(self) -> set[str]:
         """Return the set of field names in the index schema.
@@ -143,18 +153,18 @@ class BatchIndexWriter:
         if not docs:
             return 0
 
-        self._ensure_writer()
-        writer = self._writer
-        if writer is None:
-            raise RuntimeError("Writer is not open")
-
-        schema_fields = self._get_schema_fields()
         count = 0
         batch_size = max(1, self._batch_size)
+        track = self._tracking_field()
 
         for i in range(0, len(docs), batch_size):
+            # Re-open each sub-batch: commit_every may have closed the writer.
+            writer = self._open_writer()
+            schema_fields = self._get_schema_fields()
             subbatch = docs[i : i + batch_size]
             for doc in subbatch:
+                if track is not None and track in doc:
+                    self._pending_ids.add(doc[track])
                 if any(k not in schema_fields for k in doc):
                     filtered = {k: v for k, v in doc.items() if k in schema_fields}
                     writer.add_document(**filtered)
@@ -162,18 +172,213 @@ class BatchIndexWriter:
                     writer.add_document(**doc)
             count += len(subbatch)
 
-            self._doc_count += len(subbatch)
-            self._batch_count += 1
-
-            if self._commit_every is not None and self._batch_count % self._commit_every == 0:
-                if self._writer is not None and self._commit_profiler is not None:
-                    self._commit_profiler.profile(self._writer)
-                elif self._writer is not None:
-                    self._writer.commit(merge=False, callback=self._callback)
-                self._writer = None
-                self._schema_fields = None
+            self._after_subbatch(len(subbatch))
 
         return count
+
+    def _resolve_unique_field(self) -> str:
+        """Return the validated unique field name.
+
+        Returns:
+            The unique field name.
+
+        Raises:
+            ValueError: If the field is missing, not unique, ambiguous or
+                the schema has no unique field.
+        """
+        schema = self._index.schema
+        if self._unique_field is not None:
+            name = self._unique_field
+            if name not in schema.names():
+                raise ValueError(f"unique_field {name!r} is not in the schema")
+            if not getattr(schema[name], "unique", False):
+                raise ValueError(f"unique_field {name!r} is not declared unique=True")
+            return name
+        candidates = [n for n in schema.names() if getattr(schema[n], "unique", False)]
+        if not candidates:
+            raise ValueError("schema has no unique=True field; updates/deletes need one")
+        if len(candidates) > 1:
+            raise ValueError(f"several unique fields {candidates}; pass unique_field explicitly")
+        self._unique_field = candidates[0]
+        return candidates[0]
+
+    def _after_subbatch(self, size: int) -> None:
+        """Update counters and commit when ``commit_every`` is reached.
+
+        Args:
+            size: Number of operations in the finished sub-batch.
+        """
+        self._doc_count += size
+        self._batch_count += 1
+        if self._commit_every is not None and self._batch_count % self._commit_every == 0:
+            if self._writer is not None and self._commit_profiler is not None:
+                self._commit_profiler.profile(self._writer)
+            elif self._writer is not None:
+                self._writer.commit(merge=False, callback=self._callback)
+            self._writer = None
+            self._schema_fields = None
+            self._pending_ids.clear()
+
+    def _tracking_field(self) -> str | None:
+        """Return the unique field if resolvable, else ``None`` (no error).
+
+        Returns:
+            The unique field name, or ``None`` when the schema has none.
+        """
+        if self._unique_field is None and self._track_resolved:
+            return None
+        try:
+            field = self._resolve_unique_field()
+        except ValueError:
+            self._track_resolved = True
+            return None
+        return field
+
+    def _flush_pending(self) -> None:
+        """Commit the open writer so later updates can see its documents."""
+        if self._writer is not None:
+            if self._commit_profiler is not None:
+                self._commit_profiler.profile(self._writer)
+            else:
+                self._writer.commit(merge=False, callback=self._callback)
+            self._writer = None
+            self._schema_fields = None
+        self._pending_ids.clear()
+
+    def _open_writer(self) -> SegmentWriter:
+        """Open (if needed) and return the writer.
+
+        Returns:
+            The open writer.
+
+        Raises:
+            RuntimeError: If the writer could not be opened.
+        """
+        self._ensure_writer()
+        if self._writer is None:
+            raise RuntimeError("Writer is not open")
+        return self._writer
+
+    def update_batch(self, docs: list[dict[str, Any]]) -> int:
+        """Upsert documents: replace any doc sharing the unique field value.
+
+        Args:
+            docs: Document dicts; each must contain the unique field.
+
+        Returns:
+            The number of documents written.
+
+        Raises:
+            ValueError: If no valid unique field is available.
+        """
+        if not docs:
+            return 0
+        field = self._resolve_unique_field()
+        count = 0
+        batch_size = max(1, self._batch_size)
+        for i in range(0, len(docs), batch_size):
+            writer = self._open_writer()
+            sub = docs[i : i + batch_size]
+            for doc in sub:
+                key = doc.get(field)
+                if key is not None and key in self._pending_ids:
+                    # update_document cannot replace docs still buffered in this writer.
+                    self._flush_pending()
+                    writer = self._open_writer()
+                writer.update_document(**self._filter_doc(doc))
+                if key is not None:
+                    self._pending_ids.add(key)
+            count += len(sub)
+            self._after_subbatch(len(sub))
+        return count
+
+    def delete_batch(self, ids: Iterable[str]) -> int:
+        """Delete documents by unique field value.
+
+        Args:
+            ids: Values of the unique field to delete.
+
+        Returns:
+            The number of delete operations issued.
+
+        Raises:
+            ValueError: If no valid unique field is available.
+        """
+        id_list = list(ids)
+        if not id_list:
+            return 0
+        field = self._resolve_unique_field()
+        count = 0
+        batch_size = max(1, self._batch_size)
+        for i in range(0, len(id_list), batch_size):
+            writer = self._open_writer()
+            sub = id_list[i : i + batch_size]
+            for doc_id in sub:
+                if doc_id in self._pending_ids:
+                    self._flush_pending()
+                    writer = self._open_writer()
+                writer.delete_by_term(field, doc_id)
+            count += len(sub)
+            self._after_subbatch(len(sub))
+        return count
+
+    def apply_changes(self, changes: Iterable[Change]) -> ChangeStats:
+        """Apply a stream of add/update/delete operations.
+
+        When a unique field is available, changes are collapsed per document
+        id keeping only the final state (last op ``delete`` deletes; last op
+        ``add``/``update`` upserts the last doc), ordered by first appearance.
+        Without a unique field only pure-add streams are accepted.
+
+        Args:
+            changes: Change records.
+
+        Returns:
+            Counts of applied operations, by the final op of each id.
+
+        Raises:
+            ValueError: If a change is malformed (missing doc/doc_id or
+                unknown op), a doc lacks the unique field, or an update or
+                delete is requested without a unique field.
+        """
+        items = list(changes)
+        for change in items:
+            if change.op in ("add", "update"):
+                if change.doc is None:
+                    raise ValueError(f"{change.op} change requires doc")
+            elif change.op == "delete":
+                if change.doc_id is None:
+                    raise ValueError("delete change requires doc_id")
+            else:
+                raise ValueError(f"unknown change op {change.op!r}")
+
+        field = self._tracking_field()
+        if field is None:
+            if any(c.op != "add" for c in items):
+                self._resolve_unique_field()  # raises the descriptive ValueError
+            added = self.add_batch([c.doc for c in items if c.doc is not None])
+            return ChangeStats(added=added)
+
+        # dict keeps first-appearance order; reassigning a key keeps its slot.
+        final: dict[Any, Change] = {}
+        for change in items:
+            if change.op == "delete":
+                key = change.doc_id
+            else:
+                key = change.doc.get(field) if change.doc is not None else None
+                if key is None:
+                    raise ValueError(f"{change.op} change doc lacks unique field {field!r}")
+            final[key] = change
+
+        deletes = [str(c.doc_id) for c in final.values() if c.op == "delete"]
+        upserts = [c.doc for c in final.values() if c.op != "delete" and c.doc is not None]
+        self.delete_batch(deletes)
+        self.update_batch(upserts)
+        return ChangeStats(
+            added=sum(1 for c in final.values() if c.op == "add"),
+            updated=sum(1 for c in final.values() if c.op == "update"),
+            deleted=len(deletes),
+        )
 
     def add_batches(self, batches: Iterator[list[dict[str, Any]]]) -> int:
         """Add multiple batches of documents.
@@ -202,6 +407,7 @@ class BatchIndexWriter:
             else:
                 self._writer.commit(merge=False, callback=self._callback)
             self._writer = None
+        self._pending_ids.clear()
         total = self._doc_count
         self._doc_count = 0
         self._batch_count = 0
