@@ -16,3 +16,6 @@
 *.whl binary
 *.pkl binary
 *.npy binary
+
+# Golden index fixtures (binary, byte-exact).
+tests/fixtures/indexes/** binary
