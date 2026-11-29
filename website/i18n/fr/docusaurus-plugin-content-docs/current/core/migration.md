@@ -82,7 +82,7 @@ writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 
 3. **Mettre à jour les dépendances optionnelles** (si plugins utilisés):
    ```bash
-   pip install whoosh-ng[all]
+   pip install "whoosh-ng[models,vector,embeddings,api]"
    ```
 
 4. **Revoir le middleware**: Envisagez d'ajouter du middleware pour les préoccupations transverses

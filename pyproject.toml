@@ -75,6 +75,7 @@ libembedding = [
 async = []
 # Kept for backward compatibility: sqlite3 is in the stdlib.
 sqlite = []
+# Convenience: PostgreSQL drivers for SQLAlchemyDataSource. No whoosh-ng code imports them.
 postgres = [
   "psycopg[binary]>=3",
   "asyncpg",
@@ -114,6 +115,7 @@ dev = [
   "pytest>=9",
   "pytest-cov>=6",
   "pytest-asyncio>=1",
+  "hypothesis>=6.100",
   "build>=1.2",
   "twine>=6",
   "python-semantic-release>=10.5",
@@ -397,6 +399,7 @@ norecursedirs = [
   "env*",
   "benchmark",
   "stress",
+  ".hypothesis",
 ]
 python_files = ["test_*.py"]
 markers = [
