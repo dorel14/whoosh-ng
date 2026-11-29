@@ -142,7 +142,6 @@ def test_async_writer_concurrent_buffering(tmp_path: Path) -> None:
         holder.cancel()
 
 
-
 @pytest.mark.asyncio
 async def test_async_writer_event_recorded_during_commit_is_not_lost(tmp_path: Path) -> None:
     """A write recorded after the replay but before commit reaches the index.
