@@ -44,6 +44,7 @@ benchmark_report*
 !llms-full.txt
 !docs/llms.txt
 !docs/llms-full.txt
+!LICENSES/*.txt
 *.db
 *.csv
 /testindex/

@@ -19,3 +19,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+--------------------------------------------------------------------------------
+Third-party notice
+
+Whoosh-NG is a fork of Whoosh by Matt Chaput. Source files carrying the
+"Copyright ... Matt Chaput" header (mainly under src/whoosh/) and their
+derivatives remain under the BSD 2-Clause License; see
+LICENSES/BSD-2-Clause-Whoosh.txt. New code is under the MIT License above.
+
+SPDX-License-Identifier: MIT AND BSD-2-Clause
