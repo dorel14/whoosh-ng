@@ -4,7 +4,7 @@ Provides a management interface for index exploration and queries.
 Consumes only public APIs (no direct access to internal core objects).
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from whoosh.index import Index
+from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 
 try:
     from fastapi import Depends, FastAPI, HTTPException  # pyright: ignore[reportMissingImports]
@@ -50,6 +51,7 @@ try:
         *,
         auth: Callable[..., Any] | None = None,
         allow_write: bool = False,
+        synonym_manager: SynonymManager | None = None,
     ) -> FastAPI:
         """Create the Admin UI FastAPI application.
 
@@ -65,6 +67,8 @@ try:
                 ``None`` a ``UserWarning`` is emitted: the UI is open.
             allow_write: Enable state-mutating endpoints. When ``False``
                 (default) they answer HTTP 403.
+            synonym_manager: Shared synonym store for the app lifetime. A new
+                empty ``SynonymManager`` is built once if ``None``.
 
         Returns:
             A configured FastAPI application with admin routes registered.
@@ -80,6 +84,9 @@ try:
             )
         app = FastAPI(title="Whoosh-NG Admin", version="5.1.0")
         guard: list[Any] = [Depends(auth)] if auth is not None else []
+        # One manager per app so POSTed synonyms survive across requests.
+        manager = synonym_manager if synonym_manager is not None else SynonymManager()
+        app.state.synonym_manager = manager
 
         @app.get(f"{prefix}/", response_class=HTMLResponse, dependencies=guard)
         async def index_page() -> str:
@@ -161,15 +168,12 @@ try:
                 return {"hits": hits, "total": len(results)}
 
         @app.get(f"{prefix}/synonyms", dependencies=guard)
-        async def synonym_manager() -> dict[str, Any]:
+        async def synonym_list() -> dict[str, Any]:
             """List synonyms for a default word.
 
             Returns:
                 A dictionary with the queried word and its synonyms.
             """
-            from whoosh_modern.linguistics.synonyms.manager import SynonymManager
-
-            manager = SynonymManager()
             word = "test"
             return {"word": word, "synonyms": manager.get_synonyms(word)}
 
@@ -186,9 +190,6 @@ try:
             """
             if not allow_write:
                 raise HTTPException(status_code=403, detail="Admin writes are disabled")
-            from whoosh_modern.linguistics.synonyms.manager import SynonymManager
-
-            manager = SynonymManager()
             word = request.word
             synonyms = request.synonyms
             manager.add_synonyms(word, synonyms)

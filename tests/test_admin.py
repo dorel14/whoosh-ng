@@ -126,3 +126,20 @@ def test_admin_bodies_validated() -> None:
     assert client.post("/admin/synonyms", json={"synonyms": ["b"]}).status_code == 422
     assert client.post("/admin/query", json={"q": "x", "limit": 0}).status_code == 422
     assert client.post("/admin/query", json={"q": "hello"}).status_code == 200
+
+
+def test_admin_synonyms_persist_across_requests() -> None:
+    client = _client(_build_index(), auth=lambda: None, allow_write=True)
+    resp = client.post("/admin/synonyms", json={"word": "test", "synonyms": ["exam", "trial"]})
+    assert resp.status_code == 200
+    got = client.get("/admin/synonyms").json()
+    assert {"exam", "trial"} <= set(got["synonyms"])
+
+
+def test_admin_uses_injected_synonym_manager() -> None:
+    from whoosh_modern.linguistics.synonyms.manager import SynonymManager
+
+    manager = SynonymManager()
+    client = _client(_build_index(), auth=lambda: None, allow_write=True, synonym_manager=manager)
+    client.post("/admin/synonyms", json={"word": "k", "synonyms": ["v"]})
+    assert "v" in manager.get_synonyms("k")

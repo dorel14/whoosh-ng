@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **[Modern]** `BatchIndexWriter` supports upserts and deletes: `update_batch`,
+  `delete_batch`, `apply_changes` (with `Change` / `ChangeStats` in
+  `whoosh_modern.indexing`) and a `unique_field` parameter (auto-detected from
+  the schema).
+
+### Fixed
+
+- **[Core]** Concurrency: `AsyncLock` no longer binds to the event loop that
+  created it (usable from any loop or thread); `AsyncWriter` guards its event
+  buffer and `commit(timeout=...)` raises `LockError` instead of a racy
+  `TimeoutError`; hooks, `EventBus`, `Registry` and `PluginManager.default`
+  are now thread-safe.
+- **[Admin]** Synonyms written via the admin API were lost between requests;
+  `create_admin_app` now keeps one `SynonymManager` per app (optional
+  `synonym_manager=` parameter).
+
 ### Security
 
 - **[Core]** Opening an index no longer runs arbitrary code from a tampered

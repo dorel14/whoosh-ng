@@ -70,6 +70,28 @@ print(profiler.report())
 
 ---
 
+## Mises à jour et suppressions
+
+`BatchIndexWriter` gère aussi les upserts et suppressions via un champ du schéma déclaré
+`unique=True`. Le champ est détecté automatiquement s'il est unique dans le schéma ; sinon
+passez `unique_field="id"`. L'ajout seul ne requiert aucun champ unique.
+
+```python
+from whoosh_modern.indexing import BatchIndexWriter, Change
+
+with BatchIndexWriter(ix, unique_field="id") as writer:
+    writer.update_batch([{"id": "1", "body": "new text"}])  # upsert
+    writer.delete_batch(["2", "3"])                          # delete by unique value
+    stats = writer.apply_changes([
+        Change("add", doc={"id": "9", "body": "nine"}),
+        Change("update", doc={"id": "1", "body": "again"}),
+        Change("delete", doc_id="2"),
+    ])
+    print(stats)  # ChangeStats(added=1, updated=1, deleted=1)
+```
+
+Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
+
 ## AnalyzerCache
 
 `AnalyzerCache` fournit un cache LRU pour les résultats d'analyse, évitant les travaux d'analyse redondants sur des valeurs de champ répétées.

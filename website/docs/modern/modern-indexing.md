@@ -70,6 +70,28 @@ print(profiler.report())
 
 ---
 
+## Updates and deletes
+
+`BatchIndexWriter` also supports upserts and deletes keyed on a schema field declared
+`unique=True`. The field is auto-detected when the schema has exactly one; otherwise pass
+`unique_field="id"`. Add-only usage needs no unique field.
+
+```python
+from whoosh_modern.indexing import BatchIndexWriter, Change
+
+with BatchIndexWriter(ix, unique_field="id") as writer:
+    writer.update_batch([{"id": "1", "body": "new text"}])  # upsert
+    writer.delete_batch(["2", "3"])                          # delete by unique value
+    stats = writer.apply_changes([
+        Change("add", doc={"id": "9", "body": "nine"}),
+        Change("update", doc={"id": "1", "body": "again"}),
+        Change("delete", doc_id="2"),
+    ])
+    print(stats)  # ChangeStats(added=1, updated=1, deleted=1)
+```
+
+A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
+
 ## AnalyzerCache
 
 `AnalyzerCache` provides an LRU cache for analyzer results, avoiding redundant analysis work on repeated field values.
