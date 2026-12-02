@@ -60,6 +60,28 @@ schema = SchemaDiscovery.from_sample_optimized(
 )
 ```
 
+### Field options
+
+By default `from_sample` returns fields with default options (nothing stored).
+The keyword-only options build every inferred field with the settings you need,
+so the schema can be used as is to create the index:
+
+```python
+from whoosh.analysis import CharsetFilter, StandardAnalyzer
+from whoosh.support.charset import accent_map
+
+schema = SchemaDiscovery.from_sample(
+    docs,
+    stored=True,                                      # every field is stored
+    text_analyzer=StandardAnalyzer() | CharsetFilter(accent_map),  # TEXT fields
+    keyword_options={"commas": True, "lowercase": True},           # KEYWORD fields
+)
+```
+
+With any of these options, `NUMERIC` fields keep the inferred number type
+(`2.5` gives `NUMERIC(float)`). `from_sample_optimized` accepts the same
+options. `overrides` still win over inference.
+
 ## SQL Type Mapping
 
 | SQL Type | Whoosh Field |

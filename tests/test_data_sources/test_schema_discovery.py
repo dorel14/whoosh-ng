@@ -2,7 +2,12 @@
 
 import pytest
 
+from whoosh.analysis import CharsetFilter, StandardAnalyzer
 from whoosh.fields import BOOLEAN, ID, KEYWORD, NUMERIC, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh.qparser import QueryParser
+from whoosh.query import Term
+from whoosh.support.charset import accent_map
 from whoosh_modern.exceptions import SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -139,3 +144,88 @@ class TestSchemaDiscoveryDetectIdField:
         schema = Schema(title=TEXT(), count=NUMERIC())
         result = SchemaDiscovery.detect_id_field(schema)  # type: ignore[arg-type]
         assert result is None
+
+
+class TestSchemaDiscoveryFieldOptions:
+    DOCS = [
+        {
+            "title": "Été à la plage",
+            "count": 3,
+            "score": 2.5,
+            "active": True,
+            "tags": ["Mer", "Sable"],
+        },
+        {"title": "Hiver", "count": 4, "score": 1.0, "active": False, "tags": ["Neige"]},
+    ]
+
+    def test_defaults_unchanged(self):
+        schema = SchemaDiscovery.from_sample(self.DOCS)
+        assert not any(schema[name].stored for name in schema.names())
+        assert schema["score"].numtype is int  # legacy behaviour kept
+
+    def test_stored_applies_to_every_field(self):
+        schema = SchemaDiscovery.from_sample(self.DOCS, stored=True)
+        assert all(schema[name].stored for name in schema.names())
+        assert isinstance(schema["title"], TEXT)
+        assert isinstance(schema["tags"], KEYWORD)
+        assert isinstance(schema["active"], BOOLEAN)
+
+    def test_numeric_keeps_numtype_when_configured(self):
+        schema = SchemaDiscovery.from_sample(self.DOCS, stored=True)
+        assert schema["score"].numtype is float
+        assert schema["count"].numtype is int
+
+    def test_text_analyzer(self):
+        analyzer = StandardAnalyzer() | CharsetFilter(accent_map)
+        schema = SchemaDiscovery.from_sample(self.DOCS, text_analyzer=analyzer)
+        tokens = [t.text for t in schema["title"].analyzer("Été")]
+        assert tokens == ["ete"]
+        assert not schema["title"].stored
+
+    def test_keyword_options(self):
+        schema = SchemaDiscovery.from_sample(
+            self.DOCS, keyword_options={"commas": True, "lowercase": True}
+        )
+        tokens = [t.text for t in schema["tags"].analyzer("Mer,Sable")]
+        assert tokens == ["mer", "sable"]
+
+    def test_invalid_keyword_option_raises(self):
+        with pytest.raises(TypeError):
+            SchemaDiscovery.from_sample(self.DOCS, keyword_options={"nope": True})
+
+    def test_overrides_still_win(self):
+        schema = SchemaDiscovery.from_sample(self.DOCS, overrides={"title": "id"}, stored=True)
+        assert isinstance(schema["title"], ID)
+
+    def test_null_value_with_options(self):
+        schema = SchemaDiscovery.from_sample([{"name": None}], stored=True)
+        assert isinstance(schema["name"], TEXT)
+        assert schema["name"].stored
+
+    def test_stored_values_roundtrip(self):
+        schema = SchemaDiscovery.from_sample(
+            self.DOCS,
+            stored=True,
+            text_analyzer=StandardAnalyzer() | CharsetFilter(accent_map),
+            keyword_options={"commas": True, "lowercase": True},
+        )
+        ix = RamStorage().create_index(schema)
+        with ix.writer() as w:
+            for doc in self.DOCS:
+                w.add_document(**{**doc, "tags": ",".join(doc["tags"])})
+        with ix.searcher() as s:
+            hits = s.search(QueryParser("title", ix.schema).parse("ete"))
+            assert len(hits) == 1
+            assert hits[0]["title"] == "Été à la plage"
+            assert hits[0]["score"] == 2.5
+            assert s.search(Term("tags", "sable"))[0]["count"] == 3
+
+    def test_optimized_passes_options(self):
+        docs = [{"user_id": "u1", "body": "Bonjour", "flag": "yes", "n": 1}]
+        schema = SchemaDiscovery.from_sample_optimized(
+            docs, searchable_text=["body", "user_id", "flag"], stored=True
+        )
+        assert schema["body"].stored
+        assert schema["n"].stored
+        assert isinstance(schema["user_id"], ID)
+        assert isinstance(schema["flag"], BOOLEAN)

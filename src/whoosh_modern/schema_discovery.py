@@ -13,7 +13,7 @@ Type mapping itself is **not** duplicated here: every inference delegates
 to the canonical :class:`whoosh_modern.models.base.TypeMapper`.
 
 Author: dorel14
-Version: 3.1.0
+Version: 3.2.0
 """
 
 from __future__ import annotations
@@ -26,11 +26,15 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from whoosh.fields import BOOLEAN, DATETIME, ID, KEYWORD, NUMERIC, STORED, TEXT, FieldType, Schema
 from whoosh_modern.exceptions import SchemaDiscoveryError
 from whoosh_modern.models.base import TypeMapper
+from whoosh_modern.models.types import SearchOptions
+
+if TYPE_CHECKING:
+    from whoosh.analysis.analyzers import Analyzer
 
 # String aliases accepted wherever a field type override is expected.
 FIELD_ALIASES: dict[str, Callable[[], Any]] = {
@@ -322,47 +326,132 @@ class SchemaDiscovery:
         sample_size: int = 5,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
+        *,
+        stored: bool = False,
+        text_analyzer: Analyzer | None = None,
+        keyword_options: Mapping[str, Any] | None = None,
     ) -> Schema:
         """Infer Schema from sample documents.
 
         Samples multiple documents and takes the majority type
         for each field to avoid outliers skewing the schema.
 
+        Without any of the keyword-only options the result is identical to
+        previous versions (field classes with default options). When one of
+        them is given, every inferred field is built as an instance that
+        honours it, and ``NUMERIC`` fields keep the inferred ``numtype``
+        (``float`` values give ``NUMERIC(float)``).
+
         Args:
             documents: List of document mappings to infer types from.
             sample_size: Number of documents to sample for type inference.
             overrides: Optional field type overrides (win over inference).
             exclude: Optional field names to drop.
+            stored: Store the value of every inferred field.
+            text_analyzer: Analyzer used by inferred ``TEXT`` fields
+                (e.g. a ``StemmingAnalyzer`` or an accent-folding chain).
+            keyword_options: Extra ``KEYWORD`` options for inferred keyword
+                fields, e.g. ``{"commas": True, "lowercase": True}``.
 
         Returns:
             Whoosh Schema with fields inferred from document values.
+
+        Raises:
+            TypeError: If ``keyword_options`` holds an option ``KEYWORD``
+                does not accept.
+
+        Example:
+            >>> from whoosh.fields import TEXT
+            >>> schema = SchemaDiscovery.from_sample([{"title": "Hi"}], stored=True)
+            >>> isinstance(schema["title"], TEXT) and schema["title"].stored
+            True
         """
         if not documents:
             return SchemaDiscovery.apply_contract(Schema(), overrides, exclude)
 
         sample = documents[:sample_size]
-        field_types: dict[str, list[type]] = {}
+        configured = stored or text_analyzer is not None or bool(keyword_options)
+        if not configured:
+            field_types: dict[str, list[type]] = {}
+            for doc in sample:
+                for key, value in doc.items():
+                    inferred = SchemaDiscovery._infer_field_type(value)
+                    field_types.setdefault(key, []).append(inferred)
 
+            fields: dict[str, Any] = {}
+            for field_name, types in field_types.items():
+                if not types:
+                    fields[field_name] = TEXT
+                else:
+                    most_common = Counter(types).most_common(1)[0][0]
+                    fields[field_name] = most_common
+            return SchemaDiscovery.apply_contract(Schema(**fields), overrides, exclude)
+
+        options = SearchOptions(stored=stored)
+        samples: dict[str, list[Any]] = {}
         for doc in sample:
             for key, value in doc.items():
-                inferred = SchemaDiscovery._infer_field_type(value)
-                field_types.setdefault(key, []).append(inferred)
+                samples.setdefault(key, []).append(TypeMapper.map_value(value, options))
 
-        fields: dict[str, Any] = {}
-        for field_name, types in field_types.items():
-            if not types:
-                fields[field_name] = TEXT
-            else:
-                most_common = Counter(types).most_common(1)[0][0]
-                fields[field_name] = most_common
+        built: dict[str, Any] = {}
+        for field_name, instances in samples.items():
+            winner = Counter(type(i) for i in instances).most_common(1)[0][0]
+            representative = next(i for i in instances if type(i) is winner)
+            built[field_name] = SchemaDiscovery._configure_field(
+                representative,
+                stored=stored,
+                text_analyzer=text_analyzer,
+                keyword_options=keyword_options,
+            )
+        return SchemaDiscovery.apply_contract(Schema(**built), overrides, exclude)
 
-        return SchemaDiscovery.apply_contract(Schema(**fields), overrides, exclude)
+    @staticmethod
+    def _configure_field(
+        field: Any,
+        *,
+        stored: bool,
+        text_analyzer: Analyzer | None,
+        keyword_options: Mapping[str, Any] | None,
+    ) -> Any:
+        """Rebuild an inferred field instance with the requested options.
+
+        Args:
+            field: Field instance returned by ``TypeMapper.map_value``.
+            stored: Whether the field value is stored.
+            text_analyzer: Analyzer for ``TEXT`` fields, if any.
+            keyword_options: Extra ``KEYWORD`` options, if any.
+
+        Returns:
+            A field instance.
+        """
+        if isinstance(field, TEXT):
+            if text_analyzer is not None:
+                return TEXT(stored=stored, analyzer=text_analyzer)
+            return TEXT(stored=stored)
+        if isinstance(field, KEYWORD):
+            kwargs: dict[str, Any] = {"stored": stored}
+            kwargs.update(keyword_options or {})
+            return KEYWORD(**kwargs)
+        if isinstance(field, DATETIME):
+            return DATETIME(stored=stored)
+        if isinstance(field, NUMERIC):
+            numtype = getattr(field, "numtype", int)
+            return NUMERIC(numtype, stored=stored)
+        if isinstance(field, BOOLEAN):
+            return BOOLEAN(stored=stored)
+        if isinstance(field, ID):
+            return ID(stored=stored)
+        return field
 
     @staticmethod
     def from_sample_optimized(
         documents: Sequence[Any],
         sample_size: int = 5,
         searchable_text: Sequence[str] | None = None,
+        *,
+        stored: bool = False,
+        text_analyzer: Analyzer | None = None,
+        keyword_options: Mapping[str, Any] | None = None,
     ) -> Schema:
         """Infer an optimized Schema from sample documents.
 
@@ -371,17 +460,30 @@ class SchemaDiscovery:
         - downgrade obviously unique identifiers from TEXT to ID
         - downgrade low-cardinality boolean-like TEXT to BOOLEAN
 
+        ``ID`` and ``BOOLEAN`` fields produced by these rules are always
+        stored, as before. The keyword-only options are passed to
+        :meth:`from_sample` for the other fields.
+
         Args:
             documents: List of document mappings to infer types from.
             sample_size: Number of documents to sample for type inference.
             searchable_text: field names that should remain TEXT. All other
                 TEXT-like fields are dropped unless their inferred type is
                 already more specific than TEXT.
+            stored: Store the value of every kept field.
+            text_analyzer: Analyzer used by the ``TEXT`` fields that are kept.
+            keyword_options: Extra ``KEYWORD`` options for keyword fields.
 
         Returns:
             Optimized Whoosh Schema.
         """
-        base = SchemaDiscovery.from_sample(documents, sample_size=sample_size)
+        base = SchemaDiscovery.from_sample(
+            documents,
+            sample_size=sample_size,
+            stored=stored,
+            text_analyzer=text_analyzer,
+            keyword_options=keyword_options,
+        )
         searchable = set(searchable_text or [])
         optimized: dict[str, Any] = {}
         for name, field in base.items():

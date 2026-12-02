@@ -31,6 +31,28 @@ docs = list(source.iter_documents())[:10]
 schema = SchemaDiscovery.from_sample(docs)
 ```
 
+### Options des champs
+
+Par défaut `from_sample` renvoie des champs avec leurs options par défaut (rien
+n'est stocké). Les options nommées construisent chaque champ déduit avec les
+réglages voulus, pour utiliser le schéma tel quel à la création de l'index :
+
+```python
+from whoosh.analysis import CharsetFilter, StandardAnalyzer
+from whoosh.support.charset import accent_map
+
+schema = SchemaDiscovery.from_sample(
+    docs,
+    stored=True,                                      # tous les champs stockés
+    text_analyzer=StandardAnalyzer() | CharsetFilter(accent_map),  # champs TEXT
+    keyword_options={"commas": True, "lowercase": True},           # champs KEYWORD
+)
+```
+
+Avec l'une de ces options, les champs `NUMERIC` gardent le type numérique déduit
+(`2.5` donne `NUMERIC(float)`). `from_sample_optimized` accepte les mêmes
+options. Les `overrides` restent prioritaires sur la déduction.
+
 ## Détection du champ ID
 
 ```python
