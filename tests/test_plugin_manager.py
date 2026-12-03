@@ -83,4 +83,4 @@ def test_load_plugins_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: FakeEPs(),
     )
     with pytest.raises(RuntimeError, match="Failed to load plugin"):
-        PluginManager.load_plugins()
+        PluginManager.load_plugins(strict=True)

@@ -1,6 +1,19 @@
+"""Plugin base classes and the entry-point driven :class:`PluginManager`.
+
+Plugins are discovered from the ``whoosh_ng.plugins`` entry-point group.
+The historical ``whoosh.*`` groups are still scanned but deprecated. A plugin
+that fails to import or instantiate is logged and skipped unless ``strict``
+loading is requested.
+
+Auteur: SoniqueBay Team
+Version: 2.0.0
+"""
+
 from __future__ import annotations
 
 import logging
+import threading
+import warnings
 from abc import ABC
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
@@ -14,8 +27,11 @@ from whoosh.util.async_utils import is_async_callable, run_async_from_sync  # ty
 
 logger = logging.getLogger(__name__)
 
-#: Entry-point groups discovered by :meth:`PluginManager.load_plugins`.
-STANDARD_GROUPS: tuple[str, ...] = (
+#: Canonical entry-point group for every Whoosh-NG plugin.
+CANONICAL_GROUP = "whoosh_ng.plugins"
+
+#: Legacy groups, still scanned but deprecated in favour of ``CANONICAL_GROUP``.
+LEGACY_GROUPS: tuple[str, ...] = (
     "whoosh.plugins",
     "whoosh.datasources",
     "whoosh.vector.providers",
@@ -24,6 +40,9 @@ STANDARD_GROUPS: tuple[str, ...] = (
     "whoosh.language",
     "whoosh.apps",
 )
+
+#: Entry-point groups discovered by :meth:`PluginManager.load_plugins`.
+STANDARD_GROUPS: tuple[str, ...] = (CANONICAL_GROUP, *LEGACY_GROUPS)
 
 
 @dataclass
@@ -45,6 +64,16 @@ class Plugin(ABC):
     depends_on: list[str] = []
     priority: int = 0
     middleware: list[str] = []
+
+    @classmethod
+    def is_available(cls) -> bool:
+        """Tell whether the optional dependencies of this plugin are installed.
+
+        Returns:
+            ``True`` by default. Plugins backed by optional extras override
+            this so discovery can skip them without importing the extra.
+        """
+        return True
 
     def register(self, manager: PluginManager) -> None:
         pass
@@ -76,7 +105,9 @@ class QueryRewritePlugin(Plugin):
 
 
 class PluginManager:
-    _default: ClassVar[PluginManager | None] = None
+    default: ClassVar[PluginManager | None] = None
+    # Guards lazy creation of ``default`` (double-checked locking).
+    _default_lock: ClassVar[threading.Lock] = threading.Lock()
 
     def __init__(self) -> None:
         self._plugins: dict[str, Plugin] = {}
@@ -90,29 +121,54 @@ class PluginManager:
         self._embeddings: dict[str, Any] = {}
 
     @classmethod
-    def load_plugins(cls, group: str | None = None) -> None:
-        if cls._default is None:
-            cls._default = cls()
-        if group is None:
-            for standard in STANDARD_GROUPS:
-                cls._default._load(standard)
-        else:
-            cls._default._load(group)
+    def load_plugins(cls, group: str | None = None, *, strict: bool = False) -> None:
+        """Discover and register plugins from entry points.
 
-    def _load(self, group: str) -> None:
+        Args:
+            group: A single entry-point group to scan. ``None`` scans the
+                canonical group and every legacy group.
+            strict: Re-raise the first plugin failure instead of logging and
+                skipping it.
+
+        Raises:
+            RuntimeError: In strict mode, when a plugin cannot be loaded.
+        """
+        if cls.default is None:
+            with cls._default_lock:
+                if cls.default is None:
+                    cls.default = cls()
+        groups = STANDARD_GROUPS if group is None else (group,)
+        for name in groups:
+            cls.default._load(name, strict=strict)
+
+    def _load(self, group: str, *, strict: bool = False) -> None:
         from importlib.metadata import entry_points
 
         eps = entry_points()
         if hasattr(eps, "select"):
-            group_eps = eps.select(group=group)
+            group_eps = list(eps.select(group=group))
         else:
             group_eps = [ep for ep in eps if getattr(ep, "group", None) == group]
+        if group_eps and group in LEGACY_GROUPS:
+            warnings.warn(
+                f"Entry-point group '{group}' is deprecated; "
+                f"declare plugins under '{CANONICAL_GROUP}' instead.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         for ep in group_eps:
             try:
                 plugin_cls = ep.load()
+                if not (isinstance(plugin_cls, type) and issubclass(plugin_cls, Plugin)):
+                    raise TypeError(f"entry point '{ep.name}' is not a Plugin subclass")
+                if not plugin_cls.is_available():
+                    logger.info("Plugin '%s' skipped: optional dependency missing", ep.name)
+                    continue
+                self.register(plugin_cls())
             except Exception as exc:
-                raise RuntimeError(f"Failed to load plugin '{ep.name}': {exc}") from exc
-            self.register(plugin_cls())
+                if strict:
+                    raise RuntimeError(f"Failed to load plugin '{ep.name}': {exc}") from exc
+                logger.warning("Skipping plugin '%s': %s", ep.name, exc, exc_info=True)
 
     def register(self, plugin: Plugin) -> None:
         if plugin.name in self._plugins:

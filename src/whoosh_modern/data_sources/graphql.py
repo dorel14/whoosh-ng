@@ -7,7 +7,7 @@ Version: 3.0.0
 import json
 import logging
 import urllib.request
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
@@ -155,6 +155,8 @@ class GraphQLSource:
         auth: Any | None = None,
         timeout: int = DEFAULT_TIMEOUT,
         sample_size: int = 5,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
     ) -> None:
         self.url = url
         self.query = query
@@ -163,6 +165,8 @@ class GraphQLSource:
         self.auth = auth
         self.timeout = timeout
         self.sample_size = sample_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
         self._schema: Schema | None = None
         self._http_client = _get_http_client(timeout)
 
@@ -260,7 +264,12 @@ class GraphQLSource:
         documents = list(self.iter_documents())
         if not documents:
             return Schema()
-        self._schema = SchemaDiscovery.from_sample(documents, sample_size=self.sample_size)
+        self._schema = SchemaDiscovery.from_sample(
+            documents,
+            sample_size=self.sample_size,
+            overrides=self.overrides,
+            exclude=self.exclude,
+        )
         return self._schema
 
     def iter_documents(self) -> Iterator[Document]:

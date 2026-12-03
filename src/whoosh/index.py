@@ -31,9 +31,11 @@ an index.
 """
 
 import asyncio
+import logging
 import os.path
 import pickle
 import re
+import struct
 import sys
 from time import sleep, time
 from typing import Any
@@ -42,6 +44,9 @@ from whoosh import __version__, __version_string__
 from whoosh.fields import ensure_schema
 from whoosh.legacy import toc_loaders
 from whoosh.system import _FLOAT_SIZE, _INT_SIZE, _LONG_SIZE
+from whoosh.util.safe_pickle import UnsafePickleError, safe_load, safe_loads
+
+_log = logging.getLogger(__name__)
 
 _DEF_INDEX_NAME = "MAIN"
 _CURRENT_TOC_VERSION = -111
@@ -111,7 +116,7 @@ def create_in(dirname, schema, indexname=None):
     return FileIndex.create(storage, schema, indexname)
 
 
-def open_dir(dirname, indexname=None, readonly=False, schema=None):
+def open_dir(dirname, indexname=None, readonly=False, schema=None, recover=False):
     """Convenience function for opening an index in a directory. Takes care of
     creating a FileStorage object for you. dirname is the filename of the
     directory in containing the index. indexname is the name of the index to
@@ -122,6 +127,24 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None):
         index.
     :param indexname: the name of the index to create; you only need to specify
         this if you have multiple indexes within the same storage object.
+    :param recover: if ``True`` and the latest TOC file is corrupted, fall back
+        to the newest older generation whose TOC and segment files are still
+        readable, and log a warning. The next commit writes a new generation on
+        top of it. Default ``False``: a corrupted TOC raises
+        :class:`IndexCorruptedError`. Older generations usually survive only
+        when a commit was interrupted before cleanup, so recovery is not
+        guaranteed.
+
+    .. warning::
+        Security: index files are trusted input. The schema and TOC are
+        unpickled with a restricted unpickler that only resolves ``whoosh`` /
+        ``whoosh_modern`` classes and a few harmless stdlib types; anything
+        else raises ``whoosh.util.safe_pickle.UnsafePickleError``. Custom
+        analyzers or fields from your own package must be allowed with
+        ``whoosh.util.safe_pickle.register_safe_module("mypackage")``. Setting
+        ``WHOOSH_NG_UNSAFE_PICKLE=1`` disables the check (unsafe). Stored
+        fields and postings are still decoded with plain pickle: never open an
+        index directory from an untrusted source.
     """
 
     from whoosh.filedb.filestore import FileStorage
@@ -129,7 +152,7 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None):
     if indexname is None:
         indexname = _DEF_INDEX_NAME
     storage = FileStorage(dirname, readonly=readonly)
-    return FileIndex(storage, schema=schema, indexname=indexname)
+    return FileIndex(storage, schema=schema, indexname=indexname, recover=recover)
 
 
 def exists_in(dirname, indexname=None):
@@ -447,7 +470,7 @@ def clean_files(storage, indexname, gen, segments):
 
 
 class FileIndex(Index):
-    def __init__(self, storage, schema=None, indexname=_DEF_INDEX_NAME):
+    def __init__(self, storage, schema=None, indexname=_DEF_INDEX_NAME, recover=False):
         from whoosh.filedb.filestore import Storage
 
         if not isinstance(storage, Storage):
@@ -461,9 +484,11 @@ class FileIndex(Index):
         self.storage = storage
         self._schema = schema
         self.indexname = indexname
+        self._recover = bool(recover)
+        self._recovered_from = None
 
         # Try reading the TOC to see if it's possible
-        TOC.read(self.storage, self.indexname, schema=self._schema)
+        self._read_toc()
 
     @classmethod
     def create(cls, storage, schema, indexname=_DEF_INDEX_NAME):
@@ -517,7 +542,47 @@ class FileIndex(Index):
         return self.storage.lock(self.indexname + "_" + name)
 
     def _read_toc(self):
-        return TOC.read(self.storage, self.indexname, schema=self._schema)
+        try:
+            return TOC.read(self.storage, self.indexname, schema=self._schema)
+        except IndexCorruptedError:
+            if not getattr(self, "_recover", False):
+                raise
+            return self._recover_toc()
+
+    def _recover_toc(self):
+        """Return the newest readable older generation, or re-raise."""
+        latest = TOC._latest_generation(self.storage, self.indexname)
+        pattern = TOC._pattern(self.indexname)
+        gens = sorted(
+            (int(m.group(1)) for m in map(pattern.match, self.storage) if m),
+            reverse=True,
+        )
+        for gen in gens:
+            if gen >= latest:
+                continue
+            try:
+                toc = TOC.read(self.storage, self.indexname, gen=gen, schema=self._schema)
+                for segment in toc.segments:
+                    segment.validate(self.storage)
+            except (IndexCorruptedError, OSError):
+                continue
+            if self._recovered_from != latest:
+                self._recovered_from = latest
+                _log.warning(
+                    "Index %r: TOC generation %d is corrupted; recovered generation %d. "
+                    "Commit to repair the index.",
+                    self.indexname,
+                    latest,
+                    gen,
+                )
+            # Report the corrupted generation number so the next commit writes
+            # latest + 1 instead of colliding with the damaged file.
+            toc.generation = latest
+            return toc
+        raise IndexCorruptedError(
+            f"Index {self.indexname!r}: TOC generation {latest} is corrupted and no "
+            "older readable generation exists"
+        )
 
     def _segments(self):
         return self._read_toc().segments
@@ -541,12 +606,19 @@ class FileIndex(Index):
     def _reader(cls, storage, schema, segments, generation, reuse=None):
         # Returns a reader for the given segments, possibly reusing already
         # opened readers
+        from whoosh.codec.memory import MemSegment
         from whoosh.reading import EmptyReader, MultiReader, SegmentReader
 
+        # Keep only the in-memory segments of the reader being refreshed: they
+        # hold a BufferedWriter's uncommitted docs, which are in no TOC yet.
+        # On-disk segments missing from the new TOC were merged away and must
+        # not be resurrected (double-counted docs, missing files). Reuse of
+        # still-valid readers goes through the ``reusable`` dict below.
         if reuse:
-            # Merge segments with reuse segments
-            segments.extend([segment for segment in reuse.segments() if segment not in segments])
-
+            old_segments = reuse.segments() or []
+            segments = list(segments) + [
+                s for s in old_segments if isinstance(s, MemSegment) and s not in segments
+            ]
         reusable = {}
         try:
             if len(segments) == 0:
@@ -589,6 +661,7 @@ class FileIndex(Index):
         retries = 10
         while retries > 0:
             # Read the information from the TOC file
+            info = None
             try:
                 info = self._read_toc()
                 # Validate segment integrity before opening readers so that
@@ -603,7 +676,13 @@ class FileIndex(Index):
                     reuse=reuse,
                 )
             except IndexCorruptedError:
-                # Genuine corruption is persistent, so don't retry it.
+                # A concurrent commit may have deleted a segment of the TOC we
+                # just read (merge + cleanup): that is not corruption if a newer
+                # generation now exists, so re-read it. Genuine corruption of the
+                # latest generation is persistent, so don't retry it.
+                if info is not None and retries > 1 and self.latest_generation() > info.generation:
+                    retries -= 1
+                    continue
                 raise
             except OSError:
                 # Presume that we got a "file not found error" because a writer
@@ -711,7 +790,32 @@ class TOC:
         # Read the content of this index from the .toc file.
         tocfilename = cls._filename(indexname, gen)
         stream = storage.open_file(tocfilename)
+        try:
+            return cls._read_stream(stream, indexname, gen, schema)
+        except (IndexError, UnsafePickleError):
+            # IndexError covers version/architecture errors; UnsafePickleError
+            # is a security signal. Neither is corruption.
+            raise
+        except (
+            TypeError,
+            ValueError,
+            EOFError,
+            AssertionError,
+            struct.error,
+            pickle.UnpicklingError,
+        ) as e:
+            # Why: a TOC truncated or overwritten by a crash/disk fault made the
+            # varint/pickle readers fail with opaque TypeError/UnpicklingError
+            # deep in the parser. Whoosh never falls back to an older
+            # generation, so report the damaged file clearly instead.
+            raise IndexCorruptedError(
+                f"Index TOC file {tocfilename!r} is corrupted or truncated: {e!r}"
+            ) from e
+        finally:
+            stream.close()
 
+    @classmethod
+    def _read_stream(cls, stream, indexname, gen, schema):
         def check_size(name, target):
             sz = stream.read_varint()
             if sz != target:
@@ -742,7 +846,7 @@ class TOC:
             if schema:
                 stream.skip_string()
             else:
-                schema = pickle.loads(stream.read_string())
+                schema = safe_loads(stream.read_string())
             schema = ensure_schema(schema)
 
             # Generation
@@ -750,9 +854,8 @@ class TOC:
             assert gen == index_gen
 
             _ = stream.read_int()  # Unused
-            segments = stream.read_pickle()
+            segments = safe_load(stream.file)
 
-        stream.close()
         return cls(schema, segments, gen, version=version, release=release)  # pyright: ignore[reportArgumentType]
 
     def write(self, storage, indexname):

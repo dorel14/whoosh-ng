@@ -17,8 +17,9 @@ from typing import Any, cast
 from whoosh.fields import Schema
 from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.context import MiddlewareContext
-from whoosh_modern.exceptions import ValidationError
+from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
+from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
 from whoosh_modern.validation import ValidationFramework, ValidationResult
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,7 @@ class SearchView:
         strict: bool = False,
         middleware: list[Middleware] | None = None,
         schema_version: str | None = None,
+        on_schema_change: str = "error",
     ) -> None:
         """Initialize a SearchView.
 
@@ -64,6 +66,8 @@ class SearchView:
             strict: If True, raises ValidationError on failed validation.
             middleware: List of Middleware instances applied during processing.
             schema_version: Schema version string; defaults to "1.0".
+            on_schema_change: Behaviour when an existing index has a different
+                schema: ``"error"`` (default), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
         """
         self.name = name
         self.source = source
@@ -73,6 +77,11 @@ class SearchView:
         self.strict = strict
         self.middleware = middleware or []
         self.schema_version = schema_version or "1.0"
+        if on_schema_change not in ("error", "rebuild", "warn", "ignore"):
+            raise ValueError(
+                f"on_schema_change must be error|rebuild|warn|ignore, got {on_schema_change!r}"
+            )
+        self.on_schema_change = on_schema_change
         self._validator = ValidationFramework()
         self._validation_results: list[ValidationResult] = []
         self._index: Any | None = None
@@ -119,14 +128,29 @@ class SearchView:
 
         # Create index
         if exists_in(index_path):
-            self._index = open_dir(index_path)
+            existing = open_dir(index_path)
+            diff = compare_schemas(existing.schema, schema)
+            if not diff or self.on_schema_change == "ignore":
+                self._index = existing
+            elif self.on_schema_change == "warn":
+                logger.warning("Index schema differs from source schema: %s", diff.summary())
+                self._index = existing
+            elif self.on_schema_change == "rebuild":
+                self._index = create_in(index_path, schema)
+            else:
+                raise SchemaMismatchError(
+                    f"Index at {index_path!r} has a different schema ({diff.summary()}). "
+                    "Use on_schema_change='rebuild' or 'ignore' to proceed.",
+                    diff=diff,
+                )
         else:
             self._index = create_in(index_path, schema)
 
         # Populate index
         writer = self._index.writer()
         for doc in self.source.iter_documents():
-            writer.add_document(**self._prepare_doc(doc, schema))
+            self._write_doc(writer, doc, schema)
+        self._flush_middleware(writer)
         writer.commit()
 
         self._store_schema_metadata()
@@ -157,8 +181,9 @@ class SearchView:
         writer = self._index.writer()
         schema = self._schema if self._schema is not None else self.source.discover_schema()
         for doc in self.source.iter_changes(since):
-            writer.update_document(**self._prepare_doc(doc, schema))
+            self._write_doc(writer, doc, schema, update=True)
             count += 1
+        self._flush_middleware(writer, update=True)
         writer.commit()
 
         if count > 0:
@@ -185,8 +210,9 @@ class SearchView:
         count = 0
         writer = self._index.writer()
         for doc in self.source.iter_documents():
-            writer.add_document(**self._prepare_doc(doc, schema))
+            self._write_doc(writer, doc, schema)
             count += 1
+        self._flush_middleware(writer)
         writer.commit()
         return count
 
@@ -216,7 +242,7 @@ class SearchView:
             fields[field_name] = field_type
 
         for field_name, field_type in self.fields.items():
-            fields[field_name] = field_type
+            fields[field_name] = resolve_field_type(field_type)
 
         for middleware in self.middleware:
             embedding_fields = getattr(middleware, "_embedding_fields", None)
@@ -251,14 +277,27 @@ class SearchView:
         Returns:
             Prepared document dict ready for indexing.
         """
-        prepared: dict[str, Any] = {}
-        for field_name, _field_type in schema.items():
-            if field_name in doc:
-                value = doc[field_name]
-                if value is not None and not isinstance(value, str | bytes | list | tuple):
-                    value = str(value)
-                prepared[field_name] = value
+        return self._prepare_doc_ext(doc, schema)[0]
 
+    def _prepare_doc_ext(self, doc: dict[str, Any], schema: Schema) -> tuple[dict[str, Any], bool]:
+        """Prepare a document and report whether middleware deferred it.
+
+        Args:
+            doc: Source document as a dict.
+            schema: The Whoosh Schema to use for type checking.
+
+        Returns:
+            Tuple of the prepared document and a ``deferred`` flag. A deferred
+            document is held by a middleware (e.g. batch embedding) and will be
+            handed back through ``drain_ready()``.
+        """
+        prepared: dict[str, Any] = {}
+        for field_name, field_type in schema.items():
+            if field_name in doc:
+                # Coerce to the declared type so the contract holds at index time.
+                prepared[field_name] = coerce_for_field(doc[field_name], field_type, field_name)
+
+        deferred = False
         if self.middleware:
             context = MiddlewareContext("index")
             context.document = prepared
@@ -266,8 +305,36 @@ class SearchView:
                 context = middleware.before_index(context)
             if context.document is not None:
                 prepared = context.document
+            deferred = bool(context.metadata.get("defer_index"))
 
-        return prepared
+        return prepared, deferred
+
+    def _write_doc(
+        self, writer: Any, doc: dict[str, Any], schema: Schema, update: bool = False
+    ) -> None:
+        """Run middleware on a document and write it (or defer it)."""
+        prepared, deferred = self._prepare_doc_ext(doc, schema)
+        write = writer.update_document if update else writer.add_document
+        if not deferred:
+            write(**prepared)
+        self._write_ready(writer, update)
+
+    def _write_ready(self, writer: Any, update: bool = False) -> None:
+        """Write documents that middleware released via ``drain_ready()``."""
+        write = writer.update_document if update else writer.add_document
+        for middleware in self.middleware:
+            drain = getattr(middleware, "drain_ready", None)
+            if drain is not None:
+                for ready in drain():
+                    write(**ready)
+
+    def _flush_middleware(self, writer: Any, update: bool = False) -> None:
+        """Flush buffered middleware documents; call before ``writer.commit()``."""
+        for middleware in self.middleware:
+            flush = getattr(middleware, "flush", None)
+            if flush is not None:
+                flush()
+        self._write_ready(writer, update)
 
     def _store_schema_metadata(self) -> None:
         """Store schema version and update timestamp in a sidecar JSON file.

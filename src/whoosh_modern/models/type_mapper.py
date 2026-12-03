@@ -14,12 +14,15 @@ from __future__ import annotations
 import datetime
 import decimal
 import enum
+import logging
 from collections.abc import Callable, Sequence
 from typing import Any, TypeVar, get_args, get_origin
 
 from whoosh.fields import BOOLEAN, DATETIME, ID, KEYWORD, NUMERIC, STORED, TEXT
 
 from .types import SearchField, SearchOptions
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -41,8 +44,8 @@ def _unwrap_annotated(annotation: Any) -> tuple[Any, list[Any]]:
             if origin is typing.Annotated:
                 annotated_args = get_args(annotation)
                 return annotated_args[0], list(annotated_args[1:])
-        except Exception:
-            pass
+        except (AttributeError, IndexError):
+            logger.debug("Could not unwrap Annotated type %r", annotation, exc_info=True)
     return annotation, []
 
 

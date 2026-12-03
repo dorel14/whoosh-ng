@@ -6,7 +6,8 @@ Requires hnswlib to be installed.
 
 from __future__ import annotations
 
-import pickle
+import json
+import os
 from typing import Any
 
 try:
@@ -17,6 +18,7 @@ except ImportError as exc:
         "HNSWProvider requires hnswlib and numpy. Install with: pip install whoosh-ng[hnsw]"
     ) from exc
 
+from whoosh.util.safe_pickle import safe_load
 from whoosh.vector.base import VectorHit, VectorProvider
 
 
@@ -95,18 +97,36 @@ class HNSWProvider(VectorProvider[tuple[np.ndarray, Any]]):
             del self._labels[label]
 
     def save(self, path: str) -> None:
-        """Save index to disk."""
+        """Save index to disk; labels go to ``<path>.labels.json`` (no pickle)."""
         if self._index is not None:
             self._index.save_index(path)
-            with open(f"{path}.labels", "wb") as f:
-                pickle.dump(self._labels, f)
+            with open(f"{path}.labels.json", "w", encoding="utf-8") as f:
+                json.dump({str(k): v for k, v in self._labels.items()}, f)
+            # Drop a stale legacy file so it cannot shadow the new one.
+            legacy = f"{path}.labels"
+            if os.path.exists(legacy):
+                os.remove(legacy)
 
     def load(self, path: str) -> None:
-        """Load index from disk."""
+        """Load index from disk.
+
+        Reads ``<path>.labels.json``; falls back to the legacy pickled
+        ``<path>.labels`` through the restricted unpickler (builtins only).
+
+        Raises:
+            UnsafePickleError: If a legacy labels file references anything but
+                plain builtin types.
+        """
         self._index = hnswlib.Index(space=self.space, dim=self.dimension)
         self._index.load_index(path, max_elements=self.max_elements)
-        with open(f"{path}.labels", "rb") as f:
-            self._labels = pickle.load(f)
+        json_path = f"{path}.labels.json"
+        if os.path.exists(json_path):
+            with open(json_path, encoding="utf-8") as f:
+                self._labels = {int(k): str(v) for k, v in json.load(f).items()}
+        else:
+            with open(f"{path}.labels", "rb") as f:
+                legacy = safe_load(f)
+            self._labels = {int(k): str(v) for k, v in dict(legacy).items()}
 
 
 __all__ = ["HNSWProvider"]

@@ -2,15 +2,73 @@ name: Benchmark
 
 on:
   push:
-    branches: [main, dev]
+    branches: [master, dev]
   pull_request:
-    branches: [main, dev]
+    branches: [master, dev]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  perf-gate:
+    # Micro-benchmark regression gate: BASE and HEAD run in the same job so
+    # runner noise affects both. Fails if any median regresses > BENCH_MAX_REGRESSION.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/dev')
+    env:
+      BENCH_MAX_REGRESSION: "0.25"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest pytest-benchmark
+
+      - name: Run perf suite on HEAD
+        run: |
+          python -m pytest perf -q -p no:cacheprovider -o addopts=""             --benchmark-json=perf_head.json
+
+      - name: Run perf suite on BASE and compare
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            BASE_SHA="${{ github.event.pull_request.base.sha }}"
+          else
+            BASE_SHA="${{ github.event.before }}"
+          fi
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ]; then
+            echo "No usable base commit; skipping comparison."
+            exit 0
+          fi
+          git worktree add ../base "$BASE_SHA" || { echo "Base commit unavailable; skipping."; exit 0; }
+          if [ ! -f ../base/perf/test_perf.py ]; then
+            echo "Base has no perf suite; skipping comparison."
+            exit 0
+          fi
+          # Install base sources in an isolated venv so imports do not mix.
+          python -m venv ../base_venv
+          ../base_venv/bin/pip install -q ../base pytest pytest-benchmark
+          (cd ../base && ../base_venv/bin/python -m pytest perf -q -p no:cacheprovider             -o addopts="" --benchmark-json="$GITHUB_WORKSPACE/perf_base.json")
+          python scripts/bench_compare.py perf_base.json perf_head.json
+
+      - name: Upload perf results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-results
+          path: perf_*.json
+          if-no-files-found: ignore
+          retention-days: 30
+
   benchmark:
     runs-on: windows-latest
     timeout-minutes: 180

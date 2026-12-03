@@ -141,3 +141,31 @@ writer.delete_by_query(q)
 
 writer.commit()
 ```
+
+## Sécurité : les fichiers d'index sont des entrées de confiance
+
+L'ouverture d'un index (`open_dir`, `FileIndex`) désérialise le schéma et la
+liste des segments stockés dans le fichier TOC. Pour empêcher l'exécution de
+code depuis un répertoire d'index altéré, ces fichiers sont lus avec un
+**unpickler restreint** (`whoosh.util.safe_pickle`). Seules les classes et
+fonctions de `whoosh` et `whoosh_modern`, ainsi que quelques types inoffensifs
+de la bibliothèque standard (`collections`, `datetime`, `decimal`, regex
+compilées, ...), peuvent être chargés. Tout le reste lève `UnsafePickleError`.
+
+Si votre schéma utilise des analyseurs, filtres ou champs personnalisés définis
+dans votre propre package, enregistrez-le avant d'ouvrir l'index :
+
+```python
+from whoosh.util.safe_pickle import register_safe_module
+
+register_safe_module("myapp.search")
+```
+
+La variable d'environnement `WHOOSH_NG_UNSAFE_PICKLE=1` rétablit `pickle`
+standard (un avertissement est journalisé une fois). À réserver aux index
+auxquels vous faites entièrement confiance.
+
+:::warning
+Les champs stockés et les postings sont toujours décodés avec `pickle`. N'ouvrez
+jamais un répertoire d'index provenant d'une source non fiable.
+:::

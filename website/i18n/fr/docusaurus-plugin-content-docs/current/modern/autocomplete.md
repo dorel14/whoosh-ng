@@ -10,7 +10,7 @@ Couche optionnelle d'autocomplétion par edge-ngram pour Whoosh-NG.
 ## Installer
 
 ```bash
-pip install whoosh-ng[autocomplete]
+pip install whoosh-ng
 ```
 
 ## Index minimal

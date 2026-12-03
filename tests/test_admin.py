@@ -27,7 +27,8 @@ def _build_index() -> str:
 @pytest.fixture
 def app():
     tmp = _build_index()
-    application = create_admin_app(open_dir(tmp))
+    with pytest.warns(UserWarning, match="without authentication"):
+        application = create_admin_app(open_dir(tmp))
     yield application
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
@@ -61,3 +62,84 @@ async def test_admin_explore_endpoint(app) -> None:
         assert resp.status_code == 200
         body = resp.json()
         assert "documents" in body
+
+
+def _client(index_dir: str, **kwargs):
+    from fastapi.testclient import TestClient
+
+    return TestClient(create_admin_app(open_dir(index_dir), **kwargs))
+
+
+def _deny() -> None:
+    from fastapi import HTTPException
+
+    raise HTTPException(status_code=401, detail="nope")
+
+
+def test_admin_warns_without_auth() -> None:
+    tmp = _build_index()
+    with pytest.warns(UserWarning, match="without authentication"):
+        create_admin_app(open_dir(tmp))
+
+
+def test_admin_no_warning_with_auth() -> None:
+    import warnings
+
+    tmp = _build_index()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        create_admin_app(open_dir(tmp), auth=lambda: None)
+
+
+@pytest.mark.parametrize("path", ["/admin/", "/admin/stats", "/admin/schema", "/admin/synonyms"])
+def test_admin_auth_rejects_get(path: str) -> None:
+    client = _client(_build_index(), auth=_deny)
+    assert client.get(path).status_code == 401
+
+
+def test_admin_auth_rejects_post() -> None:
+    client = _client(_build_index(), auth=_deny, allow_write=True)
+    assert client.post("/admin/query", json={"q": "x"}).status_code == 401
+    assert client.post("/admin/synonyms", json={"word": "a", "synonyms": ["b"]}).status_code == 401
+
+
+def test_admin_auth_accepts() -> None:
+    client = _client(_build_index(), auth=lambda: None)
+    assert client.get("/admin/stats").status_code == 200
+
+
+def test_admin_write_forbidden_by_default() -> None:
+    client = _client(_build_index(), auth=lambda: None)
+    resp = client.post("/admin/synonyms", json={"word": "a", "synonyms": ["b"]})
+    assert resp.status_code == 403
+
+
+def test_admin_allow_write() -> None:
+    client = _client(_build_index(), auth=lambda: None, allow_write=True)
+    resp = client.post("/admin/synonyms", json={"word": "a", "synonyms": ["b"]})
+    assert resp.status_code == 200
+    assert resp.json()["status"] == "ok"
+
+
+def test_admin_bodies_validated() -> None:
+    client = _client(_build_index(), auth=lambda: None, allow_write=True)
+    assert client.post("/admin/synonyms", json={"synonyms": ["b"]}).status_code == 422
+    assert client.post("/admin/query", json={"q": "x", "limit": 0}).status_code == 422
+    assert client.post("/admin/query", json={"q": "hello"}).status_code == 200
+
+
+def test_admin_synonyms_persist_across_requests() -> None:
+    client = _client(_build_index(), auth=lambda: None, allow_write=True)
+    resp = client.post("/admin/synonyms", json={"word": "test", "synonyms": ["exam", "trial"]})
+    assert resp.status_code == 200
+    got = client.get("/admin/synonyms").json()
+    assert {"exam", "trial"} <= set(got["synonyms"])
+
+
+def test_admin_uses_injected_synonym_manager() -> None:
+    from whoosh_modern.linguistics.synonyms.manager import SynonymManager
+
+    manager = SynonymManager()
+    client = _client(_build_index(), auth=lambda: None, allow_write=True, synonym_manager=manager)
+    client.post("/admin/synonyms", json={"word": "k", "synonyms": ["v"]})
+    assert "v" in manager.get_synonyms("k")

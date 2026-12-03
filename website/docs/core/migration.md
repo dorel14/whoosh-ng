@@ -109,7 +109,7 @@ schema = (
 
 3. **Update optional deps** (if using plugins):
    ```bash
-   pip install whoosh-ng[all]
+   pip install "whoosh-ng[models,vector,embeddings,api]"
    ```
 
 4. **Review middleware**: Consider adding middleware for cross-cutting concerns

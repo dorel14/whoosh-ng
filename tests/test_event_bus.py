@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from whoosh.event_bus import DocumentIndexed, Event, EventBus, SearchExecuted, event_bus
+from whoosh.event_bus import DocumentIndexed, SearchExecuted, event_bus
 
 
 @pytest.fixture(autouse=True)
@@ -71,3 +71,22 @@ def test_clear_listeners() -> None:
 
     event_bus.clear()
     event_bus.publish(DocumentIndexed(document_id="solo"))
+
+
+def test_failing_listener_is_logged_and_isolated(caplog: pytest.LogCaptureFixture) -> None:
+    """A raising listener is logged and does not stop other listeners."""
+    received: list[str] = []
+
+    @event_bus.subscribe(DocumentIndexed)
+    def bad(event: DocumentIndexed) -> None:  # type: ignore[misc]
+        raise RuntimeError("boom")
+
+    @event_bus.subscribe(DocumentIndexed)
+    async def good(event: DocumentIndexed) -> None:
+        received.append(event.document_id)
+
+    with caplog.at_level("ERROR", logger="whoosh.event_bus"):
+        event_bus.publish(DocumentIndexed(document_id="x"))
+
+    assert received == ["x"]
+    assert any("boom" in (r.exc_text or "") for r in caplog.records)

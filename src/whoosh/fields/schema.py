@@ -239,7 +239,7 @@ class Schema:
         if type(fieldtype) is type:
             try:
                 fieldtype = fieldtype()
-            except:
+            except Exception:
                 e = sys.exc_info()[1]
                 raise FieldConfigurationError(
                     f"Error: {e} instantiating field {name!r}: {fieldtype!r}"

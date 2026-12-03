@@ -1,0 +1,60 @@
+{"id": "d01", "title": "Python list comprehensions", "body": "A list comprehension builds a new list from an iterable in a single expression. It is more readable than a loop for simple transformations."}
+{"id": "d02", "title": "Python generators explained", "body": "Generators produce values lazily using the yield keyword. They save memory when iterating over large sequences."}
+{"id": "d03", "title": "Python decorators", "body": "A decorator wraps a function to extend its behavior. Decorators are applied with the at sign syntax above a function definition."}
+{"id": "d04", "title": "Learning Python for data analysis", "body": "Python is popular for data analysis thanks to pandas and numpy. Beginners learn loops, lists and functions first."}
+{"id": "d05", "title": "Snake species of the Amazon", "body": "The python is a large constrictor snake. Several python species live in tropical forests and hunt small mammals."}
+{"id": "d06", "title": "Monty Python comedy troupe", "body": "Monty Python was a British comedy group famous for their sketch television show and films."}
+{"id": "d07", "title": "Python virtual environments", "body": "Virtual environments isolate project dependencies. Create one with the venv module and install packages with pip."}
+{"id": "d08", "title": "Python virtual environments guide", "body": "This guide shows how to create a virtual environment with venv, activate it and install packages with pip."}
+{"id": "d09", "title": "Rust ownership model", "body": "Rust enforces memory safety through ownership and borrowing. The compiler checks lifetimes without a garbage collector."}
+{"id": "d10", "title": "JavaScript promises and async functions", "body": "Promises represent asynchronous results. Async functions use await to write asynchronous code that looks sequential."}
+{"id": "d11", "title": "Baking sourdough bread", "body": "Sourdough bread needs a live starter, flour, water and salt. The dough ferments slowly and is baked in a hot oven."}
+{"id": "d12", "title": "Easy sourdough starter recipe", "body": "To make a sourdough starter mix flour and water daily. After a week the starter bubbles and is ready for baking bread."}
+{"id": "d13", "title": "Classic tomato pasta sauce", "body": "Simmer ripe tomatoes with garlic, olive oil and basil. Serve the sauce over freshly cooked pasta."}
+{"id": "d14", "title": "Fresh pasta from scratch", "body": "Fresh pasta dough needs only flour and eggs. Roll the dough thin and cut it into ribbons before boiling."}
+{"id": "d15", "title": "Vegetarian chili", "body": "A hearty chili made with beans, peppers, tomatoes and spices. It simmers for an hour and tastes better the next day."}
+{"id": "d16", "title": "Chili peppers and heat", "body": "The heat of chili peppers is measured on the Scoville scale. Capsaicin is the compound that makes peppers spicy."}
+{"id": "d17", "title": "Cooking rice perfectly", "body": "Rinse the rice, use a measured amount of water and simmer covered. The rice cooks in about fifteen minutes."}
+{"id": "d18", "title": "Black holes and event horizons", "body": "A black hole is a region where gravity is so strong that nothing escapes, not even light. The event horizon marks the boundary."}
+{"id": "d19", "title": "How stars form", "body": "Stars form when clouds of gas and dust collapse under gravity. Nuclear fusion ignites in the dense core."}
+{"id": "d20", "title": "The planets of the solar system", "body": "Eight planets orbit the Sun. Mercury is closest, while Neptune is the farthest. Jupiter is the largest planet."}
+{"id": "d21", "title": "Exploring Mars with rovers", "body": "Rovers explore the surface of Mars and search for signs of ancient water. Mars is the fourth planet from the Sun."}
+{"id": "d22", "title": "Observing the Moon with a telescope", "body": "A small telescope reveals craters on the Moon. The best views come along the terminator line."}
+{"id": "d23", "title": "Neutron stars and pulsars", "body": "A neutron star is the collapsed core of a massive star. Pulsars are rotating neutron stars that emit beams of radiation."}
+{"id": "d24", "title": "World Cup final recap", "body": "The football final went to penalties after extra time. The goalkeeper saved two shots and the team won the cup."}
+{"id": "d25", "title": "Football transfer rumours", "body": "Several clubs are chasing a young striker. The transfer fee could exceed one hundred million, according to reports."}
+{"id": "d26", "title": "Training plan for a first marathon", "body": "Build weekly mileage gradually and include a long run. Rest days matter as much as running days."}
+{"id": "d27", "title": "Running shoes buying guide", "body": "Choose running shoes by foot shape, cushioning and gait. Replace shoes after five hundred miles of running."}
+{"id": "d28", "title": "Tennis grand slam results", "body": "The tennis champion won the grand slam in straight sets. The final lasted barely two hours."}
+{"id": "d29", "title": "Growing tomatoes at home", "body": "Tomatoes need full sun and regular watering. Plant seedlings after the last frost and support them with stakes."}
+{"id": "d30", "title": "Composting for beginners", "body": "Compost turns kitchen scraps and leaves into rich soil. Keep the pile moist and turn it regularly."}
+{"id": "d31", "title": "Pruning roses in winter", "body": "Prune roses in late winter to encourage new growth. Remove dead wood and cut above an outward facing bud."}
+{"id": "d32", "title": "Herb garden on a windowsill", "body": "Basil, mint and parsley grow well in pots on a sunny windowsill. Water lightly and harvest often."}
+{"id": "d33", "title": "Index funds for long term investing", "body": "An index fund tracks a market index at low cost. Long term investors benefit from diversification and compounding."}
+{"id": "d34", "title": "Understanding compound interest", "body": "Compound interest means earning interest on interest. Small savings grow substantially over decades."}
+{"id": "d35", "title": "Mortgage rates explained", "body": "Mortgage rates depend on central bank policy, credit score and loan term. A fixed rate stays constant for the whole loan."}
+{"id": "d36", "title": "Budgeting basics", "body": "Track income and expenses, then allocate money to needs, wants and savings. Review the budget every month."}
+{"id": "d37", "title": "Cryptocurrency volatility", "body": "Cryptocurrency prices swing wildly. Investors should only risk money they can afford to lose."}
+{"id": "d38", "title": "Benefits of regular exercise", "body": "Regular exercise strengthens the heart, improves mood and helps control weight. Even a daily walk makes a difference."}
+{"id": "d39", "title": "Sleep and memory", "body": "Sleep consolidates memory. Adults need seven to nine hours of sleep for good health and attention."}
+{"id": "d40", "title": "Healthy sleep habits", "body": "Keep a regular schedule, avoid screens before bed and keep the bedroom dark. Good habits improve sleep quality."}
+{"id": "d41", "title": "Vitamin D and sunlight", "body": "The skin makes vitamin D when exposed to sunlight. Low vitamin D is linked to weak bones."}
+{"id": "d42", "title": "Managing stress with meditation", "body": "Meditation lowers stress by training attention. Ten minutes of daily practice is a good start."}
+{"id": "d43", "title": "A weekend in Lisbon", "body": "Lisbon offers hilly streets, trams, custard tarts and river views. Two days are enough to see the main sights."}
+{"id": "d44", "title": "Hiking the Alps in summer", "body": "Alpine trails offer huts, lakes and glaciers. Start early to avoid afternoon storms and carry enough water."}
+{"id": "d45", "title": "Backpacking through Japan", "body": "Japan has an efficient rail network and cheap hostels. Temples, mountains and food make it a memorable trip."}
+{"id": "d46", "title": "Travel packing checklist", "body": "Pack light: passport, chargers, layers and a first aid kit. Roll clothes to save space in the suitcase."}
+{"id": "d47", "title": "Beginner guitar chords", "body": "Learn the open chords G, C, D and E minor first. Practice changing chords slowly with a metronome."}
+{"id": "d48", "title": "History of jazz", "body": "Jazz emerged in New Orleans from blues and ragtime. Improvisation is central to the music."}
+{"id": "d49", "title": "Piano practice tips", "body": "Practice scales daily and play hands separately before combining. Short focused sessions beat long unfocused ones."}
+{"id": "d50", "title": "Classical music for studying", "body": "Slow classical pieces can help concentration. Many students play piano or violin music while studying."}
+{"id": "d51", "title": "Electric cars and charging", "body": "Electric cars charge at home or at fast public stations. Battery range keeps improving with each generation."}
+{"id": "d52", "title": "Changing a flat tire", "body": "Loosen the lug nuts, jack up the car, swap the tire and tighten the nuts in a star pattern."}
+{"id": "d53", "title": "Engine oil change basics", "body": "Change engine oil and the filter at regular intervals. Used oil must be recycled at a proper collection point."}
+{"id": "d54", "title": "Battery technology for electric vehicles", "body": "Lithium ion batteries power most electric vehicles. Solid state batteries promise higher energy density and faster charging."}
+{"id": "d55", "title": "Machine learning with Python", "body": "Python libraries such as scikit-learn make machine learning accessible. Train a model, evaluate it and tune its parameters."}
+{"id": "d56", "title": "Neural networks introduction", "body": "A neural network learns weights from examples using gradient descent. Deep networks stack many layers."}
+{"id": "d57", "title": "Database indexing basics", "body": "An index speeds up queries by avoiding full table scans. Too many indexes slow down writes."}
+{"id": "d58", "title": "Full text search engines", "body": "A search engine builds an inverted index mapping terms to documents. Ranking functions such as BM25 sort results by relevance."}
+{"id": "d59", "title": "Ranking documents with BM25", "body": "BM25 scores documents using term frequency, inverse document frequency and length normalisation."}
+{"id": "d60", "title": "Cooking with chili and tomatoes", "body": "Tomatoes and chili peppers meet in many sauces. Fry them in oil with onions before adding stock."}

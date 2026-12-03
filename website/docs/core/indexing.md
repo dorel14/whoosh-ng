@@ -220,3 +220,30 @@ with apply_middleware_to_writer(ix.writer(), chain.middlewares) as writer:
 3. **Choose merge policy wisely**: `MERGE_SMALL` is usually fine; use `NO_MERGE` for bulk loads followed by `OPTIMIZE`
 4. **Handle locks**: Use `BufferedWriter` or `AsyncWriter` in multi-process environments
 5. **Don't forget to close**: Always call `commit()` or `cancel()` to release the write lock
+
+## Security: index files are trusted input
+
+Opening an index (`open_dir`, `FileIndex`) unpickles the schema and the segment
+list stored in the TOC file. To prevent code execution from a tampered index
+directory, these files are read with a **restricted unpickler**
+(`whoosh.util.safe_pickle`). Only classes and functions from `whoosh` and
+`whoosh_modern`, plus a few harmless stdlib types (`collections`, `datetime`,
+`decimal`, compiled regexes, ...), can be loaded. Anything else raises
+`UnsafePickleError`.
+
+If your schema uses custom analyzers, filters or fields defined in your own
+package, register it before opening the index:
+
+```python
+from whoosh.util.safe_pickle import register_safe_module
+
+register_safe_module("myapp.search")
+```
+
+Setting the environment variable `WHOOSH_NG_UNSAFE_PICKLE=1` restores plain
+`pickle` (a warning is logged once). Only use it for indexes you fully trust.
+
+:::warning
+Stored fields and postings are still decoded with `pickle`. Never open an index
+directory that comes from an untrusted source.
+:::

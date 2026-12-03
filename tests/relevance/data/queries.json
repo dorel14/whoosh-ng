@@ -1,0 +1,22 @@
+[
+  {"id": "q01", "query": "python virtual environment", "note": "stemming environments/environment, near-duplicates", "qrels": {"d07": 3, "d08": 3, "d01": 1, "d55": 1}},
+  {"id": "q02", "query": "sourdough starter", "note": "title boost", "qrels": {"d12": 3, "d11": 2}},
+  {"id": "q03", "query": "\"event horizon\"", "note": "phrase query with stemming", "qrels": {"d18": 3}},
+  {"id": "q04", "query": "tomatoes AND chili", "note": "AND", "qrels": {"d60": 3, "d15": 3}},
+  {"id": "q05", "query": "sleep OR meditation", "note": "OR", "qrels": {"d39": 3, "d40": 3, "d42": 3}},
+  {"id": "q06", "query": "capsaicin", "note": "rare term", "qrels": {"d16": 3}},
+  {"id": "q07", "query": "the python", "note": "frequent term in distractors", "qrels": {"d05": 3, "d01": 1, "d02": 1, "d03": 1, "d04": 1, "d06": 1, "d07": 1, "d08": 1, "d55": 1}},
+  {"id": "q08", "query": "running shoes", "note": "stemming running/run", "qrels": {"d27": 3, "d26": 1}},
+  {"id": "q09", "query": "electric vehicle battery", "note": "multi-doc grading", "qrels": {"d54": 3, "d51": 2}},
+  {"id": "q10", "query": "pasta", "note": "title vs body", "qrels": {"d14": 3, "d13": 3}},
+  {"id": "q11", "query": "BM25 ranking", "note": "rare term, near-duplicates", "qrels": {"d59": 3, "d58": 2}},
+  {"id": "q12", "query": "planets sun", "note": "multi-term body match", "qrels": {"d20": 3, "d21": 2}},
+  {"id": "q13", "query": "growing tomatoes", "note": "stemming growing/grow", "qrels": {"d29": 3, "d32": 1}},
+  {"id": "q14", "query": "machine learning python", "note": "multi-field", "qrels": {"d55": 3, "d56": 1}},
+  {"id": "q15", "query": "invest money long term", "note": "stemming and vocabulary mismatch", "qrels": {"d33": 3, "d34": 2, "d37": 1}},
+  {"id": "q16", "query": "piano", "note": "single term, two docs", "qrels": {"d49": 3, "d50": 2}},
+  {"id": "q17", "query": "neutron star", "note": "title and body", "qrels": {"d23": 3, "d19": 1}},
+  {"id": "q18", "query": "full text search index", "note": "mixed", "qrels": {"d58": 3, "d57": 2, "d59": 1}},
+  {"id": "q19", "query": "football final", "note": "title and body", "qrels": {"d24": 3, "d25": 1, "d28": 1}},
+  {"id": "q20", "query": "healthy habits for good sleep", "note": "stopwords and stems", "qrels": {"d40": 3, "d39": 2}}
+]

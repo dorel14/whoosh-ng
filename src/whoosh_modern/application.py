@@ -3,7 +3,7 @@
 Orchestrates DataSource -> SchemaDiscovery -> Index -> search/autocomplete/synonyms/plugins.
 
 Author: dorel14
-Version: 3.2.0
+Version: 3.3.0
 """
 
 from __future__ import annotations
@@ -57,6 +57,9 @@ class SearchApplication:
         embedding_provider: Any | None = None,
         embedding_fields: list[dict[str, str]] | None = None,
         config: Any | None = None,
+        searcher: Any | None = None,
+        fields: dict[str, Any] | None = None,
+        on_schema_change: str = "error",
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -81,8 +84,20 @@ class SearchApplication:
                 instance used to resolve embedding defaults (``source_field``,
                 ``target_field``, ``embedding_fields``) when they are not
                 explicitly provided as constructor arguments.
+            searcher: Optional searcher configuration. Can be a
+                :class:`whoosh_modern.config.models.SearcherConfig` instance,
+                or a ``dict`` that will be converted to ``SearcherConfig``.
+                When provided, ``search()`` uses the configured weighting
+                model instead of the default.
+            fields: Optional field type overrides (field types or aliases such as
+                ``"text"``/``"numeric"``) that win over schema inference.
+            on_schema_change: What to do when an existing index was built with a
+                different schema: ``"error"`` (default, raises
+                :class:`SchemaMismatchError`), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
         """
         self._source = source
+        self._fields = fields
+        self._on_schema_change = on_schema_change
         self._storage = storage
         self._index: Index | None = None
         self._schema: Any = None
@@ -93,6 +108,37 @@ class SearchApplication:
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
         self._config = config
+        self._searcher = self._resolve_searcher_config(searcher)
+
+    def close(self) -> None:
+        """Release resources owned by the application (embedding provider)."""
+        provider = self._embedding_provider
+        close = getattr(provider, "close", None)
+        if callable(close):
+            close()
+
+    def __enter__(self) -> SearchApplication:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    def _resolve_searcher_config(self, searcher: Any | None) -> Any | None:
+        """Resolve the searcher configuration.
+
+        Args:
+            searcher: Raw searcher config from constructor or config object.
+
+        Returns:
+            A ``SearcherConfig`` instance, or ``None``.
+        """
+        if searcher is None and self._config is not None:
+            return self._config.search.searcher
+        if isinstance(searcher, dict):
+            from whoosh_modern.config.models import SearcherConfig
+
+            return SearcherConfig(**searcher)
+        return searcher
 
     @property
     def index(self) -> Index:
@@ -132,7 +178,7 @@ class SearchApplication:
         if self._synonym_manager is None:
             self._synonym_manager = SynonymManager()
             if self._wiktionary_indexer is not None:
-                self._synonym_manager.import_wiktionary_index(self._wiktionary_indexer._index_dir)
+                self._synonym_manager.import_wiktionary_index(self._wiktionary_indexer._index_dir)  # pyright: ignore[reportPrivateUsage]
         return self._synonym_manager
 
     def _detect_language(self, document: dict[str, Any]) -> str | None:
@@ -171,7 +217,12 @@ class SearchApplication:
 
         index_path = self._resolve_index_path()
 
-        view = SearchView(name="search_application", source=self._source)
+        view = SearchView(
+            name="search_application",
+            source=self._source,
+            fields=self._fields,
+            on_schema_change=self._on_schema_change,
+        )
         if self._embedding_provider is not None:
             from whoosh_modern.middleware.embedding import EmbeddingMiddleware
 
@@ -188,10 +239,11 @@ class SearchApplication:
                     source_field=source_field,
                     target_field=target_field,
                     embedding_fields=embedding_fields,
+                    # Use default batch_size (32) for batch embedding optimization
                 ),
             ]
         self._index = view.build(index_path)
-        self._schema = view._schema
+        self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
         self._view = view
 
         return self
@@ -238,7 +290,13 @@ class SearchApplication:
             default_field = self._schema.names()[0] if self._schema else "content"
             parser = QueryParser(default_field, self._schema)
             query = parser.parse(query)
-        with self._index.searcher() as searcher:
+
+        weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
+        if weighting is not None:
+            searcher_obj = self._index.searcher(weighting=weighting)
+        else:
+            searcher_obj = self._index.searcher()
+        with searcher_obj as searcher:
             return searcher.search(query, **kwargs)
 
 

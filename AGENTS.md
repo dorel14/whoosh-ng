@@ -3,7 +3,7 @@
 > **Repository**: [whoosh-ng](https://github.com/dorel14/whoosh-ng)
 > **Current branch**: `master` (development: `dev`)
 > **Python**: 3.11+ required
-> **Last updated**: 2026-08-08
+> **Last updated**: 2026-11-29
 
 ---
 
@@ -65,21 +65,26 @@ whoosh-ng/
 │   ├── whoosh_modern/          # Modern extensions (data sources, views, etc.)
 │   │   ├── analysis/           # Stemmer providers
 │   │   ├── autocomplete/       # Autocomplete providers
+│   │   ├── columns/            # Vector columns
+│   │   ├── config/             # Config engine
 │   │   ├── data_sources/       # DataSource protocol + implementations
+│   │   ├── embeddings/         # Embedding providers (incl. libembedding-ng)
 │   │   ├── facets/             # FacetManager
+│   │   ├── fields/             # Modern field types
 │   │   ├── indexing/           # BatchIndexWriter, AnalyzerCache
 │   │   ├── linguistics/        # Linguistic engine (stemmers, synonyms)
 │   │   ├── middleware/         # Retry, Cache, Logging middleware
 │   │   ├── models/             # Pydantic, SQLAlchemy, SQLModel integrations
 │   │   ├── profiling/          # Benchmarking utilities
+│   │   ├── searching/          # Hybrid and vector searchers
 │   │   ├── storage/            # Storage providers
 │   │   ├── vector/             # NumpyProvider
 │   │   ├── views/              # SearchView
 │   │   ├── writer/             # Modern writers
 │   │   ├── application.py      # SearchApplication
 │   │   └── ...
-│   ├── whoosh_fastapi/         # FastAPI REST API integration
-│   └── whoosh_admin/           # Admin UI plugin
+│   ├── whoosh_fastapi/         # FastAPI REST API integration (single-module package: `__init__.py` only)
+│   └── whoosh_admin/           # Admin UI plugin (single-module package: `__init__.py` only)
 ├── tests/                      # Test suite (pytest)
 ├── benchmark/                  # Benchmarking scripts
 ├── stress/                     # Stress tests
@@ -108,7 +113,8 @@ whoosh-ng/
 ├── README.md                   # Project README
 ├── CONTRIBUTING.md             # Contributor guide
 ├── AGENTS.md                   # ← This file
-└── LICENSE.txt                 # BSD-2-Clause
+├── LICENSE                     # MIT AND BSD-2-Clause (third-party notice at the end)
+└── LICENSES/                   # BSD-2-Clause text of the original Whoosh (© Matt Chaput)
 ```
 
 **Key packages**:
@@ -127,7 +133,7 @@ whoosh-ng/
 - Python 3.11 or newer (3.12 recommended)
 - [Git](https://git-scm.com/)
 - [Ruff](https://docs.astral.sh/ruff/) for linting/formatting
-- [Mypy](https://mypy.readthedocs.io/) and [Pyright](https://microsoft.github.io/pyright/) for type checking
+- [Pyright](https://microsoft.github.io/pyright/) for type checking
 - Windows  => Powershell
 - .venv at project root
 
@@ -159,8 +165,7 @@ pre-commit install
 ```bash
 ruff check .          # lint
 ruff format .         # format
-mypy src/             # type checking
-pyright src/          # additional type checking
+pyright src/          # type checking
 pytest                # run tests
 ```
 
@@ -203,7 +208,7 @@ The `Version` should be incremented when the module's public API changes or when
 
 - Python 3.11+ type annotations on **all** public functions, methods, and module-level variables.
 - Use `from __future__ import annotations` at the top of every module (before any other imports except `__future__` and comments/docstrings).
-- **New code** must pass both `mypy --strict` and `pyright` without errors.
+- **New code** must pass `pyright` without errors.
 - **Legacy code** (`src/whoosh/` core package) has known type issues and is excluded from strict checks in CI (`legacy-typecheck.yml`). Do not introduce new type errors in legacy modules; if you must, fix existing ones in the same area.
 
 ### 4.3 Docstrings (Functions & Classes)
@@ -237,7 +242,7 @@ def search(query: str, limit: int = 10) -> SearchResults:
 - Comments should explain **why**, not **what**.
 - Use section comments to break up large functions.
 - For non-obvious algorithms, add inline comments.
-- Comment `# type: ignore[...]` is used in legacy modules to suppress mypy errors — do not remove without replacing with proper typing.
+- Comment `# type: ignore[...]` is used in legacy modules to suppress pyright errors — do not remove without replacing with proper typing.
 
 ### 4.5 Import Ordering
 
@@ -295,8 +300,7 @@ pytest tests/ --benchmark-only
 Every contribution must pass:
 ```bash
 ruff check .          # 0 errors
-mypy src/             # 0 errors (new code); legacy has thresholds
-pyright src/          # 0 errors (new code)
+pyright src/          # 0 errors (new code); legacy has thresholds
 pytest                # 100% green
 ```
 
@@ -349,7 +353,7 @@ Every new Epic/Sprint must deliver:
 - [ ] **API Reference** — `docs/api/`
 - [ ] **Migration Guide** — if breaking changes are introduced
 - [ ] **Examples** — minimal, intermediate, advanced runnable examples
-- [ ] **Changelog entry** — in `CHANGELOG.md` (English) and `CHANGELOG.fr.md` (French)
+- [ ] **Conventional commit messages** — `CHANGELOG.md` is generated by python-semantic-release from them; never edit it by hand (use a `BREAKING CHANGE:` footer for behaviour changes)
 
 ### 6.5 Archiving Policy
 
@@ -416,14 +420,15 @@ Located in `.github/workflows/`:
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `ci.yml` | PR to `dev`, push to `dev` | Lint (ruff/mypy/pyright), test matrix (3.11/3.12/3.13), build |
+| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows/macos × Python 3.11–3.14, quality (ruff check/format, pyright `src/`, build, twine check) |
+| `ci-validation.yml` | Push, PR (all branches) | Legacy code validation: pytest + coverage ≥50% on `whoosh` |
+| `sync-dev.yml` | Push to `master` | Merge `master` into `dev` |
+| `auto-merge.yml` | PR | Enable auto-merge for Dependabot PRs |
 | `legacy-typecheck.yml` | PR to `dev` | Permissive type checking for legacy `src/whoosh/` modules |
 | `semantic-release.yml` | Push to `master` | Auto-version bump, changelog, PyPI release |
 | `pages.yml` | Push to `master` | Build and deploy Docusaurus site to GitHub Pages |
 | `sync-changelog.yml` | Push to `dev` (CHANGELOG.md changes) | Auto-translate changelog to French via Gemini |
-| `sync-version.yml` | Push to `master` | Synchronize version strings across files |
 | `llms-doc.yml` | Push to `master` | Regenerate `llms.txt` / `llms-full.txt` |
-| `api-docs.yml` | Push to `master` | Generate API reference docs (pydoctor) |
 | `benchmark.yml` | Scheduled (weekly) | Run performance benchmarks |
 | `codeql.yml` | Push/PR | Security code analysis |
 | `first-interaction.yml` | New issue/PR | Welcome and label first-time contributors |
@@ -447,8 +452,7 @@ pre-commit run --all-files                  # run all pre-commit checks
 ruff check .                              # lint all files
 ruff check --fix .                        # lint + auto-fix
 ruff format .                             # format code
-mypy src/                                 # type checking (strict on new code)
-pyright src/                              # additional type checking
+pyright src/                              # type checking
 ```
 
 ### Testing
@@ -482,6 +486,8 @@ The `.kilo/` directory contains project-specific Kilo configuration:
 
 - `.kilo/kilo.jsonc` — Kilo configuration (indexing, snapshot settings)
 - `.kilo/plans/` — Planning documents, specs, and roadmaps (not published)
+- `.kilo/plans/archive/` — Executed or superseded plans
+- `.kilo/plans/1786400000000-production-readiness-review.md` — Current production readiness review and fix plan
 - `.kilo/agent-manager.json` — Agent Manager session state (UI persistence, do not edit manually)
 - `.kilo/.gitignore` — Ignores `node_modules`, `package.json`, etc.
 
@@ -527,9 +533,9 @@ If you're an AI agent assigned to a task, follow this workflow:
 3. **Locate** relevant source files using `grep` or `codebase_search`.
 4. **Write code** following the conventions in §4 (module docstrings, type annotations, Google-style docstrings).
 5. **Write tests** — new modules require >= 90% coverage.
-6. **Run quality gates**: `ruff check`, `mypy`, `pyright`, `pytest`.
+6. **Run quality gates**: `ruff check`, `pyright`, `pytest`.
 7. **Update documentation** in `website/docs/` if the change affects public API or behavior.
-8. **Update** `CHANGELOG.md` with a concise entry.
+8. **Do not edit** `CHANGELOG.md`: python-semantic-release writes it from commit messages at release time. Describe behaviour changes in the commit (`BREAKING CHANGE:` footer).
 9. **Use conventional commits** for the git commit message.
 
 ---
@@ -538,9 +544,9 @@ If you're an AI agent assigned to a task, follow this workflow:
 
 | File | Purpose |
 |---|---|
-| `pyproject.toml` | All project config: dependencies, ruff, mypy, pyright, pytest, semantic_release |
+| `pyproject.toml` | All project config: dependencies, ruff, pyright, pytest, semantic_release |
 | `pyrightconfig.json` | Pyright configuration (includes/excludes for legacy modules) |
-| `.pre-commit-config.yaml` | Pre-commit hooks: ruff, mypy, pyright, sync-version |
+| `.pre-commit-config.yaml` | Pre-commit hooks: ruff, pyright, sync-version |
 | `CONTRIBUTING.md` | Contributor workflow guide |
 | `CHANGELOG.md` | English changelog |
 | `CHANGELOG.fr.md` | French changelog (auto-translated) |

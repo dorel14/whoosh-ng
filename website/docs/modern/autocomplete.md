@@ -10,7 +10,7 @@ An optional edge-ngram style autocomplete layer for Whoosh-NG.
 ## Install
 
 ```bash
-pip install whoosh-ng[autocomplete]
+pip install whoosh-ng
 ```
 
 ## Minimal index

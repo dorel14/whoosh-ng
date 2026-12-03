@@ -60,6 +60,28 @@ schema = SchemaDiscovery.from_sample_optimized(
 )
 ```
 
+### Field options
+
+By default `from_sample` returns fields with default options (nothing stored).
+The keyword-only options build every inferred field with the settings you need,
+so the schema can be used as is to create the index:
+
+```python
+from whoosh.analysis import CharsetFilter, StandardAnalyzer
+from whoosh.support.charset import accent_map
+
+schema = SchemaDiscovery.from_sample(
+    docs,
+    stored=True,                                      # every field is stored
+    text_analyzer=StandardAnalyzer() | CharsetFilter(accent_map),  # TEXT fields
+    keyword_options={"commas": True, "lowercase": True},           # KEYWORD fields
+)
+```
+
+With any of these options, `NUMERIC` fields keep the inferred number type
+(`2.5` gives `NUMERIC(float)`). `from_sample_optimized` accepts the same
+options. `overrides` still win over inference.
+
 ## SQL Type Mapping
 
 | SQL Type | Whoosh Field |
@@ -98,3 +120,49 @@ SELECT
 FROM products p
 JOIN categories c ON p.category_id = c.id
 ```
+
+## Contractual schema
+
+Inference guesses; a contract states. Declare the types you care about and let
+discovery handle the rest. Overrides always win over inference.
+
+```python
+from whoosh_modern.data_sources.json import JSONSource
+
+source = JSONSource(
+    "songs.json",
+    overrides={"genre": "text", "year": "numeric"},  # aliases or field instances
+    exclude=["internal_notes"],
+)
+```
+
+Aliases: `text`, `keyword`, `id`, `numeric`, `datetime`, `boolean`, `stored`. An
+override naming an unknown column raises `ValueError` listing the available
+columns. `SchemaDiscovery.from_sample`, `from_result_set` and `apply_contract`
+accept the same `overrides` / `exclude` arguments; `SearchApplication(fields=...)`
+and `SearchView(fields=...)` accept aliases too.
+
+At indexing time every value is coerced to the declared field type
+(`"1999"` becomes `1999` for NUMERIC, ISO strings become `datetime` for
+DATETIME), so numeric ranges work. A value that cannot be coerced raises
+`ValidationError`.
+
+### Detecting schema drift
+
+```python
+from whoosh_modern.schema_discovery import compare_schemas, schema_fingerprint
+
+schema_fingerprint(schema)          # stable sha256, independent of field order
+diff = compare_schemas(old, new)    # SchemaDiff(added, removed, changed)
+print(diff.summary())
+```
+
+When `SearchApplication` opens an existing index whose schema differs from the
+configured one, `on_schema_change` decides what happens:
+
+| Value | Behaviour |
+|---|---|
+| `"error"` (default) | raise `SchemaMismatchError` (the diff is in `exc.diff`) |
+| `"rebuild"` | recreate the index with the new schema |
+| `"warn"` | log a warning and keep the existing index |
+| `"ignore"` | keep the existing index silently |

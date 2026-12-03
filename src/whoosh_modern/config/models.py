@@ -4,7 +4,7 @@ These models define the schema for ``whoosh-ng.yml`` / ``whoosh-ng.json``
 configuration files, enabling validation, IDE support, and hierarchical merging.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -104,6 +104,18 @@ class AIConfig(BaseModel):
     enabled: bool = False
 
 
+class SearcherConfig(BaseModel):
+    """Searcher configuration.
+
+    Attributes:
+        weighting: Optional weighting model name or class identifier
+            (e.g. ``"BM25F"``, ``"BM25"``, ``"TF_IDF"``, ``"PL2"``,
+            ``"DFree"``, ``"Frequency"``).
+    """
+
+    weighting: str | None = None
+
+
 class SearchConfig(BaseModel):
     """Search behaviour configuration.
 
@@ -111,11 +123,13 @@ class SearchConfig(BaseModel):
         fuzzy: Fuzzy search settings.
         ranking: Ranking/boost settings.
         ai: AI feature flags.
+        searcher: Searcher configuration.
     """
 
     fuzzy: FuzzyConfig = Field(default_factory=FuzzyConfig)
     ranking: RankingConfig = Field(default_factory=RankingConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
+    searcher: SearcherConfig = Field(default_factory=SearcherConfig)
 
 
 class DataSourceConfigModel(BaseModel):
@@ -177,7 +191,7 @@ class EmbeddingConfig(BaseModel):
 
     Attributes:
         provider: Embedding provider type (``"onnx"``, ``"sentence-transformers"``,
-            ``"fastembed"``).
+            ``"fastembed"``, ``"libembedding"``).
         model: Model identifier or name (e.g. ``"bge-small"``, ``"e5-small"``).
         model_path: Path to the ONNX model file.
         tokenizer_dir: Directory containing the tokenizer files.
@@ -196,9 +210,16 @@ class EmbeddingConfig(BaseModel):
             ``source_field`` and ``target_field`` defaults are ignored.
         expected_sha256: Optional SHA256 checksum for model integrity
             verification when downloading via ``EmbeddingModelManager``.
+        truncate_dim: libembedding only. Matryoshka truncation dimension.
+        cache_dir: libembedding only. Model cache directory.
+        offline: libembedding only. Never access the network.
+        max_length: libembedding only. Maximum token length.
+        backend: libembedding only. Backend selection (``"auto"``, ...).
+        show_download_progress: libembedding only. Show download progress.
+        preferred_quantization: libembedding only. Preferred quantization.
     """
 
-    provider: str | None = None
+    provider: str | None = "libembedding"
     model: str | None = None
     model_path: str | None = None
     tokenizer_dir: str | None = None
@@ -211,6 +232,13 @@ class EmbeddingConfig(BaseModel):
     target_field: str = "embedding"
     embedding_fields: list[dict[str, str]] | None = None
     expected_sha256: str | None = None
+    truncate_dim: int | None = None
+    cache_dir: str | None = None
+    offline: bool = False
+    max_length: int | None = None
+    backend: str | None = None
+    show_download_progress: bool = False
+    preferred_quantization: str | None = None
 
 
 class WhooshNGConfig(BaseModel):
@@ -246,6 +274,7 @@ __all__ = [
     "FieldConfig",
     "FuzzyConfig",
     "RankingConfig",
+    "SearcherConfig",
     "SearchConfig",
     "StorageConfigModel",
     "WhooshNGConfig",

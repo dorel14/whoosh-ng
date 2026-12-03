@@ -2,7 +2,8 @@ name: Sync Changelogs
 
 on:
   push:
-    branches: [ dev ]
+    # semantic-release writes CHANGELOG.md on master at release time.
+    branches: [ master, dev ]
     paths:
       - "CHANGELOG.md"
 
@@ -25,22 +26,19 @@ jobs:
             exit 0
           fi
 
-          # Extraire le changelog anglais
-          CHANGELOG_EN=$(cat CHANGELOG.md)
+          # Build the request with jq so quotes/newlines in the changelog stay valid JSON.
+          PROMPT="Translate this English changelog to French. Don't translate code blocks. Keep markdown formatting and the version headers (##). Output only the French translation:"
+          jq -n --arg p "$PROMPT" --rawfile c CHANGELOG.md \
+            '{contents: [{parts: [{text: ($p + "\n\n" + $c)}]}]}' > request.json
+          RESPONSE=$(curl -sf "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$GEMINI_API_KEY" \
+            -H "Content-Type: application/json" --data @request.json) || { echo "Gemini API call failed"; exit 1; }
+          rm -f request.json
 
-          # Appeler l'API Gemini
-          RESPONSE=$(curl -s "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$GEMINI_API_KEY" \
-            -H "Content-Type: application/json" \
-            -d "{
-              \"contents\": [{
-                \"parts\": [{
-                  \"text\": \"Translate this English changelog to French. Don't try to translate code blocks. Maintain markdown formatting and keep the version headers (##). Output only the French translation:\n\n${CHANGELOG_EN}\"
-                }]
-              }]
-            }")
-
-          # Extraire le texte traduit
-          TRANSLATED=$(echo "$RESPONSE" | jq -r '.candidates[0].content.parts[0].text')
+          TRANSLATED=$(echo "$RESPONSE" | jq -r '.candidates[0].content.parts[0].text // empty')
+          if [ -z "$TRANSLATED" ]; then
+            echo "Empty translation; keeping the current CHANGELOG.fr.md"
+            exit 1
+          fi
 
           # Sauvegarder
           echo "<!-- CHANGELOG FRANÇAIS - Traduit automatiquement par Gemini -->" > CHANGELOG.fr.md
@@ -52,6 +50,6 @@ jobs:
           git config --local user.name "github-actions[bot]"
           git add CHANGELOG.fr.md
           git diff --quiet && git diff --staged --quiet || (
-            git commit -m "docs: update French changelog translation" &&
+            git commit -m "docs: update French changelog translation [skip ci]" &&
             git push
           )

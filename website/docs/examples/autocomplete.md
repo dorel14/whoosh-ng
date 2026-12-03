@@ -10,7 +10,7 @@ Whoosh-NG provides autocomplete functionality through the `whoosh_modern.autocom
 ## Install
 
 ```bash
-pip install "whoosh-ng[autocomplete]"
+pip install whoosh-ng
 ```
 
 ## Schema with Keyword Field for Terms
@@ -77,7 +77,7 @@ async def suggest(q: str, limit: int = 5):
 
 ## Key Points
 
-- Install with `pip install whoosh-ng[autocomplete]`.
+- Install with `pip install whoosh-ng`.
 - Use `KEYWORD` fields to store multi-value tags/terms.
 - Use `create_autocomplete("inverted")` to create a provider.
 - The `InvertedIndexAutocomplete` provider supports prefix matching with scoring.

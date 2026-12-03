@@ -5,13 +5,12 @@ Requires the optional ``langdetect`` package::
     pip install whoosh-ng[language-detection]
 
 Author: dorel14
-Version: 1.0.0
+Version: 1.1.0
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
@@ -22,22 +21,25 @@ class LangDetectProvider(LanguageDetector):
     """Language detector wrapping the optional ``langdetect`` library.
 
     Args:
-        **kwargs: Optional keyword arguments forwarded to
-            ``langdetect.detect_langs`` (e.g. ``seed``).
+        seed: Optional seed applied to ``langdetect.DetectorFactory`` for
+            reproducible results.
+        min_confidence: Minimum probability of the top candidate. Detections
+            below this threshold return ``""``.
     """
 
-    def __init__(self, **kwargs: Any) -> None:
+    def __init__(self, *, seed: int | None = None, min_confidence: float = 0.0) -> None:
         """Initialize the detector.
 
         Args:
-            **kwargs: Optional keyword arguments forwarded to
-                ``langdetect.detect_langs``.
+            seed: Optional seed for ``langdetect.DetectorFactory``. The seed is
+                process-global in ``langdetect``.
+            min_confidence: Minimum probability of the top candidate.
 
         Raises:
             ImportError: If ``langdetect`` is not installed.
         """
         try:
-            import langdetect  # pyright: ignore[reportMissingImports]
+            import langdetect  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
 
             _ = langdetect  # mark as used for type checkers
         except ImportError as exc:
@@ -45,7 +47,9 @@ class LangDetectProvider(LanguageDetector):
                 "langdetect is required for LangDetectProvider. "
                 "Install it with: pip install whoosh-ng[language-detection]"
             ) from exc
-        self._kwargs = kwargs
+        if seed is not None:
+            langdetect.DetectorFactory.seed = seed
+        self._min_confidence = min_confidence
 
     def detect(self, text: str) -> str:
         """Detect the language of the given text.
@@ -54,11 +58,25 @@ class LangDetectProvider(LanguageDetector):
             text: The text to analyze.
 
         Returns:
-            An ISO 639-1 language code (e.g. ``"fr"``).
+            An ISO 639-1 language code (e.g. ``"fr"``), or ``""`` when the text
+            is blank, has no detectable features, or the top candidate's
+            probability is below ``min_confidence``.
         """
-        import langdetect  # pyright: ignore[reportMissingImports]
+        if not text or not text.strip():
+            return ""
 
-        langs = langdetect.detect_langs(text)
+        import langdetect  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
+        from langdetect.lang_detect_exception import (  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
+            LangDetectException,
+        )
+
+        try:
+            langs = langdetect.detect_langs(text)
+        except LangDetectException:
+            return ""
         if not langs:
             return ""
-        return str(langs[0].lang)
+        top = langs[0]
+        if float(top.prob) < self._min_confidence:
+            return ""
+        return str(top.lang)

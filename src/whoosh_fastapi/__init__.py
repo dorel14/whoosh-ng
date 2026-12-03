@@ -16,17 +16,21 @@ Version: 3.0.0
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
-from whoosh.index import Index
+from whoosh.index import Index, LockError
+from whoosh.index import IndexError as WhooshIndexError
 from whoosh.util.async_utils import run_sync
 
 logger = logging.getLogger(__name__)
 
 try:
-    from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+    from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+    from fastapi.responses import JSONResponse
     from pydantic import BaseModel
 
     class SearchRequest(BaseModel):
@@ -75,12 +79,17 @@ try:
 
         status: str
 
-    def _run_search(index: Index, query: str, **kwargs: Any) -> tuple[list[dict[str, Any]], int]:
+    def _run_search(
+        index: Index, query: str, timelimit: float | None = None, **kwargs: Any
+    ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
 
         Args:
             index: An open Whoosh Index instance to search.
             query: The query string to parse and execute.
+            timelimit: Optional time budget in seconds. When exceeded, the
+                collector stops the search and ``whoosh.searching.TimeLimit``
+                is raised (partial results are discarded).
             **kwargs: Additional keyword arguments forwarded to the searcher
                 (e.g. ``limit``, ``offset``).
 
@@ -95,17 +104,75 @@ try:
             default_field = index.schema.names()[0] if index.schema.names() else "content"
             parser = QueryParser(default_field, index.schema)
             parsed_query = parser.parse(query)
-            results = searcher.search(parsed_query, **kwargs)
+            if timelimit is None:
+                results = searcher.search(parsed_query, **kwargs)
+            else:
+                from whoosh.collectors import TimeLimitCollector
+
+                # use_alarm=False: signal handlers can only be set in the main
+                # thread, and this runs in a worker thread.
+                collector = TimeLimitCollector(
+                    searcher.collector(**kwargs), timelimit, use_alarm=False
+                )
+                searcher.search_with_collector(parsed_query, collector)
+                results = collector.results()
             hits = [
                 {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)} for hit in results
             ]
             return hits, len(results)
+
+    #: Maximum accepted length of a query string.
+    MAX_QUERY_LENGTH = 1000
+
+    def _check_query(q: str) -> None:
+        """Reject over-long query strings with HTTP 422."""
+        if len(q) > MAX_QUERY_LENGTH:
+            raise HTTPException(
+                status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
+            )
+
+    def _check_limit(limit: int, max_limit: int) -> None:
+        """Reject a ``limit`` outside ``1..max_limit`` with HTTP 422."""
+        if limit < 1 or limit > max_limit:
+            raise HTTPException(status_code=422, detail=f"limit must be between 1 and {max_limit}")
+
+    #: Extra seconds the event loop waits beyond ``search_timeout`` so the
+    #: collector-level ``TimeLimit`` normally fires first.
+    _TIMEOUT_GRACE = 1.0
+
+    def _error(status: int, code: str, message: str) -> JSONResponse:
+        """Build the stable error body ``{"error": {"code", "message"}}``."""
+        return JSONResponse(
+            status_code=status, content={"error": {"code": code, "message": message}}
+        )
+
+    def _map_exception(exc: Exception) -> JSONResponse:
+        """Translate a core exception into a stable, non-leaking JSON error."""
+        from whoosh.fields import UnknownFieldError
+        from whoosh.qparser.common import QueryParserError
+        from whoosh.searching import TimeLimit
+
+        if isinstance(exc, TimeLimit | TimeoutError):
+            return _error(504, "search_timeout", "Search timed out")
+        if isinstance(exc, QueryParserError | UnknownFieldError):
+            return _error(400, "invalid_query", "Invalid query")
+        if isinstance(exc, WhooshIndexError | FileNotFoundError):
+            logger.error("Index unavailable: %s", exc)
+            return _error(503, "index_unavailable", "Index unavailable")
+        if isinstance(exc, LockError):
+            logger.error("Index locked: %s", exc)
+            return _error(503, "index_locked", "Index is locked, retry later")
+        logger.error("Unexpected error", exc_info=exc)
+        return _error(500, "internal_error", "Internal server error")
 
     def create_app(
         index: Index,
         *,
         prefix: str = "/api/v1",
         autocomplete: Any = None,
+        auth: Callable[..., Any] | None = None,
+        max_limit: int = 100,
+        search_timeout: float | None = 10.0,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -114,12 +181,29 @@ try:
             prefix: API endpoint prefix (default: ``/api/v1``).
             autocomplete: Optional AutocompleteProvider for the autocomplete
                 endpoint.
+            auth: Optional FastAPI dependency applied to every route except
+                ``/health``. It should raise ``HTTPException`` (401/403) to
+                reject a request.
+            max_limit: Upper bound for ``limit`` parameters; larger or
+                non-positive values are rejected with HTTP 422.
+            search_timeout: Seconds allowed for a search (default 10.0,
+                ``None`` disables). The search runs in a worker thread under a
+                whoosh ``TimeLimitCollector`` and an outer ``asyncio`` timeout.
+                On expiry the response is HTTP 504 ``search_timeout``; partial
+                results are never returned.
+
+        Search and suggest errors use the shape
+        ``{"error": {"code": ..., "message": ...}}``: 400 ``invalid_query``,
+        503 ``index_unavailable`` / ``index_locked``, 504 ``search_timeout``,
+        500 ``internal_error`` (details are logged, never returned).
+        Auth and validation errors keep FastAPI's ``{"detail": ...}`` shape.
 
         Returns:
             A configured FastAPI application with search, autocomplete,
             suggest, and health routes mounted under the given prefix.
         """
         app = FastAPI(title="Whoosh-NG API", version="5.1.0")
+        guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)
         async def health_check() -> dict[str, str]:
@@ -130,32 +214,45 @@ try:
             """
             return {"status": "ok"}
 
-        @app.post(f"{prefix}/search", response_model=SearchResponse)
-        async def search_endpoint(request: SearchRequest) -> dict[str, Any]:
+        @app.post(f"{prefix}/search", response_model=SearchResponse, dependencies=guard)
+        async def search_endpoint(request: SearchRequest) -> Any:
             """Search endpoint.
 
             summary: Search
             description: Executes a search query against the configured Whoosh-NG
                 index and returns matching documents with scores and total count.
             """
+            _check_query(request.q)
+            _check_limit(request.limit, max_limit)
             kwargs: dict[str, Any] = {"limit": request.limit}
-            hits, total = await run_sync(_run_search, index, request.q, **kwargs)
+            try:
+                if search_timeout is None:
+                    hits, total = await run_sync(_run_search, index, request.q, **kwargs)
+                else:
+                    hits, total = await asyncio.wait_for(
+                        run_sync(_run_search, index, request.q, search_timeout, **kwargs),
+                        timeout=search_timeout + _TIMEOUT_GRACE,
+                    )
+            except Exception as exc:
+                return _map_exception(exc)
             return {"hits": hits, "total": total, "limit": request.limit, "offset": request.offset}
 
-        @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse)
-        async def autocomplete_endpoint(q: str) -> dict[str, Any]:
+        @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
+        async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
             """Autocomplete endpoint.
 
             summary: Autocomplete
             description: Returns autocomplete suggestions for the given query
                 prefix using the configured AutocompleteProvider.
             """
+            _check_query(q)
+            _check_limit(limit, max_limit)
             if autocomplete is None:
                 return {"suggestions": []}
-            hits = autocomplete.search(q, limit=10)
+            hits = autocomplete.search(q, limit=limit)
             return {"suggestions": [hit.text for hit in hits]}
 
-        @app.websocket(f"{prefix}/autocomplete/ws")
+        @app.websocket(f"{prefix}/autocomplete/ws", dependencies=guard)
         async def autocomplete_ws(websocket: WebSocket) -> None:
             """WebSocket autocomplete endpoint.
 
@@ -190,6 +287,14 @@ try:
                             {"error": "Invalid 'limit' value. Must be an integer."}
                         )
                         continue
+                    if not 1 <= limit <= max_limit:
+                        await websocket.send_json(
+                            {"error": f"'limit' must be between 1 and {max_limit}."}
+                        )
+                        continue
+                    if not isinstance(query, str) or len(query) > MAX_QUERY_LENGTH:
+                        await websocket.send_json({"error": "Invalid or too long 'q'."})
+                        continue
                     if autocomplete is None:
                         await websocket.send_json({"suggestions": []})
                     else:
@@ -202,33 +307,47 @@ try:
                 with suppress(RuntimeError):
                     await websocket.send_json({"error": "Internal server error"})
 
-        @app.get(f"{prefix}/suggest")
-        async def suggest_endpoint(q: str) -> dict[str, Any]:
+        @app.get(f"{prefix}/suggest", dependencies=guard)
+        async def suggest_endpoint(q: str) -> Any:
             """Suggest endpoint.
 
             summary: Suggest
             description: Returns spelling suggestions for the given query term
                 using the Whoosh-NG spell-checker.
             """
+            _check_query(q)
             try:
                 with index.searcher() as searcher:
                     fieldname = index.schema.names()[0] if index.schema.names() else "content"
                     suggestions = searcher.suggest(fieldname, q)
                     return {"suggestions": suggestions}
-            except Exception:
-                return {"suggestions": []}
+            except Exception as exc:
+                return _map_exception(exc)
 
         return app
 
-    def mount(app: FastAPI, index: Index, *, prefix: str = "/api/v1") -> None:
+    def mount(
+        app: FastAPI,
+        index: Index,
+        *,
+        prefix: str = "/api/v1",
+        auth: Callable[..., Any] | None = None,
+        max_limit: int = 100,
+        search_timeout: float | None = 10.0,
+    ) -> None:
         """Mount Whoosh-NG API routes onto an existing FastAPI application.
 
         Args:
             app: Existing FastAPI application to mount routes on.
             index: Index instance to expose via the mounted routes.
             prefix: API endpoint prefix (default: ``/api/v1``).
+            auth: Optional auth dependency, see :func:`create_app`.
+            max_limit: Upper bound for ``limit`` parameters.
+            search_timeout: Search time budget, see :func:`create_app`.
         """
-        api_app = create_app(index, prefix=prefix)
+        api_app = create_app(
+            index, prefix=prefix, auth=auth, max_limit=max_limit, search_timeout=search_timeout
+        )
         app.mount(prefix, api_app)
 
 except ImportError as exc:

@@ -1,7 +1,7 @@
 """Engine for building an ``EmbeddingProvider`` from ``WhooshNGConfig.embedding``.
 
 Author: dorel14
-Version: 3.1.0
+Version: 3.2.0
 """
 
 from __future__ import annotations
@@ -45,6 +45,30 @@ class EmbeddingEngine:
             )
             return None
         provider_type = embedding_config.provider.lower()
+        if provider_type == "libembedding":
+            try:
+                from whoosh_modern.embeddings.libembedding_provider import (
+                    LibEmbeddingProvider,
+                )
+
+                return LibEmbeddingProvider(
+                    model_name=embedding_config.model or "balanced",
+                    pooling=embedding_config.pooling or "mean",
+                    batch_size=embedding_config.batch_size,
+                    cache_size=256 if embedding_config.cache else None,
+                    truncate_dim=embedding_config.truncate_dim,
+                    cache_dir=embedding_config.cache_dir,
+                    offline=embedding_config.offline,
+                    max_length=embedding_config.max_length,
+                    backend=embedding_config.backend,
+                    show_download_progress=embedding_config.show_download_progress,
+                    preferred_quantization=embedding_config.preferred_quantization,
+                )
+            except ImportError as exc:
+                raise ImportError(
+                    "LibEmbeddingProvider requires libembedding-ng. "
+                    "Install with: pip install whoosh-ng[libembedding]"
+                ) from exc
         if provider_type == "fastembed":
             try:
                 from whoosh_modern.embeddings.fastembed_provider import FastEmbedProvider
