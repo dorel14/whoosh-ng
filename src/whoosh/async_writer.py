@@ -141,10 +141,14 @@ class AsyncWriter(IndexWriter):
                         pause = max(0.0, min(pause, deadline - time.monotonic()))
                     time.sleep(pause)
 
+            # Replay, clear and publish the writer under one lock: a concurrent
+            # _record either lands in the buffer before the replay or goes
+            # straight to the writer after it, so nothing is lost or reordered.
             with self._events_lock:
-                pending = list(self.events)
-            for method, args, kwargs in pending:
-                getattr(writer, method)(*args, **kwargs)
+                for method, args, kwargs in self.events:
+                    getattr(writer, method)(*args, **kwargs)
+                self.events.clear()
+                self._writer = writer
             writer.commit(*commit_args, **commit_kwargs)
             self._committed = True
         except BaseException as e:  # surface to the awaiting coroutine
