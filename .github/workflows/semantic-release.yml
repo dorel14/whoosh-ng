@@ -198,7 +198,13 @@ jobs:
             git add "website/i18n/$lang/docusaurus-plugin-content-docs/current/api/reference.md" || true
           done
 
-          git diff --quiet && git diff --staged --quiet || (git commit -m "docs: update changelog and API docs [skip ci]" && git push)
+          # Version stamps written by the "Update docs" and "Sync version
+          # strings" steps (README, Jekyll config, package __init__ files...).
+          git add -u
+
+          # Commit only when something is staged: unstaged leftovers must not
+          # trigger an empty commit (exit 1).
+          git diff --staged --quiet || (git commit -m "docs: update changelog and API docs [skip ci]" && git push)
 
       - name: Trigger Pages deployment
         if: steps.should_release.outputs.should_release == 'true'
