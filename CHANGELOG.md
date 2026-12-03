@@ -9,11 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **[Schema]** `SchemaDiscovery.from_sample` / `from_sample_optimized`: keyword-only
-  `stored`, `text_analyzer` and `keyword_options` build inferred fields ready for indexing
-  (stored values, custom TEXT analyzer such as accent folding, KEYWORD `commas`/`lowercase`).
-  When used, `NUMERIC` fields keep the inferred `numtype` (`float` values give
-  `NUMERIC(float)`). Defaults unchanged.
 - **[Core]** `open_dir(..., recover=True)` / `FileIndex(recover=True)`: when the latest TOC is
   corrupted, serve the newest older readable generation and log a warning; the next commit
   writes a new generation on top. Default unchanged (`IndexCorruptedError`).

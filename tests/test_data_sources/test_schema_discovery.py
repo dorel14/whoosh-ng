@@ -175,6 +175,10 @@ class TestSchemaDiscoveryFieldOptions:
         assert schema["score"].numtype is float
         assert schema["count"].numtype is int
 
+    def test_numeric_mixed_int_float_gives_float(self):
+        schema = SchemaDiscovery.from_sample([{"x": 1}, {"x": 2.5}, {"x": 3}], stored=True)
+        assert schema["x"].numtype is float
+
     def test_text_analyzer(self):
         analyzer = StandardAnalyzer() | CharsetFilter(accent_map)
         schema = SchemaDiscovery.from_sample(self.DOCS, text_analyzer=analyzer)

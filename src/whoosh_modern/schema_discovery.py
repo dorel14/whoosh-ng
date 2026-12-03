@@ -396,7 +396,12 @@ class SchemaDiscovery:
         built: dict[str, Any] = {}
         for field_name, instances in samples.items():
             winner = Counter(type(i) for i in instances).most_common(1)[0][0]
-            representative = next(i for i in instances if type(i) is winner)
+            matching = [i for i in instances if type(i) is winner]
+            # Mixed int/float samples: float wins so no value is truncated.
+            float_numeric = next(
+                (i for i in matching if getattr(i, "numtype", None) is float), None
+            )
+            representative = float_numeric or matching[0]
             built[field_name] = SchemaDiscovery._configure_field(
                 representative,
                 stored=stored,
