@@ -105,6 +105,9 @@ api = [
   "fastapi",
   "uvicorn[standard]",
   "orjson",
+  # opentelemetry-api 1.46.0 changed get_logger(); fastapi 0.165.1 native
+  # telemetry crashes on every request with it. Drop once upstream is fixed.
+  "opentelemetry-api<1.46",
 ]
 metrics = [
   "prometheus-client",
