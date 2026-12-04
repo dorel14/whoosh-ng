@@ -10,6 +10,7 @@ import pytest
 
 from whoosh import fields, index
 from whoosh.filedb.structfile import StructFile
+from whoosh.qparser import QueryParser
 
 
 class _Evil:
@@ -70,8 +71,6 @@ def test_index_end_to_end(tmp_path):
 
     ix2 = index.open_dir(str(tmp_path))
     with ix2.searcher() as s:
-        from whoosh.qparser import QueryParser
-
         q = QueryParser("title", schema).parse("hello")
         res = s.search(q, limit=None)
         assert len(res) == 5
