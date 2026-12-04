@@ -15,33 +15,39 @@ class MiddlewareWriter:
 
     This wrapper intercepts add_document, update_document, delete_document,
     and commit calls to run middleware before/after operations.
+
+    A middleware may hold a document back by setting
+    ``context.metadata["defer_index"]`` (e.g. batch embedding). Such a
+    middleware exposes ``drain_ready()``, returning the documents it has
+    released, and optionally ``flush()`` (release everything it holds) and
+    ``discard_pending()`` (drop everything it holds). Each released document
+    is written with the operation it was submitted with: a deferred
+    ``update_document`` stays an update.
     """
 
     def __init__(self, writer: Any, chain: MiddlewareChain) -> None:
         self._writer = writer
         self._chain = chain
+        # id(document) -> (document, "add" | "update") for deferred documents.
+        # Holding the document keeps its id from being reused.
+        self._deferred: dict[int, tuple[dict, str]] = {}
 
     def add_document(self, **fields) -> None:
-        ctx = MiddlewareContext("add_document")
-        ctx.document = dict(fields)
-        ctx = self._chain.run_before("before_index", ctx)
-        try:
-            if not ctx.metadata.get("defer_index"):
-                self._writer.add_document(**ctx.document)
-            self._write_ready(self._writer.add_document)
-            ctx = self._chain.run_after("after_index", ctx)
-        except Exception as exc:
-            self._chain.run_on_error(ctx, exc)
-            raise
+        self._index_document("add", "add_document", fields)
 
     def update_document(self, **fields) -> None:
-        ctx = MiddlewareContext("update_document")
+        self._index_document("update", "update_document", fields)
+
+    def _index_document(self, mode: str, operation: str, fields: dict) -> None:
+        ctx = MiddlewareContext(operation)
         ctx.document = dict(fields)
         ctx = self._chain.run_before("before_index", ctx)
         try:
-            if not ctx.metadata.get("defer_index"):
-                self._writer.update_document(**ctx.document)
-            self._write_ready(self._writer.update_document)
+            if ctx.metadata.get("defer_index"):
+                self._deferred[id(ctx.document)] = (ctx.document, mode)
+            else:
+                self._write(mode, ctx.document)
+            self._write_ready()
             ctx = self._chain.run_after("after_index", ctx)
         except Exception as exc:
             self._chain.run_on_error(ctx, exc)
@@ -59,38 +65,58 @@ class MiddlewareWriter:
             self._chain.run_on_error(ctx, exc)
             raise
 
-    def _write_ready(self, write: Any) -> None:
+    def _write(self, mode: str, document: dict) -> None:
+        if mode == "update":
+            self._writer.update_document(**document)
+        else:
+            self._writer.add_document(**document)
+
+    def _write_ready(self) -> None:
         for mw in self._chain._middlewares:
             drain = getattr(mw, "drain_ready", None)
             if drain is not None:
                 for doc in drain():
-                    write(**doc)
+                    _, mode = self._deferred.pop(id(doc), (doc, "add"))
+                    self._write(mode, doc)
 
     def _flush_pending(self) -> None:
         for mw in self._chain._middlewares:
             flush = getattr(mw, "flush", None)
             if flush is not None:
                 flush()
-        self._write_ready(self._writer.add_document)
+        self._write_ready()
 
-    def commit(self) -> None:
+    def _discard_pending(self) -> None:
+        for mw in self._chain._middlewares:
+            discard = getattr(mw, "discard_pending", None)
+            if discard is not None:
+                discard()
+        self._deferred.clear()
+
+    def commit(self, **kwargs) -> None:
         ctx = MiddlewareContext("commit")
         try:
             self._flush_pending()
-            self._writer.commit()
+            self._writer.commit(**kwargs)
             ctx = self._chain.run_after("on_commit", ctx)
         except Exception as exc:
             self._chain.run_on_error(ctx, exc)
             raise
 
     def cancel(self) -> None:
+        self._discard_pending()
         self._writer.cancel()
 
     def __enter__(self) -> MiddlewareWriter:
         return self
 
-    def __exit__(self, *args) -> None:
-        self._writer.__exit__(*args)
+    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+        # Go through commit()/cancel() so documents held by middleware are
+        # written (or dropped) instead of being lost by the inner writer.
+        if exc_type is None:
+            self.commit()
+        else:
+            self.cancel()
 
 
 class MiddlewareSearcher:
