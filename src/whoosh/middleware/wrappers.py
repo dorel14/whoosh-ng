@@ -1,13 +1,18 @@
 # type: ignore
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import logging
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from whoosh.index import Index
 
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
+
+logger = logging.getLogger(__name__)
+
+_WriteMode = Literal["add", "update"]
 
 
 class MiddlewareWriter:
@@ -30,7 +35,7 @@ class MiddlewareWriter:
         self._chain = chain
         # id(document) -> (document, "add" | "update") for deferred documents.
         # Holding the document keeps its id from being reused.
-        self._deferred: dict[int, tuple[dict, str]] = {}
+        self._deferred: dict[int, tuple[dict, _WriteMode]] = {}
 
     def add_document(self, **fields) -> None:
         self._index_document("add", "add_document", fields)
@@ -38,7 +43,7 @@ class MiddlewareWriter:
     def update_document(self, **fields) -> None:
         self._index_document("update", "update_document", fields)
 
-    def _index_document(self, mode: str, operation: str, fields: dict) -> None:
+    def _index_document(self, mode: _WriteMode, operation: str, fields: dict) -> None:
         ctx = MiddlewareContext(operation)
         ctx.document = dict(fields)
         ctx = self._chain.run_before("before_index", ctx)
@@ -65,7 +70,7 @@ class MiddlewareWriter:
             self._chain.run_on_error(ctx, exc)
             raise
 
-    def _write(self, mode: str, document: dict) -> None:
+    def _write(self, mode: _WriteMode, document: dict) -> None:
         if mode == "update":
             self._writer.update_document(**document)
         else:
@@ -76,7 +81,16 @@ class MiddlewareWriter:
             drain = getattr(mw, "drain_ready", None)
             if drain is not None:
                 for doc in drain():
-                    _, mode = self._deferred.pop(id(doc), (doc, "add"))
+                    entry = self._deferred.pop(id(doc), None)
+                    if entry is None:
+                        logger.warning(
+                            "%s released a document this writer did not defer; "
+                            "writing it with add_document",
+                            mw.__class__.__name__,
+                        )
+                        mode: _WriteMode = "add"
+                    else:
+                        mode = entry[1]
                     self._write(mode, doc)
 
     def _flush_pending(self) -> None:
