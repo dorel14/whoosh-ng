@@ -146,7 +146,7 @@ class BatchAnalyzer:
         self,
         writer: Any,
         batch_size: int = 5000,
-        cache_size: int = 10000,
+        cache_size: int | None = None,
         schema_fields: set[str] | None = None,
     ) -> None:
         """Initialize the batch analyzer.
@@ -154,14 +154,14 @@ class BatchAnalyzer:
         Args:
             writer: The index writer to add documents to.
             batch_size: Number of documents processed per batch. Defaults to 5000.
-            cache_size: Ignored. Kept for backwards compatibility: the former
-                per-document cache keyed documents on their joined string
-                values, so two different documents could share a key and the
-                second one was indexed with the first one's content.
+            cache_size: Deprecated and ignored, kept for backwards
+                compatibility. The former per-document cache keyed documents
+                on their joined string values, so two different documents
+                could share a key and the second one was indexed with the
+                first one's content.
             schema_fields: Optional set of field names to keep. If ``None``,
                 all fields are kept.
         """
-        del cache_size
         self._writer = writer
         self._batch_size = batch_size
         self._schema_fields = schema_fields
