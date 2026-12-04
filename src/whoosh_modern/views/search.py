@@ -16,7 +16,9 @@ from typing import Any, cast
 
 from whoosh.fields import Schema
 from whoosh.index import create_in, exists_in, open_dir
+from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
+from whoosh.middleware.wrappers import MiddlewareWriter
 from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
 from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
@@ -147,11 +149,9 @@ class SearchView:
             self._index = create_in(index_path, schema)
 
         # Populate index
-        writer = self._index.writer()
-        for doc in self.source.iter_documents():
-            self._write_doc(writer, doc, schema)
-        self._flush_middleware(writer)
-        writer.commit()
+        with self._middleware_writer(self._index.writer()) as writer:
+            for doc in self.source.iter_documents():
+                writer.add_document(**self._coerce_doc(doc, schema))
 
         self._store_schema_metadata()
 
@@ -178,13 +178,11 @@ class SearchView:
         since = self._last_sync_value if self._last_sync_value else datetime.min
 
         count = 0
-        writer = self._index.writer()
         schema = self._schema if self._schema is not None else self.source.discover_schema()
-        for doc in self.source.iter_changes(since):
-            self._write_doc(writer, doc, schema, update=True)
-            count += 1
-        self._flush_middleware(writer, update=True)
-        writer.commit()
+        with self._middleware_writer(self._index.writer()) as writer:
+            for doc in self.source.iter_changes(since):
+                writer.update_document(**self._coerce_doc(doc, schema))
+                count += 1
 
         if count > 0:
             self._last_sync_value = datetime.now()
@@ -208,12 +206,10 @@ class SearchView:
         schema = self._apply_field_overrides(schema)
 
         count = 0
-        writer = self._index.writer()
-        for doc in self.source.iter_documents():
-            self._write_doc(writer, doc, schema)
-            count += 1
-        self._flush_middleware(writer)
-        writer.commit()
+        with self._middleware_writer(self._index.writer()) as writer:
+            for doc in self.source.iter_documents():
+                writer.add_document(**self._coerce_doc(doc, schema))
+                count += 1
         return count
 
     def validate(self) -> list[ValidationResult]:
@@ -262,13 +258,29 @@ class SearchView:
 
         return Schema(**fields)
 
+    def _coerce_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any]:
+        """Keep the schema fields of a document, coerced to their declared type.
+
+        Args:
+            doc: Source document as a dict.
+            schema: The Whoosh Schema to use for type checking.
+
+        Returns:
+            A new dict holding only the schema fields.
+        """
+        return {
+            field_name: coerce_for_field(doc[field_name], field_type, field_name)
+            for field_name, field_type in schema.items()
+            if field_name in doc
+        }
+
     def _prepare_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any]:
         """Prepare a document for indexing.
 
-        Preserves list/tuple values as multi-valued fields instead of
-        joining them into a single string. Converts non-string scalar values
-        (e.g. integers from SQL) to strings for Whoosh compatibility.
-        Runs middleware ``before_index`` hooks when configured.
+        Coerces the schema fields (see :meth:`_coerce_doc`) and runs the
+        middleware ``before_index`` hooks. Indexing itself goes through
+        :meth:`_middleware_writer`, which runs the same hooks; this helper
+        only previews the result.
 
         Args:
             doc: Source document as a dict.
@@ -277,64 +289,28 @@ class SearchView:
         Returns:
             Prepared document dict ready for indexing.
         """
-        return self._prepare_doc_ext(doc, schema)[0]
+        prepared = self._coerce_doc(doc, schema)
+        if not self.middleware:
+            return prepared
+        context = MiddlewareContext("index")
+        context.document = prepared
+        context = MiddlewareChain(list(self.middleware)).run_before("before_index", context)
+        return context.document if context.document is not None else prepared
 
-    def _prepare_doc_ext(self, doc: dict[str, Any], schema: Schema) -> tuple[dict[str, Any], bool]:
-        """Prepare a document and report whether middleware deferred it.
+    def _middleware_writer(self, writer: Any) -> MiddlewareWriter:
+        """Wrap a writer so documents go through the middleware chain.
+
+        The wrapper handles documents deferred by middleware (batch
+        embedding): they are written with their original operation before
+        the commit, and dropped if the write is cancelled.
 
         Args:
-            doc: Source document as a dict.
-            schema: The Whoosh Schema to use for type checking.
+            writer: The index writer to wrap.
 
         Returns:
-            Tuple of the prepared document and a ``deferred`` flag. A deferred
-            document is held by a middleware (e.g. batch embedding) and will be
-            handed back through ``drain_ready()``.
+            The wrapping :class:`~whoosh.middleware.wrappers.MiddlewareWriter`.
         """
-        prepared: dict[str, Any] = {}
-        for field_name, field_type in schema.items():
-            if field_name in doc:
-                # Coerce to the declared type so the contract holds at index time.
-                prepared[field_name] = coerce_for_field(doc[field_name], field_type, field_name)
-
-        deferred = False
-        if self.middleware:
-            context = MiddlewareContext("index")
-            context.document = prepared
-            for middleware in self.middleware:
-                context = middleware.before_index(context)
-            if context.document is not None:
-                prepared = context.document
-            deferred = bool(context.metadata.get("defer_index"))
-
-        return prepared, deferred
-
-    def _write_doc(
-        self, writer: Any, doc: dict[str, Any], schema: Schema, update: bool = False
-    ) -> None:
-        """Run middleware on a document and write it (or defer it)."""
-        prepared, deferred = self._prepare_doc_ext(doc, schema)
-        write = writer.update_document if update else writer.add_document
-        if not deferred:
-            write(**prepared)
-        self._write_ready(writer, update)
-
-    def _write_ready(self, writer: Any, update: bool = False) -> None:
-        """Write documents that middleware released via ``drain_ready()``."""
-        write = writer.update_document if update else writer.add_document
-        for middleware in self.middleware:
-            drain = getattr(middleware, "drain_ready", None)
-            if drain is not None:
-                for ready in drain():
-                    write(**ready)
-
-    def _flush_middleware(self, writer: Any, update: bool = False) -> None:
-        """Flush buffered middleware documents; call before ``writer.commit()``."""
-        for middleware in self.middleware:
-            flush = getattr(middleware, "flush", None)
-            if flush is not None:
-                flush()
-        self._write_ready(writer, update)
+        return MiddlewareWriter(writer, MiddlewareChain(list(self.middleware)))
 
     def _store_schema_metadata(self) -> None:
         """Store schema version and update timestamp in a sidecar JSON file.

@@ -10,6 +10,9 @@ through the standard hooks (``before_index``/``after_index``/``before_search``/
 :class:`MiddlewarePipeline` is a thin wrapper around ``MiddlewareChain`` that
 executes a callable through the chain hooks and returns its result.
 
+``CacheMiddleware`` is the core :class:`whoosh.middleware.base.CacheMiddleware`,
+re-exported here for backwards compatibility.
+
 Author: dorel14
 Version: 3.0.0
 """
@@ -22,7 +25,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from whoosh.middleware.base import Middleware
+from whoosh.middleware.base import CacheMiddleware, Middleware
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 
@@ -322,128 +325,6 @@ class LoggingMiddleware(Middleware):
             return result
 
         return wrapped
-
-
-class CacheMiddleware(Middleware):
-    """Cache results to avoid redundant computation.
-
-    In the core chain the cache is keyed on ``context.query``:
-    :meth:`before_search` injects a previously stored result into
-    ``context.results`` (also flagged in ``context.metadata["_cached"]``) and
-    :meth:`after_search` stores fresh results.  :meth:`wrap` keeps the
-    historical behaviour of caching a callable's result keyed on its
-    arguments.  Both paths share the same bounded store and statistics.
-
-    Args:
-        maxsize: Maximum number of cached entries.  When full, the oldest
-            entry (insertion order) is evicted.
-    """
-
-    def __init__(self, maxsize: int = 128) -> None:
-        self._cache: dict[str, Any] = {}
-        self._maxsize = maxsize
-        self._hits = 0
-        self._misses = 0
-
-    # -- core hooks ---------------------------------------------------
-
-    def before_search(self, context: MiddlewareContext) -> MiddlewareContext:
-        """Serve a cached result for the context query when available.
-
-        Args:
-            context: The current middleware context.
-
-        Returns:
-            The context, possibly populated with the cached results.
-        """
-        key = self._query_key(context)
-        if key is not None and key in self._cache:
-            self._hits += 1
-            context.results = self._cache[key]
-            context.metadata["_cached"] = True
-        return context
-
-    def after_search(self, context: MiddlewareContext) -> MiddlewareContext:
-        """Store the search results for the context query.
-
-        Args:
-            context: The current middleware context.
-
-        Returns:
-            The unchanged context.
-        """
-        key = self._query_key(context)
-        if key is None or context.results is None:
-            return context
-        if context.metadata.get("_cached"):
-            return context
-        self._misses += 1
-        self._store(key, context.results)
-        return context
-
-    def _query_key(self, context: MiddlewareContext) -> str | None:
-        """Build the cache key for a context.
-
-        Args:
-            context: The current middleware context.
-
-        Returns:
-            The cache key, or ``None`` when the context has no query.
-        """
-        return f"query:{context.query}" if context.query else None
-
-    def _store(self, key: str, value: Any) -> None:
-        """Insert an entry, evicting the oldest one when full.
-
-        Args:
-            key: Cache key.
-            value: Value to cache.
-        """
-        if key not in self._cache and len(self._cache) >= self._maxsize:
-            del self._cache[next(iter(self._cache))]
-        self._cache[key] = value
-
-    def wrap(self, operation: Callable[..., Any]) -> Callable[..., Any]:
-        """Wrap a callable with result caching.
-
-        Args:
-            operation: The callable to wrap.
-
-        Returns:
-            A callable caching results keyed on the operation's module,
-            qualified name, and argument representation.
-        """
-
-        def wrapped(*args: Any, **kwargs: Any) -> Any:
-            """Return a cached result for *operation* or compute and cache it."""
-            module = getattr(operation, "__module__", "?")
-            qualname = getattr(operation, "__qualname__", repr(operation))
-            key = f"{module}.{qualname}:{args!r}:{kwargs!r}"
-            if key in self._cache:
-                self._hits += 1
-                return self._cache[key]
-            result = operation(*args, **kwargs)
-            self._misses += 1
-            self._store(key, result)
-            return result
-
-        return wrapped
-
-    @property
-    def stats(self) -> dict[str, int]:
-        """Return cache statistics.
-
-        Returns:
-            A dictionary with the ``"hits"``, ``"misses"`` and ``"size"``
-            keys describing the current cache state.
-        """
-        return {"hits": self._hits, "misses": self._misses, "size": len(self._cache)}
-
-    def clear(self) -> None:
-        """Clear all cached entries and reset the hit/miss counters."""
-        self._cache.clear()
-        self._hits = 0
-        self._misses = 0
 
 
 class MiddlewarePipeline:

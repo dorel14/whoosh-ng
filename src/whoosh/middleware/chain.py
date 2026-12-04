@@ -2,11 +2,38 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any
 
 from whoosh.middleware.base import Middleware
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.exceptions import MiddlewareError, StopOperation
+
+logger = logging.getLogger(__name__)
+
+
+def _hook_failed(middleware, hook_name, fail_open):
+    """Log a failed hook and tell the caller whether to re-raise.
+
+    StopOperation is never swallowed: it is a deliberate request to stop.
+
+    Args:
+        middleware: The middleware whose hook raised.
+        hook_name: Name of the hook that raised.
+        fail_open: When True, the failure is logged and skipped.
+
+    Returns:
+        True when the exception must be re-raised.
+    """
+    if not fail_open:
+        return True
+    logger.warning(
+        "Middleware %s.%s failed; skipped (fail_open=True)",
+        middleware.__class__.__name__,
+        hook_name,
+        exc_info=True,
+    )
+    return False
 
 
 class MiddlewareChain:
@@ -31,12 +58,24 @@ class MiddlewareChain:
     def run_before(
         self, hook_name: str, context: MiddlewareContext, fail_open: bool = False
     ) -> MiddlewareContext:
-        """Execute before_* hooks in order."""
+        """Execute before_* hooks in order.
+
+        A hook that raises stops the chain and the exception propagates,
+        unless ``fail_open`` is True: the failure is then logged and the
+        next middleware runs. ``StopOperation`` always propagates.
+        """
         for middleware in self._middlewares:
             hook = getattr(middleware, hook_name, None)
             if hook is None:
                 continue
-            result = hook(context)
+            try:
+                result = hook(context)
+            except StopOperation:
+                raise
+            except Exception:
+                if _hook_failed(middleware, hook_name, fail_open):
+                    raise
+                continue
             if inspect.isawaitable(result):
                 raise RuntimeError(
                     f"Middleware {middleware.__class__.__name__}.{hook_name} is async; use async_run_before"
@@ -53,9 +92,16 @@ class MiddlewareChain:
             hook = getattr(middleware, hook_name, None)
             if hook is None:
                 continue
-            result = hook(context)
-            if inspect.isawaitable(result):
-                result = await result  # type: ignore[misc]
+            try:
+                result = hook(context)
+                if inspect.isawaitable(result):
+                    result = await result  # type: ignore[misc]
+            except StopOperation:
+                raise
+            except Exception:
+                if _hook_failed(middleware, hook_name, fail_open):
+                    raise
+                continue
             if isinstance(result, MiddlewareContext):
                 context = result
         return context
@@ -63,12 +109,22 @@ class MiddlewareChain:
     def run_after(
         self, hook_name: str, context: MiddlewareContext, fail_open: bool = False
     ) -> MiddlewareContext:
-        """Execute after_* hooks in reverse order."""
+        """Execute after_* hooks in reverse order.
+
+        Failures are handled as in :meth:`run_before`.
+        """
         for middleware in reversed(self._middlewares):
             hook = getattr(middleware, hook_name, None)
             if hook is None:
                 continue
-            result = hook(context)
+            try:
+                result = hook(context)
+            except StopOperation:
+                raise
+            except Exception:
+                if _hook_failed(middleware, hook_name, fail_open):
+                    raise
+                continue
             if inspect.isawaitable(result):
                 raise RuntimeError(
                     f"Middleware {middleware.__class__.__name__}.{hook_name} is async; use async_run_after"
@@ -85,9 +141,16 @@ class MiddlewareChain:
             hook = getattr(middleware, hook_name, None)
             if hook is None:
                 continue
-            result = hook(context)
-            if inspect.isawaitable(result):
-                result = await result  # type: ignore[misc]
+            try:
+                result = hook(context)
+                if inspect.isawaitable(result):
+                    result = await result  # type: ignore[misc]
+            except StopOperation:
+                raise
+            except Exception:
+                if _hook_failed(middleware, hook_name, fail_open):
+                    raise
+                continue
             if isinstance(result, MiddlewareContext):
                 context = result
         return context
