@@ -128,10 +128,11 @@ class CompiledDataSource:
 
 
 class BatchAnalyzer:
-    """Analyzes documents in batches with LRU caching.
+    """Filter documents to the schema fields and add them to a writer in batches.
 
-    Processes documents in batches and caches filtered documents for repeated
-    field values to avoid redundant field extraction and caching lookups.
+    Each document is reduced to the fields listed in ``schema_fields`` (all
+    fields are kept when it is ``None``) and passed to
+    ``writer.add_document``.
 
     Example::
 
@@ -151,65 +152,39 @@ class BatchAnalyzer:
         """Initialize the batch analyzer.
 
         Args:
-            writer: The index writer to add analyzed documents to.
+            writer: The index writer to add documents to.
             batch_size: Number of documents processed per batch. Defaults to 5000.
-            cache_size: Maximum number of entries in the LRU cache.
-                Defaults to 10000.
-            schema_fields: Optional set of field names to include in the
-                cache key and filtering. If ``None``, all fields are used.
+            cache_size: Ignored. Kept for backwards compatibility: the former
+                per-document cache keyed documents on their joined string
+                values, so two different documents could share a key and the
+                second one was indexed with the first one's content.
+            schema_fields: Optional set of field names to keep. If ``None``,
+                all fields are kept.
         """
+        del cache_size
         self._writer = writer
         self._batch_size = batch_size
-        self._cache_size = cache_size
         self._schema_fields = schema_fields
-        self._cache: dict[str, dict[str, Any]] = {}
         self._processed = 0
 
-    def _get_cache_key(self, doc: dict[str, Any]) -> str:
-        """Generate a cache key for a document based on its field values.
-
-        Args:
-            doc: The document dict to generate a key for.
-
-        Returns:
-            A string key derived from the document's field values.
-        """
-        if self._schema_fields is not None:
-            values = tuple(doc.get(f, "") for f in self._schema_fields)
-        else:
-            values = tuple(doc.values())
-        return "|".join(str(v) for v in values)
-
     def _process_document(self, doc: dict[str, Any]) -> dict[str, Any]:
-        """Process a single document, using cache if available.
-
-        Filters the document to schema fields and caches the result.
-        If the cache key already exists, the cached result is returned.
+        """Filter a document to the schema fields.
 
         Args:
             doc: The document dict to process.
 
         Returns:
-            The filtered document dict (from cache or freshly processed).
+            A new dict holding only the schema fields, or ``doc`` itself when
+            no schema fields were given.
         """
-        cache_key = self._get_cache_key(doc)
-        if cache_key in self._cache:
-            return self._cache[cache_key]
-
-        if self._schema_fields is not None:
-            filtered = {k: v for k, v in doc.items() if k in self._schema_fields}
-        else:
-            filtered = doc
-
-        self._cache[cache_key] = filtered
-        if len(self._cache) > self._cache_size:
-            self._cache.pop(next(iter(self._cache)))
-        return filtered
+        if self._schema_fields is None:
+            return doc
+        return {k: v for k, v in doc.items() if k in self._schema_fields}
 
     def process_batch(self, docs: list[dict[str, Any]]) -> int:
         """Process a batch of documents.
 
-        Each document is filtered and cached, then added to the writer.
+        Each document is filtered, then added to the writer.
 
         Args:
             docs: List of document dicts.
@@ -217,20 +192,13 @@ class BatchAnalyzer:
         Returns:
             The number of documents processed.
         """
-        if not docs:
-            return 0
-
-        count = 0
         for doc in docs:
-            filtered = self._process_document(doc)
-            self._writer.add_document(**filtered)
-            count += 1
-
-        self._processed += count
-        return count
+            self._writer.add_document(**self._process_document(doc))
+        self._processed += len(docs)
+        return len(docs)
 
     def flush(self) -> int:
-        """Flush any remaining documents and return total processed.
+        """Return the total number of documents processed.
 
         Returns:
             The total number of documents processed.
@@ -244,5 +212,5 @@ class BatchAnalyzer:
 
     @property
     def cache_hits(self) -> int:
-        """int: Approximate cache hit count."""
-        return max(0, self._processed - len(self._cache))
+        """int: Always 0. Kept for backwards compatibility (no cache anymore)."""
+        return 0
