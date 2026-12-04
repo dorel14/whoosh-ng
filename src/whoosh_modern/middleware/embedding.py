@@ -233,19 +233,20 @@ class EmbeddingMiddleware(Middleware):
         self._enriched_queue = []
 
     def on_commit(self, context: MiddlewareContext) -> None:
-        """Warn about documents still held after a commit.
+        """Drop documents still held after a commit, and log an error.
 
         Writers that honour ``defer_index`` call :meth:`flush` and
         :meth:`drain_ready` *before* committing, so nothing should be left.
         This hook runs after the commit, when the writer can no longer index
-        anything: leftovers are embedded and kept in the queue for the next
-        writer that drains this middleware, and a warning is logged.
+        anything. Keeping leftovers would let the next writer draining this
+        middleware (possibly on another index) write them, without knowing
+        whether each one was an add or an update, so they are dropped.
         """
         pending = len(self._accumulated_docs) + len(self._enriched_queue)
         if pending:
-            logger.warning(
-                "%d document(s) were still held by EmbeddingMiddleware after commit; "
-                "the writer did not flush and drain it before committing",
+            logger.error(
+                "%d document(s) were still held by EmbeddingMiddleware after commit and "
+                "were dropped; the writer did not flush and drain it before committing",
                 pending,
             )
-        self.flush()
+        self.discard_pending()

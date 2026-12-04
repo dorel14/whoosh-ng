@@ -222,15 +222,17 @@ def test_context_manager_cancels_and_discards_on_error():
     assert mw.drain_ready() == []
 
 
-def test_on_commit_warns_about_leftovers(caplog):
-    """Documents still held after commit are reported."""
+def test_on_commit_drops_and_reports_leftovers(caplog):
+    """Documents still held after commit are reported and dropped."""
     mw = EmbeddingMiddleware(embedding_provider=_provider(), batch_size=3)
     ctx = MiddlewareContext("index")
     ctx.document = {"content": "a"}
     mw.before_index(ctx)
-    with caplog.at_level("WARNING"):
+    with caplog.at_level("ERROR"):
         mw.on_commit(MiddlewareContext("commit"))
     assert "still held" in caplog.text
+    mw.flush()
+    assert mw.drain_ready() == []
 
 
 def test_deferred_update_does_not_duplicate_in_real_index():
@@ -254,3 +256,23 @@ def test_deferred_update_does_not_duplicate_in_real_index():
     with ix.searcher() as s:
         (stored,) = list(s.documents())
     assert stored["content_vec"] == [3.0]
+
+
+def test_untracked_released_document_is_reported(caplog):
+    """A document the writer did not defer is written as add, with a warning."""
+    from unittest.mock import MagicMock
+
+    from whoosh.middleware.base import Middleware
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+
+    class _Stray(Middleware):
+        def drain_ready(self):
+            return [{"id": "x"}]
+
+    inner = MagicMock()
+    writer = MiddlewareWriter(inner, MiddlewareChain([_Stray()]))
+    with caplog.at_level("WARNING"):
+        writer.add_document(id="1")
+    assert "did not defer" in caplog.text
+    assert [c.kwargs["id"] for c in inner.add_document.call_args_list] == ["1", "x"]
