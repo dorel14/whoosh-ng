@@ -29,7 +29,7 @@
 from array import array
 from copy import copy
 from io import BytesIO
-from pickle import dump, load
+from pickle import dump
 from struct import calcsize
 
 from whoosh.system import (
@@ -59,6 +59,7 @@ from whoosh.system import (
     unpack_ushort,
     unpack_ushort_le,
 )
+from whoosh.util.safe_pickle import safe_load
 from whoosh.util.varints import decode_signed_varint, read_varint, signed_varint, varint
 
 _SIZEMAP = {typecode: calcsize(typecode) for typecode in "bBiIhHqQf"}
@@ -250,8 +251,8 @@ class StructFile:
         dump(obj, self.file, protocol)
 
     def read_pickle(self):
-        """Reads a pickled object from the wrapped file."""
-        return load(self.file)
+        """Reads one pickled object from the wrapped file (allowlist enforced)."""
+        return safe_load(self.file)
 
     def write_sbyte(self, n):
         self.write(pack_sbyte(n))
