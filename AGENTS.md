@@ -113,8 +113,8 @@ whoosh-ng/
 ├── README.md                   # Project README
 ├── CONTRIBUTING.md             # Contributor guide
 ├── AGENTS.md                   # ← This file
-├── LICENSE                     # MIT AND BSD-2-Clause (third-party notice at the end)
-└── LICENSES/                   # BSD-2-Clause text of the original Whoosh (© Matt Chaput)
+├── LICENSE                     # MIT AND BSD-2-Clause AND Apache-2.0 (third-party notice at the end)
+└── LICENSES/                   # BSD-2-Clause (original Whoosh, © Matt Chaput), Apache-2.0 (Snowball, NLTK)
 ```
 
 **Key packages**:
