@@ -28,4 +28,8 @@ Whoosh-NG is a fork of Whoosh by Matt Chaput. Source files carrying the
 derivatives remain under the BSD 2-Clause License; see
 LICENSES/BSD-2-Clause-Whoosh.txt. New code is under the MIT License above.
 
-SPDX-License-Identifier: MIT AND BSD-2-Clause
+The Snowball stemmers in src/whoosh/lang/snowball/ are from the NLTK Project
+(Copyright (C) 2001-2012 NLTK Project) and are licensed under the Apache
+License, Version 2.0; see LICENSES/Apache-2.0-Snowball-NLTK.txt.
+
+SPDX-License-Identifier: MIT AND BSD-2-Clause AND Apache-2.0

@@ -45,7 +45,7 @@ Do not regress any of these. Fix the warnings you touch.
 - Legacy core files start with `# type: ignore`. Do not add new type errors; do not remove the header without typing the file.
 - Core `src/whoosh/` must not import optional deps at module level.
 - Roadmap status in `.kilo/plans/1786003980063-whoosh-ng-roadmap.md` is **not reliable** (e.g. Query Expansion EPIC 5.7 marked DONE, absent from code). Verify in code before trusting a status.
-- License: `MIT AND BSD-2-Clause`. Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
+- License: `MIT AND BSD-2-Clause AND Apache-2.0` (Snowball stemmers are Apache-2.0, see `LICENSES/Apache-2.0-Snowball-NLTK.txt`). Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
 - CI: `test.yml` (name "CI") is the only CI workflow; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI).
 
 ## Plans
