@@ -252,7 +252,9 @@ class WhooshNGConfig(BaseModel):
         data_source: Data source configuration.
         storage: Storage backend configuration.
         vector: Optional vector search configuration.
-        embedding: Optional embedding provider configuration.
+        embedding: Optional embedding provider configuration. ``None`` (the
+            default) disables embeddings, so building an application never
+            downloads a model unless an ``embedding`` section is given.
         language_detection: Optional language detection configuration.
     """
 
@@ -263,7 +265,7 @@ class WhooshNGConfig(BaseModel):
     data_source: DataSourceConfigModel | None = None
     storage: StorageConfigModel = Field(default_factory=StorageConfigModel)
     vector: dict[str, Any] = Field(default_factory=dict)
-    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
+    embedding: EmbeddingConfig | None = None
     language_detection: dict[str, Any] = Field(default_factory=dict)
 
 
