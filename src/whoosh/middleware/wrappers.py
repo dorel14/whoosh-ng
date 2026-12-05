@@ -82,13 +82,14 @@ class MiddlewareWriter:
             if drain is not None:
                 for doc in drain():
                     entry = self._deferred.pop(id(doc), None)
+                    mode: _WriteMode
                     if entry is None:
                         logger.warning(
                             "%s released a document this writer did not defer; "
                             "writing it with add_document",
                             mw.__class__.__name__,
                         )
-                        mode: _WriteMode = "add"
+                        mode = "add"
                     else:
                         mode = entry[1]
                     self._write(mode, doc)
@@ -143,42 +144,51 @@ class MiddlewareWriter:
 
 
 class MiddlewareSearcher:
-    """Wrapper for Searcher that executes middleware hooks on search operations."""
+    """Wrapper for Searcher that executes middleware hooks on search operations.
+
+    The context carries the searcher (``context.searcher``) and the search
+    keyword arguments (``context.metadata["search_kwargs"]``). When a
+    ``before_search`` hook sets ``context.metadata["_cached"]``, the search is
+    skipped and ``context.results`` is returned (after the ``after_search``
+    hooks). Closing the wrapper runs the ``on_close`` hooks.
+    """
 
     def __init__(self, searcher: Any, chain: MiddlewareChain) -> None:
         self._searcher = searcher
         self._chain = chain
 
-    def search(self, query: Any, **kwargs) -> Any:
-        ctx = MiddlewareContext("search")
-        ctx.query = str(query)
+    def _run(self, operation: str, query: Any, call, kwargs: dict, **metadata) -> Any:
+        ctx = MiddlewareContext(operation)
+        ctx.query = "" if query is None else str(query)
+        ctx.searcher = self._searcher
+        ctx.metadata["search_kwargs"] = dict(kwargs)
+        ctx.metadata.update(metadata)
         ctx = self._chain.run_before("before_search", ctx)
         try:
-            results = self._searcher.search(query, **kwargs)
-            ctx.results = results
+            if not ctx.metadata.get("_cached"):
+                ctx.results = call()
             ctx = self._chain.run_after("after_search", ctx)
             return ctx.results
         except Exception as exc:
             self._chain.run_on_error(ctx, exc)
             raise
 
+    def search(self, query: Any, **kwargs) -> Any:
+        return self._run("search", query, lambda: self._searcher.search(query, **kwargs), kwargs)
+
     def search_page(self, query: Any, pagenum: int, **kwargs) -> Any:
-        ctx = MiddlewareContext("search_page")
-        ctx.query = str(query)
-        ctx.metadata["pagenum"] = pagenum
-        ctx = self._chain.run_before("before_search", ctx)
-        try:
-            results = self._searcher.search_page(query, pagenum, **kwargs)
-            ctx.results = results
-            ctx = self._chain.run_after("after_search", ctx)
-            return ctx.results
-        except Exception as exc:
-            self._chain.run_on_error(ctx, exc)
-            raise
+        return self._run(
+            "search_page",
+            query,
+            lambda: self._searcher.search_page(query, pagenum, **kwargs),
+            kwargs,
+            pagenum=pagenum,
+        )
 
     def search_with_collector(self, query: Any, collector: Any) -> Any:
         ctx = MiddlewareContext("search_with_collector")
         ctx.query = str(query)
+        ctx.searcher = self._searcher
         ctx.collector = collector
         ctx = self._chain.run_before("before_search", ctx)
         try:
@@ -190,27 +200,30 @@ class MiddlewareSearcher:
             self._chain.run_on_error(ctx, exc)
             raise
 
-    def find(self, *args, **kwargs) -> Any:
-        ctx = MiddlewareContext("find")
-        ctx.query = str(args[0]) if args else ""
-        ctx = self._chain.run_before("before_search", ctx)
-        try:
-            results = self._searcher.find(*args, **kwargs)
-            ctx.results = results
-            ctx = self._chain.run_after("after_search", ctx)
-            return ctx.results
-        except Exception as exc:
-            self._chain.run_on_error(ctx, exc)
-            raise
+    def find(self, defaultfield: str, querystring: str, **kwargs) -> Any:
+        # The default field goes into the key as its own part, never joined
+        # with the query string (("a b", "c") and ("a", "b c") must differ).
+        return self._run(
+            "find",
+            querystring,
+            lambda: self._searcher.find(defaultfield, querystring, **kwargs),
+            kwargs,
+            defaultfield=defaultfield,
+        )
 
     def close(self) -> None:
-        self._searcher.close()
+        ctx = MiddlewareContext("close")
+        ctx.searcher = self._searcher
+        try:
+            self._chain.run_after("on_close", ctx)
+        finally:
+            self._searcher.close()
 
     def __enter__(self) -> MiddlewareSearcher:
         return self
 
     def __exit__(self, *args) -> None:
-        self._searcher.close()
+        self.close()
 
 
 __all__ = ["MiddlewareWriter", "MiddlewareSearcher"]

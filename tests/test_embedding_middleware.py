@@ -132,11 +132,11 @@ def test_partial_batch_embedded_on_commit_search_view(tmp_path):
     view.middleware = [mw]
     schema = Schema(id=ID(stored=True), content=TEXT(stored=True), embedding=STORED)
     ix = create_in(str(tmp_path), schema)
-    writer = ix.writer()
-    for i in range(5):
-        view._write_doc(writer, {"id": str(i), "content": "x" * (i + 1)}, schema)
-    view._flush_middleware(writer)
-    writer.commit()
+    with view._middleware_writer(ix.writer()) as writer:
+        for i in range(5):
+            writer.add_document(
+                **view._coerce_doc({"id": str(i), "content": "x" * (i + 1)}, schema)
+            )
     with ix.searcher() as s:
         assert s.doc_count() == 5
         assert all(d.get("embedding") for d in s.documents())
