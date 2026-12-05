@@ -359,3 +359,79 @@ class TestContextDataclass:
         a, b = MiddlewareContext("x"), MiddlewareContext("x")
         assert a != b
         assert len({a, b}) == 2
+
+
+class TestCacheReviewFixes:
+    def test_maxsize_must_be_positive(self):
+        with pytest.raises(ValueError, match="positive"):
+            CacheMiddleware(maxsize=0)
+
+    def test_unweakrefable_searcher_does_not_evict(self):
+        cache = CacheMiddleware(maxsize=1)
+        cache.set_cached("kept", [1])
+        ctx = MiddlewareContext("search", query="q", searcher=object())
+        ctx.results = [2]
+        cache.after_search(ctx)  # object() has no weakref: not cached
+        assert cache.get_cached("kept") == [1]
+        assert cache.stats["size"] == 1
+
+    def test_find_key_keeps_field_and_query_apart(self):
+        cache = CacheMiddleware()
+        searcher = type("S", (), {})()
+
+        def ctx(field, text):
+            c = MiddlewareContext("find", query=text, searcher=searcher)
+            c.metadata["defaultfield"] = field
+            return c
+
+        stored = ctx("a b", "c")
+        stored.results = ["first"]
+        cache.after_search(stored)
+        probe = cache.before_search(ctx("a", "b c"))
+        assert not probe.metadata.get("_cached")
+        hit = cache.before_search(ctx("a b", "c"))
+        assert hit.results == ["first"]
+
+    def test_equal_query_objects_share_a_key(self):
+        from whoosh.query import Term
+
+        cache = CacheMiddleware()
+        searcher = type("S", (), {})()
+        first = MiddlewareContext("search", query="q", searcher=searcher)
+        first.metadata["search_kwargs"] = {"filter": Term("f", "x")}
+        first.results = ["r"]
+        cache.after_search(first)
+        again = MiddlewareContext("search", query="q", searcher=searcher)
+        again.metadata["search_kwargs"] = {"filter": Term("f", "x")}
+        assert cache.before_search(again).results == ["r"]
+
+    def test_unhashable_kwargs_still_cached(self):
+        cache = CacheMiddleware()
+        wrapped = cache.wrap(lambda items: len(items))
+        assert wrapped([1, 2]) == 2
+        assert wrapped([1, 2]) == 2
+        assert cache.stats == {"hits": 1, "misses": 1, "size": 1}
+
+    def test_concurrent_use_is_safe(self):
+        import threading
+
+        cache = CacheMiddleware(maxsize=16)
+        wrapped = cache.wrap(lambda x: x * 2)
+        errors = []
+
+        def worker(offset):
+            try:
+                for i in range(2000):
+                    assert wrapped((i + offset) % 40) == ((i + offset) % 40) * 2
+            except Exception as exc:  # pragma: no cover - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == []
+        stats = cache.stats
+        assert stats["size"] <= 16
+        assert stats["hits"] + stats["misses"] == 8 * 2000

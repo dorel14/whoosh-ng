@@ -82,13 +82,14 @@ class MiddlewareWriter:
             if drain is not None:
                 for doc in drain():
                     entry = self._deferred.pop(id(doc), None)
+                    mode: _WriteMode
                     if entry is None:
                         logger.warning(
                             "%s released a document this writer did not defer; "
                             "writing it with add_document",
                             mw.__class__.__name__,
                         )
-                        mode: _WriteMode = "add"
+                        mode = "add"
                     else:
                         mode = entry[1]
                     self._write(mode, doc)
@@ -199,14 +200,15 @@ class MiddlewareSearcher:
             self._chain.run_on_error(ctx, exc)
             raise
 
-    def find(self, *args, **kwargs) -> Any:
-        # find(defaultfield, querystring, **kwargs): both positional values
-        # select the result, so both go into the key.
+    def find(self, defaultfield: str, querystring: str, **kwargs) -> Any:
+        # The default field goes into the key as its own part, never joined
+        # with the query string (("a b", "c") and ("a", "b c") must differ).
         return self._run(
             "find",
-            " ".join(str(a) for a in args),
-            lambda: self._searcher.find(*args, **kwargs),
+            querystring,
+            lambda: self._searcher.find(defaultfield, querystring, **kwargs),
             kwargs,
+            defaultfield=defaultfield,
         )
 
     def close(self) -> None:
