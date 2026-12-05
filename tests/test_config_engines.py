@@ -182,10 +182,26 @@ class TestConfigEngineIntegration:
         facets = FacetEngine(config, schema).build()
         assert facets is not None
 
-    def test_build_returns_search_application(self, app_config: WhooshNGConfig) -> None:
+    def test_build_returns_search_application(
+        self, app_config: WhooshNGConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         from whoosh_modern.application import SearchApplication
+        from whoosh_modern.embeddings import libembedding_provider
+
+        # The default config uses the libembedding provider, which downloads a
+        # model when built. Keep this wiring test offline (real-model tests are
+        # opt-in through WHOOSH_NG_RUN_MODEL_TESTS).
+        built: list[dict] = []
+
+        class _OfflineProvider:
+            def __init__(self, **kwargs: object) -> None:
+                built.append(kwargs)
+
+        monkeypatch.setattr(libembedding_provider, "LibEmbeddingProvider", _OfflineProvider)
 
         engine = ConfigEngine()
         engine.merge(app_config.model_dump(), priority="runtime")
         app = engine.build()
         assert isinstance(app, SearchApplication)
+        assert len(built) == 1
+        assert built[0]["model_name"] == "balanced"
