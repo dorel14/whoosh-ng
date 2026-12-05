@@ -125,12 +125,21 @@ class MiddlewareWriter:
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb) -> None:
-        # Go through commit()/cancel() so documents held by middleware are
-        # written (or dropped) instead of being lost by the inner writer.
-        if exc_type is None:
-            self.commit()
-        else:
-            self.cancel()
+        # Write (or drop) documents held by middleware first, then let the
+        # inner writer run its own exit: BufferedWriter.__exit__ closes the
+        # writer and stops its timer, which a plain commit() would not.
+        if exc_type is not None:
+            self._discard_pending()
+            self._writer.__exit__(exc_type, exc_val, exc_tb)
+            return
+        ctx = MiddlewareContext("commit")
+        try:
+            self._flush_pending()
+            self._writer.__exit__(None, None, None)
+            ctx = self._chain.run_after("on_commit", ctx)
+        except Exception as exc:
+            self._chain.run_on_error(ctx, exc)
+            raise
 
 
 class MiddlewareSearcher:

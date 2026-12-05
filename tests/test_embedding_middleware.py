@@ -197,8 +197,7 @@ def test_context_manager_writes_deferred_documents():
         w.add_document(content="a")
     assert inner.add_document.call_count == 1
     assert "embedding" in inner.add_document.call_args.kwargs
-    inner.commit.assert_called_once()
-    inner.cancel.assert_not_called()
+    inner.__exit__.assert_called_once_with(None, None, None)
 
 
 def test_context_manager_cancels_and_discards_on_error():
@@ -214,8 +213,7 @@ def test_context_manager_cancels_and_discards_on_error():
 
     with pytest.raises(RuntimeError):
         index_then_fail()
-    inner.cancel.assert_called_once()
-    inner.commit.assert_not_called()
+    assert inner.__exit__.call_args.args[0] is RuntimeError
     inner.add_document.assert_not_called()
     assert mw.drain_ready() == []
     mw.flush()
@@ -276,3 +274,20 @@ def test_untracked_released_document_is_reported(caplog):
         writer.add_document(id="1")
     assert "did not defer" in caplog.text
     assert [c.kwargs["id"] for c in inner.add_document.call_args_list] == ["1", "x"]
+
+
+def test_context_manager_closes_buffered_writer():
+    """The inner writer's own exit runs: a BufferedWriter is closed, not restarted."""
+    from whoosh.fields import ID, STORED, Schema
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+    from whoosh.writing import BufferedWriter
+
+    ix = RamStorage().create_index(Schema(id=ID(stored=True), content=STORED, embedding=STORED))
+    mw = EmbeddingMiddleware(embedding_provider=_provider(), batch_size=3)
+    inner = BufferedWriter(ix, period=60, limit=100)
+    with MiddlewareWriter(inner, MiddlewareChain([mw])) as w:
+        w.add_document(id="1", content="abc")
+    assert inner.timer is None or inner.timer.finished.is_set()
+    assert ix.doc_count() == 1
