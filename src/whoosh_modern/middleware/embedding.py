@@ -226,11 +226,27 @@ class EmbeddingMiddleware(Middleware):
         self._enriched_queue = []
         return ready
 
+    def discard_pending(self) -> None:
+        """Drop accumulated and queued documents (the write was cancelled)."""
+        self._accumulated_docs.clear()
+        self._accumulated_texts.clear()
+        self._enriched_queue = []
+
     def on_commit(self, context: MiddlewareContext) -> None:
-        """Flush remaining accumulated documents (safety net at commit time).
+        """Drop documents still held after a commit, and log an error.
 
         Writers that honour ``defer_index`` call :meth:`flush` and
-        :meth:`drain_ready` *before* committing; this hook only embeds
-        leftovers so they are never silently dropped from the queue.
+        :meth:`drain_ready` *before* committing, so nothing should be left.
+        This hook runs after the commit, when the writer can no longer index
+        anything. Keeping leftovers would let the next writer draining this
+        middleware (possibly on another index) write them, without knowing
+        whether each one was an add or an update, so they are dropped.
         """
-        self.flush()
+        pending = len(self._accumulated_docs) + len(self._enriched_queue)
+        if pending:
+            logger.error(
+                "%d document(s) were still held by EmbeddingMiddleware after commit and "
+                "were dropped; the writer did not flush and drain it before committing",
+                pending,
+            )
+        self.discard_pending()
