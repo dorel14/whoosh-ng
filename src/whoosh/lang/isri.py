@@ -257,11 +257,11 @@ class ISRIStemmer:
                 if self.stm.endswith(suf3):
                     self.stm = self.stm[:-3]
                     return self.stm
-                elif len(self.stm) >= 5:
-                    for suf2 in self.s2:
-                        if self.stm.endswith(suf2):
-                            self.stm = self.stm[:-2]
-                            return self.stm
+        if len(self.stm) >= 5:
+            for suf2 in self.s2:
+                if self.stm.endswith(suf2):
+                    self.stm = self.stm[:-2]
+                    return self.stm
 
     def waw(self):
         """remove connective ‘و’ if it precedes a word beginning with ‘و’"""

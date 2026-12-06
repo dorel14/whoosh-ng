@@ -142,14 +142,7 @@ class TestDoubleMetaphone:
             ("Jose", ("HS", None)),
             ("Michael", ("MKL", "MXL")),
             ("Caesar", ("SSR", None)),
-            pytest.param(
-                "Thumb",
-                ("0M", "TM"),
-                marks=pytest.mark.xfail(
-                    reason="MB at end of word: B should be silent (dumb/thumb), impl emits P",
-                    strict=True,
-                ),
-            ),
+            ("Thumb", ("0M", "TM")),  # final UMB: silent B
         ],
     )
     def test_encode(self, word, expected):
@@ -380,16 +373,10 @@ class TestDoubleMetaphoneNames:
     @pytest.mark.parametrize(
         ("word", "expected"),
         [
-            pytest.param(
-                "Dumb",
-                ("TM", None),
-                marks=pytest.mark.xfail(reason="silent B after M at end not applied", strict=True),
-            ),
-            pytest.param(
-                "Lamb",
-                ("LM", None),
-                marks=pytest.mark.xfail(reason="silent B after M at end not applied", strict=True),
-            ),
+            ("Dumb", ("TM", None)),
+            ("Dumber", ("TMR", None)),  # UMB followed by ER
+            # Original Double Metaphone only silences B after "UMB": "Lamb" keeps it.
+            ("Lamb", ("LMP", None)),
         ],
     )
     def test_silent_b_after_m(self, word, expected):
@@ -405,14 +392,7 @@ class TestISRIBranches:
             ("\u0648\u0644\u064a\u0633", "\u0648\u0644\u064a\u0633"),  # stop word
             ("\u0648\u0648\u062c\u062f", "\u0648\u062c\u062f"),  # connective waw
             ("\u0648\u0627\u0644\u0643\u062a\u0627\u0628", "\u0643\u062a\u0628"),  # prefix
-            pytest.param(
-                "مكتبتان",
-                "كتب",
-                marks=pytest.mark.xfail(
-                    reason="suf32 tries 2-letter suffixes before 3-letter list is exhausted",
-                    strict=True,
-                ),
-            ),
+            ("مكتبتان", "كتب"),  # 3-letter suffix tried before 2-letter ones
             ("\u0645\u0643\u062a\u0628\u0627\u062a", "\u0643\u062a\u0628"),  # suffix 2
             ("\u0645\u0643\u062a\u0628", "\u0643\u062a\u0628"),
             ("\u0645\u0633\u062a\u0639\u0645\u0644", "\u0639\u0645\u0644"),
@@ -458,14 +438,7 @@ class TestISRIPatterns:
             ("\u0627\u0641\u0639\u0648\u0639\u0644", "\u0641\u0639\u0644"),
             ("\u062a\u0641\u0627\u0639\u064a\u0644", "\u0641\u0639\u0644"),
             # seven-letter words reduced by suffix removal first
-            pytest.param(
-                "مكتبتان",
-                "كتب",
-                marks=pytest.mark.xfail(
-                    reason="suf32 tries 2-letter suffixes before 3-letter list is exhausted",
-                    strict=True,
-                ),
-            ),
+            ("مكتبتان", "كتب"),  # 3-letter suffix tried before 2-letter ones
         ],
     )
     def test_pattern(self, word, expected):
