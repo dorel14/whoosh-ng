@@ -246,7 +246,6 @@ known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"
 "src/whoosh_modern/models/pydantic_integration.py" = ["I001"]
 "src/whoosh_modern/models/sqlalchemy_integration.py" = ["I001"]
 "src/whoosh_modern/models/sqlmodel_integration.py" = ["I001"]
-"src/whoosh/support/pyparsing.py" = ["E501", "N802", "N805", "N806", "N815", "N816", "N818", "E731", "E722", "B006", "B007", "B904", "B905", "SIM102", "SIM103", "SIM105", "SIM108", "SIM110", "SIM115", "SIM118", "UP031", "E741"]
 "tests/test_results.py" = ["E731", "PT011", "E501"]
 "src/whoosh/lang/lovins.py" = ["N802", "E743"]
 "src/whoosh/lang/dmetaphone.py" = ["SIM108"]
@@ -273,12 +272,7 @@ known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"
 "src/whoosh/fields/numeric.py" = ["UP031", "SIM108", "B904", "E722"]
 "src/whoosh/fields/schema.py" = ["N804", "E722", "B904"]
 "src/whoosh/filedb/compound.py" = ["B904", "SIM108", "B023"]
-"src/whoosh/filedb/fileindex.py" = ["UP031", "SIM105", "SIM108"]
-"src/whoosh/filedb/filepostings.py" = ["UP031", "SIM108", "E741", "B905"]
-"src/whoosh/filedb/filereading.py" = ["B905", "B904"]
 "src/whoosh/filedb/filetables.py" = ["UP036"]
-"src/whoosh/filedb/filewriting.py" = ["N802", "SIM108", "SIM401"]
-"src/whoosh/filedb/pools.py" = ["SIM105", "SIM115", "UP031", "B007"]
 "src/whoosh/filedb/structfile.py" = ["E741"]
 "src/whoosh/formats.py" = ["SIM113"]
 "src/whoosh/highlight/fragmenters.py" = ["UP031", "E501", "N802"]
@@ -418,17 +412,6 @@ omit = [
   "docs/*",
   "benchmark/*",
   "stress/*",
-  # Whoosh 1.x storage island: nothing in src/ or tests/ imports it (only
-  # stress/test_hugeindex.py). Excluded from the metric until its removal in
-  # the next major version.
-  "*/whoosh/filedb/fileindex.py",
-  "*/whoosh/filedb/filereading.py",
-  "*/whoosh/filedb/filewriting.py",
-  "*/whoosh/filedb/filepostings.py",
-  "*/whoosh/filedb/pools.py",
-  "*/whoosh/filedb/gae.py",
-  "*/whoosh/support/bitvector.py",
-  "*/whoosh/automata/reg.py",
 ]
 
 [tool.coverage.report]

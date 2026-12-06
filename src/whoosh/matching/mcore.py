@@ -29,7 +29,7 @@
 This module contains "matcher" classes. Matchers deal with posting lists. The
 most basic matcher, which reads the list of postings for a term, will be
 provided by the backend implementation (for example,
-:class:`whoosh.filedb.filepostings.FilePostingReader`). The classes in this
+:class:`whoosh.codec.whoosh3.W3LeafMatcher`). The classes in this
 module provide additional functionality, such as combining the results of two
 matchers, or modifying the results of a matcher.
 

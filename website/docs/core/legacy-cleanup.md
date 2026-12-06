@@ -38,7 +38,7 @@ The cleanup strategy is **incremental and opt-in**:
 
 The `exclude` list in `pyrightconfig.json` groups excluded files by theme:
 
-- **Vendored / no stubs**: `pyparsing.py`, `relativedelta.py`
+- **Vendored / no stubs**: `relativedelta.py`
 - **Migration shims**: `codec/whoosh2.py`, `codec/whoosh3.py`
 - **Dynamic parsing**: `qparser/`, `query/`, `analysis/`, `automata/`
 - **Large datastores**: `filedb/`, `reading/`, `writing/`
@@ -47,7 +47,7 @@ The `exclude` list in `pyrightconfig.json` groups excluded files by theme:
 - **Core dynamic objects**: `classify.py`, `index.py`, `locking.py`,
   `formats.py`, `middleware/`
 - **Vendored low-level**: `support/bench.py`, `support/base85.py`,
-  `support/bitstream.py`, `support/bitvector.py`, `support/charset.py`,
+  `support/bitstream.py`, `support/charset.py`,
   `support/levenshtein.py`
 
 ## Sprint 2 cleanup plan
