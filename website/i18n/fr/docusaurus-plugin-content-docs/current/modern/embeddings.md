@@ -74,6 +74,19 @@ provider = FastEmbedProvider(model_name="BAAI/bge-base-en-v1.5")
 `libembedding.TextEmbedding`, qui télécharge et cache les modèles automatiquement.
 Il est CPU-only, nécessite zéro PyTorch, et est plus rapide que FastEmbed.
 
+:::note Les embeddings sont opt-in dans la configuration
+Une `WhooshNGConfig` sans section `embedding` ne construit aucun provider :
+`ConfigEngine().build()` ne télécharge donc jamais de modèle. Ajoutez la
+section pour activer les embeddings ; `provider` vaut alors `libembedding` par
+défaut :
+
+```yaml
+embedding:
+  model: balanced        # preset ou nom de modèle
+  source_field: content
+```
+:::
+
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
 

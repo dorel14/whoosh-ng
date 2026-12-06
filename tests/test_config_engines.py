@@ -182,15 +182,11 @@ class TestConfigEngineIntegration:
         facets = FacetEngine(config, schema).build()
         assert facets is not None
 
-    def test_build_returns_search_application(
-        self, app_config: WhooshNGConfig, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        from whoosh_modern.application import SearchApplication
+    @staticmethod
+    def _offline_libembedding(monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+        """Replace LibEmbeddingProvider with a stub that records its kwargs."""
         from whoosh_modern.embeddings import libembedding_provider
 
-        # The default config uses the libembedding provider, which downloads a
-        # model when built. Keep this wiring test offline (real-model tests are
-        # opt-in through WHOOSH_NG_RUN_MODEL_TESTS).
         built: list[dict] = []
 
         class _OfflineProvider:
@@ -198,10 +194,31 @@ class TestConfigEngineIntegration:
                 built.append(kwargs)
 
         monkeypatch.setattr(libembedding_provider, "LibEmbeddingProvider", _OfflineProvider)
+        return built
 
+    def test_build_without_embedding_section_builds_no_provider(
+        self, app_config: WhooshNGConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No ``embedding`` section: no provider, so no model download."""
+        from whoosh_modern.application import SearchApplication
+
+        built = self._offline_libembedding(monkeypatch)
         engine = ConfigEngine()
         engine.merge(app_config.model_dump(), priority="runtime")
         app = engine.build()
         assert isinstance(app, SearchApplication)
+        assert app_config.embedding is None
+        assert built == []
+
+    def test_build_with_embedding_section_uses_libembedding(
+        self, app_config: WhooshNGConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An ``embedding`` section without a provider defaults to libembedding."""
+        built = self._offline_libembedding(monkeypatch)
+        data = app_config.model_dump()
+        data["embedding"] = {"source_field": "title"}
+        engine = ConfigEngine()
+        engine.merge(data, priority="runtime")
+        engine.build()
         assert len(built) == 1
         assert built[0]["model_name"] == "balanced"

@@ -92,6 +92,18 @@ Available presets: `bge-small`, `bge-base`, `minilm`, `minilm-multilingual`,
 `libembedding.TextEmbedding`, which downloads and caches models automatically.
 It is CPU-only, requires zero PyTorch, and is faster than FastEmbed.
 
+:::note Embeddings are opt-in in the configuration
+A `WhooshNGConfig` without an `embedding` section builds no provider, so
+`ConfigEngine().build()` never downloads a model. Add the section to enable
+embeddings; `provider` then defaults to `libembedding`:
+
+```yaml
+embedding:
+  model: balanced        # preset or model name
+  source_field: content
+```
+:::
+
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
 
