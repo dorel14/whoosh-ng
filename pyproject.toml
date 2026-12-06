@@ -55,7 +55,7 @@ faiss = [
 ]
 embeddings = [
   "fastembed",
-  "libembedding-ng>=1.17.3,<2",
+  "libembedding-ng>=2.0,<3",
 ]
 embeddings-sentence-transformers = [
   "sentence-transformers",
@@ -69,7 +69,7 @@ fastembed = [
   "fastembed",
 ]
 libembedding = [
-  "libembedding-ng>=1.17.3,<2",
+  "libembedding-ng>=2.0,<3",
 ]
 # Kept for backward compatibility: async support needs no extra deps.
 async = []
