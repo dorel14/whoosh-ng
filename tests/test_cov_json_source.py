@@ -33,10 +33,6 @@ def test_jsonl_iter_skips_blank_bad_and_non_dict_lines(tmp_path):
     assert docs == [{"id": 1}, {"id": 2}, {"id": 3}]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: JSONL sniffing needs a non-blank 2nd line; blank 2nd line -> one JSON doc",
-)
 def test_jsonl_with_blank_second_line(tmp_path):
     p = _write(tmp_path / "m.jsonl", '{"id": 1}\n\n{"id": 2}\n')
     assert list(JSONSource(p).iter_documents()) == [{"id": 1}, {"id": 2}]

@@ -148,12 +148,16 @@ class JSONSource:
         """
         try:
             with open(self.path, encoding=self.encoding) as f:
-                first_line = f.readline().strip()
+                lines = (line.strip() for line in f)
+                non_blank = (line for line in lines if line)
+                first_line = next(non_blank, "")
                 if not (first_line.startswith("{") or first_line.startswith("[")):
                     return False
-                second_line = f.readline().strip()
-                if not second_line:
+                try:
+                    json.loads(first_line)
+                except json.JSONDecodeError:
                     return False
+                second_line = next(non_blank, "")
                 return second_line.startswith("{") or second_line.startswith("[")
         except Exception:
             return False

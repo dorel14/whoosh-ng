@@ -336,20 +336,20 @@ class relativedelta:
             hour=other.hour or self.hour,
             minute=other.minute or self.minute,
             second=other.second or self.second,
-            microsecond=other.second or self.microsecond,
+            microsecond=other.microsecond or self.microsecond,
         )
 
     def __sub__(self, other):
         if not isinstance(other, relativedelta):
             raise TypeError("unsupported type for sub operation")
         return relativedelta(
-            years=other.years - self.years,
-            months=other.months - self.months,
-            days=other.days - self.days,
-            hours=other.hours - self.hours,
-            minutes=other.minutes - self.minutes,
-            seconds=other.seconds - self.seconds,
-            microseconds=other.microseconds - self.microseconds,
+            years=self.years - other.years,
+            months=self.months - other.months,
+            days=self.days - other.days,
+            hours=self.hours - other.hours,
+            minutes=self.minutes - other.minutes,
+            seconds=self.seconds - other.seconds,
+            microseconds=self.microseconds - other.microseconds,
             leapdays=other.leapdays or self.leapdays,
             year=other.year or self.year,
             month=other.month or self.month,
@@ -358,7 +358,7 @@ class relativedelta:
             hour=other.hour or self.hour,
             minute=other.minute or self.minute,
             second=other.second or self.second,
-            microsecond=other.second or self.microsecond,
+            microsecond=other.microsecond or self.microsecond,
         )
 
     def __neg__(self):
@@ -442,6 +442,7 @@ class relativedelta:
             and self.hours == other.hours
             and self.minutes == other.minutes
             and self.seconds == other.seconds
+            and self.microseconds == other.microseconds
             and self.leapdays == other.leapdays
             and self.year == other.year
             and self.month == other.month
@@ -457,6 +458,8 @@ class relativedelta:
 
     def __div__(self, other):
         return self.__mul__(1 / float(other))
+
+    __truediv__ = __div__
 
     def __repr__(self):
         l = []

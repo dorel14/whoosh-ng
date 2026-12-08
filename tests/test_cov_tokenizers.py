@@ -133,22 +133,24 @@ def test_cached_keeporiginal_and_start_pos():
     assert toks == [("a", "a", 3), ("b", "b", 4)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: CachedRegexTokenizer applies start_char twice to cached offsets",
-)
 def test_cached_start_char_not_doubled():
     tok = CachedRegexTokenizer()
     toks = [(t.startchar, t.endchar) for t in tok("ab cd", chars=True, start_char=10)]
     assert toks == [(10, 12), (13, 15)]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: cache key ignores chars flag; no-chars then chars call raises TypeError",
-)
 def test_cached_cache_ignores_flags():
     tok = CachedRegexTokenizer()
     list(tok("ab cd"))
     toks = [(t.startchar, t.endchar) for t in tok("ab cd", chars=True)]
     assert toks == [(0, 2), (3, 5)]
+
+
+def test_cached_reuse_with_different_start_char_and_keeporiginal():
+    tok = CachedRegexTokenizer()
+    list(tok("ab cd", chars=True, start_char=10))
+    toks = [
+        (t.original, t.startchar, t.endchar)
+        for t in tok("ab cd", chars=True, start_char=2, keeporiginal=True)
+    ]
+    assert toks == [("ab", 2, 4), ("cd", 5, 7)]

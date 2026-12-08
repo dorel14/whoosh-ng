@@ -79,10 +79,6 @@ _FIXED = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: FixedEncoding._decode is unpack_*(), so read_nums/get yield 1-tuples, not ints",
-)
 @pytest.mark.parametrize(("enc", "nums"), _FIXED)
 def test_fixed_roundtrip(enc, nums):
     assert _roundtrip(enc, nums) == nums
@@ -95,7 +91,7 @@ def test_fixed_write_size_and_raw_decode(enc, nums):
     f.seek(0)
     assert len(f.read()) == enc.size * len(nums)
     f.seek(0)
-    assert [r[0] for r in enc.read_nums(f, len(nums))] == nums
+    assert list(enc.read_nums(f, len(nums))) == nums
 
 
 def test_varints_get_default_scan():
@@ -130,10 +126,6 @@ def test_simple16_rejects_too_large():
         Simple16().write_nums(f, [2**28])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: Simple16.get uses unpack_uint_le() tuple as int (value >> bitsize)",
-)
 def test_simple16_get():
     enc = Simple16()
     nums = [1, 2, 3, 1000, 5]
@@ -157,10 +149,30 @@ def test_ginsts_key_to_sizes():
     assert GInts().key_to_sizes(0b11100100) == [1, 2, 3, 4]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: GInts.read_nums does f.read(3) + '\x00' (bytes + str TypeError) for 3-byte values",
-)
 def test_ginsts_roundtrip_three_byte_values():
     nums = [70000, 1, 2, 3]
     assert _roundtrip(GInts(), nums) == nums
+
+
+def test_simple16_get_matches_written_values_at_block_boundaries():
+    """``Simple16.get(i)`` returns the i-th value, including the first of each block.
+
+    Regression: ``while i > base + num`` stopped one block early at boundaries.
+    """
+    import random
+    from io import BytesIO
+
+    from whoosh.filedb.structfile import StructFile
+    from whoosh.util.numlists import Simple16
+
+    rng = random.Random(1)
+    enc = Simple16()
+    for _ in range(30):
+        nums = [
+            rng.choice([rng.randint(0, 3), rng.randint(0, 300), rng.randint(0, 2**20)])
+            for _ in range(rng.randint(1, 120))
+        ]
+        buf = BytesIO()
+        enc.write_nums(StructFile(buf), nums)
+        f = StructFile(BytesIO(buf.getvalue()))
+        assert [enc.get(f, 0, i) for i in range(len(nums))] == nums
