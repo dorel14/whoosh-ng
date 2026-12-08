@@ -11,26 +11,23 @@ Whoosh stores the schema and the segment list (TOC) with `pickle`, and codecs us
 
 ### Restricted unpickler
 
-`whoosh.util.safe_pickle` reads the schema and TOC through `RestrictedUnpickler`. Its `find_class` only resolves an allowlist: names defined in `whoosh` and `whoosh_modern`, a small set of harmless stdlib types, and any module prefix you add with `register_safe_module`:
+`whoosh.util.safe_pickle` reads every pickled part of an index through `RestrictedUnpickler`: schema and TOC, W3 postings blocks and inlined term info, stored fields (`PickleColumn`), and the legacy W2/plaintext codecs. Its `find_class` only resolves an allowlist: names defined in `whoosh` and `whoosh_modern`, a small set of harmless stdlib types, NumPy array and scalar reconstructors, and any module prefix you add with `register_safe_module`:
 
 ```python
 from whoosh.util.safe_pickle import register_safe_module
 
-register_safe_module("myapp.fields")  # custom field/analyzer classes in the schema
+register_safe_module("myapp.fields")  # custom field/analyzer classes, custom objects in STORED fields
 ```
 
 Anything else raises `UnsafePickleError`. Writing is unchanged (plain pickle).
 
 To fall back to the standard unpickler, set `WHOOSH_NG_UNSAFE_PICKLE=1` (also `true`, `yes`, `on`). A warning is logged once. Do this only for indexes you fully trust.
 
-### Remaining raw pickle
+### Limits
 
-The allowlist protects the schema and TOC only. Other parts of an index still use pickle without restriction:
-
-- stored fields (`PickleColumn`, used for `STORED_COLUMN` in the W3 codec);
-- W3 postings block info and term info.
-
-An allowlisted schema does not make an untrusted index safe.
+- Stored values of your own types (objects of a class from your package in a `STORED` field) raise `UnsafePickleError` on read until you call `register_safe_module` for that package.
+- The allowlist blocks code execution through `find_class`. It does not bound memory use: a crafted index can still exhaust memory. Keep treating index directories as trusted input.
+- `externalsort` and `multiproc` use plain pickle for temporary files the same process writes; they never read index files.
 
 ### Data written by Whoosh-NG without pickle
 

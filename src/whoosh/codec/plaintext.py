@@ -27,12 +27,13 @@
 # policies, either expressed or implied, of Matt Chaput.
 
 from ast import literal_eval
-from pickle import dumps, loads
+from pickle import dumps
 from typing import Any
 
 from whoosh.codec import base
 from whoosh.matching import ListMatcher
 from whoosh.reading import TermInfo, TermNotFound
+from whoosh.util.safe_pickle import safe_loads as loads
 
 _reprable = (bytes, str, int, float)
 

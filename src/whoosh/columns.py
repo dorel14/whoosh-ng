@@ -52,7 +52,9 @@ import warnings
 from array import array
 from bisect import bisect_right
 from io import BytesIO
-from pickle import dumps, loads
+from pickle import dumps
+
+from whoosh.util.safe_pickle import safe_loads as loads
 
 try:
     import zlib
