@@ -17,11 +17,12 @@
 
 from marshal import dumps as mdumps
 from marshal import loads as mloads
-from pickle import dumps, loads
+from pickle import dumps
 from struct import Struct
 
 from whoosh.system import _SHORT_SIZE, pack_uint, pack_ushort, unpack_uint, unpack_ushort
 from whoosh.util import utf8decode, utf8encode
+from whoosh.util.safe_pickle import safe_loads as loads
 
 
 def encode_termkey(term):

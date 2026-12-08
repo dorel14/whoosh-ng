@@ -33,7 +33,7 @@ occurance of a term.
 """
 
 from collections import defaultdict
-from pickle import dumps, loads
+from pickle import dumps
 
 from whoosh.analysis import entoken, unstopped
 from whoosh.system import (
@@ -45,6 +45,7 @@ from whoosh.system import (
     unpack_float,
     unpack_uint,
 )
+from whoosh.util.safe_pickle import safe_loads as loads
 from whoosh.util.varints import read_varint_at, varint
 
 # Format base class
