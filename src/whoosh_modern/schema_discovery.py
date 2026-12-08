@@ -285,14 +285,15 @@ class SchemaDiscovery:
 
     @staticmethod
     def from_result_set(
-        columns: Sequence[Sequence[str]],
+        columns: Sequence[Sequence[str | None]],
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
     ) -> Schema:
         """Infer Schema from column name/type tuples.
 
         Args:
-            columns: List of (column_name, sql_type) tuples or lists.
+            columns: List of (column_name, sql_type) tuples or lists; ``sql_type``
+                may be ``None`` when the driver does not report it (mapped to TEXT).
             overrides: Optional field type overrides (win over inference).
             exclude: Optional field names to drop.
 
@@ -306,7 +307,7 @@ class SchemaDiscovery:
         seen: set[str] = set()
 
         for col in columns:
-            col_name = col[0]
+            col_name = str(col[0])
             sql_type = col[1]
             if col_name in seen:
                 raise SchemaDiscoveryError(
@@ -525,11 +526,11 @@ class SchemaDiscovery:
         return None
 
     @staticmethod
-    def _map_type(sql_type: str) -> Any:
+    def _map_type(sql_type: str | None) -> Any:
         """Map a SQL type string to a Whoosh field class.
 
         Args:
-            sql_type: SQL type name (e.g. ``"VARCHAR"``, ``"INTEGER"``).
+            sql_type: SQL type name (e.g. ``"VARCHAR"``, ``"INTEGER"``), or ``None``.
 
         Returns:
             A Whoosh field class (TEXT, NUMERIC, BOOLEAN, DATETIME, ID, KEYWORD).
