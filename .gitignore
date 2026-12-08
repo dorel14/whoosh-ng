@@ -1,3 +1,7 @@
+# Local tool output (graphify, Serena)
+graphify-out/
+.serena/
+
 *.pyc
 .env
 __pycache__/
