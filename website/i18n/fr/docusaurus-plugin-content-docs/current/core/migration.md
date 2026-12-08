@@ -77,6 +77,25 @@ class LoggingMiddleware(Middleware):
 writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 ```
 
+## Mettre à niveau un ancien index
+
+`upgrade_index` copie un index écrit par une ancienne version de Whoosh (2.x, Whoosh-NG 5.x) vers un nouveau répertoire au format courant. Seuls les documents vivants sont copiés (les supprimés sont écartés), le résultat est optimisé en un seul segment et, par défaut, comparé à la source (nombre de documents, champs stockés, termes de chaque champ indexé). L'index source n'est jamais modifié.
+
+```python
+from whoosh.upgrade import upgrade_index
+
+report = upgrade_index("ancien_index", "nouvel_index")
+print(report.doc_count, report.segments_before, "->", report.segments_after)
+```
+
+Ou en ligne de commande :
+
+```bash
+whoosh-ng-upgrade-index ancien_index nouvel_index [--indexname NOM] [--no-verify]
+```
+
+La destination ne doit pas exister ou doit être vide, et doit différer de la source. Un échec de comparaison lève `UpgradeVerificationError` (sous-classe de `whoosh.index.IndexError`) ; la CLI affiche le message et quitte avec le code 1.
+
 ## Liste de vérification
 
 1. **Mettre à jour les dépendances**:

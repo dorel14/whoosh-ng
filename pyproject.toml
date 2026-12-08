@@ -147,6 +147,7 @@ whoosh_admin = "whoosh_modern.api_plugins:AdminPlugin"
 
 [project.scripts]
 whoosh-ng-models = "whoosh_modern.embeddings.cli:main"
+whoosh-ng-upgrade-index = "whoosh.upgrade:main"
 
 [project.urls]
 Documentation = "https://dorel14.github.io/whoosh-ng/"
