@@ -295,7 +295,7 @@ def double_metaphone(text):  # noqa: C901, PLR0912, PLR0915
                 next = ("L", 1)
         elif ch == "M":
             if (
-                text[pos + 1 : pos + 4] == "UMB"
+                text[pos - 1 : pos + 2] == "UMB"
                 and (pos + 1 == last or text[pos + 2 : pos + 4] == "ER")
                 or text[pos + 1] == "M"
             ):
