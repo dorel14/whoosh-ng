@@ -21,6 +21,18 @@ from whoosh.fields import Schema
 Document = Mapping[str, Any]
 SearchSchema = Schema
 
+__all__ = [
+    "AsyncDataSource",
+    "CountableDataSource",
+    "DataSource",
+    "Document",
+    "IncrementalDataSource",
+    "MetadataDataSource",
+    "ObservableDataSource",
+    "RefreshableDataSource",
+    "SearchSchema",
+]
+
 
 @runtime_checkable
 class DataSource(Protocol):

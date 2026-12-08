@@ -5,8 +5,17 @@ sidebar_position: 70
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG v3.0.0.
-> **Prochaine version** : v4.0.0.dev0 (en développement) ajoute `SchemaBuilder`, la hiérarchie d'exceptions middleware, et plus encore — voir le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 6.0.
+
+> **Version cible** : 6.0.0. Voir [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 6.0
+
+Changements cassants depuis la dernière version (pieds de commit `BREAKING CHANGE:`) :
+
+- `WhooshNGConfig.embedding` vaut désormais `None` par défaut au lieu d'un `EmbeddingConfig` utilisant `libembedding`. Les embeddings sont optionnels : une configuration qui comptait sur les embeddings implicites doit ajouter une section `embedding:`. Une section `embedding:` sans fournisseur utilise toujours `libembedding`.
+
+Voir la [politique de stabilité](../stability.md) pour les dépréciations et suppressions, et le [guide de sécurité](../security.md) pour la confiance accordée aux index.
 
 ## Depuis Whoosh 1.x/2.x (Legacy)
 
@@ -37,7 +46,7 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("numpy", NumpyProvider(), "mon_app")
 ```
 
-### SchemaBuilder (nouveau dans v4.0.0.dev0)
+### SchemaBuilder (nouveau dans 6.0)
 
 ```python
 # Ancien
@@ -54,7 +63,7 @@ schema = (
 )
 ```
 
-## Méthode de migration middleware (nouveau dans v4.0.0.dev0)
+## Méthode de migration middleware (nouveau dans 6.0)
 
 ```python
 from whoosh.middleware import Middleware, MiddlewareContext

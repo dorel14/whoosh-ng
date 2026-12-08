@@ -42,6 +42,8 @@ const sidebars: SidebarsConfig = {
         type: 'category',
         label: 'Reference',
         items: [
+          'stability',
+          'security',
           'core/glossary',
           'core/migration',
           'core/changelog',

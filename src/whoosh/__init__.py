@@ -32,6 +32,8 @@ import re
 __version__ = (5, 4, 0)
 __version_string__ = "5.4.0"
 
+__all__ = ["WhooshError", "__version__", "__version_string__", "versionstring"]
+
 
 class WhooshError(Exception):
     """Base class for all Whoosh exceptions."""
