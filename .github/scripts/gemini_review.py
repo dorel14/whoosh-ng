@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import random
 import sys
 import time
 from collections.abc import Callable
@@ -105,7 +106,7 @@ def build_review_input(
     return "".join(chunks), reviewed, omitted
 
 
-def is_transient(exc: BaseException) -> bool:
+def is_transient(exc: Exception) -> bool:
     """Return True for API errors worth retrying (rate limit, 5xx overload).
 
     Args:
@@ -122,6 +123,8 @@ def with_retries(
     call: Callable[[], Any],
     attempts: int = 4,
     base_delay: float = 10.0,
+    max_delay: float = 60.0,
+    jitter: float = 1.0,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Any:
     """Call ``call`` and retry transient API errors with exponential backoff.
@@ -130,6 +133,9 @@ def with_retries(
         call: Zero-argument function performing the API request.
         attempts: Total number of tries.
         base_delay: Delay before the first retry; doubled each time.
+        max_delay: Upper bound of the exponential part of the delay.
+        jitter: Random extra delay in ``[0, jitter)`` seconds, so parallel
+            runners do not retry in lockstep.
         sleep: Sleep function (injected in tests).
 
     Returns:
@@ -144,7 +150,7 @@ def with_retries(
         except Exception as exc:
             if attempt == attempts - 1 or not is_transient(exc):
                 raise
-            delay = base_delay * 2**attempt
+            delay = min(max_delay, base_delay * 2**attempt) + random.uniform(0, jitter)
             print(f"Transient API error ({exc}); retrying in {delay:.0f}s", file=sys.stderr)
             sleep(delay)
     raise AssertionError("unreachable")
