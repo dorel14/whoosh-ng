@@ -307,7 +307,10 @@ class SchemaDiscovery:
         seen: set[str] = set()
 
         for col in columns:
-            col_name = str(col[0])
+            raw_name = col[0]
+            if not raw_name:
+                raise SchemaDiscoveryError(f"Column without a name in result set: {tuple(col)!r}")
+            col_name = str(raw_name)
             sql_type = col[1]
             if col_name in seen:
                 raise SchemaDiscoveryError(
