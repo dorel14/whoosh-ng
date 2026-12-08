@@ -18,7 +18,7 @@ Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for convent
 | `ruff check .` | 0 errors |
 | `pyright src/` | 0 errors, 2 warnings (`sqlalchemy_ds.py:151`, `embedding_writer.py:374`) |
 | `pytest` | 1512 pass, 6 skip (real-model tests opt-in: `WHOOSH_NG_RUN_MODEL_TESTS=1`) |
-| Coverage | 59 % total, gate `fail_under = 57` (ratchet up, never lower; target 95 %). Many legacy modules at 0 % |
+| Coverage | 64 % total (2026-12-06), gate `fail_under = 62` (ratchet up, never lower; target 95 %). Many legacy modules at 0 % |
 
 Do not regress any of these. Fix the warnings you touch.
 
