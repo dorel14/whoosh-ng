@@ -23,6 +23,8 @@ from __future__ import annotations
 import fnmatch
 import os
 import sys
+import time
+from collections.abc import Callable
 from typing import Any
 
 API = "https://api.github.com"
@@ -103,6 +105,51 @@ def build_review_input(
     return "".join(chunks), reviewed, omitted
 
 
+def is_transient(exc: BaseException) -> bool:
+    """Return True for API errors worth retrying (rate limit, 5xx overload).
+
+    Args:
+        exc: Exception raised by the Gemini client.
+
+    Returns:
+        Whether a retry may succeed.
+    """
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    return code == 429 or (isinstance(code, int) and 500 <= code < 600)
+
+
+def with_retries(
+    call: Callable[[], Any],
+    attempts: int = 4,
+    base_delay: float = 10.0,
+    sleep: Callable[[float], None] = time.sleep,
+) -> Any:
+    """Call ``call`` and retry transient API errors with exponential backoff.
+
+    Args:
+        call: Zero-argument function performing the API request.
+        attempts: Total number of tries.
+        base_delay: Delay before the first retry; doubled each time.
+        sleep: Sleep function (injected in tests).
+
+    Returns:
+        The value returned by ``call``.
+
+    Raises:
+        Exception: The last error, or the first non-transient one.
+    """
+    for attempt in range(attempts):
+        try:
+            return call()
+        except Exception as exc:
+            if attempt == attempts - 1 or not is_transient(exc):
+                raise
+            delay = base_delay * 2**attempt
+            print(f"Transient API error ({exc}); retrying in {delay:.0f}s", file=sys.stderr)
+            sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def _get_all(session: Any, url: str, key: str | None = None) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     while url:
@@ -174,9 +221,11 @@ def main() -> int:
         return 0
 
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
-        contents=PROMPT.format(scope=scope, patches=patches),
+    response = with_retries(
+        lambda: client.models.generate_content(
+            model=os.environ.get("GEMINI_MODEL", "gemini-2.5-flash"),
+            contents=PROMPT.format(scope=scope, patches=patches),
+        )
     )
     if not response.text:
         print("Gemini returned no text.", file=sys.stderr)

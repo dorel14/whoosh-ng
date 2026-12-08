@@ -9,6 +9,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 _PATH = Path(__file__).resolve().parents[1] / ".github" / "scripts" / "gemini_review.py"
 _spec = importlib.util.spec_from_file_location("gemini_review", _PATH)
 assert _spec is not None
@@ -39,3 +41,43 @@ def test_budget_priority_and_omissions() -> None:
     assert "uv.lock (generated)" in omitted
     assert "img.bin (binary or too large for the API)" in omitted
     assert "website/docs/x.md (review budget exceeded)" in omitted
+
+
+class _ApiError(Exception):
+    def __init__(self, code: int) -> None:
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+def test_with_retries_recovers_from_transient_errors() -> None:
+    """503/429 are retried with backoff; the call result is returned."""
+    calls: list[int] = []
+    delays: list[float] = []
+
+    def call() -> str:
+        calls.append(1)
+        if len(calls) < 3:
+            raise _ApiError(503 if len(calls) == 1 else 429)
+        return "ok"
+
+    assert gr.with_retries(call, base_delay=1.0, sleep=delays.append) == "ok"
+    assert delays == [1.0, 2.0]
+
+
+def test_with_retries_does_not_retry_client_errors() -> None:
+    """A 400 is raised at once; exhausted retries re-raise the last error."""
+    delays: list[float] = []
+
+    def bad() -> None:
+        raise _ApiError(400)
+
+    with pytest.raises(_ApiError, match="HTTP 400"):
+        gr.with_retries(bad, sleep=delays.append)
+    assert delays == []
+
+    def busy() -> None:
+        raise _ApiError(503)
+
+    with pytest.raises(_ApiError, match="HTTP 503"):
+        gr.with_retries(busy, attempts=2, base_delay=0.5, sleep=delays.append)
+    assert delays == [0.5]
