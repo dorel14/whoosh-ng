@@ -16,6 +16,11 @@ from whoosh_modern.profiling.commit import (
     profile_commit,
 )
 from whoosh_modern.profiling.core import IndexProfiler
+from whoosh_modern.profiling.expansion_profiler import (
+    ExpansionProfiler,
+    ExpansionProfilerReport,
+    QueryExpansionProfile,
+)
 from whoosh_modern.profiling.field import (
     AnalyzerCache,
     AnalyzerComparator,
@@ -52,6 +57,8 @@ __all__ = [
     "BatchSizeOptimizer",
     "CacheAnalyzer",
     "CommitProfilerV2",
+    "ExpansionProfiler",
+    "ExpansionProfilerReport",
     "FieldAnalyzerCache",
     "FieldConversionProfiler",
     "FieldIndexProfiler",
@@ -69,6 +76,7 @@ __all__ = [
     "PipelineReconciler",
     "PipelineReconcilerV2",
     "PostingPoolProfiler",
+    "QueryExpansionProfile",
     "SegmentProfiler",
     "StemmerBenchmark",
     "StemmerProfiler",
