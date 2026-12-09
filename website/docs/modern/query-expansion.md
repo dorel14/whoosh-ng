@@ -76,3 +76,4 @@ class PluralExpander(BaseExpander):
 - `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, model=Bo1Model, weight=0.5, min_score=0.0)`: needs `searcher` and `fieldname` (else `ValueError`). The field must be vectored or stored.
 - `MultiSourceExpander(expanders, max_terms=None)`: a term found by several sources keeps the highest weight and the first source; sorted by weight descending, then term.
 - `QueryExpander(expander, fieldname, original_boost=1.0)`: `expand_query(query, searcher=None)` and `search(searcher, query, **kwargs)`.
+- Added terms are used as-is: they do not go through the field analyzer. On a stemmed field, give the expander stemmed forms.

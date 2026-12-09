@@ -76,3 +76,4 @@ class PluralExpander(BaseExpander):
 - `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, model=Bo1Model, weight=0.5, min_score=0.0)` : exige `searcher` et `fieldname` (sinon `ValueError`). Le champ doit être vectorisé ou stocké.
 - `MultiSourceExpander(expanders, max_terms=None)` : un terme trouvé par plusieurs sources garde le poids maximal et la première source ; tri par poids décroissant puis par terme.
 - `QueryExpander(expander, fieldname, original_boost=1.0)` : `expand_query(query, searcher=None)` et `search(searcher, query, **kwargs)`.
+- Les termes ajoutés sont utilisés tels quels : ils ne passent pas par l'analyseur du champ. Sur un champ racinisé, fournissez des formes racinisées.
