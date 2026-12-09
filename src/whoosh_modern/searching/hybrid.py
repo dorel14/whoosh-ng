@@ -18,6 +18,7 @@ from typing import Any
 from whoosh.qparser import QueryParser
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorHit, VectorProvider
+from whoosh_modern.reranking.base import BaseReranker
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
 
@@ -78,6 +79,8 @@ class HybridSearcher:
         id_field: str = "id",
         *,
         vector_column: str | None = None,
+        reranker: BaseReranker | None = None,
+        rerank_field: str = "content",
     ) -> None:
         """Initialize the hybrid searcher.
 
@@ -91,7 +94,12 @@ class HybridSearcher:
             vector_column: Optional name of a native VECTOR field in the
                 index schema. When set, uses :class:`VectorSearcher` for
                 direct column-based vector search.
+            reranker: Optional :class:`BaseReranker` applied after fusion.
+            rerank_field: Stored field holding the text given to the
+                reranker. Results lacking it are not reranked.
         """
+        self._reranker = reranker
+        self._rerank_field = rerank_field
         self._searcher = searcher
         self._vector_provider = vector_provider
         self._id_field = id_field
@@ -129,6 +137,7 @@ class HybridSearcher:
         method: str = "weighted",
         rrf_k: int = 60,
         vector_k: int = 10,
+        rerank_top_n: int | None = None,
         **kwargs: Any,
     ) -> list[HybridResult]:
         """Run a hybrid search and return fused results.
@@ -144,6 +153,10 @@ class HybridSearcher:
             rrf_k: Constant ``k`` used in RRF scoring. Defaults to 60.
             vector_k: Number of vector search results to retrieve before
                 fusion.
+            rerank_top_n: Number of fused candidates sent to the reranker
+                (only when a reranker is set). Defaults to ``limit``. The
+                fusion stage retrieves ``max(limit, rerank_top_n)``
+                candidates; the final list is cut to ``limit``.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -163,16 +176,55 @@ class HybridSearcher:
         parser = QueryParser(schema.names()[0] if schema else "content", schema)
         parsed_query = parser.parse(query) if isinstance(query, str) else query
 
-        bm25_results = self._searcher.search(parsed_query, limit=limit, **kwargs)
+        fetch = limit
+        if self._reranker is not None and rerank_top_n is not None:
+            fetch = max(limit, rerank_top_n)
+
+        bm25_results = self._searcher.search(parsed_query, limit=fetch, **kwargs)
 
         if self._vector_column and self._vector_searcher is not None:
-            return self._search_native(
-                bm25_results, query_vector, limit, alpha, method, rrf_k, vector_k
+            fused = self._search_native(
+                bm25_results, query_vector, fetch, alpha, method, rrf_k, vector_k
+            )
+        else:
+            fused = self._search_provider(
+                bm25_results, query_vector, fetch, alpha, method, rrf_k, vector_k
             )
 
-        return self._search_provider(
-            bm25_results, query_vector, limit, alpha, method, rrf_k, vector_k
-        )
+        if self._reranker is None:
+            return fused
+        query_text = query if isinstance(query, str) else str(query)
+        return self._apply_rerank(query_text, fused, limit, rerank_top_n)
+
+    def _apply_rerank(
+        self,
+        query_text: str,
+        fused: list[HybridResult],
+        limit: int,
+        rerank_top_n: int | None,
+    ) -> list[HybridResult]:
+        """Reorder the top fused candidates with the reranker.
+
+        Candidates without text in ``rerank_field`` (and those beyond
+        ``rerank_top_n``) keep fused order after the reranked ones.
+        """
+        if self._reranker is None:
+            return fused
+        n = max(limit if rerank_top_n is None else rerank_top_n, 0)
+        head, tail = fused[:n], fused[n:]
+        with_text = [r for r in head if isinstance(r.fields.get(self._rerank_field), str)]
+        without_text = [r for r in head if not isinstance(r.fields.get(self._rerank_field), str)]
+        reordered: list[HybridResult] = []
+        if with_text:
+            texts = [str(r.fields[self._rerank_field]) for r in with_text]
+            for index, score in self._reranker.rerank(query_text, texts):
+                item = with_text[index]
+                item.score = float(score)
+                reordered.append(item)
+        final = (reordered + without_text + tail)[:limit]
+        for i, result in enumerate(final):
+            result.rank = i
+        return final
 
     def _search_provider(
         self,

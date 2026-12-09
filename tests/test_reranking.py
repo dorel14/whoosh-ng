@@ -1,0 +1,213 @@
+"""Tests for the reranking package and the HybridSearcher reranker hook."""
+
+from __future__ import annotations
+
+import sys
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from whoosh import fields
+from whoosh.fields import TEXT
+from whoosh.index import create_in
+from whoosh_modern.reranking import BaseReranker, LibEmbeddingReranker
+from whoosh_modern.searching.hybrid import HybridSearcher
+from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+
+class KeywordReranker(BaseReranker):
+    """Score = number of occurrences of the keyword 'gold' in the document."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+        self.closed = False
+
+    def score(self, query: str, documents: Sequence[str]) -> list[float]:
+        self.calls.append((query, list(documents)))
+        return [float(d.count("gold")) for d in documents]
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestBaseReranker:
+    def test_sorted_desc_with_input_index(self) -> None:
+        out = KeywordReranker().rerank("q", ["a", "gold", "gold gold"])
+        assert out == [(2, 2.0), (1, 1.0), (0, 0.0)]
+
+    def test_top_k(self) -> None:
+        out = KeywordReranker().rerank("q", ["a", "gold", "gold gold"], top_k=2)
+        assert [i for i, _ in out] == [2, 1]
+
+    def test_ties_keep_input_order(self) -> None:
+        out = KeywordReranker().rerank("q", ["x", "y", "z"])
+        assert [i for i, _ in out] == [0, 1, 2]
+
+    def test_empty(self) -> None:
+        r = KeywordReranker()
+        assert r.rerank("q", []) == []
+        assert r.calls == []
+
+    def test_context_manager_closes(self) -> None:
+        with KeywordReranker() as r:
+            assert not r.closed
+        assert r.closed
+
+    def test_wrong_score_count_raises(self) -> None:
+        class Bad(BaseReranker):
+            def score(self, query: str, documents: Sequence[str]) -> list[float]:
+                return [1.0]
+
+        with pytest.raises(ValueError, match="scores for"):
+            Bad().rerank("q", ["a", "b"])
+
+
+@dataclass
+class _FakeResult:
+    index: int
+    score: float
+
+
+class _FakeModel:
+    instances: list[_FakeModel] = []
+
+    def __init__(self, model_name: str = "", **kwargs: Any) -> None:
+        self.model_name = model_name
+        self.kwargs = kwargs
+        self.closed = False
+        _FakeModel.instances.append(self)
+
+    def rerank(self, query: str, documents: list[str]) -> list[_FakeResult]:
+        # Returned sorted by score desc, so indexes differ from input order.
+        res = [_FakeResult(i, float(len(d))) for i, d in enumerate(documents)]
+        return sorted(res, key=lambda r: r.score, reverse=True)
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeModule:
+    Reranker = _FakeModel
+
+
+class TestLibEmbeddingReranker:
+    def test_score_maps_back_to_input_order(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _FakeModel.instances.clear()
+        monkeypatch.setitem(sys.modules, "libembedding", _FakeModule)
+        r = LibEmbeddingReranker("my-model", threads=2)
+        assert _FakeModel.instances == []  # lazy
+        assert r.score("q", ["aa", "a", "aaaa"]) == [2.0, 1.0, 4.0]
+        model = _FakeModel.instances[0]
+        assert model.model_name == "my-model"
+        assert model.kwargs == {"threads": 2}
+        assert r.rerank("q", ["aa", "a", "aaaa"], top_k=1) == [(2, 4.0)]
+
+    def test_close_calls_model_close(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _FakeModel.instances.clear()
+        monkeypatch.setitem(sys.modules, "libembedding", _FakeModule)
+        r = LibEmbeddingReranker()
+        r.score("q", ["a"])
+        r.close()
+        assert _FakeModel.instances[0].closed
+        r.close()  # idempotent
+
+    def test_empty_does_not_load(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "libembedding", None)
+        assert LibEmbeddingReranker().score("q", []) == []
+
+    def test_import_error(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "libembedding", None)
+        with pytest.raises(ImportError, match=r"pip install whoosh-ng\[libembedding\]"):
+            LibEmbeddingReranker().score("q", ["a"])
+
+
+def _build(tmp_path: Any, with_content: bool = True) -> tuple[Any, NumpyProvider]:
+    idx_dir = tmp_path / "index"
+    idx_dir.mkdir()
+    schema = fields.Schema(id=TEXT(stored=True), body=TEXT, content=TEXT(stored=True))
+    ix = create_in(str(idx_dir), schema)
+    w = ix.writer()
+    # BM25 would favour doc1 (more 'python'); the reranker favours doc3 (gold).
+    w.add_document(id="doc1", body="python python python", content="python plain text")
+    w.add_document(id="doc2", body="python python", content="python more text")
+    w.add_document(id="doc3", body="python", content="python gold gold gold")
+    if with_content:
+        w.add_document(id="doc4", body="python", content="python gold")
+    else:
+        w.add_document(id="doc4", body="python")
+    w.commit()
+    provider = NumpyProvider()
+    provider.add([(f"doc{i}", [1.0, 0.0]) for i in range(1, 5)])
+    return ix.searcher(), provider
+
+
+class TestHybridRerank:
+    def test_none_keeps_old_behaviour(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        base = HybridSearcher(searcher, provider).search("python", [1.0, 0.0], limit=4)
+        explicit = HybridSearcher(searcher, provider, reranker=None).search(
+            "python", [1.0, 0.0], limit=4, rerank_top_n=2
+        )
+        assert [r.doc_id for r in base] == [r.doc_id for r in explicit]
+        assert [r.score for r in base] == [r.score for r in explicit]
+
+    def test_reranker_changes_order(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        hs = HybridSearcher(searcher, provider, reranker=rr)
+        base = HybridSearcher(searcher, provider).search("python", [1.0, 0.0], limit=4)
+        out = hs.search("python", [1.0, 0.0], limit=4)
+        assert [r.doc_id for r in out] == ["doc3", "doc4", *[r.doc_id for r in out[2:]]]
+        assert [r.doc_id for r in out] != [r.doc_id for r in base]
+        assert out[0].score == 3.0
+        assert out[1].score == 1.0
+        assert [r.rank for r in out] == [0, 1, 2, 3]
+        assert rr.calls[0][0] == "python"
+        assert len(rr.calls[0][1]) == 4
+
+    def test_rerank_top_n_widens_candidates(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        hs = HybridSearcher(searcher, provider, reranker=rr)
+        out = hs.search("python", [1.0, 0.0], limit=1, rerank_top_n=4, vector_k=4)
+        assert len(out) == 1
+        assert out[0].doc_id == "doc3"
+        assert len(rr.calls[0][1]) == 4
+
+    def test_default_candidates_is_limit(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        out = HybridSearcher(searcher, provider, reranker=rr).search("python", [1.0, 0.0], limit=2)
+        assert len(out) == 2
+        assert len(rr.calls[0][1]) == 2
+
+    def test_missing_field_kept_after_reranked(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path, with_content=False)
+        rr = KeywordReranker()
+        out = HybridSearcher(searcher, provider, reranker=rr).search("python", [1.0, 0.0], limit=4)
+        ids = [r.doc_id for r in out]
+        assert ids[0] == "doc3"
+        assert ids[-1] == "doc4"
+        assert len(rr.calls[0][1]) == 3
+        assert [r.rank for r in out] == [0, 1, 2, 3]
+
+    def test_custom_rerank_field(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        out = HybridSearcher(searcher, provider, reranker=rr, rerank_field="id").search(
+            "python", [1.0, 0.0], limit=4
+        )
+        assert sorted(rr.calls[0][1]) == ["doc1", "doc2", "doc3", "doc4"]
+        assert len(out) == 4
+
+    def test_non_str_query_uses_str(self, tmp_path: Any) -> None:
+        from whoosh.query import Term
+
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        HybridSearcher(searcher, provider, reranker=rr).search(
+            Term("body", "python"), [1.0, 0.0], limit=4
+        )
+        assert rr.calls[0][0] == str(Term("body", "python"))
