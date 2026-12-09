@@ -163,3 +163,133 @@ def test_libembedding_provider_del_never_raises() -> None:
         mock_cls.return_value.close.side_effect = RuntimeError("boom")
         provider = LibEmbeddingProvider(model_name="custom/model")
         provider.__del__()
+
+
+def test_workers_uses_text_embedding_pool() -> None:
+    """workers loads a TextEmbeddingPool with per-worker threads and cache."""
+    with (
+        patch("libembedding.TextEmbedding") as single_cls,
+        patch("libembedding.TextEmbeddingPool") as pool_cls,
+    ):
+        pool_cls.return_value.dim = 384
+        pool_cls.return_value.embed.return_value = [np.array([1.0, 2.0])]
+        provider = LibEmbeddingProvider(
+            model_name="custom/model", workers=3, threads=2, cache_size=128
+        )
+        single_cls.assert_not_called()
+        pool_cls.assert_called_once_with(
+            model_name="custom/model",
+            workers=3,
+            autotune=False,
+            pooling="mean",
+            cache_size=128,
+            show_download_progress=False,
+            threads_per_worker=2,
+        )
+        assert provider.dimension == 384
+        assert provider.embed_batch(["a"]) == [[1.0, 2.0]]
+        provider.close()
+        pool_cls.return_value.close.assert_called_once()
+
+
+def test_workers_zero_enables_pool_autotune() -> None:
+    """workers=0 delegates the worker count to libembedding's autotune."""
+    with patch("libembedding.TextEmbeddingPool") as pool_cls:
+        pool_cls.return_value.dim = 384
+        LibEmbeddingProvider(model_name="custom/model", workers=0)
+        assert pool_cls.call_args.kwargs["workers"] == 0
+        assert pool_cls.call_args.kwargs["autotune"] is True
+
+
+@pytest.mark.parametrize("workers", [-1, True])
+def test_workers_invalid_value_raises(workers: int) -> None:
+    """Negative or boolean workers is rejected before loading anything."""
+    with (
+        patch("libembedding.TextEmbeddingPool") as pool_cls,
+        pytest.raises(ValueError, match="workers"),
+    ):
+        LibEmbeddingProvider(model_name="custom/model", workers=workers)
+    pool_cls.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "name"),
+    [({"backend": "onnx"}, "backend"), ({"preferred_quantization": "auto"}, "preferred")],
+)
+def test_workers_rejects_options_the_pool_lacks(kwargs: dict[str, str], name: str) -> None:
+    """Options TextEmbeddingPool does not accept fail loudly with workers."""
+    with (
+        patch("libembedding.TextEmbeddingPool") as pool_cls,
+        pytest.raises(ValueError, match=name),
+    ):
+        LibEmbeddingProvider(model_name="custom/model", workers=2, **kwargs)
+    pool_cls.assert_not_called()
+
+
+def test_negative_cache_size_raises() -> None:
+    """A negative native cache size is rejected."""
+    with (
+        patch("libembedding.TextEmbedding") as mock_cls,
+        pytest.raises(ValueError, match="cache_size"),
+    ):
+        LibEmbeddingProvider(model_name="custom/model", cache_size=-1)
+    mock_cls.assert_not_called()
+
+
+def _selection(batch_size: int = 32) -> MagicMock:
+    selection = MagicMock()
+    selection.model_code = "Xenova/all-MiniLM-L6-v2"
+    selection.dim = 384
+    selection.batch_size = batch_size
+    return selection
+
+
+def test_auto_model_uses_auto_select_model() -> None:
+    """model_name='auto' loads the model and batch size libembedding picks."""
+    with (
+        patch("libembedding.auto_select_model", return_value=_selection()) as select,
+        patch("libembedding.TextEmbedding") as mock_cls,
+    ):
+        mock_cls.return_value.dim = 384
+        provider = LibEmbeddingProvider(model_name="auto", profile="speed")
+        select.assert_called_once_with(use_case="speed")
+        assert provider.model_name == "Xenova/all-MiniLM-L6-v2"
+        assert provider.selection is select.return_value
+        assert mock_cls.call_args.kwargs["batch_size"] == 32
+
+
+def test_auto_model_keeps_explicit_batch_size() -> None:
+    """An explicit batch_size wins over the auto-selected one."""
+    with (
+        patch("libembedding.auto_select_model", return_value=_selection()),
+        patch("libembedding.TextEmbedding") as mock_cls,
+    ):
+        mock_cls.return_value.dim = 384
+        LibEmbeddingProvider(model_name="auto", batch_size=8)
+        assert mock_cls.call_args.kwargs["batch_size"] == 8
+
+
+def test_auto_model_invalid_profile_raises() -> None:
+    """An unknown auto profile is rejected without benchmarking."""
+    with (
+        patch("libembedding.auto_select_model") as select,
+        pytest.raises(ValueError, match="profile"),
+    ):
+        LibEmbeddingProvider(model_name="auto", profile="fast")
+    select.assert_not_called()
+
+
+def test_auto_model_failure_is_wrapped() -> None:
+    """A libembedding selection error surfaces as RuntimeError."""
+    with (
+        patch("libembedding.auto_select_model", side_effect=OSError("no hw")),
+        pytest.raises(RuntimeError, match="auto_select_model"),
+    ):
+        LibEmbeddingProvider(model_name="auto")
+
+
+def test_explicit_model_has_no_selection() -> None:
+    """selection stays None unless model_name='auto'."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.dim = 384
+        assert LibEmbeddingProvider(model_name="custom/model").selection is None
