@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +47,47 @@ __all__ = ["AsyncSQLAlchemySource"]
 logger = logging.getLogger(__name__)
 
 _SUBQUERY_ALIAS = "_whoosh_src"
+
+
+_PLAIN_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _sql_text(sql: str) -> Any:
+    """Build a SQLAlchemy ``text()`` clause, importing SQLAlchemy lazily.
+
+    Args:
+        sql: SQL text.
+
+    Returns:
+        The ``TextClause``.
+
+    Raises:
+        DataSourceError: If SQLAlchemy is missing.
+    """
+    _sqlalchemy()
+    from sqlalchemy import text
+
+    return text(sql)
+
+
+def _column_key(row: Mapping[str, Any], name: str) -> str | None:
+    """Find the result column matching a configured name.
+
+    Databases fold unquoted identifiers (PostgreSQL to lower case, Oracle
+    to upper case), so an exact match is tried first, then a
+    case-insensitive one.
+
+    Args:
+        row: A result row as a dictionary.
+        name: The configured column name.
+
+    Returns:
+        The key of ``row`` for that column, or ``None`` if absent.
+    """
+    if name in row:
+        return name
+    folded = name.casefold()
+    return next((key for key in row if key.casefold() == folded), None)
 
 
 def _sqlalchemy() -> Any:
@@ -99,6 +141,12 @@ class AsyncSQLAlchemySource:
         watermark: ``(incremental value, id value)`` of the last row
             yielded by :meth:`aiter_changes`, or ``None``. Pass its parts
             back as ``since`` and ``since_id`` to resume.
+
+    Raises:
+        DataSourceError: If ``query`` is empty, or ``incremental_field`` or
+            ``id_field`` is not a plain column name (letters, digits,
+            underscores).
+        ValueError: If ``fetch_size`` or ``sample_size`` is lower than 1.
     """
 
     def __init__(
@@ -121,9 +169,16 @@ class AsyncSQLAlchemySource:
             )
         if fetch_size < 1:
             raise ValueError(f"fetch_size must be >= 1, got {fetch_size}")
+        if sample_size < 1:
+            raise ValueError(f"sample_size must be >= 1, got {sample_size}")
         for column in (incremental_field, id_field):
             if column is not None:
                 _validate_identifier(column)
+                if not _PLAIN_IDENTIFIER.match(column):
+                    raise DataSourceError(
+                        f"Invalid column name {column!r}: use letters, digits and underscores",
+                        source="sqlalchemy_async",
+                    )
         self.query = query.strip().rstrip(";")
         self.incremental_field = incremental_field
         self.id_field = id_field
@@ -214,10 +269,9 @@ class AsyncSQLAlchemySource:
         Yields:
             Lists of at most ``partition_size`` row dictionaries.
         """
-        from sqlalchemy import text
-
+        clause = _sql_text(sql)
         async with self._get_engine().connect() as conn:
-            result = await conn.stream(text(sql), dict(params))
+            result = await conn.stream(clause, dict(params))
             columns = list(result.keys())
             async for rows in result.partitions(partition_size):
                 yield [dict(zip(columns, row, strict=True)) for row in rows]
@@ -294,9 +348,17 @@ class AsyncSQLAlchemySource:
         order = f"{alias}.{inc}" + (f", {alias}.{self.id_field}" if self.id_field else "")
         sql = f"SELECT * FROM ({self.query}) AS {alias} WHERE {where} ORDER BY {order}"
 
+        inc_key: str | None = None
+        id_key: str | None = None
         async for rows in self._stream(sql, params, self.fetch_size):
             for row in rows:
-                self.watermark = (row.get(inc), row.get(self.id_field) if self.id_field else None)
+                if inc_key is None:
+                    inc_key = _column_key(row, inc)
+                    id_key = _column_key(row, self.id_field) if self.id_field else None
+                self.watermark = (
+                    row.get(inc_key) if inc_key is not None else None,
+                    row.get(id_key) if id_key is not None else None,
+                )
                 yield row
 
     # ------------------------------------------------------------------
@@ -316,16 +378,17 @@ class AsyncSQLAlchemySource:
         if self._schema is not None:
             return self._schema
 
-        from sqlalchemy import text
-
+        clause = _sql_text(self.query)
         async with self._get_engine().connect() as conn:
-            result = await conn.stream(text(self.query), dict(self.params))
-            columns = list(result.keys())
-            sample = [
-                dict(zip(columns, row, strict=True))
-                for row in await result.fetchmany(self.sample_size)
-            ]
-            await result.close()
+            result = await conn.stream(clause, dict(self.params))
+            try:
+                columns = list(result.keys())
+                sample = [
+                    dict(zip(columns, row, strict=True))
+                    for row in await result.fetchmany(self.sample_size)
+                ]
+            finally:
+                await result.close()
 
         if sample:
             self._schema = SchemaDiscovery.from_sample(
@@ -349,11 +412,9 @@ class AsyncSQLAlchemySource:
         Returns:
             The number of documents.
         """
-        from sqlalchemy import text
-
-        sql = f"SELECT COUNT(*) FROM ({self.query}) AS {_SUBQUERY_ALIAS}"
+        clause = _sql_text(f"SELECT COUNT(*) FROM ({self.query}) AS {_SUBQUERY_ALIAS}")
         async with self._get_engine().connect() as conn:
-            result = await conn.execute(text(sql), dict(self.params))
+            result = await conn.execute(clause, dict(self.params))
             return int(result.scalar_one())
 
     async def ahealth_check(self, timeout: float = 5.0) -> bool:
@@ -365,11 +426,11 @@ class AsyncSQLAlchemySource:
         Returns:
             ``True`` if the database answered, ``False`` otherwise.
         """
-        from sqlalchemy import text
+        clause = _sql_text("SELECT 1")
 
         async def ping() -> None:
             async with self._get_engine().connect() as conn:
-                await conn.execute(text("SELECT 1"))
+                await conn.execute(clause)
 
         try:
             await asyncio.wait_for(ping(), timeout)

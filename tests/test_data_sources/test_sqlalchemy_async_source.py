@@ -56,6 +56,16 @@ class TestConstruction:
         with pytest.raises(ValueError, match="fetch_size"):
             AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", fetch_size=0)
 
+    @pytest.mark.parametrize("size", [0, -1])
+    def test_rejects_bad_sample_size(self, size: int) -> None:
+        with pytest.raises(ValueError, match="sample_size"):
+            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", sample_size=size)
+
+    @pytest.mark.parametrize("column", ["a/**/b", "a)--", "t.col", "1col"])
+    def test_rejects_non_plain_column(self, column: str) -> None:
+        with pytest.raises(DataSourceError):
+            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", incremental_field=column)
+
     def test_metadata_and_name(self) -> None:
         source = AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1;", fetch_size=7)
         assert source.name == "sqlalchemy_async:SELECT 1"
@@ -141,6 +151,13 @@ class TestChanges:
 
     async def test_changes_in_keyset_order(self, db_url: str) -> None:
         async with _source(db_url) as source:
+            ids = [d["id"] async for d in source.aiter_changes("2024-01-01")]
+            assert ids == [2, 3, 4, 5]
+            assert source.watermark == ("2024-01-03", 5)
+
+    async def test_watermark_ignores_column_name_case(self, db_url: str) -> None:
+        """Databases fold identifier case; the watermark still finds the columns."""
+        async with _source(db_url, incremental_field="UPDATED_AT", id_field="ID") as source:
             ids = [d["id"] async for d in source.aiter_changes("2024-01-01")]
             assert ids == [2, 3, 4, 5]
             assert source.watermark == ("2024-01-03", 5)
