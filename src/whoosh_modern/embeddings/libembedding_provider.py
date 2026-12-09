@@ -122,7 +122,7 @@ class LibEmbeddingProvider:
                 ``preferred_quantization``.
         """
         if workers is not None:
-            if isinstance(workers, bool) or workers < 0:
+            if not isinstance(workers, int) or isinstance(workers, bool) or workers < 0:
                 raise ValueError(f"workers must be None or an int >= 0, got {workers!r}")
             unsupported = [
                 name
@@ -137,8 +137,10 @@ class LibEmbeddingProvider:
                     f"{', '.join(unsupported)} cannot be combined with workers: "
                     "libembedding.TextEmbeddingPool does not support it"
                 )
-        if cache_size is not None and cache_size < 0:
-            raise ValueError(f"cache_size must be None or >= 0, got {cache_size!r}")
+        if cache_size is not None and (
+            not isinstance(cache_size, int) or isinstance(cache_size, bool) or cache_size < 0
+        ):
+            raise ValueError(f"cache_size must be None or an int >= 0, got {cache_size!r}")
         self.selection: Any = None
         resolved = model_name
         if model_name == LIBEMBEDDING_AUTO:

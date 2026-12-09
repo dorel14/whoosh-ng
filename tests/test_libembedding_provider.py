@@ -201,9 +201,9 @@ def test_workers_zero_enables_pool_autotune() -> None:
         assert pool_cls.call_args.kwargs["autotune"] is True
 
 
-@pytest.mark.parametrize("workers", [-1, True])
+@pytest.mark.parametrize("workers", [-1, True, "2", 1.5])
 def test_workers_invalid_value_raises(workers: int) -> None:
-    """Negative or boolean workers is rejected before loading anything."""
+    """Negative, boolean or non-int workers is rejected before loading anything."""
     with (
         patch("libembedding.TextEmbeddingPool") as pool_cls,
         pytest.raises(ValueError, match="workers"),
@@ -226,13 +226,14 @@ def test_workers_rejects_options_the_pool_lacks(kwargs: dict[str, str], name: st
     pool_cls.assert_not_called()
 
 
-def test_negative_cache_size_raises() -> None:
-    """A negative native cache size is rejected."""
+@pytest.mark.parametrize("cache_size", [-1, True, "100", 1.5])
+def test_invalid_cache_size_raises(cache_size: object) -> None:
+    """A negative, boolean or non-int native cache size is rejected."""
     with (
         patch("libembedding.TextEmbedding") as mock_cls,
         pytest.raises(ValueError, match="cache_size"),
     ):
-        LibEmbeddingProvider(model_name="custom/model", cache_size=-1)
+        LibEmbeddingProvider(model_name="custom/model", cache_size=cache_size)  # type: ignore[arg-type]
     mock_cls.assert_not_called()
 
 
