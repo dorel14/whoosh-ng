@@ -1,6 +1,7 @@
 """Reranker backed by ``libembedding.Reranker``.
 
-``libembedding`` is an optional dependency imported lazily on first use.
+``libembedding-ng`` (import name ``libembedding``) is an optional dependency
+imported lazily on first use.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ from whoosh_modern.reranking.base import BaseReranker
 
 
 class LibEmbeddingReranker(BaseReranker):
-    """Cross-encoder reranker using libembedding (CPU, no PyTorch).
+    """Cross-encoder reranker using libembedding-ng (CPU, no PyTorch).
 
     The model is created lazily on the first call to :meth:`score`.
 
@@ -26,7 +27,7 @@ class LibEmbeddingReranker(BaseReranker):
         """Initialize the reranker.
 
         Args:
-            model_name: libembedding reranker model name.
+            model_name: libembedding-ng reranker model name.
             **kwargs: Forwarded to ``libembedding.Reranker`` (provider,
                 cache_dir, max_length, threads, batch_size, ...).
         """
@@ -41,7 +42,7 @@ class LibEmbeddingReranker(BaseReranker):
                 import libembedding
             except ImportError as exc:
                 raise ImportError(
-                    "libembedding is required for LibEmbeddingReranker. "
+                    "LibEmbeddingReranker requires libembedding-ng. "
                     "Install with: pip install whoosh-ng[libembedding]"
                 ) from exc
             self._model = libembedding.Reranker(self._model_name, **self._kwargs)
