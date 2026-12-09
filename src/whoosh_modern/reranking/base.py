@@ -10,6 +10,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from types import TracebackType
+from typing import Self
 
 
 class BaseReranker(ABC):
@@ -60,7 +61,7 @@ class BaseReranker(ABC):
     def close(self) -> None:  # noqa: B027
         """Release resources held by the reranker. No-op by default."""
 
-    def __enter__(self) -> BaseReranker:
+    def __enter__(self) -> Self:
         """Enter the context manager."""
         return self
 
