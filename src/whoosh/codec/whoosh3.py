@@ -33,7 +33,7 @@ This module implements a "codec" for writing/reading Whoosh X indexes.
 import struct
 from array import array
 from collections import defaultdict
-from pickle import dumps, loads
+from pickle import dumps
 
 from whoosh import columns, formats
 from whoosh.codec import base
@@ -55,6 +55,7 @@ from whoosh.system import (
 )
 from whoosh.util.numeric import byte_to_length, length_to_byte
 from whoosh.util.numlists import delta_decode, delta_encode
+from whoosh.util.safe_pickle import safe_loads as loads
 
 try:
     import zlib

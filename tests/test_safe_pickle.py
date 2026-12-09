@@ -193,3 +193,44 @@ def test_python2_builtin_names_are_remapped() -> None:
         safe_loads(b"\x80\x02c__builtin__\neval\nq\x00.")
     with pytest.raises(UnsafePickleError):
         safe_loads(b"\x80\x02cos\nsystem\nq\x00.")
+
+
+def test_numpy_arrays_and_scalars_allowed() -> None:
+    """Arrays and scalars stored in STORED/VECTOR fields stay loadable."""
+    np = pytest.importorskip("numpy")
+    for obj in (np.array([1.0, 2.0], dtype="float32"), np.array([[1, 2]], dtype="uint8")):
+        for proto in (2, 4, 5):
+            out = safe_loads(pickle.dumps(obj, proto))
+            assert out.dtype == obj.dtype
+            assert (out == obj).all()
+    assert safe_loads(pickle.dumps(np.float32(1.5))) == np.float32(1.5)
+
+
+class _StoredObject:
+    """Custom object stored in a STORED field (module not trusted)."""
+
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+
+def test_stored_fields_use_restricted_unpickler(monkeypatch) -> None:
+    """Stored values go through the allowlist: NumPy and stdlib load, custom types need opt-in."""
+    import datetime
+
+    np = pytest.importorskip("numpy")
+    from whoosh.filedb.filestore import RamStorage
+
+    monkeypatch.setattr(safe_pickle, "_SAFE_PREFIXES", list(safe_pickle._SAFE_PREFIXES))
+    schema = fields.Schema(id=fields.ID(stored=True), raw=fields.STORED)
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        w.add_document(
+            id="1", raw={"v": np.array([1.0], dtype="float32"), "d": datetime.date(2020, 1, 1)}
+        )
+        w.add_document(id="2", raw=_StoredObject(7))
+    with ix.searcher() as s:
+        assert s.stored_fields(0)["raw"]["d"] == datetime.date(2020, 1, 1)
+        with pytest.raises(UnsafePickleError):
+            s.stored_fields(1)
+        register_safe_module(__name__)
+        assert s.stored_fields(1)["raw"].value == 7

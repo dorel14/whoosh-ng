@@ -11,26 +11,23 @@ Whoosh stocke le schéma et la liste des segments (TOC) avec `pickle`, et les co
 
 ### Désérialiseur restreint
 
-`whoosh.util.safe_pickle` lit le schéma et le TOC via `RestrictedUnpickler`. Sa méthode `find_class` ne résout qu'une liste blanche : noms définis dans `whoosh` et `whoosh_modern`, un petit ensemble de types inoffensifs de la bibliothèque standard, et tout préfixe de module ajouté avec `register_safe_module` :
+`whoosh.util.safe_pickle` lit toutes les parties picklées d'un index via `RestrictedUnpickler` : schéma et TOC, blocs de postings et informations de termes inline du codec W3, champs stockés (`PickleColumn`), et les anciens codecs W2/plaintext. Sa méthode `find_class` ne résout qu'une liste blanche : noms définis dans `whoosh` et `whoosh_modern`, un petit ensemble de types inoffensifs de la bibliothèque standard, les reconstructeurs de tableaux et scalaires NumPy, et tout préfixe de module ajouté avec `register_safe_module` :
 
 ```python
 from whoosh.util.safe_pickle import register_safe_module
 
-register_safe_module("myapp.fields")  # classes de champs/analyseurs personnalisées dans le schéma
+register_safe_module("myapp.fields")  # classes de champs/analyseurs, objets personnalisés dans les champs STORED
 ```
 
 Tout le reste lève `UnsafePickleError`. L'écriture est inchangée (pickle standard).
 
 Pour revenir au désérialiseur standard, définissez `WHOOSH_NG_UNSAFE_PICKLE=1` (aussi `true`, `yes`, `on`). Un avertissement est journalisé une fois. À réserver aux index auxquels vous faites entièrement confiance.
 
-### Pickle brut restant
+### Limites
 
-La liste blanche ne protège que le schéma et le TOC. D'autres parties d'un index utilisent encore pickle sans restriction :
-
-- les champs stockés (`PickleColumn`, utilisé par `STORED_COLUMN` du codec W3) ;
-- les informations de blocs de postings et de termes du codec W3.
-
-Un schéma autorisé ne rend pas un index non fiable sûr.
+- Les valeurs stockées de vos propres types (objets d'une classe de votre paquet dans un champ `STORED`) lèvent `UnsafePickleError` à la lecture tant que vous n'appelez pas `register_safe_module` pour ce paquet.
+- La liste blanche bloque l'exécution de code via `find_class`. Elle ne borne pas la mémoire : un index forgé peut encore l'épuiser. Continuez à traiter les répertoires d'index comme des entrées de confiance.
+- `externalsort` et `multiproc` utilisent pickle standard pour des fichiers temporaires écrits par le même processus ; ils ne lisent jamais de fichiers d'index.
 
 ### Données écrites sans pickle
 

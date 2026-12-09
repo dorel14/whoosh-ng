@@ -1,11 +1,13 @@
-"""Restricted unpickling for index schema and TOC files.
+"""Restricted unpickling for index files.
 
 Opening an index directory unpickles the schema and the segment list stored in
-the TOC file. A plain ``pickle.loads`` on attacker-controlled bytes executes
-arbitrary code, so this module provides a ``pickle.Unpickler`` subclass whose
-``find_class`` only resolves an allowlist of globals: classes and functions
-defined in ``whoosh`` / ``whoosh_modern`` (plus any prefix registered with
-``register_safe_module``) and a small set of harmless stdlib types.
+the TOC file; reading postings blocks, inlined term infos and stored fields
+(``PickleColumn``) unpickles more data. A plain ``pickle.loads`` on
+attacker-controlled bytes executes arbitrary code, so this module provides a
+``pickle.Unpickler`` subclass whose ``find_class`` only resolves an allowlist of
+globals: classes and functions defined in ``whoosh`` / ``whoosh_modern`` (plus
+any prefix registered with ``register_safe_module``), a small set of harmless
+stdlib types, and NumPy array/scalar reconstructors.
 
 The module only depends on the standard library so it can live in the core.
 Writing is unchanged (still plain pickle); only reading is restricted.
@@ -81,6 +83,15 @@ _SAFE_GLOBALS: dict[str, frozenset[str]] = {
     "array": frozenset({"array", "_array_reconstructor"}),
     "_codecs": frozenset({"encode"}),
     "fractions": frozenset({"Fraction"}),
+    # NumPy arrays and scalars stored in STORED/VECTOR fields. These helpers only
+    # build ndarray/dtype objects (same allowlist as PyTorch ``weights_only``);
+    # object-dtype contents are still unpickled through this restricted loader.
+    # numpy 1.x pickles reference ``numpy.core``, numpy 2.x ``numpy._core``.
+    "numpy": frozenset({"ndarray", "dtype"}),
+    "numpy.core.multiarray": frozenset({"_reconstruct", "scalar"}),
+    "numpy._core.multiarray": frozenset({"_reconstruct", "scalar"}),
+    "numpy.core.numeric": frozenset({"_frombuffer"}),
+    "numpy._core.numeric": frozenset({"_frombuffer"}),
 }
 
 _warned_unsafe = False
@@ -136,7 +147,7 @@ def check_global(module: str, name: str) -> None:
         return
     raise UnsafePickleError(
         f"Refusing to unpickle {module}.{name}: not in the safe allowlist. "
-        "Index schema/TOC files are only allowed to reference whoosh classes. "
+        "Index files may only reference whoosh classes and a few stdlib/NumPy types. "
         "If this is a custom analyzer or field from a package you trust, call "
         f"whoosh.util.safe_pickle.register_safe_module({module.split('.')[0]!r}) "
         f"before opening the index, or set {_ENV_VAR}=1 to disable this check "
@@ -171,7 +182,7 @@ class RestrictedUnpickler(pickle.Unpickler):
                 raise UnsafePickleError(
                     f"Refusing to unpickle {module}.{name}: only classes, or functions "
                     "from whoosh.lang/whoosh.analysis/whoosh.support, may be referenced "
-                    "by index schema/TOC files."
+                    "by index files."
                 )
         return obj
 
