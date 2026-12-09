@@ -71,6 +71,11 @@ fastembed = [
 libembedding = [
   "libembedding-ng>=2.0,<3",
 ]
+# AsyncSQLAlchemySource: SQLAlchemy asyncio support (greenlet). Add an async
+# driver such as aiosqlite or asyncpg.
+sqlalchemy-async = [
+  "sqlalchemy[asyncio]>=2",
+]
 # Kept for backward compatibility: async support needs no extra deps.
 async = []
 # Kept for backward compatibility: sqlite3 is in the stdlib.
@@ -125,6 +130,8 @@ dev = [
   "isort>=8.0.1",
   "pre-commit>=4.6.0",
   "pydoctor>=25.5",
+  "sqlalchemy[asyncio]>=2",
+  "aiosqlite",
 ]
 benchmark = [
   "pytest-benchmark>=4",

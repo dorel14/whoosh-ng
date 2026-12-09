@@ -1,0 +1,394 @@
+"""Native async SQLAlchemy data source built on ``AsyncEngine``.
+
+:class:`AsyncSQLAlchemySource` reads documents without blocking the event
+loop, which suits FastAPI and other asyncio applications. It streams rows
+through ``AsyncConnection.stream`` in partitions of ``fetch_size`` rows and
+reads incremental changes in keyset order on ``(incremental_field,
+id_field)``, so equal timestamps neither lose nor duplicate rows across
+calls.
+
+Requires the ``sqlalchemy-async`` extra (``sqlalchemy[asyncio]``) and an
+async driver such as ``aiosqlite`` or ``asyncpg``.
+
+Example:
+    >>> import asyncio
+    >>> from whoosh_modern.data_sources.sqlalchemy_async_ds import (
+    ...     AsyncSQLAlchemySource,
+    ... )
+    >>> async def main():
+    ...     async with AsyncSQLAlchemySource(
+    ...         "sqlite+aiosqlite:///articles.db", "SELECT * FROM articles"
+    ...     ) as source:
+    ...         async for doc in source.aiter_documents():
+    ...             print(doc)
+    >>> asyncio.run(main())  # doctest: +SKIP
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Iterable, Mapping
+from typing import TYPE_CHECKING, Any
+
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.data_sources.sql import (
+    _validate_identifier,  # pyright: ignore[reportPrivateUsage]
+)
+from whoosh_modern.exceptions import DataSourceError
+from whoosh_modern.schema_discovery import SchemaDiscovery
+
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncEngine
+
+__all__ = ["AsyncSQLAlchemySource"]
+
+logger = logging.getLogger(__name__)
+
+_SUBQUERY_ALIAS = "_whoosh_src"
+
+
+def _sqlalchemy() -> Any:
+    """Import the SQLAlchemy asyncio extension lazily.
+
+    Returns:
+        The ``sqlalchemy.ext.asyncio`` module.
+
+    Raises:
+        DataSourceError: If SQLAlchemy or its asyncio support is missing.
+    """
+    try:
+        import sqlalchemy.ext.asyncio as sa_asyncio
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise DataSourceError(
+            "AsyncSQLAlchemySource needs the 'sqlalchemy-async' extra: "
+            "pip install 'whoosh-ng[sqlalchemy-async]'",
+            source="sqlalchemy_async",
+        ) from exc
+    return sa_asyncio
+
+
+class AsyncSQLAlchemySource:
+    """Async data source over a SQLAlchemy ``AsyncEngine``.
+
+    Implements the async protocols (``aiter_documents``,
+    ``astream_batches``, ``aiter_changes``, ``adiscover_schema``,
+    ``adocument_count``, ``ahealth_check``). It has no blocking
+    counterparts: drive it from a coroutine.
+
+    The engine is owned by the source when it is given as a URL (the
+    source creates it and :meth:`aclose` disposes of it); an
+    ``AsyncEngine`` passed in stays the caller's to dispose.
+
+    Args:
+        engine: An ``AsyncEngine`` or a database URL with an async driver,
+            for example ``"postgresql+asyncpg://..."`` or
+            ``"sqlite+aiosqlite:///file.db"``.
+        query: ``SELECT`` statement producing one document per row.
+        incremental_field: Column used by :meth:`aiter_changes`.
+        id_field: Unique column; used as keyset tie-breaker for changes.
+        params: Bind parameters for ``query`` (``:name`` placeholders).
+        sample_size: Number of rows sampled for schema discovery.
+        fetch_size: Rows fetched per round trip while streaming.
+        overrides: Field type overrides applied to the discovered schema.
+        exclude: Field names dropped from the discovered schema.
+        engine_options: Extra keyword arguments for
+            ``create_async_engine`` when ``engine`` is a URL.
+
+    Attributes:
+        watermark: ``(incremental value, id value)`` of the last row
+            yielded by :meth:`aiter_changes`, or ``None``. Pass its parts
+            back as ``since`` and ``since_id`` to resume.
+    """
+
+    def __init__(
+        self,
+        engine: str | AsyncEngine,
+        query: str,
+        *,
+        incremental_field: str | None = None,
+        id_field: str | None = None,
+        params: Mapping[str, Any] | None = None,
+        sample_size: int = 5,
+        fetch_size: int = 1000,
+        overrides: Mapping[str, Any] | None = None,
+        exclude: Iterable[str] | None = None,
+        engine_options: Mapping[str, Any] | None = None,
+    ) -> None:
+        if not query or not query.strip():
+            raise DataSourceError(
+                "AsyncSQLAlchemySource requires a query", source="sqlalchemy_async"
+            )
+        if fetch_size < 1:
+            raise ValueError(f"fetch_size must be >= 1, got {fetch_size}")
+        for column in (incremental_field, id_field):
+            if column is not None:
+                _validate_identifier(column)
+        self.query = query.strip().rstrip(";")
+        self.incremental_field = incremental_field
+        self.id_field = id_field
+        self.params: dict[str, Any] = dict(params or {})
+        self.sample_size = sample_size
+        self.fetch_size = fetch_size
+        self.overrides: dict[str, Any] = dict(overrides or {})
+        self.exclude: tuple[str, ...] = tuple(exclude or ())
+        self.watermark: tuple[Any, Any] | None = None
+        self._schema: Schema | None = None
+        if isinstance(engine, str):
+            self._url: str | None = engine
+            self._engine: Any = None
+            self._engine_options = dict(engine_options or {})
+        else:
+            self._url = None
+            self._engine = engine
+            self._engine_options = {}
+
+    # ------------------------------------------------------------------
+    # Engine lifecycle
+    # ------------------------------------------------------------------
+
+    @property
+    def name(self) -> str:
+        """Return the data source name.
+
+        Returns:
+            ``sqlalchemy_async:`` followed by the start of the query.
+        """
+        return f"sqlalchemy_async:{self.query[:50]}"
+
+    @property
+    def owns_engine(self) -> bool:
+        """Return whether :meth:`aclose` disposes of the engine.
+
+        Returns:
+            ``True`` when the source was built from a URL.
+        """
+        return self._url is not None
+
+    def _get_engine(self) -> Any:
+        """Return the engine, creating it from the URL on first use.
+
+        Returns:
+            The ``AsyncEngine``.
+        """
+        if self._engine is None:
+            self._engine = _sqlalchemy().create_async_engine(self._url, **self._engine_options)
+        return self._engine
+
+    async def aclose(self) -> None:
+        """Dispose of the engine if the source created it."""
+        if self.owns_engine and self._engine is not None:
+            await self._engine.dispose()
+            self._engine = None
+
+    async def __aenter__(self) -> AsyncSQLAlchemySource:
+        """Enter an ``async with`` block.
+
+        Returns:
+            The source itself.
+        """
+        return self
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        """Leave an ``async with`` block, closing an owned engine.
+
+        Args:
+            *exc_info: Exception details, ignored.
+        """
+        await self.aclose()
+
+    # ------------------------------------------------------------------
+    # Reading
+    # ------------------------------------------------------------------
+
+    async def _stream(
+        self, sql: str, params: Mapping[str, Any], partition_size: int
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Stream a statement as lists of row dictionaries.
+
+        Args:
+            sql: SQL text to execute.
+            params: Bind parameters.
+            partition_size: Rows per yielded list.
+
+        Yields:
+            Lists of at most ``partition_size`` row dictionaries.
+        """
+        from sqlalchemy import text
+
+        async with self._get_engine().connect() as conn:
+            result = await conn.stream(text(sql), dict(params))
+            columns = list(result.keys())
+            async for rows in result.partitions(partition_size):
+                yield [dict(zip(columns, row, strict=True)) for row in rows]
+
+    async def aiter_documents(self) -> AsyncIterator[dict[str, Any]]:
+        """Stream every document of the query.
+
+        Yields:
+            One dictionary per row.
+        """
+        async for rows in self._stream(self.query, self.params, self.fetch_size):
+            for row in rows:
+                yield row
+
+    async def astream_batches(self, batch_size: int = 1000) -> AsyncIterator[list[dict[str, Any]]]:
+        """Stream the documents in batches.
+
+        Args:
+            batch_size: Maximum number of documents per batch.
+
+        Yields:
+            Lists of at most ``batch_size`` documents.
+
+        Raises:
+            ValueError: If ``batch_size`` is lower than 1.
+        """
+        if batch_size < 1:
+            raise ValueError(f"batch_size must be >= 1, got {batch_size}")
+        async for rows in self._stream(self.query, self.params, batch_size):
+            yield rows
+
+    async def aiter_changes(
+        self, since: Any, since_id: Any = None
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Stream rows changed after a watermark, in keyset order.
+
+        Rows come ordered by ``incremental_field`` then ``id_field``. With
+        ``since_id`` the condition is ``(inc > since) OR (inc = since AND
+        id > since_id)``, so a resumed sync neither skips nor repeats rows
+        that share a timestamp. :attr:`watermark` follows the last yielded
+        row.
+
+        Args:
+            since: Last ``incremental_field`` value already processed.
+            since_id: Last ``id_field`` value already processed for that
+                ``since`` value; needs ``id_field``.
+
+        Yields:
+            Changed rows as dictionaries.
+
+        Raises:
+            DataSourceError: If ``incremental_field`` is unset, or
+                ``since_id`` is given without ``id_field``.
+        """
+        inc = self.incremental_field
+        if inc is None:
+            raise DataSourceError(
+                "aiter_changes requires incremental_field", source="sqlalchemy_async"
+            )
+        if since_id is not None and self.id_field is None:
+            raise DataSourceError("since_id requires id_field", source="sqlalchemy_async")
+
+        params = dict(self.params)
+        params["_whoosh_since"] = since
+        alias = _SUBQUERY_ALIAS
+        if since_id is not None:
+            params["_whoosh_since_id"] = since_id
+            where = (
+                f"{alias}.{inc} > :_whoosh_since OR "
+                f"({alias}.{inc} = :_whoosh_since AND {alias}.{self.id_field} > :_whoosh_since_id)"
+            )
+        else:
+            where = f"{alias}.{inc} > :_whoosh_since"
+        order = f"{alias}.{inc}" + (f", {alias}.{self.id_field}" if self.id_field else "")
+        sql = f"SELECT * FROM ({self.query}) AS {alias} WHERE {where} ORDER BY {order}"
+
+        async for rows in self._stream(sql, params, self.fetch_size):
+            for row in rows:
+                self.watermark = (row.get(inc), row.get(self.id_field) if self.id_field else None)
+                yield row
+
+    # ------------------------------------------------------------------
+    # Metadata
+    # ------------------------------------------------------------------
+
+    async def adiscover_schema(self) -> Schema:
+        """Infer the schema from the first ``sample_size`` rows.
+
+        Column types are inferred from the sampled values; columns of an
+        empty result become ``TEXT``. The result is cached.
+
+        Returns:
+            The discovered Whoosh schema, with ``overrides`` and
+            ``exclude`` applied.
+        """
+        if self._schema is not None:
+            return self._schema
+
+        from sqlalchemy import text
+
+        async with self._get_engine().connect() as conn:
+            result = await conn.stream(text(self.query), dict(self.params))
+            columns = list(result.keys())
+            sample = [
+                dict(zip(columns, row, strict=True))
+                for row in await result.fetchmany(self.sample_size)
+            ]
+            await result.close()
+
+        if sample:
+            self._schema = SchemaDiscovery.from_sample(
+                sample, self.sample_size, overrides=self.overrides, exclude=self.exclude
+            )
+            # Columns that are NULL in every sampled row still belong to the schema.
+            missing = [
+                c for c in columns if c not in self._schema.names() and c not in self.exclude
+            ]
+            for column in missing:
+                self._schema.add(column, TEXT)
+        else:
+            self._schema = SchemaDiscovery.apply_contract(
+                Schema(**{c: TEXT for c in columns}), self.overrides, self.exclude
+            )
+        return self._schema
+
+    async def adocument_count(self) -> int:
+        """Count the rows of the query.
+
+        Returns:
+            The number of documents.
+        """
+        from sqlalchemy import text
+
+        sql = f"SELECT COUNT(*) FROM ({self.query}) AS {_SUBQUERY_ALIAS}"
+        async with self._get_engine().connect() as conn:
+            result = await conn.execute(text(sql), dict(self.params))
+            return int(result.scalar_one())
+
+    async def ahealth_check(self, timeout: float = 5.0) -> bool:
+        """Check that the database answers ``SELECT 1`` in time.
+
+        Args:
+            timeout: Seconds to wait before giving up.
+
+        Returns:
+            ``True`` if the database answered, ``False`` otherwise.
+        """
+        from sqlalchemy import text
+
+        async def ping() -> None:
+            async with self._get_engine().connect() as conn:
+                await conn.execute(text("SELECT 1"))
+
+        try:
+            await asyncio.wait_for(ping(), timeout)
+        except Exception:
+            logger.debug("health check failed for %s", self.name, exc_info=True)
+            return False
+        return True
+
+    def metadata(self) -> dict[str, Any]:
+        """Return descriptive metadata.
+
+        Returns:
+            Source name, query, key columns and fetch size.
+        """
+        return {
+            "name": self.name,
+            "query": self.query,
+            "incremental_field": self.incremental_field,
+            "id_field": self.id_field,
+            "fetch_size": self.fetch_size,
+            "owns_engine": self.owns_engine,
+        }
