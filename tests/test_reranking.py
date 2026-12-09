@@ -211,3 +211,40 @@ class TestHybridRerank:
             Term("body", "python"), [1.0, 0.0], limit=4
         )
         assert rr.calls[0][0] == str(Term("body", "python"))
+
+    def test_out_of_range_indexes_are_ignored(
+        self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        class _BadIndexModel(_FakeModel):
+            def rerank(self, query: str, documents: list[str]) -> list[_FakeResult]:
+                return [_FakeResult(1, 0.9), _FakeResult(5, 0.8), _FakeResult(-1, 0.7)]
+
+        class _BadModule:
+            Reranker = _BadIndexModel
+
+        monkeypatch.setitem(sys.modules, "libembedding", _BadModule)
+        with caplog.at_level("WARNING"):
+            assert LibEmbeddingReranker().score("q", ["a", "b"]) == [0.0, 0.9]
+        assert sum("ignored" in r.getMessage() for r in caplog.records) == 2
+
+    def test_concurrent_first_calls_load_one_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import threading
+        import time
+
+        class _SlowModel(_FakeModel):
+            def __init__(self, model_name: str = "", **kwargs: Any) -> None:
+                time.sleep(0.05)  # widen the race window
+                super().__init__(model_name, **kwargs)
+
+        class _SlowModule:
+            Reranker = _SlowModel
+
+        _FakeModel.instances.clear()
+        monkeypatch.setitem(sys.modules, "libembedding", _SlowModule)
+        r = LibEmbeddingReranker()
+        threads = [threading.Thread(target=r.score, args=("q", ["a"])) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(_FakeModel.instances) == 1
