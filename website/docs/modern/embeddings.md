@@ -125,7 +125,7 @@ Constructor arguments:
 - `model_name`: preset or HF model identifier (default: `"balanced"`)
 - `pooling`: `"mean"` or `"cls"` (default: `"mean"`)
 - `batch_size`: optional inference batch size
-- `cache_size`: optional LRU cache size (0 = disabled)
+- `cache_size`: size of libembedding's native LRU embedding cache (`None` = disabled; per worker with `workers`)
 - `quantization`: optional quantization mode (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
 
 Keyword-only options (all optional):
@@ -139,11 +139,72 @@ Keyword-only options (all optional):
 | `backend` | `None` | libembedding backend (`"auto"` when unset) |
 | `show_download_progress` | `False` | Show the download progress bar (off by default: a library should not write to the host console) |
 | `preferred_quantization` | `None` | Preferred quantization when `quantization` is automatic |
+| `workers` | `None` | Number of worker sessions; uses `TextEmbeddingPool` (see below). `0` = autotune |
+| `profile` | `"balanced"` | Use case for `model_name="auto"`: `"speed"`, `"balanced"` or `"quality"` |
 
 The provider owns native resources: call `provider.close()` or use it as a
 context manager (`with LibEmbeddingProvider(...) as p:`). `SearchApplication`
 closes its embedding provider on `close()` / when used as a context manager.
-The same options are available in the `embedding:` config block.
+The `embedding:` config block forwards the same options except `quantization`,
+`threads`, `workers` and `profile`; it sets `cache_size=256` when `cache: true`.
+`model: auto` in the config works and uses the `"balanced"` profile.
+
+#### Bulk indexing with a worker pool
+
+Set `workers` to spread `embed_batch` over several model sessions
+(`libembedding.TextEmbeddingPool`). It speeds up large indexing jobs; for
+single queries a plain provider is enough. `threads` becomes the thread
+count of each worker. `backend` and `preferred_quantization` cannot be
+combined with `workers` (the pool does not support them): the constructor
+raises `ValueError`.
+
+```python
+from whoosh_modern.embeddings import LibEmbeddingProvider
+
+documents = ["first document", "second document", "third document"]
+
+with LibEmbeddingProvider(model_name="fast", workers=4, threads=1) as provider:
+    vectors = provider.embed_batch(documents)
+    print(len(vectors), provider.dimension)
+```
+
+`workers=0` lets libembedding choose the worker count with its autotune
+(a short benchmark at load time). The pool returns the same vectors as a
+single model.
+
+#### Native embedding cache
+
+`cache_size` enables libembedding's native LRU cache: repeated texts (for
+example popular queries) skip inference. Do not also put whoosh-NG's
+`EmbeddingCache` (`whoosh_modern.embeddings.embedding_cache`) in front of the
+provider: two caches only waste memory.
+
+```python
+provider = LibEmbeddingProvider(model_name="balanced", cache_size=4096)
+provider.embed("vector search")  # computed
+provider.embed("vector search")  # served from the cache
+```
+
+#### Hardware-based model selection (`model_name="auto"`)
+
+`model_name="auto"` calls `libembedding.auto_select_model(profile)`, which
+benchmarks candidate models on this machine and returns the best one for
+the profile. The benchmark is slow (about two minutes on a laptop CPU) and
+runs at each construction, so pick the model once and then pin it.
+
+```python
+provider = LibEmbeddingProvider(model_name="auto", profile="speed")
+print(provider.model_name)           # e.g. "Xenova/all-MiniLM-L6-v2"
+print(provider.selection.workers)    # worker count libembedding suggests
+print(provider.selection.throughput_docs_sec)
+
+# Later runs: pin the chosen model and skip the benchmark
+provider = LibEmbeddingProvider(model_name="Xenova/all-MiniLM-L6-v2", workers=4)
+```
+
+The selected batch size is used unless you pass `batch_size`. The suggested
+worker count is only reported in `provider.selection`: pass `workers` to
+use a pool. `provider.selection` is `None` for any other `model_name`.
 
 - Zero PyTorch dependency.
 - CPU-only.

@@ -47,6 +47,9 @@ class AsyncWriter(threading.Thread, IndexWriter):
     to obtain the writer over and over, and once it obtains it, "replay" all
     the buffered method calls on it.
 
+    For ``async`` code, use :class:`whoosh.async_writer.AsyncWriter` instead:
+    its ``commit()`` is awaitable and re-raises worker errors.
+
     In a typical scenario where you're adding a single or a few documents to
     the index as the result of a Web transaction, this lets you just create the
     writer, add, and commit, without having to worry about index locks,

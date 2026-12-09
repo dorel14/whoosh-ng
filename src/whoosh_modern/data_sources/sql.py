@@ -13,6 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -123,6 +124,11 @@ class SQLSource:
         id_field: Optional column name that uniquely identifies a
             document.
         pool_size: Maximum number of connections in the internal pool.
+        deleted_column: Optional soft-delete column (a flag or a
+            ``deleted_at`` timestamp). Rows where it is truthy are skipped
+            by :meth:`iter_documents`, :meth:`stream_batches` and
+            :meth:`iter_changes`, and reported as deletions by
+            :meth:`iter_change_events`. Requires ``id_field``.
     """
 
     def __init__(
@@ -134,7 +140,16 @@ class SQLSource:
         pool_size: int = 5,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
+        deleted_column: str | None = None,
     ) -> None:
+        if deleted_column is not None:
+            _validate_identifier(deleted_column)
+            if id_field is None:
+                raise DataSourceError(
+                    "deleted_column requires id_field to identify deleted documents",
+                    field=deleted_column,
+                )
+        self.deleted_column = deleted_column
         self.connection = connection
         self.query = query
         self.incremental_field = incremental_field
@@ -293,7 +308,20 @@ class SQLSource:
         columns = self._get_columns()
 
         for row in cursor:
-            yield dict(zip(columns, row, strict=True))
+            doc = dict(zip(columns, row, strict=True))
+            if not self._is_deleted(doc):
+                yield doc
+
+    def _is_deleted(self, doc: Mapping[str, Any]) -> bool:
+        """Return whether a row is soft-deleted.
+
+        Args:
+            doc: The row as a mapping.
+
+        Returns:
+            ``True`` if ``deleted_column`` is set and truthy in ``doc``.
+        """
+        return self.deleted_column is not None and bool(doc.get(self.deleted_column))
 
     def stream_batches(self, batch_size: int = 1000) -> Iterator[list[dict[str, Any]]]:
         """Yield documents from the SQL query result in batches.
@@ -315,10 +343,59 @@ class SQLSource:
             rows = cursor.fetchmany(batch_size)
             if not rows:
                 break
-            yield [dict(zip(columns, row, strict=True)) for row in rows]
+            batch = [dict(zip(columns, row, strict=True)) for row in rows]
+            batch = [doc for doc in batch if not self._is_deleted(doc)]
+            if batch:
+                yield batch
 
     def iter_changes(self, since: datetime) -> Iterator[Document]:
         """Yield documents changed since a timestamp.
+
+        Soft-deleted rows (see ``deleted_column``) are skipped; use
+        :meth:`iter_change_events` to receive them as deletions.
+
+        Args:
+            since: A ``datetime`` value to compare against the
+                ``incremental_field``.
+
+        Yields:
+            Changed, non-deleted document dictionaries.
+
+        Raises:
+            DataSourceError: If the incremental field is not found in the
+                schema.
+        """
+        for row in self._iter_changed_rows(since):
+            if not self._is_deleted(row):
+                yield row
+
+    def iter_change_events(self, since: datetime) -> Iterator[Change]:
+        """Yield upsert and delete events since a timestamp.
+
+        A changed row whose ``deleted_column`` is truthy becomes a
+        delete event keyed by ``id_field``; any other changed row becomes
+        an upsert. Soft deletes must update ``incremental_field`` so that
+        the row is picked up.
+
+        Args:
+            since: A ``datetime`` value to compare against the
+                ``incremental_field``.
+
+        Yields:
+            :class:`~whoosh_modern.data_sources.changes.Change` events.
+
+        Raises:
+            DataSourceError: If the incremental field is not found in the
+                schema.
+        """
+        for row in self._iter_changed_rows(since):
+            if self.deleted_column is None:
+                yield Change.upsert(row, row.get(self.id_field) if self.id_field else None)
+            else:
+                yield split_soft_deleted(row, self.deleted_column, self.id_field)
+
+    def _iter_changed_rows(self, since: datetime) -> Iterator[dict[str, Any]]:
+        """Yield every row changed since a timestamp, deleted or not.
 
         Appends ``AND <incremental_field> > :since`` (or a ``WHERE``
         clause if none exists) to the base query.
@@ -354,6 +431,9 @@ class SQLSource:
             if "WHERE" in self.query.upper()
             else f"{self.query} WHERE {self.incremental_field} > {placeholder}"
         )
+        if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
+            # Same text as sqlite3's default adapter, deprecated since Python 3.12.
+            since = since.isoformat(" ")  # type: ignore[assignment]
         cursor.execute(query, (since,))
         columns = self._get_columns()
 

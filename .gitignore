@@ -1,3 +1,7 @@
+# Local tool output (graphify, Serena)
+graphify-out/
+.serena/
+
 *.pyc
 .env
 __pycache__/
@@ -8,6 +12,7 @@ __pycache__/
 .venv/
 env/
 build/
+graphify*/
 dist/
 eggs/
 .eggs/
@@ -67,3 +72,6 @@ website/static/api_docs/
 
 # Hypothesis example database
 .hypothesis/
+
+# Serena MCP (local cache/config)
+/.serena/

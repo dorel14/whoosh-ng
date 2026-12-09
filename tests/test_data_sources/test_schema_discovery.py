@@ -233,3 +233,16 @@ class TestSchemaDiscoveryFieldOptions:
         assert schema["n"].stored
         assert isinstance(schema["user_id"], ID)
         assert isinstance(schema["flag"], BOOLEAN)
+
+
+@pytest.mark.parametrize("name", [None, ""])
+def test_from_result_set_rejects_unnamed_column(name):
+    """A column without a name raises instead of becoming field ``"None"``."""
+    with pytest.raises(SchemaDiscoveryError, match="without a name"):
+        SchemaDiscovery.from_result_set([("id", "INTEGER"), (name, "TEXT")])
+
+
+def test_from_result_set_accepts_missing_sql_type():
+    """A ``None`` SQL type (driver did not report it) maps to TEXT."""
+    schema = SchemaDiscovery.from_result_set([("title", None)])
+    assert isinstance(schema["title"], TEXT)

@@ -104,6 +104,25 @@ schema = (
 )
 ```
 
+## Upgrade an old index
+
+`upgrade_index` copies an index written by an older Whoosh release (2.x, Whoosh-NG 5.x) into a new directory using the current format. Only live documents are copied (deleted ones are dropped), the result is optimized to one segment, and by default it is compared with the source (document count, stored fields, terms of each indexed field). The source index is never modified.
+
+```python
+from whoosh.upgrade import upgrade_index
+
+report = upgrade_index("old_index", "new_index")
+print(report.doc_count, report.segments_before, "->", report.segments_after)
+```
+
+Or from the command line:
+
+```bash
+whoosh-ng-upgrade-index old_index new_index [--indexname NAME] [--no-verify]
+```
+
+The destination must not exist or must be empty, and must differ from the source. A failed comparison raises `UpgradeVerificationError` (a subclass of `whoosh.index.IndexError`); the CLI prints the message and exits with status 1.
+
 ## Upgrade Checklist
 
 1. **Update dependencies**:

@@ -33,8 +33,10 @@ from binascii import crc32
 from collections import defaultdict
 from decimal import Decimal
 from hashlib import md5  # type: ignore
-from pickle import dumps, loads
+from pickle import dumps
 from struct import Struct
+
+from whoosh.util.safe_pickle import safe_loads as loads
 
 try:
     import zlib
