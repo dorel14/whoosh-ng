@@ -91,11 +91,15 @@
 - [Plugins Advanced](https://dorel14.github.io/whoosh-ng/en/modern/plugins-advanced/)
 - [Plugins](https://dorel14.github.io/whoosh-ng/en/modern/plugins/)
 - [Provider Integration](https://dorel14.github.io/whoosh-ng/en/modern/provider-integration/)
+- [Query Expansion](https://dorel14.github.io/whoosh-ng/en/modern/query-expansion/)
+- [Reranking](https://dorel14.github.io/whoosh-ng/en/modern/reranking/)
 - [Search Application](https://dorel14.github.io/whoosh-ng/en/modern/search-application/)
 - [Stemming Providers](https://dorel14.github.io/whoosh-ng/en/modern/stemming-providers/)
 - [Storage Providers](https://dorel14.github.io/whoosh-ng/en/modern/storage-providers/)
 - [Synonyms](https://dorel14.github.io/whoosh-ng/en/modern/synonyms/)
 - [Vector](https://dorel14.github.io/whoosh-ng/en/modern/vector/)
+- [Security](https://dorel14.github.io/whoosh-ng/en/security/)
+- [Stability](https://dorel14.github.io/whoosh-ng/en/stability/)
 
 ## Documentation Française
 
@@ -186,10 +190,14 @@
 - [Plugins Advanced](https://dorel14.github.io/whoosh-ng/fr/modern/plugins-advanced/)
 - [Plugins](https://dorel14.github.io/whoosh-ng/fr/modern/plugins/)
 - [Provider Integration](https://dorel14.github.io/whoosh-ng/fr/modern/provider-integration/)
+- [Query Expansion](https://dorel14.github.io/whoosh-ng/fr/modern/query-expansion/)
+- [Reranking](https://dorel14.github.io/whoosh-ng/fr/modern/reranking/)
 - [Search Application](https://dorel14.github.io/whoosh-ng/fr/modern/search-application/)
 - [Stemming Providers](https://dorel14.github.io/whoosh-ng/fr/modern/stemming-providers/)
 - [Storage Providers](https://dorel14.github.io/whoosh-ng/fr/modern/storage-providers/)
 - [Synonyms](https://dorel14.github.io/whoosh-ng/fr/modern/synonyms/)
 - [Vector](https://dorel14.github.io/whoosh-ng/fr/modern/vector/)
+- [Security](https://dorel14.github.io/whoosh-ng/fr/security/)
+- [Stability](https://dorel14.github.io/whoosh-ng/fr/stability/)
 
 ## Code Examples & Recipes

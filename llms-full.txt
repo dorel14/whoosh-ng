@@ -11919,7 +11919,7 @@ The cleanup strategy is **incremental and opt-in**:
 
 The `exclude` list in `pyrightconfig.json` groups excluded files by theme:
 
-- **Vendored / no stubs**: `pyparsing.py`, `relativedelta.py`
+- **Vendored / no stubs**: `relativedelta.py`
 - **Migration shims**: `codec/whoosh2.py`, `codec/whoosh3.py`
 - **Dynamic parsing**: `qparser/`, `query/`, `analysis/`, `automata/`
 - **Large datastores**: `filedb/`, `reading/`, `writing/`
@@ -11928,7 +11928,7 @@ The `exclude` list in `pyrightconfig.json` groups excluded files by theme:
 - **Core dynamic objects**: `classify.py`, `index.py`, `locking.py`,
   `formats.py`, `middleware/`
 - **Vendored low-level**: `support/bench.py`, `support/base85.py`,
-  `support/bitstream.py`, `support/bitvector.py`, `support/charset.py`,
+  `support/bitstream.py`, `support/charset.py`,
   `support/levenshtein.py`
 
 ## Sprint 2 cleanup plan
@@ -11963,8 +11963,17 @@ explicit ledger of debt, and each sprint chips away at it.
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG v3.0.0.
-> **Next release**: v4.0.0.dev0 (in development) will add SchemaBuilder, enhanced middleware exception hierarchy, and more — see the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 6.0.
+
+> **Target release**: 6.0.0. See [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 6.0
+
+Breaking changes since the last release (from `BREAKING CHANGE:` commit footers):
+
+- `WhooshNGConfig.embedding` now defaults to `None` instead of an `EmbeddingConfig` using `libembedding`. Embeddings are opt-in: configs that relied on implicit embeddings must add an `embedding:` section. An `embedding:` section without a provider still defaults to `libembedding`.
+
+See the [stability policy](../stability.md) for how deprecations and removals are handled, and the [security guide](../security.md) for index trust rules.
 
 ## From Whoosh 1.x/2.x (Legacy)
 
@@ -12020,7 +12029,7 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("numpy", NumpyProvider(), "my_app")
 ```
 
-### Middleware (New in v4.0.0.dev0)
+### Middleware (New in 6.0)
 
 ```python
 # Optional migration: add middleware to existing code
@@ -12036,7 +12045,7 @@ class LoggingMiddleware(Middleware):
 writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 ```
 
-### SchemaBuilder (New in v4.0.0.dev0)
+### SchemaBuilder (New in 6.0)
 
 ```python
 # Old
@@ -12052,6 +12061,25 @@ schema = (
     .build()
 )
 ```
+
+## Upgrade an old index
+
+`upgrade_index` copies an index written by an older Whoosh release (2.x, Whoosh-NG 5.x) into a new directory using the current format. Only live documents are copied (deleted ones are dropped), the result is optimized to one segment, and by default it is compared with the source (document count, stored fields, terms of each indexed field). The source index is never modified.
+
+```python
+from whoosh.upgrade import upgrade_index
+
+report = upgrade_index("old_index", "new_index")
+print(report.doc_count, report.segments_before, "->", report.segments_after)
+```
+
+Or from the command line:
+
+```bash
+whoosh-ng-upgrade-index old_index new_index [--indexname NAME] [--no-verify]
+```
+
+The destination must not exist or must be empty, and must differ from the source. A failed comparison raises `UpgradeVerificationError` (a subclass of `whoosh.index.IndexError`); the CLI prints the message and exits with status 1.
 
 ## Upgrade Checklist
 
@@ -12088,7 +12116,7 @@ Whoosh-NG maintains backward compatibility. If you find a breaking change, pleas
 
 ### Exception Hierarchy
 
-New in v4.0.0.dev0: `MiddlewareError` and `StopOperation` in middleware:
+New in 6.0: `MiddlewareError` and `StopOperation` in middleware:
 
 ```python
 from whoosh.middleware.exceptions import MiddlewareError, StopOperation
@@ -15810,6 +15838,73 @@ count = view.reindex()
 count = view.refresh()
 ```
 
+## Propagating Deletions (Soft Deletes)
+
+`refresh()` only sees rows whose `incremental_field` moved forward, so a row
+removed with `DELETE` never reaches the index. Use a soft-delete column
+instead: set it (and bump `incremental_field`) when a row is deleted, and pass
+it as `deleted_column`. `SQLSource` and `SQLAlchemySource` then:
+
+- skip soft-deleted rows in `iter_documents()`, `stream_batches()` and
+  `iter_changes()`, so a full build never indexes them;
+- report them through `iter_change_events(since)` as `Change` events of kind
+  `"delete"`, keyed by `id_field` (which becomes mandatory).
+
+`SearchView.refresh()` detects sources that implement `iter_change_events` and
+removes deleted documents from the index by `id_field`. Mark `id_field` as
+`unique` so that updates replace the old document instead of duplicating it.
+
+```python
+import sqlite3
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sql import SQLSource
+from whoosh_modern.views import SearchView
+
+conn = sqlite3.connect("data/articles.db")
+# articles(id TEXT, title TEXT, updated_at TEXT, deleted_at TEXT NULL)
+source = SQLSource(
+    connection=conn,
+    query="SELECT * FROM articles",
+    incremental_field="updated_at",
+    id_field="id",
+    deleted_column="deleted_at",  # non-NULL means deleted
+)
+view = SearchView(
+    name="articles",
+    source=source,
+    fields={"id": ID(stored=True, unique=True)},
+    incremental_field="updated_at",
+)
+view.build("indexdir")
+
+# Later, the application soft-deletes a row:
+conn.execute(
+    "UPDATE articles SET deleted_at = datetime('now'), updated_at = datetime('now') "
+    "WHERE id = '42'"
+)
+conn.commit()
+
+view.refresh()  # document 42 is removed from the index
+```
+
+You can also consume the events yourself, for example to feed another system:
+
+```python
+from datetime import datetime
+
+for change in source.iter_change_events(since=datetime(2024, 1, 1)):
+    if change.kind == "delete":
+        print("deleted", change.doc_id)
+    else:
+        print("upserted", change.document)
+```
+
+Any source can join in by implementing the `ChangeEventDataSource` protocol
+(`whoosh_modern.data_sources.changes`): a single
+`iter_change_events(since)` method yielding `Change.upsert(document, doc_id)`
+or `Change.delete(doc_id)`.
+
 ## Validation
 
 ```python
@@ -17204,7 +17299,7 @@ Constructor arguments:
 - `model_name`: preset or HF model identifier (default: `"balanced"`)
 - `pooling`: `"mean"` or `"cls"` (default: `"mean"`)
 - `batch_size`: optional inference batch size
-- `cache_size`: optional LRU cache size (0 = disabled)
+- `cache_size`: size of libembedding's native LRU embedding cache (`None` = disabled; per worker with `workers`)
 - `quantization`: optional quantization mode (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
 
 Keyword-only options (all optional):
@@ -17218,11 +17313,72 @@ Keyword-only options (all optional):
 | `backend` | `None` | libembedding backend (`"auto"` when unset) |
 | `show_download_progress` | `False` | Show the download progress bar (off by default: a library should not write to the host console) |
 | `preferred_quantization` | `None` | Preferred quantization when `quantization` is automatic |
+| `workers` | `None` | Number of worker sessions; uses `TextEmbeddingPool` (see below). `0` = autotune |
+| `profile` | `"balanced"` | Use case for `model_name="auto"`: `"speed"`, `"balanced"` or `"quality"` |
 
 The provider owns native resources: call `provider.close()` or use it as a
 context manager (`with LibEmbeddingProvider(...) as p:`). `SearchApplication`
 closes its embedding provider on `close()` / when used as a context manager.
-The same options are available in the `embedding:` config block.
+The `embedding:` config block forwards the same options except `quantization`,
+`threads`, `workers` and `profile`; it sets `cache_size=256` when `cache: true`.
+`model: auto` in the config works and uses the `"balanced"` profile.
+
+#### Bulk indexing with a worker pool
+
+Set `workers` to spread `embed_batch` over several model sessions
+(`libembedding.TextEmbeddingPool`). It speeds up large indexing jobs; for
+single queries a plain provider is enough. `threads` becomes the thread
+count of each worker. `backend` and `preferred_quantization` cannot be
+combined with `workers` (the pool does not support them): the constructor
+raises `ValueError`.
+
+```python
+from whoosh_modern.embeddings import LibEmbeddingProvider
+
+documents = ["first document", "second document", "third document"]
+
+with LibEmbeddingProvider(model_name="fast", workers=4, threads=1) as provider:
+    vectors = provider.embed_batch(documents)
+    print(len(vectors), provider.dimension)
+```
+
+`workers=0` lets libembedding choose the worker count with its autotune
+(a short benchmark at load time). The pool returns the same vectors as a
+single model.
+
+#### Native embedding cache
+
+`cache_size` enables libembedding's native LRU cache: repeated texts (for
+example popular queries) skip inference. Do not also put whoosh-NG's
+`EmbeddingCache` (`whoosh_modern.embeddings.embedding_cache`) in front of the
+provider: two caches only waste memory.
+
+```python
+provider = LibEmbeddingProvider(model_name="balanced", cache_size=4096)
+provider.embed("vector search")  # computed
+provider.embed("vector search")  # served from the cache
+```
+
+#### Hardware-based model selection (`model_name="auto"`)
+
+`model_name="auto"` calls `libembedding.auto_select_model(profile)`, which
+benchmarks candidate models on this machine and returns the best one for
+the profile. The benchmark is slow (about two minutes on a laptop CPU) and
+runs at each construction, so pick the model once and then pin it.
+
+```python
+provider = LibEmbeddingProvider(model_name="auto", profile="speed")
+print(provider.model_name)           # e.g. "Xenova/all-MiniLM-L6-v2"
+print(provider.selection.workers)    # worker count libembedding suggests
+print(provider.selection.throughput_docs_sec)
+
+# Later runs: pin the chosen model and skip the benchmark
+provider = LibEmbeddingProvider(model_name="Xenova/all-MiniLM-L6-v2", workers=4)
+```
+
+The selected batch size is used unless you pass `batch_size`. The suggested
+worker count is only reported in `provider.selection`: pass `workers` to
+use a pool. `provider.selection` is `None` for any other `model_name`.
 
 - Zero PyTorch dependency.
 - CPU-only.
@@ -20582,6 +20738,318 @@ The provider operates independently of Whoosh's index/searcher.
 - [API: Modern](../api/modern.md) — Full API reference for all providers
 
 
+## DOCUMENT: Query Expansion
+
+# Query Expansion
+
+Module: `whoosh_modern.query_expansion`
+Version: 1.0.0
+
+Query expansion adds related terms to a query so that documents using other words for the same idea are also found. Three strategies are provided: synonym dictionary, pseudo-relevance feedback (PRF) and a multi-source combiner. No extra dependency is needed.
+
+## Minimal example
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh.query import Term
+from whoosh_modern.query_expansion import DictionaryExpander, QueryExpander
+
+schema = Schema(id=ID(stored=True), body=TEXT(stored=True, vector=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    for i, t in enumerate(["car engine repair", "automobile engine maintenance",
+                           "car engine oil change", "fruit salad recipe"]):
+        w.add_document(id=str(i), body=t)
+
+qe = QueryExpander(DictionaryExpander({"car": ["automobile"]}), "body")
+with ix.searcher() as s:
+    results, explanation = qe.search(s, Term("body", "car"))
+    print([h["id"] for h in results])  # ['0', '2', '1']
+    print(explanation)                 # automobile (source=dictionary, weight=0.500)
+```
+
+Document `1` only contains "automobile": the original query alone would miss it.
+
+## Intermediate example
+
+Combine a dictionary and PRF, and boost the original query:
+
+```python
+from whoosh_modern.query_expansion import (
+    DictionaryExpander, MultiSourceExpander, PseudoRelevanceFeedbackExpander, QueryExpander)
+
+multi = MultiSourceExpander(
+    [DictionaryExpander({"car": ["automobile"]}),
+     PseudoRelevanceFeedbackExpander(top_docs=3, max_terms=2)],
+    max_terms=3,
+)
+qe = QueryExpander(multi, "body", original_boost=2.0)
+with ix.searcher() as s:
+    q, explanation = qe.expand_query(Term("body", "car"), searcher=s)
+    print(q)
+    print(explanation.to_dict())
+```
+
+The rewritten query is `Or([original, Term(field, t, boost=weight), ...])`. When nothing is added, the original query is returned unchanged.
+
+## Advanced: custom expander
+
+Subclass `BaseExpander` and return only the added terms, with weights in `(0, 1]`:
+
+```python
+from whoosh_modern.query_expansion import BaseExpander, ExpandedTerm
+
+class PluralExpander(BaseExpander):
+    def expand(self, terms, *, searcher=None, fieldname=None):
+        return [ExpandedTerm(t + "s", 0.4, "plural", t) for t in terms]
+```
+
+## Reference
+
+- `ExpandedTerm(term, weight, source, original)`: frozen dataclass; `original` is `None` for PRF.
+- `ExpansionExplanation(original_terms, added)`: `to_dict()` and a readable `str()`.
+- `DictionaryExpander(provider, weight=0.5, max_per_term=None, lowercase=True)`: `provider` is any object with `get_synonyms(word)` or a plain `dict`. Output is deduplicated, sorted, and never repeats an original term.
+- `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, model=Bo1Model, weight=0.5, min_score=0.0)`: needs `searcher` and `fieldname` (else `ValueError`). The field must be vectored or stored.
+- `MultiSourceExpander(expanders, max_terms=None)`: a term found by several sources keeps the highest weight and the first source; sorted by weight descending, then term.
+- `QueryExpander(expander, fieldname, original_boost=1.0)`: `expand_query(query, searcher=None)` and `search(searcher, query, **kwargs)`.
+- Added terms are used as-is: they do not go through the field analyzer. On a stemmed field, give the expander stemmed forms.
+
+
+## DOCUMENT: Reranking
+
+# Reranking
+
+Module: `whoosh_modern.reranking`
+Version: 4.0.0
+
+Whoosh-NG can re-score search results with a reranker. This guide explains what reranking does, how to install the default reranker, and how to plug it into hybrid search. It also shows how to write your own reranker.
+
+## What Is Reranking?
+
+A search runs in two stages:
+
+1. **First stage (retrieval).** BM25 keyword search, or hybrid BM25 + vector search, quickly finds a list of candidate documents. It is fast, but it looks at query and document separately.
+2. **Second stage (reranking).** A reranker reads the query and each candidate document together and gives each pair a relevance score. It understands meaning better, so the order it produces is usually more accurate.
+
+```
+Query ──► First stage (BM25 / hybrid) ──► top N candidates ──► Reranker ──► best results
+```
+
+Reranking is slower than the first stage, because the model runs once per candidate. Use it on a few dozen candidates, not on the whole index. A typical setup retrieves 20 to 50 candidates and returns the best 5 or 10.
+
+Use reranking when:
+
+- the first-stage results contain the right answer, but not at the top;
+- queries are phrased in natural language and the wording of the documents differs from the query;
+- you can accept some extra latency per query.
+
+Skip it when you need the lowest possible latency, or when the first-stage ranking is already good enough.
+
+## Installation
+
+The default reranker uses the `libembedding-ng` package (import name `libembedding`). It runs on the CPU and does not need PyTorch. Install it with the `libembedding` extra:
+
+```bash
+pip install whoosh-ng[libembedding]
+```
+
+The model `BAAI/bge-reranker-base` is downloaded on first use and cached. Nothing is loaded at import time.
+
+## Quick Start
+
+`LibEmbeddingReranker` scores a list of strings against a query. `rerank()` returns the best matches first:
+
+```python
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+docs = [
+    "Sourdough bread needs a long, slow fermentation to develop flavour.",
+    "Quick weeknight pasta with garlic, olive oil and chilli.",
+    "How to proof yeast dough in a warm kitchen.",
+]
+
+with LibEmbeddingReranker() as reranker:
+    results = reranker.rerank("how do I make bread rise", docs, top_k=2)
+
+print(results)
+# [(0, -2.3195...), (2, -2.7309...)]   <- (input_index, score), highest score first
+for index, score in results:
+    print(f"{score:.4f}", docs[index])
+# -2.3195 Sourdough bread needs a long, slow fermentation to develop flavour.
+# -2.7310 How to proof yeast dough in a warm kitchen.
+```
+
+`rerank()` returns a list of `(input_index, score)` tuples:
+
+- `input_index` is the position of the document in the list you passed in, so you can map results back to your own data.
+- `score` is a float. Higher means more relevant. The values from the default model are raw model outputs, so they can be negative; compare them only within one call.
+- The list is sorted by descending score. Ties keep the input order.
+- `top_k` limits the output to the best `k` results. `None` (the default) keeps all of them.
+- An empty document list returns `[]` without loading the model.
+
+The `with` block closes the model when you are done. You can also call `reranker.close()` yourself.
+
+## Reranking Hybrid Search Results
+
+Reranking is most useful after hybrid search. `HybridSearcher` fuses BM25 and vector results; the reranker then re-scores the top fused candidates.
+
+First, build an index. Each document needs an `id` field and a stored `content` TEXT field. The reranker reads the text from `content`:
+
+```python
+import os
+
+from whoosh import fields
+from whoosh.index import create_in
+from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+os.makedirs("recipes_index", exist_ok=True)
+schema = fields.Schema(
+    id=fields.ID(stored=True, unique=True),
+    content=fields.TEXT(stored=True),
+)
+ix = create_in("recipes_index", schema)
+
+articles = {
+    "a1": "Sourdough bread needs a long, slow fermentation to develop flavour.",
+    "a2": "Quick weeknight pasta with garlic, olive oil and chilli.",
+    "a3": "How to proof yeast dough in a warm kitchen for a soft bread crumb.",
+    "a4": "Baking bread at home: flour, water, salt and patience.",
+    "a5": "Ten minute salad dressings for summer lunches.",
+}
+with ix.writer() as writer:
+    for doc_id, text in articles.items():
+        writer.add_document(id=doc_id, content=text)
+
+# Vectors come from your embedding model; these values are placeholders.
+vectors = {
+    "a1": [0.9, 0.1, 0.0],
+    "a2": [0.0, 0.2, 0.9],
+    "a3": [0.8, 0.3, 0.1],
+    "a4": [0.7, 0.2, 0.2],
+    "a5": [0.1, 0.9, 0.1],
+}
+provider = NumpyProvider()
+provider.add(list(vectors.items()))
+```
+
+Then create the searcher with a reranker and run a search:
+
+```python
+from whoosh_modern.reranking import LibEmbeddingReranker
+from whoosh_modern.searching.hybrid import HybridSearcher
+
+with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
+    hs = HybridSearcher(
+        searcher,
+        provider,
+        id_field="id",
+        reranker=reranker,
+        rerank_field="content",
+    )
+    results = hs.search(
+        "warm bread kitchen",
+        query_vector=[1.0, 0.0, 0.0],  # embedding of the query
+        limit=5,
+        rerank_top_n=20,
+        vector_k=20,
+    )
+    for r in results:
+        print(r.rank, r.doc_id, round(r.score, 3), r.fields["content"])
+```
+
+### How the Candidate Count Works
+
+- Fusion fetches `max(limit, rerank_top_n)` candidates from BM25. With `rerank_top_n=None` (the default), the reranker sees `limit` candidates.
+- `vector_k` is not widened automatically. Set it to at least `rerank_top_n` if you want the vector side to contribute as many candidates as the reranker sees.
+- Candidates without text in `rerank_field` are not sent to the reranker. They stay after the reranked results, in their fused order.
+- The final list is cut to `limit`.
+
+### What Changes in the Results
+
+- `score` is replaced by the reranker score for the reranked results. The scale is the reranker's, not the fused score's.
+- `rank` is recomputed: `0` is the best result, then `1`, and so on.
+- `bm25_score` and `vector_score` keep their values from the first stage. Use them to see why a document was found.
+
+Set `rerank_top_n` to the number of candidates you want the reranker to read. Results beyond it are not reranked.
+
+## Writing Your Own Reranker
+
+Subclass `BaseReranker` and implement `score()`. It receives the query and a sequence of document texts, and must return one float per document, in the same order as the input. Higher means more relevant.
+
+`rerank()`, `top_k`, sorting and the context manager come from the base class. You only write `score()`.
+
+This toy reranker counts how many distinct query words appear in each document:
+
+```python
+import re
+from collections.abc import Sequence
+
+from whoosh_modern.reranking import BaseReranker
+
+
+class KeywordOverlapReranker(BaseReranker):
+    """Score = number of distinct query words found in the document."""
+
+    def score(self, query: str, documents: Sequence[str]) -> list[float]:
+        query_words = set(re.findall(r"\w+", query.lower()))
+        scores = []
+        for doc in documents:
+            doc_words = set(re.findall(r"\w+", doc.lower()))
+            scores.append(float(len(query_words & doc_words)))
+        return scores
+
+
+with KeywordOverlapReranker() as reranker:
+    docs = [
+        "Quick weeknight pasta with garlic and chilli.",
+        "Sourdough bread needs slow fermentation and a warm kitchen.",
+        "Bread flour versus pastry flour: which one for bread?",
+    ]
+    print(reranker.rerank("warm bread kitchen", docs))
+    # [(1, 3.0), (2, 1.0), (0, 0.0)]
+    print(reranker.rerank("warm bread kitchen", docs, top_k=1))
+    # [(1, 3.0)]
+```
+
+Rules for `score()`:
+
+- Return exactly `len(documents)` values. `rerank()` raises `ValueError` otherwise.
+- Return floats. Higher is more relevant.
+- Do not change the order of the input; the base class maps scores back to input indexes.
+
+If your reranker holds resources such as a model or a connection, override `close()` to release them. `close()` is a no-op by default. Using the reranker in a `with` block calls `close()` on exit.
+
+Pass your reranker to `HybridSearcher` exactly like `LibEmbeddingReranker`:
+
+```python
+hs = HybridSearcher(searcher, provider, id_field="id", reranker=KeywordOverlapReranker())
+```
+
+## Performance Tips
+
+- **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
+- **Use `cache_size`.** `LibEmbeddingReranker` forwards extra keyword arguments to `libembedding.Reranker`, including `cache_size`. Set it when the same query and document pairs are scored more than once.
+- **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain.
+
+```python
+reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
+```
+
+- **Run offline with a pre-downloaded model.** On machines without internet access, download the model once and then use `offline=True`. Point `cache_dir` at the folder that holds the model:
+
+```python
+reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=True)
+```
+
+- **Choose the model deliberately.** The default is `BAAI/bge-reranker-base`. Pass another model name as the first argument to `LibEmbeddingReranker` if you have one that fits your language or latency budget.
+
+## See Also
+
+- [Vector Search](./vector.md) — Vector providers and hybrid search
+- [Embeddings](./embeddings.md) — Embedding providers and models
+
+
 ## DOCUMENT: Search Application
 
 # SearchApplication
@@ -22299,6 +22767,8 @@ with ix.searcher() as searcher:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+To re-score the top hybrid results with a cross-encoder, see [Reranking](./reranking.md).
+
 ## Performance
 
 For optimal vector search performance:
@@ -22311,9 +22781,122 @@ For optimal vector search performance:
 ## See Also
 
 - [Embeddings](/modern/embeddings) — Embedding providers and configuration
+- [Reranking](./reranking.md) — Re-score search results with a cross-encoder
 - [Hybrid Search](/modern/search-application) — BM25 + vector fusion
 - [Storage Providers](/modern/storage-providers) — Persisting vector indexes
 - [Configuration Engine](/modern/configuration-engine) — Typed configuration surface
+
+
+## DOCUMENT: Security
+
+# Security Guide
+
+## Index directories are trusted input
+
+Whoosh stores the schema and the segment list (TOC) with `pickle`, and codecs use pickle too. **Never open an index from an untrusted source**: unpickling attacker-controlled bytes can execute arbitrary code.
+
+### Restricted unpickler
+
+`whoosh.util.safe_pickle` reads every pickled part of an index through `RestrictedUnpickler`: schema and TOC, W3 postings blocks and inlined term info, stored fields (`PickleColumn`), and the legacy W2/plaintext codecs. Its `find_class` only resolves an allowlist: names defined in `whoosh` and `whoosh_modern`, a small set of harmless stdlib types, NumPy array and scalar reconstructors, and any module prefix you add with `register_safe_module`:
+
+```python
+from whoosh.util.safe_pickle import register_safe_module
+
+register_safe_module("myapp.fields")  # custom field/analyzer classes, custom objects in STORED fields
+```
+
+Anything else raises `UnsafePickleError`. Writing is unchanged (plain pickle).
+
+To fall back to the standard unpickler, set `WHOOSH_NG_UNSAFE_PICKLE=1` (also `true`, `yes`, `on`). A warning is logged once. Do this only for indexes you fully trust.
+
+### Limits
+
+- Stored values of your own types (objects of a class from your package in a `STORED` field) raise `UnsafePickleError` on read until you call `register_safe_module` for that package.
+- The allowlist blocks code execution through `find_class`. It does not bound memory use: a crafted index can still exhaust memory. Keep treating index directories as trusted input.
+- `externalsort` and `multiproc` use plain pickle for temporary files the same process writes; they never read index files.
+
+### Data written by Whoosh-NG without pickle
+
+- The embedding cache (`whoosh_modern.embeddings.embedding_cache`) is a NumPy `.npz` file.
+- HNSW labels are saved as JSON in `<path>.labels.json`. A legacy pickled `<path>.labels` is read through the restricted unpickler (builtins only).
+
+## HTTP surfaces
+
+`whoosh_fastapi` and `whoosh_admin` do not authenticate requests unless you pass `auth`.
+
+### `whoosh_fastapi`
+
+`create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` and `mount(app, index, *, prefix, auth, max_limit, search_timeout)`:
+
+- `auth`: a FastAPI dependency applied to every route except the health check; raise `HTTPException` to reject.
+- `max_limit`: a `limit` outside `1..max_limit` is rejected (HTTP 422).
+- `search_timeout`: seconds allowed per search (`None` disables it). On expiry the answer is HTTP 504 `search_timeout`.
+
+### `whoosh_admin`
+
+`create_admin_app(index, prefix="/admin", *, auth=None, allow_write=False, ...)`:
+
+- `auth`: dependency applied to every admin route. Without it a `UserWarning` is emitted: the UI is open. Bind to `127.0.0.1` in that case.
+- `allow_write`: state-changing endpoints answer HTTP 403 unless `True`.
+
+```python
+from whoosh_admin import create_admin_app
+
+app = create_admin_app(ix, auth=require_admin, allow_write=False)
+```
+
+## Reporting a vulnerability
+
+Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-ng/security/advisories/new>. Do not open a public issue. See also `SECURITY.md` in the repository root.
+
+
+## DOCUMENT: Stability
+
+# API Stability and Deprecation Policy
+
+Whoosh-NG follows [semantic versioning](https://semver.org). The next major release is **6.0.0**. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
+
+## Tiers
+
+### Stable
+
+Protected by semver: no breaking change outside a major release.
+
+- `whoosh` core: index creation and opening (`whoosh.index`), fields and schema (`whoosh.fields`), `whoosh.qparser`, `whoosh.query`, `whoosh.searching`, `whoosh.scoring`, `whoosh.highlight`, `whoosh.sorting` (sorting and facets).
+- `whoosh_modern`: `SearchApplication` (`whoosh_modern.application`), `whoosh_modern.config` (`WhooshNGConfig`, `ConfigEngine`), `whoosh_modern.data_sources`, `BatchIndexWriter` (`whoosh_modern.indexing`), `whoosh_modern.models`, `whoosh_modern.views`, `whoosh_modern.facets`, `whoosh_modern.linguistics` (including synonyms).
+
+### Experimental
+
+May change, or be removed, in a **minor** release. Pin the minor version if you depend on them.
+
+- `whoosh_modern.vector`, `whoosh_modern.embeddings`, hybrid search (`whoosh_modern.searching`).
+- `whoosh_modern.storage` (S3, hybrid storage).
+- `whoosh_modern.autocomplete` providers.
+- `whoosh_modern.profiling`.
+- The Prometheus middleware (`whoosh.middleware.metrics`).
+- `whoosh_fastapi` and `whoosh_admin`.
+
+### Internal
+
+No guarantee, even in patch releases.
+
+- Any name starting with `_`.
+- `whoosh.backends` (not wired into `whoosh.index`).
+- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- Codec internals (`whoosh.codec`), including the on-disk format details.
+
+## Deprecation policy
+
+1. A public (Stable or Experimental) API is first deprecated: calling it emits a `DeprecationWarning` that names the replacement.
+2. The deprecated API stays available for **at least one minor release**.
+3. Removals happen **only in a major release**.
+4. Every removal or behaviour change is announced with a `BREAKING CHANGE:` footer in its commit. `CHANGELOG.md` is generated from these footers by python-semantic-release.
+
+### Example
+
+`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) warns on construction: "SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead". Plugin entry-point groups other than `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, and others, see `LEGACY_GROUPS` in `whoosh.plugins.manager`) are still scanned but emit a `DeprecationWarning`.
+
+See the [Migration Guide](core/migration.md) for upgrade notes.
 
 
 ## DOCUMENT (FR): Analysis
@@ -32732,8 +33315,17 @@ registre explicite de la dette, et chaque sprint la réduit.
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG v3.0.0.
-> **Prochaine version** : v4.0.0.dev0 (en développement) ajoute `SchemaBuilder`, la hiérarchie d'exceptions middleware, et plus encore — voir le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 6.0.
+
+> **Version cible** : 6.0.0. Voir [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 6.0
+
+Changements cassants depuis la dernière version (pieds de commit `BREAKING CHANGE:`) :
+
+- `WhooshNGConfig.embedding` vaut désormais `None` par défaut au lieu d'un `EmbeddingConfig` utilisant `libembedding`. Les embeddings sont optionnels : une configuration qui comptait sur les embeddings implicites doit ajouter une section `embedding:`. Une section `embedding:` sans fournisseur utilise toujours `libembedding`.
+
+Voir la [politique de stabilité](../stability.md) pour les dépréciations et suppressions, et le [guide de sécurité](../security.md) pour la confiance accordée aux index.
 
 ## Depuis Whoosh 1.x/2.x (Legacy)
 
@@ -32764,7 +33356,7 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("numpy", NumpyProvider(), "mon_app")
 ```
 
-### SchemaBuilder (nouveau dans v4.0.0.dev0)
+### SchemaBuilder (nouveau dans 6.0)
 
 ```python
 # Ancien
@@ -32781,7 +33373,7 @@ schema = (
 )
 ```
 
-## Méthode de migration middleware (nouveau dans v4.0.0.dev0)
+## Méthode de migration middleware (nouveau dans 6.0)
 
 ```python
 from whoosh.middleware import Middleware, MiddlewareContext
@@ -32794,6 +33386,25 @@ class LoggingMiddleware(Middleware):
 # Envelopper le writer/searcher existant
 writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 ```
+
+## Mettre à niveau un ancien index
+
+`upgrade_index` copie un index écrit par une ancienne version de Whoosh (2.x, Whoosh-NG 5.x) vers un nouveau répertoire au format courant. Seuls les documents vivants sont copiés (les supprimés sont écartés), le résultat est optimisé en un seul segment et, par défaut, comparé à la source (nombre de documents, champs stockés, termes de chaque champ indexé). L'index source n'est jamais modifié.
+
+```python
+from whoosh.upgrade import upgrade_index
+
+report = upgrade_index("ancien_index", "nouvel_index")
+print(report.doc_count, report.segments_before, "->", report.segments_after)
+```
+
+Ou en ligne de commande :
+
+```bash
+whoosh-ng-upgrade-index ancien_index nouvel_index [--indexname NOM] [--no-verify]
+```
+
+La destination ne doit pas exister ou doit être vide, et doit différer de la source. Un échec de comparaison lève `UpgradeVerificationError` (sous-classe de `whoosh.index.IndexError`) ; la CLI affiche le message et quitte avec le code 1.
 
 ## Liste de vérification
 
@@ -35833,6 +36444,77 @@ count = view.reindex()
 count = view.refresh()
 ```
 
+## Propager les suppressions (suppression logique)
+
+`refresh()` ne voit que les lignes dont `incremental_field` a avancé : une
+ligne supprimée par `DELETE` n'atteint jamais l'index. Utilisez plutôt une
+colonne de suppression logique : renseignez-la (et mettez à jour
+`incremental_field`) quand une ligne est supprimée, puis passez-la en
+`deleted_column`. `SQLSource` et `SQLAlchemySource` alors :
+
+- ignorent les lignes supprimées dans `iter_documents()`, `stream_batches()`
+  et `iter_changes()`, donc une construction complète ne les indexe jamais ;
+- les signalent via `iter_change_events(since)` sous forme d'événements
+  `Change` de type `"delete"`, identifiés par `id_field` (qui devient
+  obligatoire).
+
+`SearchView.refresh()` détecte les sources qui implémentent
+`iter_change_events` et retire de l'index les documents supprimés, par
+`id_field`. Déclarez `id_field` comme `unique` pour qu'une mise à jour
+remplace l'ancien document au lieu de le dupliquer.
+
+```python
+import sqlite3
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sql import SQLSource
+from whoosh_modern.views import SearchView
+
+conn = sqlite3.connect("data/articles.db")
+# articles(id TEXT, title TEXT, updated_at TEXT, deleted_at TEXT NULL)
+source = SQLSource(
+    connection=conn,
+    query="SELECT * FROM articles",
+    incremental_field="updated_at",
+    id_field="id",
+    deleted_column="deleted_at",  # non NULL = supprimé
+)
+view = SearchView(
+    name="articles",
+    source=source,
+    fields={"id": ID(stored=True, unique=True)},
+    incremental_field="updated_at",
+)
+view.build("indexdir")
+
+# Plus tard, l'application supprime logiquement une ligne :
+conn.execute(
+    "UPDATE articles SET deleted_at = datetime('now'), updated_at = datetime('now') "
+    "WHERE id = '42'"
+)
+conn.commit()
+
+view.refresh()  # le document 42 est retiré de l'index
+```
+
+Vous pouvez aussi consommer les événements vous-même, par exemple pour
+alimenter un autre système :
+
+```python
+from datetime import datetime
+
+for change in source.iter_change_events(since=datetime(2024, 1, 1)):
+    if change.kind == "delete":
+        print("supprimé", change.doc_id)
+    else:
+        print("ajouté ou modifié", change.document)
+```
+
+Toute source peut participer en implémentant le protocole
+`ChangeEventDataSource` (`whoosh_modern.data_sources.changes`) : une seule
+méthode `iter_change_events(since)` qui produit `Change.upsert(document, doc_id)`
+ou `Change.delete(doc_id)`.
+
 ## Validation
 
 ```python
@@ -38313,7 +38995,7 @@ Arguments du constructeur :
 - `model_name`: preset ou identifiant HF (défaut: `"balanced"`)
 - `pooling`: `"mean"` ou `"cls"` (défaut: `"mean"`)
 - `batch_size`: taille de lot d'inférence optionnelle
-- `cache_size`: taille de cache LRU optionnelle (0 = désactivé)
+- `cache_size`: taille du cache LRU natif de libembedding (`None` = désactivé ; par worker avec `workers`)
 - `quantization`: mode de quantification optionnel (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
 
 Options nommées (toutes facultatives) :
@@ -38327,11 +39009,74 @@ Options nommées (toutes facultatives) :
 | `backend` | `None` | Backend libembedding (`"auto"` par défaut) |
 | `show_download_progress` | `False` | Affiche la barre de téléchargement (désactivée : une bibliothèque ne doit pas écrire dans la console de l'hôte) |
 | `preferred_quantization` | `None` | Quantification préférée quand `quantization` est automatique |
+| `workers` | `None` | Nombre de sessions worker ; utilise `TextEmbeddingPool` (voir plus bas). `0` = autotune |
+| `profile` | `"balanced"` | Cas d'usage pour `model_name="auto"` : `"speed"`, `"balanced"` ou `"quality"` |
 
 Le provider détient des ressources natives : appelez `provider.close()` ou
 utilisez-le comme gestionnaire de contexte (`with LibEmbeddingProvider(...) as p:`).
 `SearchApplication` ferme son provider d'embedding via `close()` / en gestionnaire
-de contexte. Les mêmes options existent dans le bloc de config `embedding:`.
+de contexte. Le bloc de config `embedding:` transmet les mêmes options sauf
+`quantization`, `threads`, `workers` et `profile` ; il fixe `cache_size=256`
+quand `cache: true`. `model: auto` fonctionne en config avec le profil `"balanced"`.
+
+#### Indexation en masse avec un pool de workers
+
+Renseignez `workers` pour répartir `embed_batch` sur plusieurs sessions de
+modèle (`libembedding.TextEmbeddingPool`). Cela accélère les gros travaux
+d'indexation ; pour des requêtes isolées, un provider simple suffit.
+`threads` devient le nombre de threads de chaque worker. `backend` et
+`preferred_quantization` ne se combinent pas avec `workers` (le pool ne les
+gère pas) : le constructeur lève `ValueError`.
+
+```python
+from whoosh_modern.embeddings import LibEmbeddingProvider
+
+documents = ["premier document", "deuxième document", "troisième document"]
+
+with LibEmbeddingProvider(model_name="fast", workers=4, threads=1) as provider:
+    vectors = provider.embed_batch(documents)
+    print(len(vectors), provider.dimension)
+```
+
+`workers=0` laisse libembedding choisir le nombre de workers par autotune
+(un court benchmark au chargement). Le pool renvoie les mêmes vecteurs qu'un
+modèle unique.
+
+#### Cache d'embeddings natif
+
+`cache_size` active le cache LRU natif de libembedding : les textes répétés
+(par exemple les requêtes fréquentes) évitent l'inférence. Ne placez pas en
+plus le `EmbeddingCache` de whoosh-NG (`whoosh_modern.embeddings.embedding_cache`)
+devant le provider : deux caches gaspillent de la mémoire.
+
+```python
+provider = LibEmbeddingProvider(model_name="balanced", cache_size=4096)
+provider.embed("recherche vectorielle")  # calculé
+provider.embed("recherche vectorielle")  # servi par le cache
+```
+
+#### Choix du modèle selon le matériel (`model_name="auto"`)
+
+`model_name="auto"` appelle `libembedding.auto_select_model(profile)`, qui
+mesure les modèles candidats sur cette machine et renvoie le meilleur pour le
+profil. Le benchmark est lent (environ deux minutes sur un CPU de portable)
+et s'exécute à chaque construction : choisissez le modèle une fois, puis
+fixez-le.
+
+```python
+provider = LibEmbeddingProvider(model_name="auto", profile="speed")
+print(provider.model_name)           # ex. "Xenova/all-MiniLM-L6-v2"
+print(provider.selection.workers)    # nombre de workers suggéré
+print(provider.selection.throughput_docs_sec)
+
+# Exécutions suivantes : fixer le modèle choisi, sans benchmark
+provider = LibEmbeddingProvider(model_name="Xenova/all-MiniLM-L6-v2", workers=4)
+```
+
+La taille de lot sélectionnée s'applique sauf si vous passez `batch_size`.
+Le nombre de workers suggéré n'est qu'indiqué dans `provider.selection` :
+passez `workers` pour utiliser un pool. `provider.selection` vaut `None` pour
+tout autre `model_name`.
 
 - Zéro dépendance PyTorch.
 - CPU-only.
@@ -41394,6 +42139,318 @@ Le provider fonctionne indépendamment de l'index/searcher Whoosh.
 - [API: Moderne](../api/modern.md) — Référence complète de l'API pour tous les providers
 
 
+## DOCUMENT (FR): Query Expansion
+
+# Expansion de requêtes
+
+Module : `whoosh_modern.query_expansion`
+Version : 1.0.0
+
+L'expansion de requêtes ajoute des termes proches à une requête afin de retrouver aussi les documents qui utilisent d'autres mots pour la même idée. Trois stratégies sont fournies : dictionnaire de synonymes, retour de pertinence pseudo-aveugle (PRF) et un combinateur multi-sources. Aucune dépendance supplémentaire n'est nécessaire.
+
+## Exemple minimal
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh.query import Term
+from whoosh_modern.query_expansion import DictionaryExpander, QueryExpander
+
+schema = Schema(id=ID(stored=True), body=TEXT(stored=True, vector=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    for i, t in enumerate(["car engine repair", "automobile engine maintenance",
+                           "car engine oil change", "fruit salad recipe"]):
+        w.add_document(id=str(i), body=t)
+
+qe = QueryExpander(DictionaryExpander({"car": ["automobile"]}), "body")
+with ix.searcher() as s:
+    results, explanation = qe.search(s, Term("body", "car"))
+    print([h["id"] for h in results])  # ['0', '2', '1']
+    print(explanation)                 # automobile (source=dictionary, weight=0.500)
+```
+
+Le document `1` ne contient que « automobile » : la requête d'origine seule le manquerait.
+
+## Exemple intermédiaire
+
+Combiner un dictionnaire et le PRF, et pondérer la requête d'origine :
+
+```python
+from whoosh_modern.query_expansion import (
+    DictionaryExpander, MultiSourceExpander, PseudoRelevanceFeedbackExpander, QueryExpander)
+
+multi = MultiSourceExpander(
+    [DictionaryExpander({"car": ["automobile"]}),
+     PseudoRelevanceFeedbackExpander(top_docs=3, max_terms=2)],
+    max_terms=3,
+)
+qe = QueryExpander(multi, "body", original_boost=2.0)
+with ix.searcher() as s:
+    q, explanation = qe.expand_query(Term("body", "car"), searcher=s)
+    print(q)
+    print(explanation.to_dict())
+```
+
+La requête réécrite est `Or([original, Term(champ, t, boost=poids), ...])`. Si rien n'est ajouté, la requête d'origine est renvoyée telle quelle.
+
+## Avancé : expandeur personnalisé
+
+Dérivez `BaseExpander` et ne renvoyez que les termes ajoutés, avec des poids dans `(0, 1]` :
+
+```python
+from whoosh_modern.query_expansion import BaseExpander, ExpandedTerm
+
+class PluralExpander(BaseExpander):
+    def expand(self, terms, *, searcher=None, fieldname=None):
+        return [ExpandedTerm(t + "s", 0.4, "plural", t) for t in terms]
+```
+
+## Référence
+
+- `ExpandedTerm(term, weight, source, original)` : dataclass figée ; `original` vaut `None` pour le PRF.
+- `ExpansionExplanation(original_terms, added)` : `to_dict()` et un `str()` lisible.
+- `DictionaryExpander(provider, weight=0.5, max_per_term=None, lowercase=True)` : `provider` est un objet avec `get_synonyms(word)` ou un simple `dict`. Sortie dédoublonnée, triée, sans jamais répéter un terme d'origine.
+- `PseudoRelevanceFeedbackExpander(top_docs=10, max_terms=5, model=Bo1Model, weight=0.5, min_score=0.0)` : exige `searcher` et `fieldname` (sinon `ValueError`). Le champ doit être vectorisé ou stocké.
+- `MultiSourceExpander(expanders, max_terms=None)` : un terme trouvé par plusieurs sources garde le poids maximal et la première source ; tri par poids décroissant puis par terme.
+- `QueryExpander(expander, fieldname, original_boost=1.0)` : `expand_query(query, searcher=None)` et `search(searcher, query, **kwargs)`.
+- Les termes ajoutés sont utilisés tels quels : ils ne passent pas par l'analyseur du champ. Sur un champ racinisé, fournissez des formes racinisées.
+
+
+## DOCUMENT (FR): Reranking
+
+# Reranking
+
+Module: `whoosh_modern.reranking`
+Version: 4.0.0
+
+Whoosh-NG peut re-scorer les résultats de recherche avec un reranker. Ce guide explique ce que fait le reranking, comment installer le reranker par défaut et l'intégrer à la recherche hybride. Il montre aussi comment écrire votre propre reranker.
+
+## Qu'est-ce que le reranking ?
+
+Une recherche se déroule en deux étapes :
+
+1. **Première étape (recherche).** La recherche par mots-clés BM25, ou la recherche hybride BM25 + vectorielle, trouve rapidement une liste de documents candidats. Elle est rapide, mais elle examine la requête et chaque document séparément.
+2. **Deuxième étape (reranking).** Un reranker lit ensemble la requête et chaque document candidat, et attribue un score de pertinence à chaque paire. Il comprend mieux le sens, donc l'ordre qu'il produit est généralement plus précis.
+
+```
+Requête ──► Première étape (BM25 / hybride) ──► N candidats ──► Reranker ──► meilleurs résultats
+```
+
+Le reranking est plus lent que la première étape, car le modèle s'exécute une fois par candidat. Utilisez-le sur quelques dizaines de candidats, pas sur tout l'index. Une configuration typique récupère 20 à 50 candidats et renvoie les 5 ou 10 meilleurs.
+
+Utilisez le reranking quand :
+
+- les résultats de la première étape contiennent la bonne réponse, mais pas en tête de liste ;
+- les requêtes sont formulées en langage naturel et le vocabulaire des documents diffère de celui de la requête ;
+- vous acceptez une latence supplémentaire par requête.
+
+Évitez-le si vous avez besoin d'une latence minimale, ou si le classement de la première étape est déjà suffisant.
+
+## Installation
+
+Le reranker par défaut utilise le paquet `libembedding-ng` (nom d'import `libembedding`). Il fonctionne sur CPU et n'a pas besoin de PyTorch. Installez-le avec l'extra `libembedding` :
+
+```bash
+pip install whoosh-ng[libembedding]
+```
+
+Le modèle `BAAI/bge-reranker-base` est téléchargé lors du premier usage, puis mis en cache. Rien n'est chargé à l'import.
+
+## Démarrage rapide
+
+`LibEmbeddingReranker` score une liste de chaînes par rapport à une requête. `rerank()` renvoie les meilleurs résultats en premier :
+
+```python
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+docs = [
+    "Sourdough bread needs a long, slow fermentation to develop flavour.",
+    "Quick weeknight pasta with garlic, olive oil and chilli.",
+    "How to proof yeast dough in a warm kitchen.",
+]
+
+with LibEmbeddingReranker() as reranker:
+    results = reranker.rerank("how do I make bread rise", docs, top_k=2)
+
+print(results)
+# [(0, -2.3195...), (2, -2.7309...)]   <- (input_index, score), highest score first
+for index, score in results:
+    print(f"{score:.4f}", docs[index])
+# -2.3195 Sourdough bread needs a long, slow fermentation to develop flavour.
+# -2.7310 How to proof yeast dough in a warm kitchen.
+```
+
+`rerank()` renvoie une liste de tuples `(input_index, score)` :
+
+- `input_index` est la position du document dans la liste que vous avez passée, ce qui permet de relier les résultats à vos propres données.
+- `score` est un float. Plus il est élevé, plus le document est pertinent. Les valeurs du modèle par défaut sont des sorties brutes du modèle, elles peuvent donc être négatives ; ne les comparez qu'au sein d'un même appel.
+- La liste est triée par score décroissant. En cas d'égalité, l'ordre d'entrée est conservé.
+- `top_k` limite la sortie aux `k` meilleurs résultats. `None` (valeur par défaut) les garde tous.
+- Une liste de documents vide renvoie `[]` sans charger le modèle.
+
+Le bloc `with` ferme le modèle à la fin. Vous pouvez aussi appeler `reranker.close()` vous-même.
+
+## Reranking des résultats de recherche hybride
+
+Le reranking est particulièrement utile après une recherche hybride. `HybridSearcher` fusionne les résultats BM25 et vectoriels ; le reranker re-score ensuite les meilleurs candidats fusionnés.
+
+Commencez par construire un index. Chaque document a besoin d'un champ `id` et d'un champ TEXT `content` stocké. Le reranker lit le texte dans `content` :
+
+```python
+import os
+
+from whoosh import fields
+from whoosh.index import create_in
+from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+os.makedirs("recipes_index", exist_ok=True)
+schema = fields.Schema(
+    id=fields.ID(stored=True, unique=True),
+    content=fields.TEXT(stored=True),
+)
+ix = create_in("recipes_index", schema)
+
+articles = {
+    "a1": "Sourdough bread needs a long, slow fermentation to develop flavour.",
+    "a2": "Quick weeknight pasta with garlic, olive oil and chilli.",
+    "a3": "How to proof yeast dough in a warm kitchen for a soft bread crumb.",
+    "a4": "Baking bread at home: flour, water, salt and patience.",
+    "a5": "Ten minute salad dressings for summer lunches.",
+}
+with ix.writer() as writer:
+    for doc_id, text in articles.items():
+        writer.add_document(id=doc_id, content=text)
+
+# Les vecteurs viennent de votre modèle d'embeddings ; ces valeurs sont des exemples.
+vectors = {
+    "a1": [0.9, 0.1, 0.0],
+    "a2": [0.0, 0.2, 0.9],
+    "a3": [0.8, 0.3, 0.1],
+    "a4": [0.7, 0.2, 0.2],
+    "a5": [0.1, 0.9, 0.1],
+}
+provider = NumpyProvider()
+provider.add(list(vectors.items()))
+```
+
+Créez ensuite le searcher avec un reranker et lancez une recherche :
+
+```python
+from whoosh_modern.reranking import LibEmbeddingReranker
+from whoosh_modern.searching.hybrid import HybridSearcher
+
+with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
+    hs = HybridSearcher(
+        searcher,
+        provider,
+        id_field="id",
+        reranker=reranker,
+        rerank_field="content",
+    )
+    results = hs.search(
+        "warm bread kitchen",
+        query_vector=[1.0, 0.0, 0.0],  # embedding de la requête
+        limit=5,
+        rerank_top_n=20,
+        vector_k=20,
+    )
+    for r in results:
+        print(r.rank, r.doc_id, round(r.score, 3), r.fields["content"])
+```
+
+### Fonctionnement du nombre de candidats
+
+- La fusion récupère `max(limit, rerank_top_n)` candidats depuis BM25. Avec `rerank_top_n=None` (valeur par défaut), le reranker voit `limit` candidats.
+- `vector_k` n'est pas élargi automatiquement. Réglez-le au moins à `rerank_top_n` si vous voulez que la partie vectorielle fournisse autant de candidats que le reranker en voit.
+- Les candidats sans texte dans `rerank_field` ne sont pas envoyés au reranker. Ils restent après les résultats reclassés, dans leur ordre de fusion.
+- La liste finale est tronquée à `limit`.
+
+### Ce qui change dans les résultats
+
+- `score` est remplacé par le score du reranker pour les résultats reclassés. L'échelle est celle du reranker, pas celle du score fusionné.
+- `rank` est recalculé : `0` est le meilleur résultat, puis `1`, et ainsi de suite.
+- `bm25_score` et `vector_score` gardent leurs valeurs de la première étape. Utilisez-les pour comprendre pourquoi un document a été trouvé.
+
+Réglez `rerank_top_n` au nombre de candidats que le reranker doit lire. Les résultats au-delà ne sont pas reclassés.
+
+## Écrire votre propre reranker
+
+Héritez de `BaseReranker` et implémentez `score()`. Cette méthode reçoit la requête et une séquence de textes de documents, et doit renvoyer un float par document, dans le même ordre que l'entrée. Plus la valeur est élevée, plus le document est pertinent.
+
+`rerank()`, `top_k`, le tri et le gestionnaire de contexte viennent de la classe de base. Vous n'écrivez que `score()`.
+
+Ce reranker jouet compte combien de mots distincts de la requête apparaissent dans chaque document :
+
+```python
+import re
+from collections.abc import Sequence
+
+from whoosh_modern.reranking import BaseReranker
+
+
+class KeywordOverlapReranker(BaseReranker):
+    """Score = number of distinct query words found in the document."""
+
+    def score(self, query: str, documents: Sequence[str]) -> list[float]:
+        query_words = set(re.findall(r"\w+", query.lower()))
+        scores = []
+        for doc in documents:
+            doc_words = set(re.findall(r"\w+", doc.lower()))
+            scores.append(float(len(query_words & doc_words)))
+        return scores
+
+
+with KeywordOverlapReranker() as reranker:
+    docs = [
+        "Quick weeknight pasta with garlic and chilli.",
+        "Sourdough bread needs slow fermentation and a warm kitchen.",
+        "Bread flour versus pastry flour: which one for bread?",
+    ]
+    print(reranker.rerank("warm bread kitchen", docs))
+    # [(1, 3.0), (2, 1.0), (0, 0.0)]
+    print(reranker.rerank("warm bread kitchen", docs, top_k=1))
+    # [(1, 3.0)]
+```
+
+Règles pour `score()` :
+
+- Renvoyez exactement `len(documents)` valeurs. `rerank()` lève `ValueError` sinon.
+- Renvoyez des floats. Plus la valeur est élevée, plus le document est pertinent.
+- Ne modifiez pas l'ordre de l'entrée : la classe de base relie les scores aux index d'entrée.
+
+Si votre reranker détient des ressources, comme un modèle ou une connexion, redéfinissez `close()` pour les libérer. `close()` ne fait rien par défaut. Utiliser le reranker dans un bloc `with` appelle `close()` à la sortie.
+
+Passez votre reranker à `HybridSearcher` exactement comme `LibEmbeddingReranker` :
+
+```python
+hs = HybridSearcher(searcher, provider, id_field="id", reranker=KeywordOverlapReranker())
+```
+
+## Conseils de performance
+
+- **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
+- **Utilisez `cache_size`.** `LibEmbeddingReranker` transmet les arguments nommés supplémentaires à `libembedding.Reranker`, dont `cache_size`. Réglez-le quand les mêmes paires requête/document sont scorées plusieurs fois.
+- **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain.
+
+```python
+reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
+```
+
+- **Fonctionnement hors ligne avec un modèle pré-téléchargé.** Sur une machine sans accès internet, téléchargez le modèle une fois, puis utilisez `offline=True`. Pointez `cache_dir` vers le dossier qui contient le modèle :
+
+```python
+reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=True)
+```
+
+- **Choisissez le modèle en connaissance de cause.** Le modèle par défaut est `BAAI/bge-reranker-base`. Passez un autre nom de modèle en premier argument de `LibEmbeddingReranker` si vous en avez un mieux adapté à votre langue ou à votre budget de latence.
+
+## Voir aussi
+
+- [Recherche vectorielle](./vector.md) — Providers vectoriels et recherche hybride
+- [Embeddings](./embeddings.md) — Providers et modèles d'embeddings
+
+
 ## DOCUMENT (FR): Search Application
 
 # SearchApplication
@@ -43087,6 +44144,8 @@ with ix.searcher() as searcher:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+Pour re-scorer les meilleurs résultats hybrides avec un cross-encoder, voir [Reranking](./reranking.md).
+
 ## Performance
 
 Pour des performances de recherche vectorielle optimales :
@@ -43099,9 +44158,122 @@ Pour des performances de recherche vectorielle optimales :
 ## Voir aussi
 
 - [Embeddings](/modern/embeddings) — Providers d'embeddings et configuration
+- [Reranking](./reranking.md) — Re-scorer les résultats de recherche avec un cross-encoder
 - [Recherche hybride](/modern/search-application) — Fusion BM25 + vectorielle
 - [Stockage](/modern/storage-providers) — Persistance des indexes vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Interface de configuration typée
+
+
+## DOCUMENT (FR): Security
+
+# Guide de sécurité
+
+## Les répertoires d'index sont une entrée de confiance
+
+Whoosh stocke le schéma et la liste des segments (TOC) avec `pickle`, et les codecs utilisent aussi pickle. **N'ouvrez jamais un index issu d'une source non fiable** : désérialiser des octets contrôlés par un attaquant peut exécuter du code arbitraire.
+
+### Désérialiseur restreint
+
+`whoosh.util.safe_pickle` lit toutes les parties picklées d'un index via `RestrictedUnpickler` : schéma et TOC, blocs de postings et informations de termes inline du codec W3, champs stockés (`PickleColumn`), et les anciens codecs W2/plaintext. Sa méthode `find_class` ne résout qu'une liste blanche : noms définis dans `whoosh` et `whoosh_modern`, un petit ensemble de types inoffensifs de la bibliothèque standard, les reconstructeurs de tableaux et scalaires NumPy, et tout préfixe de module ajouté avec `register_safe_module` :
+
+```python
+from whoosh.util.safe_pickle import register_safe_module
+
+register_safe_module("myapp.fields")  # classes de champs/analyseurs, objets personnalisés dans les champs STORED
+```
+
+Tout le reste lève `UnsafePickleError`. L'écriture est inchangée (pickle standard).
+
+Pour revenir au désérialiseur standard, définissez `WHOOSH_NG_UNSAFE_PICKLE=1` (aussi `true`, `yes`, `on`). Un avertissement est journalisé une fois. À réserver aux index auxquels vous faites entièrement confiance.
+
+### Limites
+
+- Les valeurs stockées de vos propres types (objets d'une classe de votre paquet dans un champ `STORED`) lèvent `UnsafePickleError` à la lecture tant que vous n'appelez pas `register_safe_module` pour ce paquet.
+- La liste blanche bloque l'exécution de code via `find_class`. Elle ne borne pas la mémoire : un index forgé peut encore l'épuiser. Continuez à traiter les répertoires d'index comme des entrées de confiance.
+- `externalsort` et `multiproc` utilisent pickle standard pour des fichiers temporaires écrits par le même processus ; ils ne lisent jamais de fichiers d'index.
+
+### Données écrites sans pickle
+
+- Le cache d'embeddings (`whoosh_modern.embeddings.embedding_cache`) est un fichier NumPy `.npz`.
+- Les labels HNSW sont enregistrés en JSON dans `<path>.labels.json`. Un ancien fichier `<path>.labels` picklé est lu via le désérialiseur restreint (builtins uniquement).
+
+## Surfaces HTTP
+
+`whoosh_fastapi` et `whoosh_admin` n'authentifient aucune requête sauf si vous passez `auth`.
+
+### `whoosh_fastapi`
+
+`create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` et `mount(app, index, *, prefix, auth, max_limit, search_timeout)` :
+
+- `auth` : dépendance FastAPI appliquée à toutes les routes sauf le contrôle de santé ; levez `HTTPException` pour refuser.
+- `max_limit` : un `limit` hors de `1..max_limit` est rejeté (HTTP 422).
+- `search_timeout` : secondes allouées par recherche (`None` la désactive). À l'expiration, réponse HTTP 504 `search_timeout`.
+
+### `whoosh_admin`
+
+`create_admin_app(index, prefix="/admin", *, auth=None, allow_write=False, ...)` :
+
+- `auth` : dépendance appliquée à chaque route d'administration. Sans elle, un `UserWarning` est émis : l'interface est ouverte. Dans ce cas, écoutez sur `127.0.0.1`.
+- `allow_write` : les endpoints modifiant l'état répondent HTTP 403 sauf si `True`.
+
+```python
+from whoosh_admin import create_admin_app
+
+app = create_admin_app(ix, auth=require_admin, allow_write=False)
+```
+
+## Signaler une vulnérabilité
+
+Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.com/dorel14/whoosh-ng/security/advisories/new>. N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
+
+
+## DOCUMENT (FR): Stability
+
+# Stabilité de l'API et politique de dépréciation
+
+Whoosh-NG suit le [versionnage sémantique](https://semver.org). La prochaine version majeure est **6.0.0**. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
+
+## Niveaux
+
+### Stable
+
+Protégé par semver : aucun changement cassant hors version majeure.
+
+- Cœur `whoosh` : création et ouverture d'index (`whoosh.index`), champs et schéma (`whoosh.fields`), `whoosh.qparser`, `whoosh.query`, `whoosh.searching`, `whoosh.scoring`, `whoosh.highlight`, `whoosh.sorting` (tri et facettes).
+- `whoosh_modern` : `SearchApplication` (`whoosh_modern.application`), `whoosh_modern.config` (`WhooshNGConfig`, `ConfigEngine`), `whoosh_modern.data_sources`, `BatchIndexWriter` (`whoosh_modern.indexing`), `whoosh_modern.models`, `whoosh_modern.views`, `whoosh_modern.facets`, `whoosh_modern.linguistics` (synonymes inclus).
+
+### Expérimental
+
+Peut changer, ou disparaître, dans une version **mineure**. Fixez la version mineure si vous en dépendez.
+
+- `whoosh_modern.vector`, `whoosh_modern.embeddings`, recherche hybride (`whoosh_modern.searching`).
+- `whoosh_modern.storage` (S3, stockage hybride).
+- Fournisseurs de `whoosh_modern.autocomplete`.
+- `whoosh_modern.profiling`.
+- Le middleware Prometheus (`whoosh.middleware.metrics`).
+- `whoosh_fastapi` et `whoosh_admin`.
+
+### Interne
+
+Aucune garantie, même en version corrective.
+
+- Tout nom commençant par `_`.
+- `whoosh.backends` (non branché sur `whoosh.index`).
+- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- Détails internes des codecs (`whoosh.codec`), y compris le format disque.
+
+## Politique de dépréciation
+
+1. Une API publique (Stable ou Expérimentale) est d'abord dépréciée : son appel émet un `DeprecationWarning` qui indique le remplaçant.
+2. L'API dépréciée reste disponible pendant **au moins une version mineure**.
+3. Les suppressions n'ont lieu que dans une **version majeure**.
+4. Chaque suppression ou changement de comportement est annoncé par un pied de commit `BREAKING CHANGE:`. `CHANGELOG.md` est généré depuis ces pieds par python-semantic-release.
+
+### Exemple
+
+`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) avertit à la construction : « SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead ». Les groupes d'entry points de plugins autres que `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, etc., voir `LEGACY_GROUPS` dans `whoosh.plugins.manager`) sont encore lus mais émettent un `DeprecationWarning`.
+
+Voir le [guide de migration](core/migration.md) pour les notes de mise à jour.
 
 
 # Code Examples
