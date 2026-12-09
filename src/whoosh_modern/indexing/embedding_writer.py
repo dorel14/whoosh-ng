@@ -371,7 +371,7 @@ class EmbeddingBatchWriter(BatchIndexWriter):
                 chunk = to_embed[i : i + self._embedding_batch_size]
                 try:
                     chunk_vecs = self._embedding_provider.embed_batch(chunk)  # pyright: ignore[reportOptionalMemberAccess]
-                    vectors.extend(chunk_vecs)
+                    vectors.extend(list(v) for v in chunk_vecs)
                 except Exception as exc:
                     logger.error(
                         "embed_batch() failed for chunk (size=%d): %s",
