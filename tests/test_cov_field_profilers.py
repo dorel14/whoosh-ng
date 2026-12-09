@@ -72,11 +72,6 @@ def test_analyzer_step_profiler_counts_tokens_per_step():
     assert len(analyzer.items) == n_items
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: _TimedStep materialises tokens with list(); analyzers reuse one Token object, "
-    "so profiled output ('fox' repeated) differs from the real analyzer output",
-)
 def test_analyzer_step_profiler_output_matches_plain_analyzer():
     text = "The Quick brown The fox"
     expected = [t.text for t in _analyzer()(text)]

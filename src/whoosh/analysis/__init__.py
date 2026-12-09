@@ -98,6 +98,7 @@ from whoosh.analysis.intraword import (
 from whoosh.analysis.morph import DoubleMetaphoneFilter, PyStemmerFilter, StemFilter
 from whoosh.analysis.ngrams import NgramAnalyzer, NgramFilter, NgramTokenizer, NgramWordAnalyzer
 from whoosh.analysis.tokenizers import (
+    CachedRegexTokenizer,
     CharsetTokenizer,
     CommaSeparatedTokenizer,
     IDTokenizer,

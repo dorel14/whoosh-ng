@@ -430,15 +430,17 @@ class CachedRegexTokenizer(Tokenizer):
             cached = None
 
         if cached is None:
+            # Cache offsets relative to the start of ``value``, independent of
+            # the caller's flags, so a later call may ask for different ones.
             tokens = []
             for token in self._inner(
                 value,
-                positions=positions,
-                chars=chars,
-                keeporiginal=keeporiginal,
+                positions=True,
+                chars=True,
+                keeporiginal=True,
                 removestops=removestops,
-                start_pos=start_pos,
-                start_char=start_char,
+                start_pos=0,
+                start_char=0,
                 tokenize=tokenize,
                 mode=mode,
                 **kwargs,
@@ -447,10 +449,10 @@ class CachedRegexTokenizer(Tokenizer):
                     (
                         token.text,
                         token.boost,
-                        token.original if keeporiginal else None,
-                        token.pos if positions else None,
-                        token.startchar if chars else None,
-                        token.endchar if chars else None,
+                        token.original,
+                        token.pos,
+                        token.startchar,
+                        token.endchar,
                     )
                 )
             cache = self._cache

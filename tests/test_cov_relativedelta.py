@@ -137,30 +137,19 @@ def test_repr_lists_only_set_fields():
     assert repr(relativedelta()) == "relativedelta()"
 
 
-@pytest.mark.xfail(strict=True, reason="BUG: __sub__ computes other - self instead of self - other")
 def test_sub_relativedeltas_is_self_minus_other():
     result = relativedelta(months=5) - relativedelta(months=2)
     assert result.months == 3
 
 
-@pytest.mark.xfail(
-    strict=True, reason="BUG: only __div__ defined, so relativedelta / 2 raises TypeError on py3"
-)
 def test_truediv():
     assert (relativedelta(days=4) / 2).days == 2
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUG: __eq__ ignores microseconds (relativedelta(microseconds=1) == relativedelta())",
-)
 def test_eq_considers_microseconds():
     assert relativedelta(microseconds=1) != relativedelta()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="BUG: __add__ sets microsecond=other.second or self.microsecond (typo)"
-)
 def test_add_keeps_microsecond():
     total = relativedelta(microsecond=5) + relativedelta(second=9)
     assert total.microsecond == 5
