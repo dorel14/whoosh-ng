@@ -427,7 +427,7 @@ class BatchIndexWriter:
         exc_val: BaseException | None,
         exc_tb: Any,
     ) -> None:
-        """Exit context manager, ensuring the writer is closed.
+        """Exit context manager: commit on success, cancel on exception.
 
         Args:
             exc_type: The exception type if an exception was raised in the
@@ -435,7 +435,24 @@ class BatchIndexWriter:
             exc_val: The exception instance if raised, otherwise ``None``.
             exc_tb: The traceback if an exception was raised, otherwise ``None``.
         """
-        self.close()
+        if exc_type is not None:
+            self.cancel()
+        else:
+            self.close()
+
+    def cancel(self) -> None:
+        """Abort the open writer and drop its uncommitted documents.
+
+        Documents committed earlier (``commit_every``) are kept. Counters and
+        pending state are reset. Safe to call more than once.
+        """
+        writer, self._writer = self._writer, None
+        self._schema_fields = None
+        self._pending_ids.clear()
+        self._doc_count = 0
+        self._batch_count = 0
+        if writer is not None:
+            writer.cancel()
 
     @property
     def doc_count(self) -> int:

@@ -129,3 +129,48 @@ view = SearchView(
     strict=True,  # Lever ValidationError en cas d'échec
 )
 ```
+
+## Sources asynchrones
+
+Avec une source qui a `astream_batches` ou `aiter_documents` (par exemple
+`AsyncSQLAlchemySource`), utilisez les versions async `abuild`, `arefresh` et
+`areindex`. La lecture se fait sur la boucle d'événements ; toutes les écritures
+d'index passent par un thread dédié. La validation échantillonne les 100
+premiers documents. Les sources sans méthode async exécutent la version
+bloquante dans un thread de travail : le même code marche pour toute source.
+
+```python
+import asyncio
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+
+async def main() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    ) as source:
+        view = SearchView(
+            "articles",
+            source,
+            incremental_field="updated_at",
+            fields={"id": ID(stored=True, unique=True)},  # needed for updates
+        )
+        ix = await view.abuild("indexdir_view")
+        print(ix.doc_count(), "documents")
+        print(await view.arefresh(), "refreshed")  # first refresh re-reads everything
+        print(await view.arefresh(), "refreshed")  # nothing new since the watermark
+
+
+asyncio.run(main())
+```
+
+`arefresh` suit la même règle de filigrane que `refresh` : la synchro suivante
+démarre après la plus haute valeur de `incremental_field` vue. Une source donnée
+sous forme d'`AsyncEngine` ne doit pas être utilisée sur une autre boucle en même
+temps ; voir [Sources de données](data-sources.md) pour la voie bloquante
+`SyncSourceAdapter`.
