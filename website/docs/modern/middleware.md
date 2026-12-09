@@ -40,6 +40,15 @@ class MyMiddleware(Middleware):
 | `on_error(context, exc)` | On exception | Error handling, fallbacks |
 | `on_commit(context)` | After commit | Metrics, notifications |
 
+### Rewriting a search
+
+`MiddlewareSearcher` runs the search with `context.metadata["search_query"]`
+(the query object passed in) and `context.metadata["search_kwargs"]`, as the
+`before_search` hooks leave them. A hook can replace the query or add and
+remove keyword arguments. When it replaces the query, it should also set
+`context.query`, the string form that `CacheMiddleware` uses as its key.
+`QueryExpansionMiddleware` works this way.
+
 ## Built-in Middlewares
 
 ### MetricsMiddleware

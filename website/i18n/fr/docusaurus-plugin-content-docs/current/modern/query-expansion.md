@@ -56,6 +56,49 @@ with ix.searcher() as s:
 
 La requête réécrite est `Or([original, Term(champ, t, boost=poids), ...])`. Si rien n'est ajouté, la requête d'origine est renvoyée telle quelle.
 
+## Préréglages
+
+`QueryExpansionPresets` renvoie un `QueryExpander` prêt à l'emploi pour un
+champ. Passez `synonyms` (un dict ou un fournisseur) pour ajouter des termes
+du dictionnaire.
+
+| Préréglage | Réglages | Quand l'utiliser |
+|---|---|---|
+| `fast(field, synonyms=None)` | PRF sur les 5 premiers résultats, 3 termes (Bo1) | La latence compte |
+| `precise(field, synonyms=None)` | PRF sur les 10 premiers, 3 termes (KL, `min_score=0.1`), requête d'origine boostée x2 | La précision compte plus que le rappel |
+| `semantic(field, synonyms)` | Synonymes (poids 0.8), puis PRF (Bo2) sur les 10 premiers | Vous avez un bon dictionnaire de synonymes |
+| `aggressive(field, synonyms=None)` | PRF sur les 20 premiers, 10 termes (Bo1), jusqu'à 15 termes ajoutés | Le rappel prime ; un peu de dérive est attendue |
+
+```python
+from whoosh_modern.query_expansion import QueryExpansionPresets
+
+expander = QueryExpansionPresets.precise("body", {"car": ["automobile"]})
+with ix.searcher() as searcher:
+    results, explanation = expander.search(searcher, query)
+```
+
+## L'expansion comme middleware
+
+`QueryExpansionMiddleware` ajoute un argument `expand` à un searcher
+enveloppé. L'argument est retiré avant la vraie recherche.
+
+```python
+from whoosh.middleware.integration import apply_middleware_to_searcher
+from whoosh_modern.query_expansion import QueryExpansionMiddleware
+
+middleware = QueryExpansionMiddleware(QueryExpansionPresets.fast("body"))
+with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
+    results = searcher.search(query, expand=True)
+    print(results.expansion)        # ExpansionExplanation
+    plain = searcher.search(query)  # sans expansion
+```
+
+- `default=True` étend chaque recherche, sauf si l'appel passe `expand=False`.
+- `kwarg="qe"` renomme l'argument.
+- Seuls les objets requête sont étendus. Les chaînes de `find()` et
+  `search_with_collector()` passent sans changement.
+- Placez-le avant `CacheMiddleware`, pour que le cache utilise la requête étendue.
+
 ## Avancé : expandeur personnalisé
 
 Dérivez `BaseExpander` et ne renvoyez que les termes ajoutés, avec des poids dans `(0, 1]` :

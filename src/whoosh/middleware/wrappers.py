@@ -169,6 +169,12 @@ class MiddlewareSearcher:
     ``before_search`` hook sets ``context.metadata["_cached"]``, the search is
     skipped and ``context.results`` is returned (after the ``after_search``
     hooks). Closing the wrapper runs the ``on_close`` hooks.
+
+    A ``before_search`` hook may rewrite the search: the wrapper runs it with
+    ``context.metadata["search_query"]`` (the query object, initially the
+    one passed in) and ``context.metadata["search_kwargs"]``, as left by the
+    hooks. A hook that replaces the query should also update
+    ``context.query``, its string form.
     """
 
     def __init__(self, searcher: Any, chain: MiddlewareChain) -> None:
@@ -180,11 +186,15 @@ class MiddlewareSearcher:
         ctx.query = "" if query is None else str(query)
         ctx.searcher = self._searcher
         ctx.metadata["search_kwargs"] = dict(kwargs)
+        ctx.metadata["search_query"] = query
         ctx.metadata.update(metadata)
         ctx = self._chain.run_before("before_search", ctx)
         try:
             if not ctx.metadata.get("_cached"):
-                ctx.results = call()
+                ctx.results = call(
+                    ctx.metadata.get("search_query", query),
+                    dict(ctx.metadata.get("search_kwargs") or {}),
+                )
             ctx = self._chain.run_after("after_search", ctx)
             return ctx.results
         except Exception as exc:
@@ -192,13 +202,13 @@ class MiddlewareSearcher:
             raise
 
     def search(self, query: Any, **kwargs) -> Any:
-        return self._run("search", query, lambda: self._searcher.search(query, **kwargs), kwargs)
+        return self._run("search", query, lambda q, kw: self._searcher.search(q, **kw), kwargs)
 
     def search_page(self, query: Any, pagenum: int, **kwargs) -> Any:
         return self._run(
             "search_page",
             query,
-            lambda: self._searcher.search_page(query, pagenum, **kwargs),
+            lambda q, kw: self._searcher.search_page(q, pagenum, **kw),
             kwargs,
             pagenum=pagenum,
         )
@@ -224,7 +234,7 @@ class MiddlewareSearcher:
         return self._run(
             "find",
             querystring,
-            lambda: self._searcher.find(defaultfield, querystring, **kwargs),
+            lambda q, kw: self._searcher.find(defaultfield, q, **kw),
             kwargs,
             defaultfield=defaultfield,
         )
