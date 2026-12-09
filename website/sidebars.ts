@@ -60,6 +60,7 @@ const sidebars: SidebarsConfig = {
       'modern/plugins-advanced',
       'modern/autocomplete',
       'modern/autocomplete-providers',
+      'modern/query-expansion',
       'modern/vector',
       'modern/reranking',
       'modern/modern-indexing',
