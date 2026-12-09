@@ -74,3 +74,14 @@ def test_close_is_idempotent() -> None:
     p = LibEmbeddingProvider(model_name="fast")
     p.close()
     p.close()
+
+
+def test_pool_matches_single_model(provider: LibEmbeddingProvider) -> None:
+    """``workers=2`` uses a real TextEmbeddingPool giving the same vectors."""
+    texts = ["alpha", "beta gamma", "delta", "epsilon"]
+    expected = provider.embed_batch(texts)
+    with LibEmbeddingProvider(model_name="fast", workers=2, cache_size=16) as pooled:
+        assert pooled.dimension == provider.dimension
+        got = pooled.embed_batch(texts)
+    for a, b in zip(expected, got, strict=True):
+        assert all(math.isclose(x, y, abs_tol=1e-4) for x, y in zip(a, b, strict=True))
