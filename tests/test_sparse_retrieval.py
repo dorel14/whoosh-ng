@@ -6,6 +6,8 @@ import math
 import os
 import random
 import sys
+import threading
+import time
 import types
 from pathlib import Path
 from typing import Any
@@ -70,6 +72,8 @@ class TestToSparseDict:
             to_sparse_dict(([1, 2], [0.5]))
         with pytest.raises(TypeError, match="sparse vector"):
             to_sparse_dict("cat dog")
+        with pytest.raises(TypeError, match="integer index"):
+            to_sparse_dict(([1.5j], [0.5]))
 
 
 class TestSearch:
@@ -148,6 +152,8 @@ class TestSearch:
             assert sorted(h["id"] for h in s.search(q)) == ["a", "b"]
         q = ix.schema["terms"].parse_query("terms", "pet cat:0.5 pet", boost=2.0)
         assert (q.vector, q.boost) == ({"pet": 2.0, "cat": 0.5}, 2.0)
+        with pytest.raises(ValueError, match="cat:abc"):
+            ix.schema["terms"].parse_query("terms", "pet cat:abc")
 
     def test_stored_value_and_tokenize(self) -> None:
         schema = Schema(id=ID(stored=True), terms=SPARSE(stored=True))
@@ -200,6 +206,32 @@ class TestEncoder:
         encoder.close()
         assert model.closed
         assert encoder._model is None  # pyright: ignore[reportPrivateUsage]
+
+    def test_concurrent_first_use_loads_one_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        created: list[Any] = []
+        barrier = threading.Barrier(8)
+
+        class _SlowModel(_FakeModel):
+            def __init__(self, model_name: str, **kwargs: Any) -> None:
+                time.sleep(0.05)
+                super().__init__(model_name, **kwargs)
+                created.append(self)
+
+        fake = types.ModuleType("libembedding")
+        fake.SparseTextEmbedding = _SlowModel  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "libembedding", fake)
+        encoder = LibEmbeddingSparseEncoder("m")
+
+        def _encode() -> None:
+            barrier.wait()
+            encoder.encode(["abc"])
+
+        threads = [threading.Thread(target=_encode) for _ in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert len(created) == 1
 
 
 @pytest.mark.skipif(

@@ -13,6 +13,7 @@ Example:
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
@@ -66,6 +67,7 @@ class LibEmbeddingSparseEncoder:
         self.min_weight = min_weight
         self._model_kwargs = model_kwargs
         self._model: Any = None
+        self._lock = threading.Lock()
 
     def _get_model(self) -> Any:
         """Load the model on first use.
@@ -76,21 +78,25 @@ class LibEmbeddingSparseEncoder:
         Raises:
             ImportError: If ``libembedding-ng`` is not installed.
         """
-        if self._model is None:
-            try:
-                from libembedding import SparseTextEmbedding
-            except ImportError as exc:  # pragma: no cover - depends on the environment
-                raise ImportError(
-                    "LibEmbeddingSparseEncoder needs libembedding-ng: "
-                    "pip install 'whoosh-ng[libembedding]'"
-                ) from exc
-            self._model = SparseTextEmbedding(
-                self.model_name,
-                top_terms=self.top_terms or 0,
-                min_weight=self.min_weight,
-                **self._model_kwargs,
-            )
-        return self._model
+        model = self._model
+        if model is not None:
+            return model
+        with self._lock:
+            if self._model is None:
+                try:
+                    from libembedding import SparseTextEmbedding
+                except ImportError as exc:  # pragma: no cover - depends on the environment
+                    raise ImportError(
+                        "LibEmbeddingSparseEncoder needs libembedding-ng: "
+                        "pip install 'whoosh-ng[libembedding]'"
+                    ) from exc
+                self._model = SparseTextEmbedding(
+                    self.model_name,
+                    top_terms=self.top_terms or 0,
+                    min_weight=self.min_weight,
+                    **self._model_kwargs,
+                )
+            return self._model
 
     def encode(self, texts: Sequence[str]) -> list[dict[str, float]]:
         """Encode texts into sparse vectors.
@@ -108,6 +114,7 @@ class LibEmbeddingSparseEncoder:
 
     def close(self) -> None:
         """Release the model."""
-        if self._model is not None:
-            self._model.close()
-            self._model = None
+        with self._lock:
+            if self._model is not None:
+                self._model.close()
+                self._model = None

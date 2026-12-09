@@ -60,7 +60,8 @@ def to_sparse_dict(value: Any, top_terms: int | None = None) -> dict[str, float]
         The term to weight mapping.
 
     Raises:
-        TypeError: If ``value`` has an unsupported type.
+        TypeError: If ``value`` has an unsupported type, or a term is
+            neither a string nor an integer index.
         ValueError: If a weight is NaN or infinite, or the indices and
             values have different lengths.
     """
@@ -83,7 +84,15 @@ def to_sparse_dict(value: Any, top_terms: int | None = None) -> dict[str, float]
             raise ValueError(f"sparse weight for {term!r} is not finite: {weight!r}")
         if w <= 0.0:
             continue
-        key = term if isinstance(term, str) else str(int(term))
+        if isinstance(term, str):
+            key = term
+        else:
+            try:
+                key = str(int(term))
+            except (TypeError, ValueError) as exc:
+                raise TypeError(
+                    f"sparse term must be a string or an integer index, got {term!r}"
+                ) from exc
         result[key] = result.get(key, 0.0) + w
 
     if top_terms is not None and len(result) > top_terms:
@@ -264,11 +273,20 @@ class SPARSE(FieldType):
 
         Returns:
             A :class:`SparseQuery`.
+
+        Raises:
+            ValueError: If a weight is not a number.
         """
         weights: dict[str, float] = {}
         for part in qstring.split():
             term, _, weight = part.rpartition(":") if ":" in part else (part, "", "1")
-            weights[term] = weights.get(term, 0.0) + float(weight)
+            try:
+                value = float(weight)
+            except ValueError as exc:
+                raise ValueError(
+                    f"invalid sparse query weight in {part!r}: expected term or term:weight"
+                ) from exc
+            weights[term] = weights.get(term, 0.0) + value
         return SparseQuery(fieldname, weights, boost=boost)
 
 
@@ -334,7 +352,8 @@ class SparseQuery(Or):
         """Keep the query as is (no flattening into a plain ``Or``).
 
         Returns:
-            ``self``, or an empty-matching ``Or`` when there is no term.
+            ``self``, even when the query has no term (it then matches
+            nothing).
         """
         return self
 
