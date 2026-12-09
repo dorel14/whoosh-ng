@@ -70,6 +70,24 @@ class MiddlewareWriter:
             self._chain.run_on_error(ctx, exc)
             raise
 
+    def delete_by_term(self, fieldname: str, text: Any, **kwargs) -> None:
+        """Delete the documents containing a term, running the delete hooks.
+
+        Args:
+            fieldname: Name of the field holding the term.
+            text: Term value (for example a unique identifier).
+            **kwargs: Passed to the wrapped writer's ``delete_by_term``.
+        """
+        ctx = MiddlewareContext("delete_by_term")
+        ctx.metadata["term"] = (fieldname, text)
+        ctx = self._chain.run_before("before_delete", ctx)
+        try:
+            self._writer.delete_by_term(fieldname, text, **kwargs)
+            ctx = self._chain.run_after("after_delete", ctx)
+        except Exception as exc:
+            self._chain.run_on_error(ctx, exc)
+            raise
+
     def _write(self, mode: _WriteMode, document: dict) -> None:
         if mode == "update":
             self._writer.update_document(**document)

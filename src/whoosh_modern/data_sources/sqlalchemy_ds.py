@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import TEXT, Schema
+from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
 )
@@ -49,6 +50,11 @@ class SQLAlchemySource:
         schema: Optional pre-built Whoosh :class:`~whoosh.fields.Schema`.
             If ``None``, schema is discovered automatically.
         sample_size: Number of rows to inspect during schema discovery.
+        deleted_column: Optional soft-delete column (a flag or a
+            ``deleted_at`` timestamp). Rows where it is truthy are skipped
+            by :meth:`iter_documents`, :meth:`stream_batches` and
+            :meth:`iter_changes`, and reported as deletions by
+            :meth:`iter_change_events`. Requires ``id_field``.
     """
 
     def __init__(
@@ -61,7 +67,16 @@ class SQLAlchemySource:
         sample_size: int = 5,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
+        deleted_column: str | None = None,
     ) -> None:
+        if deleted_column is not None:
+            _validate_identifier(deleted_column)
+            if id_field is None:
+                raise DataSourceError(
+                    "deleted_column requires id_field to identify deleted documents",
+                    field=deleted_column,
+                )
+        self.deleted_column = deleted_column
         self._engine = engine
         self.query = query
         self.incremental_field = incremental_field
@@ -287,7 +302,19 @@ class SQLAlchemySource:
 
             for row in result:
                 doc: dict[str, Any] = dict(zip(columns, row, strict=True))
-                yield doc
+                if not self._is_deleted(doc):
+                    yield doc
+
+    def _is_deleted(self, doc: Mapping[str, Any]) -> bool:
+        """Return whether a row is soft-deleted.
+
+        Args:
+            doc: The row as a mapping.
+
+        Returns:
+            ``True`` if ``deleted_column`` is set and truthy in ``doc``.
+        """
+        return self.deleted_column is not None and bool(doc.get(self.deleted_column))
 
     def stream_batches(self, batch_size: int = 1000) -> Iterator[list[dict[str, Any]]]:
         """Yield documents from the SQLAlchemy query result in batches.
@@ -323,10 +350,57 @@ class SQLAlchemySource:
                 rows = result.fetchmany(batch_size)
                 if not rows:
                     break
-                yield [dict(zip(columns, row, strict=True)) for row in rows]
+                batch = [dict(zip(columns, row, strict=True)) for row in rows]
+                batch = [doc for doc in batch if not self._is_deleted(doc)]
+                if batch:
+                    yield batch
 
     def iter_changes(self, since: Any) -> Iterator[Document]:
-        """Yield documents changed since a timestamp using SQLAlchemy.
+        """Yield documents changed since a timestamp.
+
+        Soft-deleted rows (see ``deleted_column``) are skipped; use
+        :meth:`iter_change_events` to receive them as deletions.
+
+        Args:
+            since: A value (timestamp, ID, etc.) to compare against the
+                ``incremental_field``.
+
+        Yields:
+            Changed, non-deleted document dictionaries.
+
+        Raises:
+            DataSourceError: If ``query`` or ``engine`` is missing.
+        """
+        for row in self._iter_changed_rows(since):
+            if not self._is_deleted(row):
+                yield row
+
+    def iter_change_events(self, since: Any) -> Iterator[Change]:
+        """Yield upsert and delete events since ``since``.
+
+        A changed row whose ``deleted_column`` is truthy becomes a
+        delete event keyed by ``id_field``; any other changed row becomes
+        an upsert. Soft deletes must update ``incremental_field`` so that
+        the row is picked up.
+
+        Args:
+            since: A value (timestamp, ID, etc.) to compare against the
+                ``incremental_field``.
+
+        Yields:
+            :class:`~whoosh_modern.data_sources.changes.Change` events.
+
+        Raises:
+            DataSourceError: If ``query`` or ``engine`` is missing.
+        """
+        for row in self._iter_changed_rows(since):
+            if self.deleted_column is None:
+                yield Change.upsert(row, row.get(self.id_field) if self.id_field else None)
+            else:
+                yield split_soft_deleted(row, self.deleted_column, self.id_field)
+
+    def _iter_changed_rows(self, since: Any) -> Iterator[dict[str, Any]]:
+        """Yield every row changed since ``since`` using SQLAlchemy, deleted or not.
 
         Appends an ``AND <incremental_field> > :since`` (or ``WHERE``
         clause if none exists) to the base query to filter for recent
@@ -426,24 +500,9 @@ class SQLAlchemySource:
         """Async document streaming via ``asyncio.to_thread``.
 
         Yields:
-            Document dictionaries, one per row in the result set.
+            Document dictionaries, one per non-deleted row.
         """
-
-        def _collect() -> list[dict[str, Any]]:
-            from sqlalchemy import text
-
-            if self._engine is None or not self.query:
-                raise DataSourceError(
-                    "SQLAlchemySource requires a 'query' and 'engine' to iterate documents",
-                    source="sqlalchemy",
-                )
-            with self._engine.connect() as conn:
-                stmt = text(self.query)
-                result = conn.execution_options(stream_results=True).execute(stmt)
-                columns = list(result.keys())
-                return [dict(zip(columns, row, strict=True)) for row in result]
-
-        for doc in await asyncio.to_thread(_collect):
+        for doc in await asyncio.to_thread(list, self.iter_documents()):
             yield doc
 
     async def astream_batches(self, batch_size: int = 1000) -> AsyncIterator[list[dict[str, Any]]]:
@@ -456,26 +515,5 @@ class SQLAlchemySource:
             Lists of document dictionaries, each list containing at
             most ``batch_size`` items.
         """
-
-        def _collect() -> list[list[dict[str, Any]]]:
-            from sqlalchemy import text
-
-            if self._engine is None or not self.query:
-                raise DataSourceError(
-                    "SQLAlchemySource requires a 'query' and 'engine' to stream batches",
-                    source="sqlalchemy",
-                )
-            with self._engine.connect() as conn:
-                stmt = text(self.query)
-                result = conn.execution_options(stream_results=True).execute(stmt)
-                columns = list(result.keys())
-                batches: list[list[dict[str, Any]]] = []
-                while True:
-                    rows = result.fetchmany(batch_size)
-                    if not rows:
-                        break
-                    batches.append([dict(zip(columns, row, strict=True)) for row in rows])
-                return batches
-
-        for batch in await asyncio.to_thread(_collect):
+        for batch in await asyncio.to_thread(list, self.stream_batches(batch_size)):
             yield batch
