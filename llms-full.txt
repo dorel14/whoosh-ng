@@ -14162,6 +14162,76 @@ source = SQLAlchemySource(
 schema = source.discover_schema()
 ```
 
+### AsyncSQLAlchemySource
+
+`AsyncSQLAlchemySource` reads from a SQLAlchemy `AsyncEngine` without blocking
+the event loop, for FastAPI and other asyncio applications. Install the
+`sqlalchemy-async` extra and an async driver (`aiosqlite`, `asyncpg`, ...):
+
+```bash
+pip install "whoosh-ng[sqlalchemy-async]" aiosqlite
+```
+
+Pass a URL (the source creates the engine and closes it on `aclose()` or at the
+end of `async with`) or an existing `AsyncEngine` (it stays yours to dispose).
+Rows are streamed in partitions of `fetch_size`.
+
+```python
+import asyncio
+import os
+
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+
+async def build_index() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///data/articles.db",  # or "postgresql+asyncpg://..."
+        "SELECT id, title, body, updated_at FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+        fetch_size=500,
+    ) as source:
+        schema = await source.adiscover_schema()
+        print(await source.adocument_count(), "documents")
+
+        os.makedirs("indexdir", exist_ok=True)
+        ix = create_in("indexdir", schema)
+        writer = ix.writer()
+        async for batch in source.astream_batches(batch_size=500):
+            # Indexing is CPU-bound: keep it off the event loop.
+            await asyncio.to_thread(lambda b=batch: [writer.add_document(**d) for d in b])
+        await asyncio.to_thread(writer.commit)
+
+
+asyncio.run(build_index())
+```
+
+Incremental reads use keyset order on `(incremental_field, id_field)`. After
+each row, `source.watermark` holds `(updated_at, id)`; pass both back to resume
+exactly where you stopped, even when several rows share a timestamp:
+
+```python
+async def sync(source: AsyncSQLAlchemySource, since, since_id=None) -> tuple:
+    async for doc in source.aiter_changes(since, since_id):
+        ...  # update the index
+    return source.watermark  # store it for the next run
+```
+
+Bind parameters go in `params` (`:name` placeholders):
+
+```python
+source = AsyncSQLAlchemySource(
+    engine,
+    "SELECT * FROM articles WHERE lang = :lang",
+    params={"lang": "fr"},
+)
+```
+
+The source is async only: `SearchView` and the blocking `DataSource` methods
+(`iter_documents`, `discover_schema`) are not available on it. Use
+`SQLAlchemySource` for blocking code.
+
 ### PeeweeSource
 
 For Peewee ORM users:
@@ -14462,6 +14532,7 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 |-------|------------|--------------|
 | `SQLSource` | SQLite, PostgreSQL, MySQL | `sqlite3` (stdlib) |
 | `SQLAlchemySource` | Any SQLAlchemy-supported DB | `sqlalchemy` |
+| `AsyncSQLAlchemySource` | Any SQLAlchemy async driver (asyncio) | `sqlalchemy[asyncio]` + driver |
 | `RESTSource` | REST APIs | none (stdlib `urllib`) |
 | `GraphQLSource` | GraphQL APIs | none (stdlib `urllib`) |
 | `FastCSVSource` | CSV files | none |
@@ -21415,6 +21486,126 @@ Expected improvement: parallel throughput vs single provider (benchmark on your 
 - [Linguistics](/modern/linguistics) — Language detection and synonym expansion
 - [Provider Integration](/modern/provider-integration) — End-to-end pipeline guide
 - [Auto-Indexing](/modern/auto-indexing) — Schema discovery and data-source driven indexing
+
+
+## DOCUMENT: Sparse Retrieval
+
+# Sparse Retrieval (SPLADE)
+
+Module: `whoosh_modern.sparse`
+Version: 1.0.0
+
+Learned sparse models such as SPLADE turn a text into a sparse vector: a few
+dozen vocabulary terms, each with a weight, including related terms that do not
+appear in the text ("kitten" also activates "cat"). Whoosh-NG indexes these
+vectors in the regular inverted index, so sparse search needs no vector store:
+
+- `SPARSE` is a field that takes a `{term: weight}` vector and stores each
+  weight as the posting weight;
+- `SparseQuery` scores a document by the dot product of the query vector and
+  the document vector over their shared terms;
+- `LibEmbeddingSparseEncoder` turns text into vectors with a
+  [libembedding-ng](https://pypi.org/project/libembedding-ng/) sparse model
+  (SPLADE++, BGE-M3 sparse).
+
+## Minimal example: hand-made vectors
+
+```python
+from whoosh.fields import ID, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.sparse import SPARSE, SparseQuery
+
+schema = Schema(id=ID(stored=True), terms=SPARSE())
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="a", terms={"cat": 1.2, "pet": 0.4})
+    w.add_document(id="b", terms={"dog": 1.1, "pet": 0.9})
+
+with ix.searcher() as s:
+    for hit in s.search(SparseQuery("terms", {"pet": 1.0, "cat": 0.5})):
+        print(hit["id"], round(hit.score, 3))  # weights are stored as float32
+# a 1.0   (0.4 * 1.0 + 1.2 * 0.5)
+# b 0.9   (0.9 * 1.0)
+```
+
+## Intermediate example: SPLADE with libembedding-ng
+
+Install the extra: `pip install "whoosh-ng[libembedding]"`. The model
+(`prithivida/Splade_PP_en_v1`, about 530 MB) downloads on first use.
+
+```python
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.sparse import SPARSE, LibEmbeddingSparseEncoder, SparseQuery
+
+encoder = LibEmbeddingSparseEncoder(top_terms=128)  # keep the 128 heaviest terms
+texts = {
+    "1": "The cat sleeps on the sofa all afternoon.",
+    "2": "Stock markets fell sharply after the announcement.",
+}
+
+schema = Schema(id=ID(stored=True), body=TEXT(stored=True), splade=SPARSE())
+os.makedirs("indexdir", exist_ok=True)
+ix = create_in("indexdir", schema)
+with ix.writer() as w:
+    for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
+        w.add_document(id=doc_id, body=text, splade=vector)
+
+query_vector = encoder.encode(["a kitten napping"])[0]
+with ix.searcher() as s:
+    print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
+# The cat sleeps on the sofa all afternoon.
+```
+
+Terms are the model's vocabulary indices as strings (`"4937"`), so index and
+query with the same model.
+
+## Advanced: hybrid lexical + sparse search
+
+`SparseQuery` keeps its dot-product scoring whatever weighting the searcher
+uses, so it combines with BM25 queries:
+
+```python
+from whoosh.qparser import QueryParser
+from whoosh.query import Or
+
+with ix.searcher() as s:
+    lexical = QueryParser("body", ix.schema).parse("kitten napping")
+    sparse = SparseQuery("splade", query_vector, top_terms=32, boost=0.5)
+    hits = s.search(Or([lexical, sparse]))
+```
+
+Tune the `boost` of each side: BM25 and SPLADE scores are on different scales.
+For rank fusion instead of score addition, see the hybrid search (RRF) in
+`whoosh_modern.searching.hybrid`.
+
+## Accepted vector formats
+
+Any of these can be indexed or queried (`to_sparse_dict` normalises them):
+
+- a mapping `{term: weight}`; integer keys become strings;
+- an `(indices, values)` pair;
+- an object with `indices` and `values` attributes, such as
+  `libembedding.SparseEmbedding` or `fastembed.SparseEmbedding`.
+
+Weights must be finite. Zero and negative weights are dropped; duplicate terms
+are summed.
+
+## Options
+
+| Parameter | Where | Effect |
+|---|---|---|
+| `top_terms` | `SPARSE`, `SparseQuery`, encoder | Keep only the heaviest terms: smaller index, faster queries |
+| `field_boost` | `SPARSE` | Multiply every weight of the field |
+| `stored` | `SPARSE` | Store the vector with the document |
+| `boost` | `SparseQuery` | Multiply the score of the whole query |
+| `min_weight` | encoder | Drop terms lighter than this weight |
+
+The query parser hands a `SPARSE` field one word at a time
+(`terms:pet` gives `SparseQuery("terms", {"pet": 1.0})`). Build a
+`SparseQuery` directly to search with a full vector.
 
 
 ## DOCUMENT: Stemming Providers
@@ -35355,6 +35546,78 @@ source = SQLAlchemySource(
 )
 ```
 
+### AsyncSQLAlchemySource
+
+`AsyncSQLAlchemySource` lit depuis un `AsyncEngine` SQLAlchemy sans bloquer la
+boucle d'événements, pour FastAPI et les autres applications asyncio.
+Installez l'extra `sqlalchemy-async` et un pilote async (`aiosqlite`,
+`asyncpg`, ...) :
+
+```bash
+pip install "whoosh-ng[sqlalchemy-async]" aiosqlite
+```
+
+Passez une URL (la source crée le moteur et le ferme avec `aclose()` ou à la
+fin du `async with`) ou un `AsyncEngine` existant (vous restez chargé de le
+libérer). Les lignes arrivent par paquets de `fetch_size`.
+
+```python
+import asyncio
+import os
+
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+
+async def build_index() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///data/articles.db",  # ou "postgresql+asyncpg://..."
+        "SELECT id, title, body, updated_at FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+        fetch_size=500,
+    ) as source:
+        schema = await source.adiscover_schema()
+        print(await source.adocument_count(), "documents")
+
+        os.makedirs("indexdir", exist_ok=True)
+        ix = create_in("indexdir", schema)
+        writer = ix.writer()
+        async for batch in source.astream_batches(batch_size=500):
+            # L'indexation sollicite le CPU : hors de la boucle d'événements.
+            await asyncio.to_thread(lambda b=batch: [writer.add_document(**d) for d in b])
+        await asyncio.to_thread(writer.commit)
+
+
+asyncio.run(build_index())
+```
+
+Les lectures incrémentales suivent l'ordre keyset sur
+`(incremental_field, id_field)`. Après chaque ligne, `source.watermark` vaut
+`(updated_at, id)` ; repassez les deux valeurs pour reprendre exactement là où
+vous vous êtes arrêté, même si plusieurs lignes partagent un horodatage :
+
+```python
+async def sync(source: AsyncSQLAlchemySource, since, since_id=None) -> tuple:
+    async for doc in source.aiter_changes(since, since_id):
+        ...  # mettre à jour l'index
+    return source.watermark  # à conserver pour la prochaine exécution
+```
+
+Les paramètres liés vont dans `params` (marqueurs `:nom`) :
+
+```python
+source = AsyncSQLAlchemySource(
+    engine,
+    "SELECT * FROM articles WHERE lang = :lang",
+    params={"lang": "fr"},
+)
+```
+
+La source est uniquement asynchrone : `SearchView` et les méthodes bloquantes
+de `DataSource` (`iter_documents`, `discover_schema`) ne sont pas disponibles.
+Utilisez `SQLAlchemySource` pour du code bloquant.
+
 ### PeeweeSource
 
 ```python
@@ -35558,6 +35821,7 @@ source = config.create_source()
 |-------|------|-------------|
 | `SQLSource` | Bases SQL | `sqlite3` (stdlib) |
 | `SQLAlchemySource` | SQLAlchemy | `sqlalchemy` |
+| `AsyncSQLAlchemySource` | Tout pilote SQLAlchemy async (asyncio) | `sqlalchemy[asyncio]` + pilote |
 | `RESTSource` | API REST | aucune (stdlib `urllib`) |
 | `GraphQLSource` | API GraphQL | aucune (stdlib `urllib`) |
 | `FastCSVSource` | Fichiers CSV | aucune |
@@ -42816,6 +43080,129 @@ Amélioration attendue : throughput parallèle vs provider unique (à mesurer su
 - [Linguistique](/modern/linguistics) — Détection de langue et expansion de synonymes
 - [Intégration des providers](/modern/provider-integration) — Guide de pipeline de bout en bout
 - [Auto-indexation](/modern/auto-indexing) — Découverte de schéma et indexation pilotée par source de données
+
+
+## DOCUMENT (FR): Sparse Retrieval
+
+# Recherche creuse (SPLADE)
+
+Module : `whoosh_modern.sparse`
+Version : 1.0.0
+
+Les modèles creux appris comme SPLADE transforment un texte en vecteur creux :
+quelques dizaines de termes du vocabulaire, chacun avec un poids, y compris des
+termes proches absents du texte (« chaton » active aussi « chat »). Whoosh-NG
+indexe ces vecteurs dans l'index inversé habituel : la recherche creuse ne
+demande aucune base vectorielle.
+
+- `SPARSE` est un champ qui reçoit un vecteur `{terme: poids}` et stocke chaque
+  poids comme poids de posting ;
+- `SparseQuery` note un document par le produit scalaire du vecteur de requête
+  et du vecteur du document sur leurs termes communs ;
+- `LibEmbeddingSparseEncoder` transforme un texte en vecteur avec un modèle
+  creux de [libembedding-ng](https://pypi.org/project/libembedding-ng/)
+  (SPLADE++, BGE-M3 sparse).
+
+## Exemple minimal : vecteurs faits main
+
+```python
+from whoosh.fields import ID, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.sparse import SPARSE, SparseQuery
+
+schema = Schema(id=ID(stored=True), terms=SPARSE())
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="a", terms={"cat": 1.2, "pet": 0.4})
+    w.add_document(id="b", terms={"dog": 1.1, "pet": 0.9})
+
+with ix.searcher() as s:
+    for hit in s.search(SparseQuery("terms", {"pet": 1.0, "cat": 0.5})):
+        print(hit["id"], round(hit.score, 3))  # poids stockés en float32
+# a 1.0   (0.4 * 1.0 + 1.2 * 0.5)
+# b 0.9   (0.9 * 1.0)
+```
+
+## Exemple intermédiaire : SPLADE avec libembedding-ng
+
+Installez l'extra : `pip install "whoosh-ng[libembedding]"`. Le modèle
+(`prithivida/Splade_PP_en_v1`, environ 530 Mo) se télécharge à la première
+utilisation.
+
+```python
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.sparse import SPARSE, LibEmbeddingSparseEncoder, SparseQuery
+
+encoder = LibEmbeddingSparseEncoder(top_terms=128)  # garde les 128 termes les plus lourds
+texts = {
+    "1": "The cat sleeps on the sofa all afternoon.",
+    "2": "Stock markets fell sharply after the announcement.",
+}
+
+schema = Schema(id=ID(stored=True), body=TEXT(stored=True), splade=SPARSE())
+os.makedirs("indexdir", exist_ok=True)
+ix = create_in("indexdir", schema)
+with ix.writer() as w:
+    for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
+        w.add_document(id=doc_id, body=text, splade=vector)
+
+query_vector = encoder.encode(["a kitten napping"])[0]
+with ix.searcher() as s:
+    print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
+# The cat sleeps on the sofa all afternoon.
+```
+
+Les termes sont les indices du vocabulaire du modèle sous forme de chaînes
+(`"4937"`) : indexez et interrogez avec le même modèle. SPLADE++ est un modèle
+anglais ; pour le multilingue, utilisez `BAAI/bge-m3`.
+
+## Avancé : recherche hybride lexicale + creuse
+
+`SparseQuery` garde sa notation par produit scalaire quelle que soit la
+pondération du searcher, et se combine donc avec des requêtes BM25 :
+
+```python
+from whoosh.qparser import QueryParser
+from whoosh.query import Or
+
+with ix.searcher() as s:
+    lexical = QueryParser("body", ix.schema).parse("kitten napping")
+    sparse = SparseQuery("splade", query_vector, top_terms=32, boost=0.5)
+    hits = s.search(Or([lexical, sparse]))
+```
+
+Réglez le `boost` de chaque côté : les scores BM25 et SPLADE n'ont pas la même
+échelle. Pour une fusion de rangs plutôt qu'une addition de scores, voir la
+recherche hybride (RRF) de `whoosh_modern.searching.hybrid`.
+
+## Formats de vecteur acceptés
+
+Chacun peut être indexé ou interrogé (`to_sparse_dict` les normalise) :
+
+- un dictionnaire `{terme: poids}` ; les clés entières deviennent des chaînes ;
+- une paire `(indices, values)` ;
+- un objet avec des attributs `indices` et `values`, comme
+  `libembedding.SparseEmbedding` ou `fastembed.SparseEmbedding`.
+
+Les poids doivent être finis. Les poids nuls ou négatifs sont ignorés ; les
+termes en double sont additionnés.
+
+## Options
+
+| Paramètre | Où | Effet |
+|---|---|---|
+| `top_terms` | `SPARSE`, `SparseQuery`, encodeur | Garde seulement les termes les plus lourds : index plus petit, requêtes plus rapides |
+| `field_boost` | `SPARSE` | Multiplie chaque poids du champ |
+| `stored` | `SPARSE` | Stocke le vecteur avec le document |
+| `boost` | `SparseQuery` | Multiplie le score de toute la requête |
+| `min_weight` | encodeur | Ignore les termes plus légers que ce poids |
+
+Le query parser transmet un mot à la fois à un champ `SPARSE`
+(`terms:pet` donne `SparseQuery("terms", {"pet": 1.0})`). Construisez une
+`SparseQuery` directement pour chercher avec un vecteur complet.
 
 
 ## DOCUMENT (FR): Stemming Providers
