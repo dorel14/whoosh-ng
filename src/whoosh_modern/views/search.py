@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import time
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
@@ -19,6 +20,7 @@ from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
+from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
 from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
@@ -161,10 +163,15 @@ class SearchView:
         """Perform an incremental refresh of the index.
 
         Uses the ``incremental_field`` to fetch only changed documents
-        since the last sync and updates them in the index.
+        since the last sync and updates them in the index. The next sync
+        starts after the highest ``incremental_field`` value seen (the
+        current local time when no processed document carries it). When the source
+        implements :class:`~whoosh_modern.data_sources.changes.ChangeEventDataSource`
+        (for example a SQL source with ``deleted_column``), delete events
+        remove documents from the index by the source's ``id_field``.
 
         Returns:
-            The count of documents that were updated.
+            The count of documents that were updated or deleted.
 
         Raises:
             RuntimeError: If the index has not been built yet.
@@ -178,14 +185,40 @@ class SearchView:
         since = self._last_sync_value if self._last_sync_value else datetime.min
 
         count = 0
+        watermark: Any = None
+        incremental_field = self.incremental_field
+
+        def seen(doc: Mapping[str, Any] | None) -> None:
+            nonlocal watermark
+            value = doc.get(incremental_field) if doc is not None else None
+            if value is not None and (watermark is None or value > watermark):
+                watermark = value
+
         schema = self._schema if self._schema is not None else self.source.discover_schema()
         with self._middleware_writer(self._index.writer()) as writer:
-            for doc in self.source.iter_changes(since):
-                writer.update_document(**self._coerce_doc(doc, schema))
-                count += 1
+            if isinstance(self.source, ChangeEventDataSource):
+                id_field = getattr(self.source, "id_field", None)
+                for change in self.source.iter_change_events(since):
+                    if change.kind == "delete":
+                        if not id_field:
+                            raise ValueError("source emitted a delete event but has no id_field")
+                        key = self._coerce_doc({id_field: change.doc_id}, schema).get(
+                            id_field, change.doc_id
+                        )
+                        writer.delete_by_term(id_field, key)
+                    else:
+                        assert change.document is not None
+                        writer.update_document(**self._coerce_doc(change.document, schema))
+                    seen(change.document)
+                    count += 1
+            else:
+                for doc in self.source.iter_changes(since):
+                    writer.update_document(**self._coerce_doc(doc, schema))
+                    seen(doc)
+                    count += 1
 
         if count > 0:
-            self._last_sync_value = datetime.now()
+            self._last_sync_value = watermark if watermark is not None else datetime.now()
 
         return count
 
