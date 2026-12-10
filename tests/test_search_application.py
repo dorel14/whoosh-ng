@@ -285,3 +285,41 @@ def test_application_closes_embedding_provider() -> None:
     provider.close.assert_called_once_with()
     app.close()
     assert provider.close.call_count == 2
+
+
+class TestSearchResultsLifetime:
+    """Results returned by search() must stay readable (regression)."""
+
+    def _app(self, tmp_path: Any, n: int = 50) -> SearchApplication:
+        documents = [{"title": f"hello {i}", "content": "world"} for i in range(n)]
+        app = SearchApplication(
+            source=_FakeDataSource(documents), storage=FileStorage(str(tmp_path))
+        )
+        return app.build()
+
+    def test_results_readable_after_search(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path)
+        results = app.search("title:hello", limit=5, terms=True)
+        assert len(results) == 50  # counts beyond the top 5: reads the index
+        assert [hit["title"] for hit in results] == [f"hello {i}" for i in range(5)]
+        assert "hello" in results[0].highlights("title")
+        app.close()
+
+    def test_search_reuses_searcher_until_index_changes(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path, n=3)
+        first = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
+        assert app._current_searcher() is first  # pyright: ignore[reportPrivateUsage]
+        with app.index.writer() as w:
+            w.add_document(title="hello new", content="world")
+        assert len(app.search("title:new")) == 1
+        assert app._current_searcher() is not first  # pyright: ignore[reportPrivateUsage]
+        app.close()
+
+    def test_close_closes_searcher(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path, n=3)
+        app.search("title:hello")
+        searcher = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
+        app.close()
+        assert searcher.is_closed
+        assert len(app.search("title:hello")) == 3  # reopens on demand
+        app.close()
