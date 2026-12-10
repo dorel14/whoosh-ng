@@ -27,6 +27,7 @@
 # policies, either expressed or implied, of Matt Chaput.
 """The :class:`Searcher` class for searching an index."""
 
+import threading
 import weakref
 
 from whoosh import classify, highlight, query, scoring
@@ -70,6 +71,10 @@ class Searcher:
         self._doccount = self.ixreader.doc_count_all()
         # Cache for PostingCategorizer objects (supports fields without columns)
         self._field_caches = {}
+        # Doc sets of recent filter queries (see _filter_to_comb). Kept per
+        # searcher: sub-searchers number documents differently.
+        self._comb_cache = {}
+        self._comb_lock = threading.Lock()
 
         if parent:
             self.parent = weakref.ref(parent)
@@ -80,6 +85,8 @@ class Searcher:
             self.parent = None
             self.schema = self.ixreader.schema
             self._idf_cache = {}
+            # Unused since Whoosh 2.x, kept for code that reads it. Filter doc
+            # sets are cached per searcher in _comb_cache instead.
             self._filter_cache = {}
 
         if type(weighting) is type:
@@ -405,8 +412,31 @@ class Searcher:
                 delset.add(docnum)
         return delset
 
+    # How many filter queries each searcher remembers as doc sets.
+    FILTER_CACHE_SIZE = 32
+
     def _query_to_comb(self, fq):
-        return BitSet(self.docs_for_query(fq), size=self.doc_count_all())
+        # A searcher sees a fixed snapshot of the index, so a filter query
+        # always gives the same doc set: remember the last few, since
+        # applications tend to reuse a handful of filters across searches.
+        try:
+            hash(fq)
+        except TypeError:
+            return BitSet(self.docs_for_query(fq), size=self.doc_count_all())
+        with self._comb_lock:
+            comb = self._comb_cache.pop(fq, None)
+            if comb is not None:
+                self._comb_cache[fq] = comb  # most recently used goes last
+                return comb
+        # Computed outside the lock: two threads missing the same filter may
+        # both compute it, and both store the same set. Cheaper than making
+        # every other search wait.
+        comb = BitSet(self.docs_for_query(fq), size=self.doc_count_all())
+        with self._comb_lock:
+            self._comb_cache[fq] = comb
+            while len(self._comb_cache) > self.FILTER_CACHE_SIZE:
+                del self._comb_cache[next(iter(self._comb_cache))]
+        return comb
 
     def _filter_to_comb(self, obj):
         if obj is None:
