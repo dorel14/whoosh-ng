@@ -59,6 +59,20 @@ def _check_no_running_loop(what: str) -> None:
     )
 
 
+async def close_async_iterator(iterator: Any) -> None:
+    """Close an async iterator when it supports ``aclose()``.
+
+    Async generators have ``aclose()``; a hand-written async iterator
+    returned by a source may not, and then there is nothing to release.
+
+    Args:
+        iterator: The async iterator to close.
+    """
+    aclose = getattr(iterator, "aclose", None)
+    if aclose is not None:
+        await aclose()
+
+
 async def iter_async_batches(
     source: Any, batch_size: int
 ) -> AsyncGenerator[list[dict[str, Any]], None]:
@@ -87,7 +101,7 @@ async def iter_async_batches(
             async for batch in inner:
                 yield batch
         finally:
-            await inner.aclose()
+            await close_async_iterator(inner)
         return
     if not hasattr(source, "aiter_documents"):
         raise TypeError("source has neither astream_batches nor aiter_documents")
@@ -102,7 +116,7 @@ async def iter_async_batches(
         if chunk:
             yield chunk
     finally:
-        await docs.aclose()
+        await close_async_iterator(docs)
 
 
 class AsyncBridge:
