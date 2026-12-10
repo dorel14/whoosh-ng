@@ -85,6 +85,8 @@ class Searcher:
             self.parent = None
             self.schema = self.ixreader.schema
             self._idf_cache = {}
+            # Unused since Whoosh 2.x, kept for code that reads it. Filter doc
+            # sets are cached per searcher in _comb_cache instead.
             self._filter_cache = {}
 
         if type(weighting) is type:
@@ -426,6 +428,9 @@ class Searcher:
             if comb is not None:
                 self._comb_cache[fq] = comb  # most recently used goes last
                 return comb
+        # Computed outside the lock: two threads missing the same filter may
+        # both compute it, and both store the same set. Cheaper than making
+        # every other search wait.
         comb = BitSet(self.docs_for_query(fq), size=self.doc_count_all())
         with self._comb_lock:
             self._comb_cache[fq] = comb
