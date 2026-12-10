@@ -212,18 +212,20 @@ def test_workers_invalid_value_raises(workers: int) -> None:
     pool_cls.assert_not_called()
 
 
-@pytest.mark.parametrize(
-    ("kwargs", "name"),
-    [({"backend": "onnx"}, "backend"), ({"preferred_quantization": "auto"}, "preferred")],
-)
-def test_workers_rejects_options_the_pool_lacks(kwargs: dict[str, str], name: str) -> None:
-    """Options TextEmbeddingPool does not accept fail loudly with workers."""
-    with (
-        patch("libembedding.TextEmbeddingPool") as pool_cls,
-        pytest.raises(ValueError, match=name),
-    ):
-        LibEmbeddingProvider(model_name="custom/model", workers=2, **kwargs)
-    pool_cls.assert_not_called()
+def test_workers_forwards_backend_and_preferred_quantization() -> None:
+    """TextEmbeddingPool (libembedding-ng >= 2.1) receives backend and preferred_quantization."""
+    with patch("libembedding.TextEmbeddingPool") as pool_cls:
+        pool_cls.return_value.dim = 384
+        LibEmbeddingProvider(
+            model_name="custom/model",
+            workers=2,
+            backend="onnx",
+            preferred_quantization="int8",
+        )
+    kwargs = pool_cls.call_args.kwargs
+    assert kwargs["workers"] == 2
+    assert kwargs["backend"] == "onnx"
+    assert kwargs["preferred_quantization"] == "int8"
 
 
 @pytest.mark.parametrize("cache_size", [-1, True, "100", 1.5])

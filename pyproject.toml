@@ -55,7 +55,7 @@ faiss = [
 ]
 embeddings = [
   "fastembed",
-  "libembedding-ng>=2.0,<3",
+  "libembedding-ng>=2.1,<3",
 ]
 embeddings-sentence-transformers = [
   "sentence-transformers",
@@ -69,7 +69,7 @@ fastembed = [
   "fastembed",
 ]
 libembedding = [
-  "libembedding-ng>=2.0,<3",
+  "libembedding-ng>=2.1,<3",
 ]
 # AsyncSQLAlchemySource: SQLAlchemy asyncio support (greenlet). Add an async
 # driver such as aiosqlite or asyncpg.
