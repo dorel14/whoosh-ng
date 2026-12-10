@@ -1,5 +1,6 @@
 # type: ignore
 from array import array
+from itertools import accumulate
 
 from whoosh.system import (
     emptybytes,
@@ -20,10 +21,8 @@ def delta_encode(nums):
 
 
 def delta_decode(nums):
-    base = 0
-    for n in nums:
-        base += n
-        yield base
+    # itertools.accumulate is the C equivalent of a running sum generator.
+    return accumulate(nums)
 
 
 class GrowableArray:

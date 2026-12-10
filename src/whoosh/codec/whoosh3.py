@@ -32,7 +32,9 @@ This module implements a "codec" for writing/reading Whoosh X indexes.
 
 import struct
 from array import array
+from bisect import bisect_left
 from collections import defaultdict
+from itertools import accumulate
 from pickle import dumps
 
 from whoosh import columns, formats
@@ -389,6 +391,8 @@ class W3PerDocReader(base.PerDocumentReader):
         self._vpostfile = None
         self._colfiles = {}
         self._readers = {}
+        # fieldname -> length bytes of every document (False: no column)
+        self._length_bytes = {}
         self._minlengths = {}
         self._maxlengths = {}
 
@@ -436,26 +440,42 @@ class W3PerDocReader(base.PerDocumentReader):
     # Lengths
 
     def _cached_reader(self, fieldname, column):
+        # Missing columns are cached too (as None): the segment is immutable,
+        # and has_column() is a file-system call.
         if fieldname in self._readers:
             return self._readers[fieldname]
+        if not self.has_column(fieldname):
+            reader = None
         else:
-            if not self.has_column(fieldname):
-                return None
-
             reader = self.column_reader(fieldname, column)
-            self._readers[fieldname] = reader
-            return reader
+        self._readers[fieldname] = reader
+        return reader
+
+    def _field_length_bytes(self, fieldname):
+        # Load the length column of a field once (one byte per document):
+        # doc_field_length() runs for every posting written and every hit
+        # scored, and a column read costs a file access each time.
+        lengths = self._length_bytes.get(fieldname)
+        if lengths is None:
+            reader = self._cached_reader(_lenfield(fieldname), LENGTHS_COLUMN)
+            if reader is None:
+                lengths = False
+            elif isinstance(reader, columns.NumericColumn.Reader) and reader._fixedlen == 1:
+                lengths = bytes(reader._dbfile.get(reader._basepos, reader._count))
+            else:
+                lengths = bytes(reader[i] for i in range(self._doccount))
+            self._length_bytes[fieldname] = lengths
+        return lengths
 
     def doc_field_length(self, docnum, fieldname, default=0):
         if docnum > self._doccount:
             raise IndexError("Asked for docnum %r of %d" % (docnum, self._doccount))
 
-        lenfield = _lenfield(fieldname)
-        reader = self._cached_reader(lenfield, LENGTHS_COLUMN)
-        if reader is None:
+        lengths = self._field_length_bytes(fieldname)
+        if lengths is False:
             return default
 
-        lbyte = reader[docnum]
+        lbyte = lengths[docnum] if docnum < len(lengths) else 0
         if lbyte:
             return byte_to_length(lbyte)
 
@@ -722,15 +742,8 @@ class W3PostingsWriter(base.PostingsWriter):
         if len(self._ids) >= self._blocklimit:
             self._write_block()
 
-        # Check types
-        if self._byteids:
-            assert isinstance(id_, str), f"id_={id_!r}"
-        else:
-            assert isinstance(id_, int), f"id_={id_!r}"
-        assert isinstance(weight, int | float), f"weight={weight!r}"
-        assert isinstance(vbytes, bytes), f"vbytes={vbytes!r}"
-        assert length is None or isinstance(length, int)
-
+        # Called once per posting written: no per-call type asserts here
+        # (they were dropped under -O anyway).
         self._ids.append(id_)
         self._weights.append(weight)
 
@@ -1109,24 +1122,49 @@ class W3LeafMatcher(LeafMatcher):
             return False
 
     def skip_to(self, targetid):
-        # Skip to the next ID equal to or greater than the given target ID
+        # Skip to the next ID equal to or greater than the given target ID.
+        # Hot path of every AND/phrase query: attribute access is inlined
+        # instead of calling is_active()/id()/block_max_id().
 
-        if not self.is_active():
+        if self._atend or self._i >= self._blocklength:
             raise ReadTooFar
 
+        if self._byteids:
+            # Term-vector ids: keep the plain scan.
+            if targetid <= self.id():
+                return
+            block_max_id = self.block_max_id
+            if targetid > block_max_id():
+                self._skip_to_block(lambda: targetid > block_max_id())
+            while self.is_active() and self.id() < targetid:
+                self.next()
+            return
+
+        ids = self._ids
+        if ids is None:
+            self._read_ids()
+            ids = self._ids
         # If we're already at or past target ID, do nothing
-        if targetid <= self.id():
+        if targetid <= ids[self._i]:
             return
 
         # Skip to the block that would contain the target ID
-        block_max_id = self.block_max_id
-        if targetid > block_max_id():
-            self._skip_to_block(lambda: targetid > block_max_id())
+        if targetid > self._maxid:
+            while True:
+                self._next_block()
+                if self._atend or self._i >= self._blocklength:
+                    return
+                if targetid <= self._maxid:
+                    break
+            self._read_ids()
+            ids = self._ids
 
-        # Iterate through the IDs in the block until we find or pass the
-        # target
-        while self.is_active() and self.id() < targetid:
-            self.next()
+        # Binary search inside the block: ids are sorted and the block's
+        # max id is >= targetid, so the result is always inside the block.
+        i = bisect_left(ids, targetid, self._i, self._blocklength)
+        self._i = i
+        if i == self._blocklength:
+            self._next_block()
 
     def skip_to_quality(self, minquality):
         # Skip blocks until we find one that might exceed the given minimum
@@ -1181,7 +1219,7 @@ class W3LeafMatcher(LeafMatcher):
 
         # De-minify the IDs
         if not self._byteids:
-            ids = tuple(delta_decode(ids))
+            ids = tuple(accumulate(ids))
 
         self._ids = ids
 

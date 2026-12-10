@@ -77,11 +77,14 @@ class PostingPool(SortingPool):
         return self.tempstore.delete_file(path)
 
     def add(self, item):
-        assert isinstance(item[1], bytes), f"tbytes={item[1]!r}"
-        if item[4] is not None:
-            assert isinstance(item[4], bytes), f"vbytes={item[4]!r}"
-        self.fieldnames.add(item[0])
-        self.currentsize += _posting_size(item)
+        # Called once per posting: the size estimate of _posting_size() is
+        # inlined, and the type asserts (dropped under -O anyway) are gone.
+        fieldname, textbytes, _docnum, _weight, vbytes = item
+        self.fieldnames.add(fieldname)
+        size = 64 + len(fieldname) + len(textbytes)
+        if vbytes is not None:
+            size += len(vbytes)
+        self.currentsize += size
         if self.currentsize > self.limit:
             self.save()
         self.current.append(item)

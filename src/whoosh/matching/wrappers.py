@@ -228,7 +228,13 @@ class MultiMatcher(mcore.Matcher):
         return r
 
     def supports_block_quality(self):
-        return all(mr.supports_block_quality() for mr in self.matchers[self.current :])
+        # Asked per document by the collector: cache the answer for the
+        # current sub-matcher position.
+        cached = getattr(self, "_block_quality", None)
+        if cached is None or cached[0] != self.current:
+            value = all(mr.supports_block_quality() for mr in self.matchers[self.current :])
+            cached = self._block_quality = (self.current, value)
+        return cached[1]
 
     def max_quality(self):
         return max(m.max_quality() for m in self.matchers[self.current :])

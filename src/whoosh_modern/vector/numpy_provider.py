@@ -97,16 +97,19 @@ class NumpyProvider(VectorProvider):
         Args:
             vectors: Iterable of (doc_id, vector_values) pairs.
         """
+        doc_index = self._doc_index
         for doc_id, values in vectors:
             if isinstance(values, bytes | bytearray):
                 arr = np.frombuffer(values, dtype=np.float32)
             else:
                 arr = np.asarray(values, dtype=np.float32)
             norm = float(np.linalg.norm(arr))
+            # Incremental update (last occurrence wins, as before): rebuilding
+            # the whole map on every call made one-by-one adds quadratic.
+            doc_index[doc_id] = len(self._doc_ids)
             self._doc_ids.append(doc_id)
             self._vectors.append(arr)
             self._norms.append(norm)
-        self._doc_index = {d: i for i, d in enumerate(self._doc_ids)}
         self._consolidation_needed = True
 
     def search(

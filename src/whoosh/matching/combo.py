@@ -36,9 +36,15 @@ class CombinationMatcher(mcore.Matcher):
     def __init__(self, submatchers, boost=1.0):
         self._submatchers = submatchers
         self._boost = boost
+        self._block_quality = None
 
     def supports_block_quality(self):
-        return all(m.supports_block_quality() for m in self._submatchers)
+        # Fixed by the sub-matchers' scorers: compute it once. The collector
+        # asks for it per document, and prefix/wildcard queries can have
+        # thousands of sub-matchers.
+        if self._block_quality is None:
+            self._block_quality = all(m.supports_block_quality() for m in self._submatchers)
+        return self._block_quality
 
     def max_quality(self):
         return max(m.max_quality() for m in self._submatchers if m.is_active()) * self._boost
@@ -204,18 +210,19 @@ class ArrayUnionMatcher(CombinationMatcher):
         offset = self._docnum
         a = self._a
 
-        # Clear the array
-        for i in range(self._partsize):
-            a[i] = 0
+        # Clear the array (slice assignment instead of a Python loop)
+        a[:] = array("d", bytes(8 * self._partsize))
 
         # Add the scores from the submatchers into the array
         for m in self._submatchers:
-            while m.is_active() and m.id() < limit:
-                i = m.id() - offset
+            while m.is_active():
+                docid = m.id()
+                if docid >= limit:
+                    break
                 if scored:
-                    a[i] += m.score() * boost
+                    a[docid - offset] += m.score() * boost
                 else:
-                    a[i] = 1
+                    a[docid - offset] = 1
                 m.next()
 
         self._offset = offset

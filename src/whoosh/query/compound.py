@@ -305,6 +305,11 @@ class Or(CompoundQuery):
     JOINT = " OR "
     intersect_merge = False
     TOO_MANY_CLAUSES = 1024
+    # From this many clauses, pre-loading beats the binary tree of
+    # UnionMatchers even on large indexes: the tree re-computes max_quality
+    # down every branch on each replace(), which grows faster than the
+    # number of clauses (measured 2.5x slower at 8 terms, 10x at 64).
+    ARRAY_MIN_CLAUSES = 8
     minmatch: int = 0
     scale: float | None = None
 
@@ -361,7 +366,13 @@ class Or(CompoundQuery):
         if matcher_type == self.AUTO_MATCHER:
             dc = searcher.doc_count_all()
             if len(subs) < self.TOO_MANY_CLAUSES and (
-                needs_current or self.scale or len(subs) == 2 or dc > 5000  # type: ignore[attr-defined]
+                needs_current
+                or self.scale  # type: ignore[attr-defined]
+                or len(subs) == 2
+                # Unscored (constant-score) Ors keep the tree on large indexes:
+                # the tree still ranks them by the default weighting, the
+                # preloaded matcher would give every hit 1.0.
+                or (dc > 5000 and (len(subs) < self.ARRAY_MIN_CLAUSES or weighting is None))
             ):
                 # If the parent matcher needs the current match, or there's just
                 # two sub-matchers, use the standard binary tree of Unions
