@@ -41,8 +41,9 @@ pip install "whoosh-ng[api]"
 # Prometheus metrics
 pip install "whoosh-ng[metrics]"
 
-# PostgreSQL backend
-pip install "whoosh-ng[postgres]"
+# Database drivers are not bundled: install the one you need
+# (psycopg, asyncpg, aiosqlite, aiomysql, ...) next to whoosh-ng
+pip install psycopg
 
 # Fuzzy matching
 pip install "whoosh-ng[fuzzy]"
@@ -57,7 +58,7 @@ pip install "whoosh-ng[profiling]"
 pip install "whoosh-ng[fast-stemming]"
 
 # All optional features
-pip install "whoosh-ng[vector,async,api,metrics,postgres,fuzzy,phonetic,profiling,fast-stemming]"
+pip install "whoosh-ng[vector,async,api,metrics,fuzzy,phonetic,profiling,fast-stemming]"
 ```
 
 ### Development Installation

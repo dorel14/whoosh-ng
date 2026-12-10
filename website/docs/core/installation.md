@@ -29,7 +29,6 @@ pip install whoosh-ng
 | `embeddings-onnx` / `embeddings-sentence-transformers` | ONNX Runtime or sentence-transformers backends |
 | `api` | FastAPI plugin (`whoosh_fastapi`, `whoosh_admin`) |
 | `metrics` | Prometheus metrics |
-| `postgres` | PostgreSQL drivers (psycopg 3, asyncpg) for `SQLAlchemyDataSource`; no Whoosh-NG code imports them |
 | `s3` | S3 storage (boto3) |
 | `lmdb` | LMDB backend |
 | `linguistic` / `fuzzy` / `phonetic` | Language detection, fuzzy matching, phonetic encoders |
