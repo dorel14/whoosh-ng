@@ -1379,6 +1379,10 @@ Raised when operating on a cursor that is not at a valid position.
 
 # Backends API
 
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
+
 Storage backend abstractions.
 
 ## Backend (ABC)
@@ -8880,6 +8884,10 @@ objects.
 ## DOCUMENT: Backends
 
 # Backends
+
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
 
 Whoosh-NG supports pluggable storage backends through the Provider Architecture. The default backend stores data as files on disk, but you can use SQLite, PostgreSQL, S3, and more.
 
@@ -24681,6 +24689,10 @@ Raised when operating on a cursor that is not at a valid position.
 
 # API Backends
 
+:::caution Expérimental
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+:::
+
 Architecture de stockage pliable via backends.
 
 ## FileBackend (défaut)
@@ -30688,6 +30700,10 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 ## DOCUMENT (FR): Backends
 
 # Backends
+
+:::caution Expérimental
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+:::
 
 Whoosh-NG supporte des backends de stockage pluggables via l'architecture Provider. Le backend par défaut stocke les données comme fichiers sur disque, mais vous pouvez utiliser SQLite, PostgreSQL, S3, et plus encore.
 
