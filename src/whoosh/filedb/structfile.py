@@ -360,11 +360,87 @@ class StructFile:
         return self.read_array(typecode, length)
 
 
+class _ViewReader:
+    """Read-only file object over a memoryview, without copying it.
+
+    ``BytesIO(memoryview)`` copies the whole buffer. Compound segments hand
+    readers memoryviews over the segment's mmap, so wrapping them in BytesIO
+    copied every sub-file of every segment each time a reader was opened.
+    """
+
+    __slots__ = ("_buf", "_pos", "closed")
+
+    def __init__(self, buf):
+        self._buf = buf
+        self._pos = 0
+        self.closed = False
+
+    def read(self, size=-1):
+        buf = self._buf
+        pos = self._pos
+        end = len(buf) if size is None or size < 0 else min(pos + size, len(buf))
+        self._pos = max(end, pos)
+        return bytes(buf[pos:end])
+
+    def readinto(self, b):
+        data = self.read(len(b))
+        n = len(data)
+        b[:n] = data
+        return n
+
+    def readline(self, size=-1):
+        buf = self._buf
+        pos = self._pos
+        limit = len(buf) if size is None or size < 0 else min(pos + size, len(buf))
+        end = pos
+        while end < limit:
+            chunk = bytes(buf[end : min(end + 4096, limit)])
+            i = chunk.find(b"\n")
+            if i >= 0:
+                end += i + 1
+                break
+            end += len(chunk)
+        self._pos = end
+        return bytes(buf[pos:end])
+
+    def __iter__(self):
+        while True:
+            line = self.readline()
+            if not line:
+                return
+            yield line
+
+    def seek(self, offset, whence=0):
+        if whence == 0:
+            pos = offset
+        elif whence == 1:
+            pos = self._pos + offset
+        elif whence == 2:
+            pos = len(self._buf) + offset
+        else:
+            raise ValueError(f"invalid whence {whence!r}")
+        if pos < 0:
+            raise ValueError(f"negative seek position {pos}")
+        self._pos = pos
+        return pos
+
+    def tell(self):
+        return self._pos
+
+    def write(self, b):
+        raise OSError("BufferFile is read-only")
+
+    def close(self):
+        self.closed = True
+        self._buf = None
+
+
 class BufferFile(StructFile):
     def __init__(self, buf, name=None, onclose=None):
         self._buf = buf
         self._name = name
-        self.file = BytesIO(buf)
+        # BytesIO shares the memory of a bytes object but copies a memoryview.
+        self.file = _ViewReader(buf) if isinstance(buf, memoryview) else BytesIO(buf)
         self.onclose = onclose
 
         self.is_real = False
