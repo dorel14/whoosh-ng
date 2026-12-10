@@ -1,0 +1,71 @@
+---
+# Manual PyPI publication of an existing release tag.
+#
+# Use it when the Semantic Release workflow created the release commit but
+# stopped before publishing (for example when pushing the tag failed). It
+# builds the exact tagged commit, checks that the package version matches
+# the tag, and skips the upload if PyPI already has that version.
+name: Publish to PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to publish, e.g. v6.0.0"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-pypi
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate tag name
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'$TAG' is not a vX.Y.Z tag"
+            exit 1
+          fi
+
+      - name: Checkout tag
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+
+      - name: Check version matches tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::error::pyproject.toml version $VERSION does not match tag $TAG"
+            exit 1
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: uv build
+
+      - name: Publish
+        env:
+          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
+        run: |
+          set -e
+          EXISTS=$(curl -s -o /dev/null -w "%{http_code}" "https://pypi.org/pypi/whoosh-ng/$VERSION/json")
+          if [ "$EXISTS" == "200" ]; then
+            echo "Version $VERSION already exists on PyPI: skipping upload"
+            exit 0
+          fi
+          uv publish --token "$PYPI_TOKEN"
