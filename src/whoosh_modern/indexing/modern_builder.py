@@ -86,8 +86,7 @@ class ModernIndexBuilder:
             limitmb: Memory limit in MB for the writer buffer. Defaults to 512.
             workers: Number of worker processes for parallel building.
                 If 1, builds sequentially. Defaults to 1.
-            cache_size: Maximum LRU cache size for the batch analyzer.
-                Defaults to 10000.
+            cache_size: Ignored, kept for backwards compatibility.
             multisegment: If True, write each batch as a separate segment.
                 Defaults to True.
             merge_policy: Optional merge policy object. If ``None``, the

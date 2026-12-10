@@ -132,6 +132,8 @@ with ix.searcher() as searcher:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+Pour re-scorer les meilleurs résultats hybrides avec un cross-encoder, voir [Reranking](./reranking.md).
+
 ## Performance
 
 Pour des performances de recherche vectorielle optimales :
@@ -144,6 +146,7 @@ Pour des performances de recherche vectorielle optimales :
 ## Voir aussi
 
 - [Embeddings](/modern/embeddings) — Providers d'embeddings et configuration
+- [Reranking](./reranking.md) — Re-scorer les résultats de recherche avec un cross-encoder
 - [Recherche hybride](/modern/search-application) — Fusion BM25 + vectorielle
 - [Stockage](/modern/storage-providers) — Persistance des indexes vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Interface de configuration typée

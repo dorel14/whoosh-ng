@@ -429,6 +429,9 @@ class BatchIndexWriter:
     ) -> None:
         """Exit context manager, ensuring the writer is closed.
 
+        Pending documents are committed even when the block raises; call
+        :meth:`cancel` first to drop them.
+
         Args:
             exc_type: The exception type if an exception was raised in the
                 ``with`` block, otherwise ``None``.
@@ -436,6 +439,20 @@ class BatchIndexWriter:
             exc_tb: The traceback if an exception was raised, otherwise ``None``.
         """
         self.close()
+
+    def cancel(self) -> None:
+        """Abort the open writer and drop its uncommitted documents.
+
+        Documents committed earlier (``commit_every``) are kept. Counters and
+        pending state are reset. Safe to call more than once.
+        """
+        writer, self._writer = self._writer, None
+        self._schema_fields = None
+        self._pending_ids.clear()
+        self._doc_count = 0
+        self._batch_count = 0
+        if writer is not None:
+            writer.cancel()
 
     @property
     def doc_count(self) -> int:

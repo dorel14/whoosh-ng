@@ -129,11 +129,11 @@ class FixedEncoding(NumberEncoding):
         _decode = self._decode
 
         for _ in range(n):
-            yield _decode(f.read(self.size))
+            yield _decode(f.read(self.size))[0]
 
     def get(self, f, pos, i):
         f.seek(pos + i * self.size)
-        return self._decode(f.read(self.size))
+        return self._decode(f.read(self.size))[0]
 
 
 class ByteEncoding(FixedEncoding):
@@ -270,12 +270,12 @@ class Simple16(NumberEncoding):
     def get(self, f, pos, i):
         f.seek(pos)
         base = 0
-        value = unpack_uint_le(f.read(4))
+        value = unpack_uint_le(f.read(4))[0]
         key = value >> self._bitsize
         num = self._num[key]
-        while i > base + num:
+        while i >= base + num:
             base += num
-            value = unpack_uint_le(f.read(4))
+            value = unpack_uint_le(f.read(4))[0]
             key = value >> self._bitsize
             num = self._num[key]
 
@@ -611,7 +611,7 @@ class GInts(NumberEncoding):
             elif code == 1:
                 yield f.read_ushort_le()
             elif code == 2:
-                yield unpack_uint_le(f.read(3) + "\x00")[0]
+                yield unpack_uint_le(f.read(3) + b"\x00")[0]
             else:
                 yield f.read_uint_le()
 

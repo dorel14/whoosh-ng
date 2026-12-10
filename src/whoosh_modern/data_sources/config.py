@@ -34,7 +34,7 @@ class DataSourceConfig:
     Args:
         type: The data source type (``"sql"``, ``"rest"``, ``"csv"``,
             ``"json"``, ``"graphql"``, ``"pydantic"``, ``"pandas"``,
-            ``"polars"``, ``"parquet"``, ``"peewee"``, ``"sqlalchemy"``,
+            ``"polars"``, ``"parquet"``, ``"peewee"``, ``"sqlalchemy"``, ``"sqlalchemy_async"``,
             or ``"tortoise"``).
         path: Filesystem path (used by CSV, JSON, Parquet).
         url: Endpoint URL (used by REST, GraphQL).
@@ -185,6 +185,21 @@ class DataSourceConfig:
                 sample_size=self.sample_size,
             )
 
+        if source_type == "sqlalchemy_async":
+            if self.connection is None:
+                raise ValueError(
+                    "AsyncSQLAlchemySource requires a 'connection' (AsyncEngine or URL)"
+                )
+            from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+            return AsyncSQLAlchemySource(
+                engine=self.connection,
+                query=self.query or "",
+                incremental_field=self.incremental_field,
+                id_field=self.id_field,
+                sample_size=self.sample_size,
+            )
+
         if source_type == "pandas":
             if self.dataframe is None:
                 raise ValueError("PandasSource requires a 'dataframe' parameter")
@@ -262,6 +277,6 @@ class DataSourceConfig:
 
         raise ValueError(
             f"Unsupported DataSource type: {source_type!r}. "
-            f"Supported types: sql, sqlalchemy, rest, csv, json, graphql, pydantic, "
-            f"pandas, polars, parquet, peewee, tortoise"
+            "Supported types: sql, sqlalchemy, sqlalchemy_async, rest, csv, json, graphql, "
+            "pydantic, pandas, polars, parquet, peewee, tortoise"
         )

@@ -74,6 +74,19 @@ provider = FastEmbedProvider(model_name="BAAI/bge-base-en-v1.5")
 `libembedding.TextEmbedding`, qui télécharge et cache les modèles automatiquement.
 Il est CPU-only, nécessite zéro PyTorch, et est plus rapide que FastEmbed.
 
+:::note Les embeddings sont opt-in dans la configuration
+Une `WhooshNGConfig` sans section `embedding` ne construit aucun provider :
+`ConfigEngine().build()` ne télécharge donc jamais de modèle. Ajoutez la
+section pour activer les embeddings ; `provider` vaut alors `libembedding` par
+défaut :
+
+```yaml
+embedding:
+  model: balanced        # preset ou nom de modèle
+  source_field: content
+```
+:::
+
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
 
@@ -95,7 +108,7 @@ Arguments du constructeur :
 - `model_name`: preset ou identifiant HF (défaut: `"balanced"`)
 - `pooling`: `"mean"` ou `"cls"` (défaut: `"mean"`)
 - `batch_size`: taille de lot d'inférence optionnelle
-- `cache_size`: taille de cache LRU optionnelle (0 = désactivé)
+- `cache_size`: taille du cache LRU natif de libembedding (`None` = désactivé ; par worker avec `workers`)
 - `quantization`: mode de quantification optionnel (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
 
 Options nommées (toutes facultatives) :
@@ -109,11 +122,77 @@ Options nommées (toutes facultatives) :
 | `backend` | `None` | Backend libembedding (`"auto"` par défaut) |
 | `show_download_progress` | `False` | Affiche la barre de téléchargement (désactivée : une bibliothèque ne doit pas écrire dans la console de l'hôte) |
 | `preferred_quantization` | `None` | Quantification préférée quand `quantization` est automatique |
+| `workers` | `None` | Nombre de sessions worker ; utilise `TextEmbeddingPool` (voir plus bas). `0` = autotune |
+| `profile` | `"balanced"` | Cas d'usage pour `model_name="auto"` : `"speed"`, `"balanced"` ou `"quality"` |
 
 Le provider détient des ressources natives : appelez `provider.close()` ou
 utilisez-le comme gestionnaire de contexte (`with LibEmbeddingProvider(...) as p:`).
 `SearchApplication` ferme son provider d'embedding via `close()` / en gestionnaire
-de contexte. Les mêmes options existent dans le bloc de config `embedding:`.
+de contexte. Le bloc de config `embedding:` transmet les mêmes options sauf
+`quantization`, `threads`, `workers` et `profile` ; il fixe `cache_size=256`
+quand `cache: true`. `model: auto` fonctionne en config avec le profil `"balanced"`.
+
+#### Indexation en masse avec un pool de workers
+
+Renseignez `workers` pour répartir `embed_batch` sur plusieurs sessions de
+modèle (`libembedding.TextEmbeddingPool`). Cela accélère les gros travaux
+d'indexation ; pour des requêtes isolées, un provider simple suffit.
+`threads` devient le nombre de threads de chaque worker. `backend` et
+`preferred_quantization` sont transmis au pool (libembedding-ng 2.1 ou
+ultérieur).
+
+```python
+from whoosh_modern.embeddings import LibEmbeddingProvider
+
+documents = ["premier document", "deuxième document", "troisième document"]
+
+with LibEmbeddingProvider(model_name="fast", workers=4, threads=1) as provider:
+    vectors = provider.embed_batch(documents)
+    print(len(vectors), provider.dimension)
+```
+
+`workers=0` laisse libembedding choisir le nombre de workers par autotune
+(un court benchmark au chargement). Le pool renvoie les mêmes vecteurs qu'un
+modèle unique.
+
+#### Cache d'embeddings natif
+
+`cache_size` active le cache LRU natif de libembedding : les textes répétés
+(par exemple les requêtes fréquentes) évitent l'inférence. Ne placez pas en
+plus le `EmbeddingCache` de whoosh-NG (`whoosh_modern.embeddings.embedding_cache`)
+devant le provider : deux caches gaspillent de la mémoire.
+
+```python
+provider = LibEmbeddingProvider(model_name="balanced", cache_size=4096)
+provider.embed("recherche vectorielle")  # calculé
+provider.embed("recherche vectorielle")  # servi par le cache
+```
+
+#### Choix du modèle selon le matériel (`model_name="auto"`)
+
+`model_name="auto"` appelle `libembedding.auto_select_model(profile)`, qui
+mesure les modèles candidats sur cette machine et renvoie le meilleur pour le
+profil. Le premier appel sur une machine lance le benchmark (environ deux
+minutes sur un CPU de portable) et enregistre la décision dans le cache
+d'autotune de libembedding ; les constructions suivantes, dans n'importe quel
+processus, la relisent (`provider.selection.from_cache` vaut alors `True`).
+libembedding refait la mesure quand le matériel, ONNX Runtime ou la version de
+la bibliothèque change, ou après `libembedding.clear_autotune_cache()`.
+
+```python
+provider = LibEmbeddingProvider(model_name="auto", profile="speed")
+print(provider.model_name)           # ex. "Xenova/all-MiniLM-L6-v2"
+print(provider.selection.workers)    # nombre de workers suggéré
+print(provider.selection.throughput_docs_sec)
+
+# Exécutions suivantes : fixer le modèle choisi, sans benchmark
+provider = LibEmbeddingProvider(model_name="Xenova/all-MiniLM-L6-v2", workers=4)
+```
+
+La taille de lot sélectionnée s'applique sauf si vous passez `batch_size`.
+Le nombre de workers suggéré n'est qu'indiqué dans `provider.selection` :
+passez `workers` pour utiliser un pool. `provider.selection` vaut `None` pour
+tout autre `model_name`.
 
 - Zéro dépendance PyTorch.
 - CPU-only.

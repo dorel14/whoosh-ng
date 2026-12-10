@@ -38,7 +38,8 @@ class _TimedStep:
 
     def __call__(self, tokens: Any) -> Any:
         t0 = time.perf_counter()
-        result = list(self._step(tokens))
+        # Analyzers reuse one Token object; copy so materialised tokens stay distinct.
+        result = [t.copy() if hasattr(t, "copy") else t for t in self._step(tokens)]
         elapsed = time.perf_counter() - t0
         self._timings[self.name].append(elapsed)
         self._counts[self.name] += len(result)

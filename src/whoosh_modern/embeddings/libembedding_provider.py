@@ -1,16 +1,19 @@
 """LibEmbedding-based embedding provider.
 
 Author: dorel14
-Version: 2.1.0
+Version: 2.3.0
 
-Wraps ``libembedding.TextEmbedding`` behind the ``EmbeddingProvider``
-protocol. Models are downloaded automatically on first use and cached
-by libembedding.
+Wraps ``libembedding.TextEmbedding`` (or ``libembedding.TextEmbeddingPool``
+when ``workers`` is set) behind the ``EmbeddingProvider`` protocol. Models
+are downloaded automatically on first use and cached by libembedding.
 
-Presets:
+Model names:
 - ``"fast"`` → ``TextEmbedding.from_mode("fast")``
 - ``"balanced"`` → ``TextEmbedding.from_mode("balanced")``
 - ``"quality"`` → ``TextEmbedding.from_mode("quality")``
+- ``"auto"`` → ``libembedding.auto_select_model(profile)``, which
+  benchmarks candidate models on the first call on a machine (about two
+  minutes) and reuses the cached decision afterwards.
 """
 
 from __future__ import annotations
@@ -24,6 +27,8 @@ from typing import Any
 logger = logging.getLogger(__name__)
 
 LIBEMBEDDING_MODE_PRESETS = {"fast", "balanced", "quality"}
+LIBEMBEDDING_AUTO = "auto"
+LIBEMBEDDING_AUTO_PROFILES = {"speed", "balanced", "quality"}
 
 
 class LibEmbeddingProvider:
@@ -34,9 +39,12 @@ class LibEmbeddingProvider:
     by libembedding.
 
     Attributes:
-        _model: The underlying libembedding ``TextEmbedding`` instance.
-        _model_name: The libembedding model identifier or preset.
+        _model: The underlying libembedding ``TextEmbedding`` instance, or a
+            ``TextEmbeddingPool`` when ``workers`` is set.
+        _model_name: The resolved libembedding model identifier.
         _dimension: Expected embedding dimension, inferred from the model.
+        selection: The ``ModelSelectionResult`` returned by
+            ``auto_select_model`` when ``model_name="auto"``, else None.
     """
 
     def __init__(
@@ -55,6 +63,8 @@ class LibEmbeddingProvider:
         backend: str | None = None,
         show_download_progress: bool = False,
         preferred_quantization: str | None = None,
+        workers: int | None = None,
+        profile: str = "balanced",
     ) -> None:
         """Initialize the libembedding provider.
 
@@ -62,15 +72,22 @@ class LibEmbeddingProvider:
             model_name: libembedding model identifier or preset name
                 (default: ``"balanced"``). Supported presets are
                 ``"fast"``, ``"balanced"``, and ``"quality"``, resolved
-                via ``TextEmbedding.from_mode()``.
+                via ``TextEmbedding.from_mode()``. ``"auto"`` picks the
+                model with ``libembedding.auto_select_model(profile)``,
+                which benchmarks models on this machine (about two
+                minutes, once per provider).
             pooling: Pooling strategy forwarded to libembedding
                 (``"mean"`` or ``"cls"``).
             batch_size: Optional inference batch size. ``None`` keeps
                 libembedding's default.
-            cache_size: Optional LRU cache size. ``None`` disables caching.
+            cache_size: Optional size of libembedding's native LRU embedding
+                cache (per worker with ``workers``). ``None`` disables
+                caching. Do not also put whoosh-NG's ``EmbeddingCache``
+                in front of this provider.
             threads: Optional number of threads for ONNX Runtime. When
                 provided, ``OMP_NUM_THREADS`` and ``ORT_NUM_THREADS`` are
                 set before loading the model. ``None`` leaves the default.
+                With ``workers``, it is the thread count of each worker.
             quantization: Optional quantization mode forwarded to
                 libembedding (``"none"``, ``"static"``, ``"dynamic"``,
                 ``"fp16"``, ``"auto"``).
@@ -87,13 +104,37 @@ class LibEmbeddingProvider:
                 defaults to True).
             preferred_quantization: Optional preferred quantization used when
                 ``quantization`` selects automatically.
+            workers: Optional number of worker sessions. When set, the
+                provider uses ``libembedding.TextEmbeddingPool``, which
+                spreads ``embed_batch`` over several model sessions for
+                bulk indexing throughput. ``0`` lets libembedding pick the
+                count with its autotune. ``None`` (default) uses a single
+                ``TextEmbedding``.
+            profile: Use case passed to ``auto_select_model`` when
+                ``model_name="auto"``: ``"speed"``, ``"balanced"``
+                (default) or ``"quality"``. Ignored otherwise.
 
         Raises:
             ImportError: If ``libembedding`` is not installed.
-            ValueError: If ``model_name`` is an unsupported preset.
+            ValueError: If ``model_name`` is an unsupported preset, if
+                ``profile``, ``workers`` or ``cache_size`` is invalid.
         """
+        if workers is not None and (
+            not isinstance(workers, int) or isinstance(workers, bool) or workers < 0
+        ):
+            raise ValueError(f"workers must be None or an int >= 0, got {workers!r}")
+        if cache_size is not None and (
+            not isinstance(cache_size, int) or isinstance(cache_size, bool) or cache_size < 0
+        ):
+            raise ValueError(f"cache_size must be None or an int >= 0, got {cache_size!r}")
+        self.selection: Any = None
         resolved = model_name
-        if model_name in LIBEMBEDDING_MODE_PRESETS:
+        if model_name == LIBEMBEDDING_AUTO:
+            self.selection = self._auto_select(profile)
+            resolved = self.selection.model_code
+            if batch_size is None and self.selection.batch_size > 0:
+                batch_size = self.selection.batch_size
+        elif model_name in LIBEMBEDDING_MODE_PRESETS:
             resolved = self._load_from_mode(model_name)
         self._model_name = resolved
         if threads is not None:
@@ -121,8 +162,79 @@ class LibEmbeddingProvider:
         if preferred_quantization is not None:
             kwargs["preferred_quantization"] = preferred_quantization
         kwargs["show_download_progress"] = show_download_progress
-        self._model = self._load_model(resolved, **kwargs)
+        if workers is None:
+            self._model = self._load_model(resolved, **kwargs)
+        else:
+            if threads is not None:
+                kwargs["threads_per_worker"] = threads
+            self._model = self._load_pool(resolved, workers=workers, **kwargs)
         self._dimension = self._infer_dimension()
+
+    @staticmethod
+    def _auto_select(profile: str) -> Any:
+        """Pick a model for this machine with ``auto_select_model``.
+
+        Args:
+            profile: One of ``"speed"``, ``"balanced"``, ``"quality"``.
+
+        Returns:
+            The libembedding ``ModelSelectionResult``.
+
+        Raises:
+            ImportError: If ``libembedding`` is not installed.
+            ValueError: If ``profile`` is not supported.
+            RuntimeError: If libembedding fails to select a model.
+        """
+        if profile not in LIBEMBEDDING_AUTO_PROFILES:
+            raise ValueError(
+                f"Unsupported libembedding auto profile: {profile!r}. "
+                f"Choose from {sorted(LIBEMBEDDING_AUTO_PROFILES)}."
+            )
+        try:
+            from libembedding import auto_select_model
+        except ImportError as exc:
+            raise ImportError(
+                "LibEmbeddingProvider requires libembedding. "
+                "Install with: pip install whoosh-ng[libembedding]"
+            ) from exc
+        try:
+            selection = auto_select_model(use_case=profile)
+        except Exception as exc:
+            raise RuntimeError(f"libembedding auto_select_model failed: {exc}") from exc
+        logger.info(
+            "libembedding auto-selected %s (profile=%s, dim=%d)",
+            selection.model_code,
+            profile,
+            selection.dim,
+        )
+        return selection
+
+    @staticmethod
+    def _load_pool(model_name: str, *, workers: int, **kwargs: Any) -> Any:
+        """Load a libembedding TextEmbeddingPool.
+
+        Args:
+            model_name: libembedding model identifier.
+            workers: Number of worker sessions (``0`` = autotune).
+            **kwargs: Additional keyword arguments forwarded to
+                ``TextEmbeddingPool``.
+
+        Returns:
+            A libembedding ``TextEmbeddingPool`` instance.
+
+        Raises:
+            ImportError: If ``libembedding`` is not installed.
+        """
+        try:
+            from libembedding import TextEmbeddingPool
+        except ImportError as exc:
+            raise ImportError(
+                "LibEmbeddingProvider requires libembedding. "
+                "Install with: pip install whoosh-ng[libembedding]"
+            ) from exc
+        return TextEmbeddingPool(
+            model_name=model_name, workers=workers, autotune=workers == 0, **kwargs
+        )
 
     @staticmethod
     def _load_from_mode(mode: str) -> str:

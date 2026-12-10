@@ -173,3 +173,37 @@ def test_add_only_multi_subbatch_with_commit_every(tmp_path: Path) -> None:
     with BatchIndexWriter(ix, batch_size=2, commit_every=1) as w:
         assert w.add_batch([{"id": str(i), "body": "x"} for i in range(5)]) == 5
     assert ix.doc_count() == 5
+
+
+def test_cancel_drops_uncommitted_keeps_committed(tmp_path: Path) -> None:
+    ix = _make(tmp_path)
+    w = BatchIndexWriter(ix, batch_size=2, commit_every=1)
+    w.add_batch([{"id": "a", "body": "word"}, {"id": "b", "body": "word"}])  # committed
+    w.add_batch([{"id": "c", "body": "word"}])  # still buffered... commit_every=1 commits it
+    w2 = BatchIndexWriter(ix, batch_size=2)
+    w2.add_batch([{"id": "z", "body": "word"}])
+    w2.cancel()
+    w2.cancel()  # idempotent
+    assert w2.doc_count == 0
+    assert ix.doc_count() == 3
+    assert _search(ix, "word") == ["a", "b", "c"]
+    # the lock was released: a new writer can open and commit
+    with BatchIndexWriter(ix) as w3:
+        w3.add_batch([{"id": "d", "body": "word"}])
+    assert ix.doc_count() == 4
+
+
+def test_exit_on_exception_still_commits(tmp_path: Path) -> None:
+    ix = _make(tmp_path)
+
+    def body() -> None:
+        with BatchIndexWriter(ix) as w:
+            w.add_batch([{"id": "a", "body": "word"}])
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        body()
+    assert ix.doc_count() == 1
+    with BatchIndexWriter(ix) as w:
+        w.add_batch([{"id": "b", "body": "word"}])
+    assert ix.doc_count() == 2

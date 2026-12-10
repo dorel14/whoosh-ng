@@ -16,9 +16,9 @@ Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for convent
 | Gate | State |
 |---|---|
 | `ruff check .` | 0 errors |
-| `pyright src/` | 0 errors, 2 warnings (`sqlalchemy_ds.py:151`, `embedding_writer.py:374`) |
-| `pytest` | 1512 pass, 6 skip (real-model tests opt-in: `WHOOSH_NG_RUN_MODEL_TESTS=1`) |
-| Coverage | 59 % total, gate `fail_under = 57` (ratchet up, never lower; target 95 %). Many legacy modules at 0 % |
+| `pyright src/` | 0 errors, 0 warnings |
+| `pytest` | ~2050 pass, 17 skip (real-model tests opt-in: `WHOOSH_NG_RUN_MODEL_TESTS=1`) |
+| Coverage | 64 % total (2026-12-06), gate `fail_under = 62` (ratchet up, never lower; target 95 %). Many legacy modules at 0 % |
 
 Do not regress any of these. Fix the warnings you touch.
 
@@ -28,8 +28,8 @@ Do not regress any of these. Fix the warnings you touch.
   - `backends/` (File/SQLite/LMDB/Encryption) is **not wired** into `index.py`. `SQLiteBackend` has `NotImplementedError` methods.
   - `plugins/manager.py`: `PluginManager`. `middleware/`: `MiddlewareChain`, wrappers, Prometheus. `event_bus.py`, `hooks.py`.
   - `__version__` is a tuple `(5, 4, 0)` (legacy compat). Keep it a tuple.
-- `src/whoosh_modern/` (~26k LOC): `application.py` (`SearchApplication`), `config/` (`WhooshNGConfig`, engines), `data_sources/` (12 sources), `models/`, `indexing/` (`BatchIndexWriter`: add-only), `embeddings/` (ONNX, fastembed, libembedding, sentence-transformers), `vector/`, `searching/hybrid.py` (RRF), `linguistics/`, `analysis/`, `autocomplete/`, `storage/` (S3, hybrid), `profiling/`.
-- `src/whoosh_fastapi/__init__.py` and `src/whoosh_admin/__init__.py`: one file each, thin. Admin has no auth.
+- `src/whoosh_modern/` (~26k LOC): `application.py` (`SearchApplication`), `config/` (`WhooshNGConfig`, engines), `data_sources/` (12 sources), `models/`, `indexing/` (`BatchIndexWriter`: add/update/delete, `apply_changes`), `embeddings/` (ONNX, fastembed, libembedding, sentence-transformers), `vector/`, `searching/hybrid.py` (RRF), `linguistics/`, `analysis/`, `autocomplete/`, `storage/` (S3, hybrid), `profiling/`.
+- `src/whoosh_fastapi/__init__.py` and `src/whoosh_admin/__init__.py`: one file each, thin. Both take an optional `auth` dependency; without it they are open.
 
 ## Workflow rules (maintainer)
 
@@ -38,14 +38,15 @@ Do not regress any of these. Fix the warnings you touch.
 
 ## Known traps
 
-- **Plugin entry points are broken**: `pyproject.toml` declares group `whoosh_ng.plugins`, `PluginManager.STANDARD_GROUPS` loads `whoosh.*` groups. Targets also are not `Plugin` subclasses.
-- Duplicates exist. Before adding code, check: `whoosh/util` vs `whoosh/utils` vs `whoosh/support`; `whoosh/async_writer.py` vs `whoosh/writing/async_writer.py` (both `AsyncWriter`); two `CacheMiddleware` (core `middleware/base.py`, modern `middleware/resilience.py`); storage in `plugins/storage_base.py`, `whoosh_modern/storage/`, `whoosh_modern/middleware/storage.py`.
+- Plugin entry points: canonical group `whoosh_ng.plugins` (targets in `whoosh_modern/api_plugins.py`); `PluginManager` still reads the legacy `whoosh.*` groups.
+- Look before adding code: helpers go in `whoosh/util` (`whoosh/utils` is a deprecated shim, `whoosh/support` holds legacy stdlib-style helpers). `whoosh/async_writer.py` (asyncio, awaitable commit) and `whoosh/writing/async_writer.py` (Whoosh 2.7 thread wrapper) are two different `AsyncWriter`s. Storage ABCs live in `plugins/storage_base.py`, implementations in `whoosh_modern/storage/` and `whoosh_modern/middleware/storage.py`.
+- Import cycles through the `__init__` of `whoosh/query` and `whoosh/qparser` are the normal package pattern and work: do not "fix" them by reordering imports.
 - Index files use `pickle` (schema in TOC, codecs). An index directory is trusted input. Never load indexes from untrusted sources in tests or examples.
 - `EventBus.publish` isolates listeners: errors are logged, never raised to the publisher.
 - Legacy core files start with `# type: ignore`. Do not add new type errors; do not remove the header without typing the file.
 - Core `src/whoosh/` must not import optional deps at module level.
 - Roadmap status in `.kilo/plans/1786003980063-whoosh-ng-roadmap.md` is **not reliable** (e.g. Query Expansion EPIC 5.7 marked DONE, absent from code). Verify in code before trusting a status.
-- License: `MIT AND BSD-2-Clause`. Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
+- License: `MIT AND BSD-2-Clause AND Apache-2.0` (Snowball stemmers are Apache-2.0, see `LICENSES/Apache-2.0-Snowball-NLTK.txt`). Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
 - CI: `test.yml` (name "CI") is the only CI workflow; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI).
 
 ## Plans

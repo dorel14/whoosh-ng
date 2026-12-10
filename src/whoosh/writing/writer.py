@@ -431,7 +431,7 @@ def add_spelling(ix, fieldnames, commit=True):
     >>> ix = index.open_dir("testindex")
     >>> add_spelling(ix, ["content", "tags"])
 
-    :param ix: a :class:`whoosh.filedb.fileindex.FileIndex` object.
+    :param ix: a :class:`whoosh.index.FileIndex` object.
     :param fieldnames: a list of field names to create word graphs for.
     :param force: if True, overwrites existing word graph files. This is only
         useful for debugging.

@@ -155,6 +155,159 @@ source = SQLAlchemySource(
 schema = source.discover_schema()
 ```
 
+### AsyncSQLAlchemySource
+
+`AsyncSQLAlchemySource` reads from a SQLAlchemy `AsyncEngine` without blocking
+the event loop, for FastAPI and other asyncio applications. Install the
+`sqlalchemy-async` extra and an async driver (`aiosqlite`, `asyncpg`, ...):
+
+```bash
+pip install "whoosh-ng[sqlalchemy-async]" aiosqlite
+```
+
+Pass a URL (the source creates the engine and closes it on `aclose()` or at the
+end of `async with`) or an existing `AsyncEngine` (it stays yours to dispose).
+Rows are streamed in partitions of `fetch_size`.
+
+```python
+import asyncio
+import os
+
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+
+async def build_index() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///data/articles.db",  # or "postgresql+asyncpg://..."
+        "SELECT id, title, body, updated_at FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+        fetch_size=500,
+    ) as source:
+        schema = await source.adiscover_schema()
+        print(await source.adocument_count(), "documents")
+
+        os.makedirs("indexdir", exist_ok=True)
+        ix = create_in("indexdir", schema)
+        writer = ix.writer()
+        async for batch in source.astream_batches(batch_size=500):
+            # Indexing is CPU-bound: keep it off the event loop.
+            await asyncio.to_thread(lambda b=batch: [writer.add_document(**d) for d in b])
+        await asyncio.to_thread(writer.commit)
+
+
+asyncio.run(build_index())
+```
+
+Incremental reads use keyset order on `(incremental_field, id_field)`. After
+each row, `source.watermark` holds `(updated_at, id)`; pass both back to resume
+exactly where you stopped, even when several rows share a timestamp:
+
+```python
+async def sync(source: AsyncSQLAlchemySource, since, since_id=None) -> tuple:
+    async for doc in source.aiter_changes(since, since_id):
+        ...  # update the index
+    return source.watermark  # store it for the next run
+```
+
+Bind parameters go in `params` (`:name` placeholders):
+
+```python
+source = AsyncSQLAlchemySource(
+    engine,
+    "SELECT * FROM articles WHERE lang = :lang",
+    params={"lang": "fr"},
+)
+```
+
+### Indexing an async source with `aindex`
+
+`aindex` streams an async source into an index with bounded memory: a producer
+task reads batches into a queue of `queue_size` items while a single writer
+thread indexes them (the event loop is never blocked). If the run fails or the
+task is cancelled, the reader generator is closed (connections go back to the
+pool), the writer is cancelled and the index stays valid with only the
+documents committed so far (`commit_every`).
+
+```python
+import asyncio
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.indexing import aindex
+
+
+async def main() -> None:
+    schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True), body=TEXT)
+    os.makedirs("indexdir", exist_ok=True)
+    ix = create_in("indexdir", schema)
+
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+    ) as source:
+        report = await aindex(
+            source,
+            ix,
+            batch_size=500,
+            commit_every=10,  # keep committed batches if the run is interrupted
+            queue_size=4,  # at most 4 batches in memory between read and write
+            callback=lambda r: print(r.documents, "documents"),
+        )
+    print(report.documents, report.batches, f"{report.elapsed_seconds:.2f}s")
+
+
+asyncio.run(main())
+```
+
+`AsyncBatchIndexWriter` is the lower-level building block
+(`aadd_batch`, `aupdate_batch`, `adelete_batch`, `aapply_changes`, `aclose`,
+`acancel`); every call runs on one dedicated thread.
+
+### Using an async source from blocking code
+
+`SyncSourceAdapter` gives an async source the blocking `DataSource` interface
+(`discover_schema`, `iter_documents`, `stream_batches`, `iter_changes`,
+`document_count`, `health_check`), so it works with the synchronous
+`SearchView.build()`. It runs the source on a private event loop in a daemon
+thread. Breaking out of a loop early closes the async generator.
+
+```python
+from whoosh_modern.data_sources import SyncSourceAdapter
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+# Pass a URL (not an AsyncEngine): the engine is then created on the adapter's loop.
+with SyncSourceAdapter(
+    AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    )
+) as source:
+    view = SearchView("articles", source, incremental_field="updated_at")
+    ix = view.build("indexdir_sync")
+    print(ix.doc_count(), "documents")
+    for batch in source.stream_batches(4):
+        print(len(batch))
+```
+
+Two rules apply:
+
+- Do not call the adapter (or `AsyncBridge`) from a thread that runs an event
+  loop: it raises `RuntimeError`. In async code use the async API
+  (`aindex`, `SearchView.abuild`).
+- Loop affinity: an `AsyncEngine` must not be used on two event loops at the
+  same time. Give `AsyncSQLAlchemySource` a URL rather than an engine you also
+  use elsewhere, so the engine is created on the adapter's loop.
+
+For fully blocking code without the adapter, `SQLAlchemySource` remains available.
+
+
 ### PeeweeSource
 
 For Peewee ORM users:
@@ -455,6 +608,7 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 |-------|------------|--------------|
 | `SQLSource` | SQLite, PostgreSQL, MySQL | `sqlite3` (stdlib) |
 | `SQLAlchemySource` | Any SQLAlchemy-supported DB | `sqlalchemy` |
+| `AsyncSQLAlchemySource` | Any SQLAlchemy async driver (asyncio) | `sqlalchemy[asyncio]` + driver |
 | `RESTSource` | REST APIs | none (stdlib `urllib`) |
 | `GraphQLSource` | GraphQL APIs | none (stdlib `urllib`) |
 | `FastCSVSource` | CSV files | none |

@@ -132,11 +132,11 @@ def test_partial_batch_embedded_on_commit_search_view(tmp_path):
     view.middleware = [mw]
     schema = Schema(id=ID(stored=True), content=TEXT(stored=True), embedding=STORED)
     ix = create_in(str(tmp_path), schema)
-    writer = ix.writer()
-    for i in range(5):
-        view._write_doc(writer, {"id": str(i), "content": "x" * (i + 1)}, schema)
-    view._flush_middleware(writer)
-    writer.commit()
+    with view._middleware_writer(ix.writer()) as writer:
+        for i in range(5):
+            writer.add_document(
+                **view._coerce_doc({"id": str(i), "content": "x" * (i + 1)}, schema)
+            )
     with ix.searcher() as s:
         assert s.doc_count() == 5
         assert all(d.get("embedding") for d in s.documents())
@@ -157,3 +157,137 @@ def test_partial_batch_embedded_on_commit_middleware_writer():
     writer.commit()
     assert inner.add_document.call_count == 4
     assert all("embedding" in c.kwargs for c in inner.add_document.call_args_list)
+
+
+def _buffering_writer(batch_size: int = 3):
+    """Return ``(middleware, inner mock writer, MiddlewareWriter)``."""
+    from unittest.mock import MagicMock
+
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+
+    mw = EmbeddingMiddleware(embedding_provider=_provider(), batch_size=batch_size)
+    inner = MagicMock()
+    return mw, inner, MiddlewareWriter(inner, MiddlewareChain([mw]))
+
+
+def test_deferred_update_is_written_as_update():
+    """A deferred update_document must not be flushed as add_document."""
+    _, inner, writer = _buffering_writer()
+    writer.add_document(id="1", content="a")
+    writer.update_document(id="2", content="b")
+    writer.commit()
+    assert [c.kwargs["id"] for c in inner.add_document.call_args_list] == ["1"]
+    assert [c.kwargs["id"] for c in inner.update_document.call_args_list] == ["2"]
+
+
+def test_full_batch_keeps_each_document_mode():
+    """When a batch fills, each released document keeps its own operation."""
+    _, inner, writer = _buffering_writer(batch_size=2)
+    writer.update_document(id="1", content="a")
+    writer.add_document(id="2", content="b")
+    assert [c.kwargs["id"] for c in inner.update_document.call_args_list] == ["1"]
+    assert [c.kwargs["id"] for c in inner.add_document.call_args_list] == ["2"]
+
+
+def test_context_manager_writes_deferred_documents():
+    """Leaving a ``with`` block commits through the middleware flush."""
+    _, inner, writer = _buffering_writer()
+    with writer as w:
+        w.add_document(content="a")
+    assert inner.add_document.call_count == 1
+    assert "embedding" in inner.add_document.call_args.kwargs
+    inner.__exit__.assert_called_once_with(None, None, None)
+
+
+def test_context_manager_cancels_and_discards_on_error():
+    """An exception inside ``with`` cancels and drops held documents."""
+    import pytest
+
+    mw, inner, writer = _buffering_writer()
+
+    def index_then_fail() -> None:
+        with writer as w:
+            w.add_document(content="a")
+            raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        index_then_fail()
+    assert inner.__exit__.call_args.args[0] is RuntimeError
+    inner.add_document.assert_not_called()
+    assert mw.drain_ready() == []
+    mw.flush()
+    assert mw.drain_ready() == []
+
+
+def test_on_commit_drops_and_reports_leftovers(caplog):
+    """Documents still held after commit are reported and dropped."""
+    mw = EmbeddingMiddleware(embedding_provider=_provider(), batch_size=3)
+    ctx = MiddlewareContext("index")
+    ctx.document = {"content": "a"}
+    mw.before_index(ctx)
+    with caplog.at_level("ERROR"):
+        mw.on_commit(MiddlewareContext("commit"))
+    assert "still held" in caplog.text
+    mw.flush()
+    assert mw.drain_ready() == []
+
+
+def test_deferred_update_does_not_duplicate_in_real_index():
+    """End to end: updating a document through a batching writer keeps one copy."""
+    from whoosh.fields import ID, STORED, TEXT, Schema
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+
+    ix = RamStorage().create_index(
+        Schema(id=ID(unique=True, stored=True), content=TEXT, content_vec=STORED)
+    )
+    with ix.writer() as w:
+        w.add_document(id="1", content="old")
+    mw = EmbeddingMiddleware(
+        embedding_provider=_provider(), batch_size=3, target_field="content_vec"
+    )
+    with MiddlewareWriter(ix.writer(), MiddlewareChain([mw])) as w:
+        w.update_document(id="1", content="new")
+    assert ix.doc_count() == 1
+    with ix.searcher() as s:
+        (stored,) = list(s.documents())
+    assert stored["content_vec"] == [3.0]
+
+
+def test_untracked_released_document_is_reported(caplog):
+    """A document the writer did not defer is written as add, with a warning."""
+    from unittest.mock import MagicMock
+
+    from whoosh.middleware.base import Middleware
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+
+    class _Stray(Middleware):
+        def drain_ready(self):
+            return [{"id": "x"}]
+
+    inner = MagicMock()
+    writer = MiddlewareWriter(inner, MiddlewareChain([_Stray()]))
+    with caplog.at_level("WARNING"):
+        writer.add_document(id="1")
+    assert "did not defer" in caplog.text
+    assert [c.kwargs["id"] for c in inner.add_document.call_args_list] == ["1", "x"]
+
+
+def test_context_manager_closes_buffered_writer():
+    """The inner writer's own exit runs: a BufferedWriter is closed, not restarted."""
+    from whoosh.fields import ID, STORED, Schema
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.middleware.chain import MiddlewareChain
+    from whoosh.middleware.wrappers import MiddlewareWriter
+    from whoosh.writing import BufferedWriter
+
+    ix = RamStorage().create_index(Schema(id=ID(stored=True), content=STORED, embedding=STORED))
+    mw = EmbeddingMiddleware(embedding_provider=_provider(), batch_size=3)
+    inner = BufferedWriter(ix, period=60, limit=100)
+    with MiddlewareWriter(inner, MiddlewareChain([mw])) as w:
+        w.add_document(id="1", content="abc")
+    assert inner.timer is None or inner.timer.finished.is_set()
+    assert ix.doc_count() == 1

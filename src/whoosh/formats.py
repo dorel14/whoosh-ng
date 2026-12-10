@@ -33,7 +33,7 @@ occurance of a term.
 """
 
 from collections import defaultdict
-from pickle import dumps, loads
+from pickle import dumps
 
 from whoosh.analysis import entoken, unstopped
 from whoosh.system import (
@@ -45,7 +45,49 @@ from whoosh.system import (
     unpack_float,
     unpack_uint,
 )
+from whoosh.util.safe_pickle import safe_loads as loads
 from whoosh.util.varints import read_varint_at, varint
+
+
+def _decode_varint_values(valuestring, arity):
+    """Decode the varint posting value written by ``Positions.encode``.
+
+    The value is ``pack_uint(n)`` followed by ``n * arity`` LEB128 varints.
+    Returns the list of values (tuples when ``arity > 1``), or ``None`` when
+    ``valuestring`` is not exactly such a value, which means it is a legacy
+    pickled value (with or without its trailing ``"."``). The last byte
+    cannot tell the formats apart: a varint ends with ``"."`` (0x2E)
+    whenever the last delta is 46.
+    """
+    size = len(valuestring)
+    if size < _INT_SIZE:
+        return None
+    n = unpack_uint(valuestring[:_INT_SIZE])[0]
+    if size - _INT_SIZE < n * arity:
+        return None
+    codes = []
+    pos = _INT_SIZE
+    try:
+        for _ in range(n):
+            vals = []
+            for _ in range(arity):
+                b = valuestring[pos]
+                pos += 1
+                i = b & 0x7F
+                shift = 7
+                while b & 0x80:
+                    b = valuestring[pos]
+                    pos += 1
+                    i |= (b & 0x7F) << shift
+                    shift += 7
+                vals.append(i)
+            codes.append(vals[0] if arity == 1 else tuple(vals))
+    except IndexError:
+        return None
+    if pos != size:
+        return None
+    return codes
+
 
 # Format base class
 
@@ -249,23 +291,9 @@ class Positions(Format):
         return bytes(buf[:pos])
 
     def decode_positions(self, valuestring):
-        if valuestring.endswith(b"."):
+        codes = _decode_varint_values(valuestring, 1)
+        if codes is None:
             return self._decode_positions_legacy(valuestring)
-        n = unpack_uint(valuestring[:_INT_SIZE])[0]
-        codes = []
-        pos = _INT_SIZE
-        for _ in range(n):
-            b = valuestring[pos]
-            p = pos + 1
-            i = b & 0x7F
-            shift = 7
-            while b & 0x80:
-                b = valuestring[p]
-                p += 1
-                i |= (b & 0x7F) << shift
-                shift += 7
-            codes.append(i)
-            pos = p
         position = 0
         positions = []
         for code in codes:
@@ -274,6 +302,8 @@ class Positions(Format):
         return positions
 
     def _decode_positions_legacy(self, valuestring):
+        if not valuestring.endswith(b"."):
+            valuestring += b"."
         codes = loads(valuestring[_INT_SIZE:])
         position = 0
         positions = []
@@ -344,26 +374,9 @@ class Characters(Positions):
         return bytes(buf[:pos])
 
     def decode_characters(self, valuestring):
-        if valuestring.endswith(b"."):
+        codes = _decode_varint_values(valuestring, 3)
+        if codes is None:
             return self._decode_characters_legacy(valuestring)
-        n = unpack_uint(valuestring[:_INT_SIZE])[0]
-        codes = []
-        pos = _INT_SIZE
-        for _ in range(n):
-            vals = []
-            for _ in range(3):
-                b = valuestring[pos]
-                p = pos + 1
-                i = b & 0x7F
-                shift = 7
-                while b & 0x80:
-                    b = valuestring[p]
-                    p += 1
-                    i |= (b & 0x7F) << shift
-                    shift += 7
-                vals.append(i)
-                pos = p
-            codes.append(tuple(vals))
         position = 0
         endchar = 0
         posns_chars = []
@@ -389,26 +402,9 @@ class Characters(Positions):
         return posns_chars
 
     def decode_positions(self, valuestring):
-        if valuestring.endswith(b"."):
+        codes = _decode_varint_values(valuestring, 3)
+        if codes is None:
             return self._decode_positions_legacy(valuestring)
-        n = unpack_uint(valuestring[:_INT_SIZE])[0]
-        codes = []
-        pos = _INT_SIZE
-        for _ in range(n):
-            vals = []
-            for _ in range(3):
-                b = valuestring[pos]
-                p = pos + 1
-                i = b & 0x7F
-                shift = 7
-                while b & 0x80:
-                    b = valuestring[p]
-                    p += 1
-                    i |= (b & 0x7F) << shift
-                    shift += 7
-                vals.append(i)
-                pos = p
-            codes.append(tuple(vals))
         position = 0
         positions = []
         for pos_delta, _startchar_delta, _endchar_delta in codes:

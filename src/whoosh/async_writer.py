@@ -1,3 +1,13 @@
+"""Asyncio-native ``AsyncWriter`` (``await writer.commit()``).
+
+Not a duplicate of :class:`whoosh.writing.AsyncWriter`, which is the
+thread-based wrapper inherited from Whoosh 2.7 (``commit()`` returns at once and
+a background thread retries the lock). Use this module from ``async`` code.
+
+Auteur: SoniqueBay Team
+Version: 1.0.0
+"""
+
 from __future__ import annotations
 
 import asyncio

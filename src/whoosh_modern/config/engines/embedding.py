@@ -39,9 +39,9 @@ class EmbeddingEngine:
         """
         embedding_config = self._config.embedding
         if not embedding_config or not embedding_config.provider:
-            logger.warning(
-                "No embedding provider configured. Embeddings will not be generated. "
-                "Set embedding.provider in your config to enable embeddings."
+            logger.info(
+                "No embedding provider configured; embeddings are disabled. "
+                "Add an 'embedding' section to the config to enable them."
             )
             return None
         provider_type = embedding_config.provider.lower()

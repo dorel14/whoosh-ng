@@ -136,15 +136,16 @@ def open_dir(dirname, indexname=None, readonly=False, schema=None, recover=False
         guaranteed.
 
     .. warning::
-        Security: index files are trusted input. The schema and TOC are
-        unpickled with a restricted unpickler that only resolves ``whoosh`` /
-        ``whoosh_modern`` classes and a few harmless stdlib types; anything
+        Security: index files are trusted input. The schema, TOC, postings
+        and stored fields are unpickled with a restricted unpickler that only
+        resolves ``whoosh`` / ``whoosh_modern`` classes and a few harmless
+        stdlib and NumPy types; anything
         else raises ``whoosh.util.safe_pickle.UnsafePickleError``. Custom
         analyzers or fields from your own package must be allowed with
         ``whoosh.util.safe_pickle.register_safe_module("mypackage")``. Setting
-        ``WHOOSH_NG_UNSAFE_PICKLE=1`` disables the check (unsafe). Stored
-        fields and postings are still decoded with plain pickle: never open an
-        index directory from an untrusted source.
+        ``WHOOSH_NG_UNSAFE_PICKLE=1`` disables the check (unsafe). The
+        allowlist does not bound memory use: never open an index directory
+        from an untrusted source.
     """
 
     from whoosh.filedb.filestore import FileStorage

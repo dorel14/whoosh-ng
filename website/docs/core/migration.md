@@ -5,8 +5,17 @@ sidebar_position: 70
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG v3.0.0.
-> **Next release**: v4.0.0.dev0 (in development) will add SchemaBuilder, enhanced middleware exception hierarchy, and more — see the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 6.0.
+
+> **Target release**: 6.0.0. See [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 6.0
+
+Breaking changes since the last release (from `BREAKING CHANGE:` commit footers):
+
+- `WhooshNGConfig.embedding` now defaults to `None` instead of an `EmbeddingConfig` using `libembedding`. Embeddings are opt-in: configs that relied on implicit embeddings must add an `embedding:` section. An `embedding:` section without a provider still defaults to `libembedding`.
+
+See the [stability policy](../stability.md) for how deprecations and removals are handled, and the [security guide](../security.md) for index trust rules.
 
 ## From Whoosh 1.x/2.x (Legacy)
 
@@ -62,7 +71,7 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("numpy", NumpyProvider(), "my_app")
 ```
 
-### Middleware (New in v4.0.0.dev0)
+### Middleware (New in 6.0)
 
 ```python
 # Optional migration: add middleware to existing code
@@ -78,7 +87,7 @@ class LoggingMiddleware(Middleware):
 writer = apply_middleware_to_writer(ix.writer(), [LoggingMiddleware()])
 ```
 
-### SchemaBuilder (New in v4.0.0.dev0)
+### SchemaBuilder (New in 6.0)
 
 ```python
 # Old
@@ -94,6 +103,25 @@ schema = (
     .build()
 )
 ```
+
+## Upgrade an old index
+
+`upgrade_index` copies an index written by an older Whoosh release (2.x, Whoosh-NG 5.x) into a new directory using the current format. Only live documents are copied (deleted ones are dropped), the result is optimized to one segment, and by default it is compared with the source (document count, stored fields, terms of each indexed field). The source index is never modified.
+
+```python
+from whoosh.upgrade import upgrade_index
+
+report = upgrade_index("old_index", "new_index")
+print(report.doc_count, report.segments_before, "->", report.segments_after)
+```
+
+Or from the command line:
+
+```bash
+whoosh-ng-upgrade-index old_index new_index [--indexname NAME] [--no-verify]
+```
+
+The destination must not exist or must be empty, and must differ from the source. A failed comparison raises `UpgradeVerificationError` (a subclass of `whoosh.index.IndexError`); the CLI prints the message and exits with status 1.
 
 ## Upgrade Checklist
 
@@ -130,7 +158,7 @@ Whoosh-NG maintains backward compatibility. If you find a breaking change, pleas
 
 ### Exception Hierarchy
 
-New in v4.0.0.dev0: `MiddlewareError` and `StopOperation` in middleware:
+New in 6.0: `MiddlewareError` and `StopOperation` in middleware:
 
 ```python
 from whoosh.middleware.exceptions import MiddlewareError, StopOperation

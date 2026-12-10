@@ -17,9 +17,24 @@ from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from typing import Any, Protocol, runtime_checkable
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources._async_bridge import AsyncBridge, SyncSourceAdapter
 
 Document = Mapping[str, Any]
 SearchSchema = Schema
+
+__all__ = [
+    "AsyncBridge",
+    "AsyncDataSource",
+    "CountableDataSource",
+    "DataSource",
+    "Document",
+    "IncrementalDataSource",
+    "MetadataDataSource",
+    "ObservableDataSource",
+    "RefreshableDataSource",
+    "SearchSchema",
+    "SyncSourceAdapter",
+]
 
 
 @runtime_checkable
