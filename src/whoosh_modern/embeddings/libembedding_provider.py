@@ -1,7 +1,7 @@
 """LibEmbedding-based embedding provider.
 
 Author: dorel14
-Version: 2.2.0
+Version: 2.3.0
 
 Wraps ``libembedding.TextEmbedding`` (or ``libembedding.TextEmbeddingPool``
 when ``workers`` is set) behind the ``EmbeddingProvider`` protocol. Models
@@ -12,7 +12,8 @@ Model names:
 - ``"balanced"`` → ``TextEmbedding.from_mode("balanced")``
 - ``"quality"`` → ``TextEmbedding.from_mode("quality")``
 - ``"auto"`` → ``libembedding.auto_select_model(profile)``, which
-  benchmarks candidate models on this machine (slow: about two minutes).
+  benchmarks candidate models on the first call on a machine (about two
+  minutes) and reuses the cached decision afterwards.
 """
 
 from __future__ import annotations
@@ -108,8 +109,7 @@ class LibEmbeddingProvider:
                 spreads ``embed_batch`` over several model sessions for
                 bulk indexing throughput. ``0`` lets libembedding pick the
                 count with its autotune. ``None`` (default) uses a single
-                ``TextEmbedding``. Not combinable with ``backend`` or
-                ``preferred_quantization``.
+                ``TextEmbedding``.
             profile: Use case passed to ``auto_select_model`` when
                 ``model_name="auto"``: ``"speed"``, ``"balanced"``
                 (default) or ``"quality"``. Ignored otherwise.
@@ -117,26 +117,12 @@ class LibEmbeddingProvider:
         Raises:
             ImportError: If ``libembedding`` is not installed.
             ValueError: If ``model_name`` is an unsupported preset, if
-                ``profile``, ``workers`` or ``cache_size`` is invalid, or if
-                ``workers`` is combined with ``backend`` or
-                ``preferred_quantization``.
+                ``profile``, ``workers`` or ``cache_size`` is invalid.
         """
-        if workers is not None:
-            if not isinstance(workers, int) or isinstance(workers, bool) or workers < 0:
-                raise ValueError(f"workers must be None or an int >= 0, got {workers!r}")
-            unsupported = [
-                name
-                for name, value in (
-                    ("backend", backend),
-                    ("preferred_quantization", preferred_quantization),
-                )
-                if value is not None
-            ]
-            if unsupported:
-                raise ValueError(
-                    f"{', '.join(unsupported)} cannot be combined with workers: "
-                    "libembedding.TextEmbeddingPool does not support it"
-                )
+        if workers is not None and (
+            not isinstance(workers, int) or isinstance(workers, bool) or workers < 0
+        ):
+            raise ValueError(f"workers must be None or an int >= 0, got {workers!r}")
         if cache_size is not None and (
             not isinstance(cache_size, int) or isinstance(cache_size, bool) or cache_size < 0
         ):
