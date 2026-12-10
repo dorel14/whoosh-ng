@@ -221,9 +221,92 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
-The source is async only: `SearchView` and the blocking `DataSource` methods
-(`iter_documents`, `discover_schema`) are not available on it. Use
-`SQLAlchemySource` for blocking code.
+### Indexing an async source with `aindex`
+
+`aindex` streams an async source into an index with bounded memory: a producer
+task reads batches into a queue of `queue_size` items while a single writer
+thread indexes them (the event loop is never blocked). If the run fails or the
+task is cancelled, the reader generator is closed (connections go back to the
+pool), the writer is cancelled and the index stays valid with only the
+documents committed so far (`commit_every`).
+
+```python
+import asyncio
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.indexing import aindex
+
+
+async def main() -> None:
+    schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True), body=TEXT)
+    os.makedirs("indexdir", exist_ok=True)
+    ix = create_in("indexdir", schema)
+
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+    ) as source:
+        report = await aindex(
+            source,
+            ix,
+            batch_size=500,
+            commit_every=10,  # keep committed batches if the run is interrupted
+            queue_size=4,  # at most 4 batches in memory between read and write
+            callback=lambda r: print(r.documents, "documents"),
+        )
+    print(report.documents, report.batches, f"{report.elapsed_seconds:.2f}s")
+
+
+asyncio.run(main())
+```
+
+`AsyncBatchIndexWriter` is the lower-level building block
+(`aadd_batch`, `aupdate_batch`, `adelete_batch`, `aapply_changes`, `aclose`,
+`acancel`); every call runs on one dedicated thread.
+
+### Using an async source from blocking code
+
+`SyncSourceAdapter` gives an async source the blocking `DataSource` interface
+(`discover_schema`, `iter_documents`, `stream_batches`, `iter_changes`,
+`document_count`, `health_check`), so it works with the synchronous
+`SearchView.build()`. It runs the source on a private event loop in a daemon
+thread. Breaking out of a loop early closes the async generator.
+
+```python
+from whoosh_modern.data_sources import SyncSourceAdapter
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+# Pass a URL (not an AsyncEngine): the engine is then created on the adapter's loop.
+with SyncSourceAdapter(
+    AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    )
+) as source:
+    view = SearchView("articles", source, incremental_field="updated_at")
+    ix = view.build("indexdir_sync")
+    print(ix.doc_count(), "documents")
+    for batch in source.stream_batches(4):
+        print(len(batch))
+```
+
+Two rules apply:
+
+- Do not call the adapter (or `AsyncBridge`) from a thread that runs an event
+  loop: it raises `RuntimeError`. In async code use the async API
+  (`aindex`, `SearchView.abuild`).
+- Loop affinity: an `AsyncEngine` must not be used on two event loops at the
+  same time. Give `AsyncSQLAlchemySource` a URL rather than an engine you also
+  use elsewhere, so the engine is created on the adapter's loop.
+
+For fully blocking code without the adapter, `SQLAlchemySource` remains available.
+
 
 ### PeeweeSource
 

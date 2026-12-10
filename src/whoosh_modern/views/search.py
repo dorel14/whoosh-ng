@@ -6,20 +6,24 @@ Version: 3.0.0
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeVar, cast
 
 from whoosh.fields import Schema
 from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
+from whoosh_modern.data_sources._async_bridge import iter_async_batches
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
@@ -27,6 +31,116 @@ from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, re
 from whoosh_modern.validation import ValidationFramework, ValidationResult
 
 logger = logging.getLogger(__name__)
+
+T = TypeVar("T")
+
+_ASYNC_BATCH_SIZE = 1000
+_VALIDATION_SAMPLE = 100
+
+
+def _is_async_source(source: Any) -> bool:
+    """Tell whether a source follows the async protocol.
+
+    Args:
+        source: Data source.
+
+    Returns:
+        True when it has ``astream_batches`` or ``aiter_documents``.
+    """
+    return hasattr(source, "astream_batches") or hasattr(source, "aiter_documents")
+
+
+class _Snapshot:
+    """In-memory view of an async source for the synchronous validator."""
+
+    def __init__(self, schema: Schema, docs: list[dict[str, Any]], error: Exception | None) -> None:
+        self._schema = schema
+        self._docs = docs
+        self._error = error
+
+    def discover_schema(self) -> Schema:
+        """Return the schema discovered from the source.
+
+        Returns:
+            The schema.
+        """
+        return self._schema
+
+    def iter_documents(self) -> Iterator[dict[str, Any]]:
+        """Yield the sampled documents, then re-raise a read error if any.
+
+        Yields:
+            Sampled documents.
+        """
+        yield from self._docs
+        if self._error is not None:
+            raise self._error
+
+
+class _Watermark:
+    """Track the highest ``incremental_field`` value seen during a refresh."""
+
+    def __init__(self, field: str) -> None:
+        self.field = field
+        self.value: Any = None
+
+    def seen(self, doc: Mapping[str, Any] | None) -> None:
+        """Record a document's incremental value.
+
+        Args:
+            doc: Document (or ``None``).
+        """
+        value = doc.get(self.field) if doc is not None else None
+        if value is not None and (self.value is None or value > self.value):
+            self.value = value
+
+
+class _WriterThread:
+    """Middleware writer driven from one dedicated thread, for async code."""
+
+    def __init__(self, factory: Callable[[], MiddlewareWriter]) -> None:
+        self._factory = factory
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whoosh-view")
+        self._writer: MiddlewareWriter | None = None
+
+    async def call(self, fn: Callable[..., T], *args: Any) -> T:
+        """Run ``fn`` on the writer thread.
+
+        Args:
+            fn: Callable to run.
+            *args: Positional arguments.
+
+        Returns:
+            The call result.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, lambda: fn(*args))
+
+    async def __aenter__(self) -> _WriterThread:
+        def open_writer() -> None:
+            self._writer = self._factory()
+            self._writer.__enter__()
+
+        await self.call(open_writer)
+        return self
+
+    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        writer = self._writer
+
+        def finish() -> None:
+            if writer is not None:
+                writer.__exit__(exc_type, exc, tb)
+
+        try:
+            await asyncio.shield(self.call(finish))
+        finally:
+            self._executor.shutdown(wait=False)
+
+    @property
+    def writer(self) -> MiddlewareWriter:
+        """MiddlewareWriter: the open writer (use only through :meth:`call`)."""
+        assert self._writer is not None
+        return self._writer
 
 
 class SearchView:
@@ -120,17 +234,43 @@ class SearchView:
         # Run validation
         self._validation_results = self._validator.validate(self.source)
 
-        if self.strict:
-            failed = [r for r in self._validation_results if not r.passed]
-            if failed:
-                raise ValidationError(
-                    "Validation failed in strict mode",
-                )
+        self._check_strict()
 
-        # Create index directory if needed
+        self._open_or_create_index(index_path, schema)
+        assert self._index is not None
+
+        # Populate index
+        with self._middleware_writer(self._index.writer()) as writer:
+            for doc in self.source.iter_documents():
+                writer.add_document(**self._coerce_doc(doc, schema))
+
+        self._store_schema_metadata()
+
+        return self._index
+
+    def _check_strict(self) -> None:
+        """Raise when strict mode is on and a validation level failed.
+
+        Raises:
+            ValidationError: If a validation result did not pass in strict mode.
+        """
+        if self.strict and any(not r.passed for r in self._validation_results):
+            raise ValidationError("Validation failed in strict mode")
+
+    def _open_or_create_index(self, index_path: str, schema: Schema) -> None:
+        """Open or create the index at ``index_path`` and apply the schema policy.
+
+        Sets ``self._index``.
+
+        Args:
+            index_path: Index directory.
+            schema: Target schema (after overrides).
+
+        Raises:
+            SchemaMismatchError: If the schemas differ and the policy is ``"error"``.
+        """
         os.makedirs(index_path, exist_ok=True)
 
-        # Create index
         if exists_in(index_path):
             existing = open_dir(index_path)
             diff = compare_schemas(existing.schema, schema)
@@ -149,15 +289,6 @@ class SearchView:
                 )
         else:
             self._index = create_in(index_path, schema)
-
-        # Populate index
-        with self._middleware_writer(self._index.writer()) as writer:
-            for doc in self.source.iter_documents():
-                writer.add_document(**self._coerce_doc(doc, schema))
-
-        self._store_schema_metadata()
-
-        return self._index
 
     def refresh(self) -> int:
         """Perform an incremental refresh of the index.
@@ -185,14 +316,8 @@ class SearchView:
         since = self._last_sync_value if self._last_sync_value else datetime.min
 
         count = 0
-        watermark: Any = None
-        incremental_field = self.incremental_field
-
-        def seen(doc: Mapping[str, Any] | None) -> None:
-            nonlocal watermark
-            value = doc.get(incremental_field) if doc is not None else None
-            if value is not None and (watermark is None or value > watermark):
-                watermark = value
+        tracker = _Watermark(self.incremental_field)
+        seen = tracker.seen
 
         schema = self._schema if self._schema is not None else self.source.discover_schema()
         with self._middleware_writer(self._index.writer()) as writer:
@@ -217,10 +342,18 @@ class SearchView:
                     seen(doc)
                     count += 1
 
-        if count > 0:
-            self._last_sync_value = watermark if watermark is not None else datetime.now()
-
+        self._advance_watermark(count, tracker)
         return count
+
+    def _advance_watermark(self, count: int, tracker: _Watermark) -> None:
+        """Store the next sync point after a refresh.
+
+        Args:
+            count: Documents processed by the refresh.
+            tracker: Watermark tracker of the refresh.
+        """
+        if count > 0:
+            self._last_sync_value = tracker.value if tracker.value is not None else datetime.now()
 
     def reindex(self) -> int:
         """Perform a full reindex of all documents from the source.
@@ -243,6 +376,164 @@ class SearchView:
             for doc in self.source.iter_documents():
                 writer.add_document(**self._coerce_doc(doc, schema))
                 count += 1
+        return count
+
+    async def abuild(self, index_path: str) -> Any:
+        """Async :meth:`build`.
+
+        Async sources (``astream_batches`` or ``aiter_documents``) are read
+        on the event loop while all index writes run on one dedicated
+        thread. Sync sources run :meth:`build` in a worker thread.
+
+        Args:
+            index_path: Path to the Whoosh index directory.
+
+        Returns:
+            The Whoosh Index object.
+
+        Raises:
+            ValidationError: If validation fails in strict mode.
+        """
+        if not _is_async_source(self.source):
+            return await asyncio.to_thread(self.build, index_path)
+
+        self._index_path = index_path
+        schema = await self._adiscover()
+        self._schema = schema
+        schema = self._apply_field_overrides(schema)
+
+        snapshot = await self._asnapshot(schema)
+        self._validation_results = await asyncio.to_thread(self._validator.validate, snapshot)
+        self._check_strict()
+
+        await asyncio.to_thread(self._open_or_create_index, index_path, schema)
+        await self._awrite_all(schema)
+        self._store_schema_metadata()
+        return self._index
+
+    async def areindex(self) -> int:
+        """Async :meth:`reindex`.
+
+        Returns:
+            The count of documents that were indexed.
+
+        Raises:
+            RuntimeError: If the index has not been built yet.
+        """
+        if not _is_async_source(self.source):
+            return await asyncio.to_thread(self.reindex)
+        if self._index_path is None:
+            raise RuntimeError("Index not built yet, call build() first")
+        assert self._index is not None
+
+        schema = self._schema if self._schema is not None else await self._adiscover()
+        schema = self._apply_field_overrides(schema)
+        return await self._awrite_all(schema)
+
+    async def arefresh(self) -> int:
+        """Async :meth:`refresh`, using ``source.aiter_changes``.
+
+        Returns:
+            The count of documents that were updated.
+
+        Raises:
+            RuntimeError: If the index has not been built yet.
+        """
+        if not _is_async_source(self.source) or not hasattr(self.source, "aiter_changes"):
+            return await asyncio.to_thread(self.refresh)
+        if self._index is None or self._index_path is None:
+            raise RuntimeError("Index not built yet, call build() first")
+        if not self.incremental_field:
+            return 0
+
+        since = self._last_sync_value if self._last_sync_value else datetime.min
+        tracker = _Watermark(self.incremental_field)
+        schema = self._schema if self._schema is not None else await self._adiscover()
+        schema = self._apply_field_overrides(schema)
+        index = self._index
+        count = 0
+
+        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> None:
+            for doc in docs:
+                writer.update_document(**self._coerce_doc(doc, schema))
+
+        async with _WriterThread(lambda: self._middleware_writer(index.writer())) as wt:
+            changes = self.source.aiter_changes(since)
+            try:
+                chunk: list[dict[str, Any]] = []
+                async for doc in changes:
+                    chunk.append(doc)
+                    tracker.seen(doc)
+                    if len(chunk) >= _ASYNC_BATCH_SIZE:
+                        await wt.call(write, wt.writer, chunk)
+                        count += len(chunk)
+                        chunk = []
+                if chunk:
+                    await wt.call(write, wt.writer, chunk)
+                    count += len(chunk)
+            finally:
+                await changes.aclose()
+
+        self._advance_watermark(count, tracker)
+        return count
+
+    async def _adiscover(self) -> Schema:
+        """Discover the schema, asynchronously when the source can.
+
+        Returns:
+            The discovered schema.
+        """
+        if hasattr(self.source, "adiscover_schema"):
+            return cast(Schema, await self.source.adiscover_schema())
+        return await asyncio.to_thread(self.source.discover_schema)
+
+    async def _asnapshot(self, schema: Schema) -> _Snapshot:
+        """Collect a sample of an async source for validation.
+
+        Args:
+            schema: Schema already discovered from the source.
+
+        Returns:
+            A synchronous snapshot holding the schema and the first documents.
+        """
+        docs: list[dict[str, Any]] = []
+        error: Exception | None = None
+        # Same reader as indexing: works with astream_batches-only sources too.
+        batches = iter_async_batches(self.source, _VALIDATION_SAMPLE)
+        try:
+            async for batch in batches:
+                docs.extend(batch[:_VALIDATION_SAMPLE])
+                break
+        except Exception as exc:  # CancelledError is a BaseException: it propagates.
+            error = exc
+        finally:
+            await batches.aclose()
+        return _Snapshot(schema, docs, error)
+
+    async def _awrite_all(self, schema: Schema) -> int:
+        """Add every document of the async source through the writer thread.
+
+        Args:
+            schema: Schema used to coerce documents.
+
+        Returns:
+            Number of documents written.
+        """
+        assert self._index is not None
+        index = self._index
+        count = 0
+
+        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> None:
+            for doc in docs:
+                writer.add_document(**self._coerce_doc(doc, schema))
+
+        async with (
+            _WriterThread(lambda: self._middleware_writer(index.writer())) as wt,
+            aclosing(iter_async_batches(self.source, _ASYNC_BATCH_SIZE)) as batches,
+        ):
+            async for batch in batches:
+                await wt.call(write, wt.writer, batch)
+                count += len(batch)
         return count
 
     def validate(self) -> list[ValidationResult]:
