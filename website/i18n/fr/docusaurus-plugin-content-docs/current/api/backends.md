@@ -5,6 +5,10 @@ sidebar_position: 185
 
 # API Backends
 
+:::caution Expérimental
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+:::
+
 Architecture de stockage pliable via backends.
 
 ## FileBackend (défaut)
