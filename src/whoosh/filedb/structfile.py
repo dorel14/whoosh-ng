@@ -379,13 +379,17 @@ class _ViewReader:
         buf = self._buf
         pos = self._pos
         end = len(buf) if size is None or size < 0 else min(pos + size, len(buf))
+        # After a seek past the end, end < pos: stay where we are, like BytesIO.
         self._pos = max(end, pos)
         return bytes(buf[pos:end])
 
     def readinto(self, b):
-        data = self.read(len(b))
-        n = len(data)
-        b[:n] = data
+        buf = self._buf
+        pos = self._pos
+        end = min(pos + len(b), len(buf))
+        n = max(end - pos, 0)
+        memoryview(b).cast("B")[:n] = buf[pos : pos + n]
+        self._pos = pos + n
         return n
 
     def readline(self, size=-1):
@@ -431,6 +435,8 @@ class _ViewReader:
         raise OSError("BufferFile is read-only")
 
     def close(self):
+        if self.closed:
+            return
         self.closed = True
         self._buf = None
 

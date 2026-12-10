@@ -109,3 +109,20 @@ def test_compound_segment_reads_without_copy(tmp_path) -> None:
         BufferFile.__init__ = orig
     assert seen
     assert set(seen) == {_ViewReader}
+
+
+def test_past_end_and_readinto_edges_match_bytesio() -> None:
+    ref, view = _pair()
+    for f in (ref, view):
+        f.seek(len(DATA) + 10)
+    assert view.read(3) == ref.read(3) == b""
+    assert view.tell() == ref.tell()
+    a, b = bytearray(4), bytearray(4)
+    assert view.readinto(a) == ref.readinto(b) == 0
+    for f in (ref, view):
+        f.seek(len(DATA) - 2)
+    assert view.readinto(a) == ref.readinto(b) == 2
+    assert a == b
+    assert view.tell() == ref.tell()
+    view.close()
+    view.close()  # idempotent
