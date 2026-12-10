@@ -23,7 +23,7 @@ from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
-from whoosh_modern.data_sources._async_bridge import iter_async_batches
+from whoosh_modern.data_sources._async_bridge import close_async_iterator, iter_async_batches
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
@@ -472,7 +472,7 @@ class SearchView:
                     await wt.call(write, wt.writer, chunk)
                     count += len(chunk)
             finally:
-                await changes.aclose()
+                await close_async_iterator(changes)
 
         self._advance_watermark(count, tracker)
         return count
