@@ -76,6 +76,15 @@ class TestMiddleware:
             assert sorted(h["id"] for h in results) == ["0", "2"]
             assert not hasattr(results, "expansion")
 
+    def test_non_bool_expand_raises(self, ix) -> None:
+        with (
+            apply_middleware_to_searcher(
+                ix.searcher(), [QueryExpansionMiddleware(_expander())]
+            ) as s,
+            pytest.raises(TypeError, match="expand must be a bool"),
+        ):
+            s.search(Term("body", "car"), expand="false")
+
     def test_default_on_and_custom_kwarg(self, ix) -> None:
         mw = QueryExpansionMiddleware(_expander(), default=True, kwarg="qe")
         with apply_middleware_to_searcher(ix.searcher(), [mw]) as s:
@@ -88,7 +97,8 @@ class TestMiddleware:
         ) as s:
             page = s.search_page(Term("body", "car"), 1, pagelen=10, expand=True)
             assert page.total == 3
-            # find() takes a query string: passed through, but expand is removed.
+            # find() takes a query string: never expanded (only Query objects are),
+            # but the expand kwarg is still removed.
             assert len(s.find("body", "car", expand=True)) == 2
 
     def test_nothing_added_keeps_query(self, ix) -> None:

@@ -20,6 +20,7 @@ Version: 1.0.0
 from __future__ import annotations
 
 import contextlib
+import logging
 from typing import TYPE_CHECKING
 
 from whoosh.middleware.base import Middleware
@@ -31,6 +32,9 @@ if TYPE_CHECKING:
     from .query_builder import QueryExpander
 
 __all__ = ["QueryExpansionMiddleware"]
+
+
+logger = logging.getLogger(__name__)
 
 
 class QueryExpansionMiddleware(Middleware):
@@ -70,11 +74,17 @@ class QueryExpansionMiddleware(Middleware):
         Returns:
             The context, with ``search_query`` and ``query`` updated when
             terms were added.
+
+        Raises:
+            TypeError: If the expansion keyword argument is not a bool.
         """
         kwargs = context.metadata.get("search_kwargs")
         if kwargs is None:
+            logger.debug("QueryExpansionMiddleware: no search_kwargs in context, skipping")
             return context
-        enabled = bool(kwargs.pop(self.kwarg, self.default))
+        enabled = kwargs.pop(self.kwarg, self.default)
+        if not isinstance(enabled, bool):
+            raise TypeError(f"{self.kwarg} must be a bool, got {type(enabled).__name__}")
         query = context.metadata.get("search_query")
         if not enabled or context.searcher is None or not isinstance(query, Query):
             return context

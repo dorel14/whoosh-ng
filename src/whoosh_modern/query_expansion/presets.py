@@ -40,7 +40,7 @@ def _with_synonyms(
         prf: The pseudo-relevance feedback expander.
         synonyms: Synonym dict or provider, or ``None``.
         weight: Weight of the dictionary terms.
-        max_terms: Cap on the merged terms.
+        max_terms: Cap on the total merged terms from all sources combined.
 
     Returns:
         ``prf`` alone when there are no synonyms, else both merged.
