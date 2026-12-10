@@ -33,6 +33,7 @@ occurance of a term.
 """
 
 from collections import defaultdict
+from itertools import accumulate
 from pickle import dumps
 
 from whoosh.analysis import entoken, unstopped
@@ -302,12 +303,7 @@ class Positions(Format):
         codes = _decode_varint_values(valuestring, 1)
         if codes is None:
             return self._decode_positions_legacy(valuestring)
-        position = 0
-        positions = []
-        for code in codes:
-            position += code
-            positions.append(position)
-        return positions
+        return list(accumulate(codes))
 
     def _decode_positions_legacy(self, valuestring):
         if not valuestring.endswith(b"."):

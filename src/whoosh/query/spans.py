@@ -626,6 +626,19 @@ class SpanNear2(SpanQuery):
             self.slop = slop
             self.ordered = ordered
             self.mindist = mindist
+            # Exact phrase on plain positions: spans reduce to positions p of
+            # the first term such that term k occurs at p + k.
+            self._exact = (
+                slop == 1
+                and ordered
+                and mindist == 1
+                and all(
+                    isinstance(m, mcore.LeafMatcher)
+                    and m.supports("positions")
+                    and not m.supports("characters")
+                    for m in ms
+                )
+            )
             isect = make_binary_tree(binary.IntersectionMatcher, ms)
             super().__init__(isect)
 
@@ -644,6 +657,27 @@ class SpanNear2(SpanQuery):
             return self
 
         def _get_spans(self):
+            if self._exact:
+                return self._get_exact_spans()
+            return self._get_spans_general()
+
+        def _get_exact_spans(self):
+            # Same spans as _get_spans_general() for an exact phrase, without
+            # building a Span per position and per term.
+            ms = self.ms
+            first = ms[0].value_as("positions")
+            if len(ms) == 2:
+                second = set(ms[1].value_as("positions"))
+                return [Span(p, p + 1) for p in first if p + 1 in second]
+            others = [set(m.value_as("positions")) for m in ms[1:]]
+            last = len(ms) - 1
+            return [
+                Span(p, p + last)
+                for p in first
+                if all((p + k) in positions for k, positions in enumerate(others, 1))
+            ]
+
+        def _get_spans_general(self):
             slop = self.slop
             mindist = self.mindist
             ordered = self.ordered

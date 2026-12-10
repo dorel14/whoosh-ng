@@ -128,3 +128,88 @@ def test_numpy_provider_incremental_index_last_wins() -> None:
     hits = p.search([0.0, 1.0], k=3, filter_ids=["a"])
     assert [h.doc_id for h in hits] == ["a"]
     assert hits[0].score == pytest.approx(1.0)
+
+
+def _phrase_index(seed: int = 11):
+    rng = random.Random(seed)
+    vocab = ["red", "green", "blue", "gold"]
+    schema = fields.Schema(
+        id=fields.ID(stored=True), body=fields.TEXT, chars=fields.TEXT(chars=True)
+    )
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        for i in range(400):
+            text = " ".join(rng.choice(vocab) for _ in range(rng.randint(1, 30)))
+            w.add_document(id=str(i), body=text, chars=text)
+    return ix
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "red green",
+        "green red",
+        "red red",
+        "red green blue",
+        "blue blue blue",
+        "red green red green",
+        "gold",
+    ],
+)
+def test_exact_phrase_fast_path_matches_general(phrase: str) -> None:
+    from whoosh.query import Phrase
+
+    ix = _phrase_index()
+    words = phrase.split()
+    with ix.searcher() as s:
+        q = Phrase("body", words)
+        if len(words) == 1:
+            q = Term("body", words[0])
+        fast = [(h.docnum, round(h.score, 9)) for h in s.search(q, limit=None)]
+        if len(words) > 1:
+            m = q.matcher(s)
+            assert m._exact is True
+            m._exact = False  # force the general algorithm
+            slow = []
+            while m.is_active():
+                slow.append(m.id())
+                m.next()
+            assert sorted(d for d, _ in fast) == slow
+        # Same documents as the characters field, which always takes the general path.
+        qc = Phrase("chars", words) if len(words) > 1 else Term("chars", words[0])
+        mc = qc.matcher(s)
+        assert not getattr(mc, "_exact", False)
+        assert sorted(d for d, _ in fast) == sorted(h.docnum for h in s.search(qc, limit=None))
+
+
+def test_exact_phrase_spans_match_general() -> None:
+    from whoosh.query import Phrase
+
+    ix = _phrase_index(3)
+    with ix.searcher() as s:
+        for words in (["red", "green"], ["red", "green", "blue"], ["green", "green"]):
+            m = Phrase("body", words).matcher(s)
+            while m.is_active():
+                fast = [(sp.start, sp.end) for sp in m._get_exact_spans()]
+                general = [(sp.start, sp.end) for sp in m._get_spans_general()]
+                assert fast == general
+                m.next()
+
+
+def test_prefix_query_block_quality_cached() -> None:
+    from whoosh.matching.combo import ArrayUnionMatcher
+    from whoosh.query import Prefix
+
+    ix = _index(500)
+    with ix.searcher() as s:
+        hits = s.search(Prefix("body", "c"), limit=None)
+        assert len(hits) == 500
+        subs = [Term("body", t).matcher(s) for t in ("common", "third", "seventh")]
+        m = ArrayUnionMatcher(subs, 500, partsize=64)
+        first = m.supports_block_quality()
+        assert m._block_quality is first
+        ids = []
+        while m.is_active():
+            ids.append(m.id())
+            m.next()
+        assert ids == list(range(500))
