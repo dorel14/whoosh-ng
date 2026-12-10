@@ -369,10 +369,7 @@ class Or(CompoundQuery):
                 needs_current
                 or self.scale  # type: ignore[attr-defined]
                 or len(subs) == 2
-                # Unscored (constant-score) Ors keep the tree on large indexes:
-                # the tree still ranks them by the default weighting, the
-                # preloaded matcher would give every hit 1.0.
-                or (dc > 5000 and (len(subs) < self.ARRAY_MIN_CLAUSES or weighting is None))
+                or (dc > 5000 and len(subs) < self.ARRAY_MIN_CLAUSES)
             ):
                 # If the parent matcher needs the current match, or there's just
                 # two sub-matchers, use the standard binary tree of Unions
