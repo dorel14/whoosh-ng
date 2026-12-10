@@ -8,6 +8,7 @@ Version: 3.3.0
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from whoosh.index import Index
@@ -109,9 +110,21 @@ class SearchApplication:
         self._embedding_fields = embedding_fields
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
+        # Searcher kept open so returned Results stay usable; refreshed when
+        # the index changes, closed by close().
+        self._open_searcher: Any = None
+        self._searcher_lock = threading.Lock()
 
     def close(self) -> None:
-        """Release resources owned by the application (embedding provider)."""
+        """Release resources owned by the application.
+
+        Closes the searcher kept open for :meth:`search` and the embedding
+        provider. Results returned by :meth:`search` cannot be read after this.
+        """
+        with self._searcher_lock:
+            searcher, self._open_searcher = self._open_searcher, None
+        if searcher is not None:
+            searcher.close()
         provider = self._embedding_provider
         close = getattr(provider, "close", None)
         if callable(close):
@@ -242,6 +255,10 @@ class SearchApplication:
                     # Use default batch_size (32) for batch embedding optimization
                 ),
             ]
+        with self._searcher_lock:
+            stale, self._open_searcher = self._open_searcher, None
+        if stale is not None:
+            stale.close()
         self._index = view.build(index_path)
         self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
         self._view = view
@@ -277,7 +294,10 @@ class SearchApplication:
                 ``Searcher.search()``.
 
         Returns:
-            Search results object from the Whoosh searcher.
+            Search results object from the Whoosh searcher. The application
+            keeps that searcher open, so the results (hits, stored fields,
+            ``len()``, highlights) stay readable until the index changes and
+            a later search refreshes the searcher, or until :meth:`close`.
 
         Raises:
             RuntimeError: If ``build()`` has not been called yet.
@@ -291,13 +311,24 @@ class SearchApplication:
             parser = QueryParser(default_field, self._schema)
             query = parser.parse(query)
 
-        weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
-        if weighting is not None:
-            searcher_obj = self._index.searcher(weighting=weighting)
-        else:
-            searcher_obj = self._index.searcher()
-        with searcher_obj as searcher:
-            return searcher.search(query, **kwargs)
+        return self._current_searcher().search(query, **kwargs)
+
+    def _current_searcher(self) -> Any:
+        """Return the open searcher, opening or refreshing it as needed."""
+        assert self._index is not None
+        with self._searcher_lock:
+            searcher = self._open_searcher
+            if searcher is None:
+                weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
+                if weighting is not None:
+                    searcher = self._index.searcher(weighting=weighting)
+                else:
+                    searcher = self._index.searcher()
+            else:
+                # Returns the same searcher when the index has not changed.
+                searcher = searcher.refresh()
+            self._open_searcher = searcher
+            return searcher
 
 
 __all__ = ["SearchApplication"]
