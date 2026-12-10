@@ -61,27 +61,23 @@ def _build(tmp_path, name: str, stream: bool, final_commit) -> dict:
     rng = random.Random(42)
     (tmp_path / name).mkdir()
     ix = index.create_in(str(tmp_path / name), _schema())
-    old = SegmentWriter.stream_merges
-    try:
-        SegmentWriter.stream_merges = stream
-        n = 0
-        for _ in range(5):
-            w = ix.writer()
-            for _ in range(40):
-                w.add_document(**_doc(rng, n))
-                n += 1
-            w.commit(merge=False)
+    n = 0
+    for _ in range(5):
         w = ix.writer()
-        for i in range(0, n, 7):
-            w.delete_by_term("id", f"d{i}")
-        w.commit(merge=False)
-        w = ix.writer()
-        for _ in range(15):  # documents in the pool merged with streamed ones
+        for _ in range(40):
             w.add_document(**_doc(rng, n))
             n += 1
-        final_commit(w)
-    finally:
-        SegmentWriter.stream_merges = old
+        w.commit(merge=False)
+    w = ix.writer()
+    for i in range(0, n, 7):
+        w.delete_by_term("id", f"d{i}")
+    w.commit(merge=False)
+    w = ix.writer()
+    w.stream_merges = stream  # only the merging writer decides
+    for _ in range(15):  # documents in the pool merged with streamed ones
+        w.add_document(**_doc(rng, n))
+        n += 1
+    final_commit(w)
     return _snapshot(ix)
 
 
