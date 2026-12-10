@@ -65,6 +65,11 @@ def _decode_varint_values(valuestring, arity):
     n = unpack_uint(valuestring[:_INT_SIZE])[0]
     if size - _INT_SIZE < n * arity:
         return None
+    if arity == 1 and size - _INT_SIZE == n:
+        # Fast path: n single-byte varints (every delta < 128).
+        payload = valuestring[_INT_SIZE:]
+        if not n or max(payload) < 0x80:
+            return list(payload)
     codes = []
     pos = _INT_SIZE
     try:
