@@ -427,7 +427,10 @@ class BatchIndexWriter:
         exc_val: BaseException | None,
         exc_tb: Any,
     ) -> None:
-        """Exit context manager: commit on success, cancel on exception.
+        """Exit context manager, ensuring the writer is closed.
+
+        Pending documents are committed even when the block raises; call
+        :meth:`cancel` first to drop them.
 
         Args:
             exc_type: The exception type if an exception was raised in the
@@ -435,10 +438,7 @@ class BatchIndexWriter:
             exc_val: The exception instance if raised, otherwise ``None``.
             exc_tb: The traceback if an exception was raised, otherwise ``None``.
         """
-        if exc_type is not None:
-            self.cancel()
-        else:
-            self.close()
+        self.close()
 
     def cancel(self) -> None:
         """Abort the open writer and drop its uncommitted documents.

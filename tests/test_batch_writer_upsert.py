@@ -193,7 +193,7 @@ def test_cancel_drops_uncommitted_keeps_committed(tmp_path: Path) -> None:
     assert ix.doc_count() == 4
 
 
-def test_exit_on_exception_cancels(tmp_path: Path) -> None:
+def test_exit_on_exception_still_commits(tmp_path: Path) -> None:
     ix = _make(tmp_path)
 
     def body() -> None:
@@ -203,7 +203,7 @@ def test_exit_on_exception_cancels(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="boom"):
         body()
-    assert ix.doc_count() == 0
+    assert ix.doc_count() == 1
     with BatchIndexWriter(ix) as w:
         w.add_batch([{"id": "b", "body": "word"}])
-    assert ix.doc_count() == 1
+    assert ix.doc_count() == 2
