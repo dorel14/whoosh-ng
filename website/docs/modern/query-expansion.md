@@ -68,6 +68,28 @@ class PluralExpander(BaseExpander):
         return [ExpandedTerm(t + "s", 0.4, "plural", t) for t in terms]
 ```
 
+## Measuring an expander
+
+`ExpansionProfiler` runs judged queries with and without expansion and
+reports what changed. Judgments map each query (a string or a query object)
+to the ids of its relevant documents, read from a stored id field.
+
+```python
+from whoosh_modern.profiling import ExpansionProfiler
+
+profiler = ExpansionProfiler(expander, k=10, id_field="id")
+with ix.searcher() as searcher:
+    report = profiler.profile(searcher, {"car": {"1", "4"}, "soup": {"7"}})
+
+print(report.recall_gain, report.precision_gain)  # absolute gains at k
+print(report.latency_overhead_ms)                 # extra time per query
+print(report.source_attribution)                  # {"dictionary": 3, "prf": 5}
+report.to_dict()                                  # summary plus per-query details
+```
+
+Precision at `k` divides by `k`; recall at `k` divides by the number of
+relevant documents. A query with no relevant document raises `ValueError`.
+
 ## Reference
 
 - `ExpandedTerm(term, weight, source, original)`: frozen dataclass; `original` is `None` for PRF.
