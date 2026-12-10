@@ -154,3 +154,30 @@ class TestSyncSourceFallback:
         view._last_sync_value = 1
         assert await view.arefresh() == 2  # rows with ts > 1
         assert view._last_sync_value == 3
+
+
+class StreamOnly:
+    """Async source exposing only adiscover_schema and astream_batches."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+        self.closed = 0
+
+    async def adiscover_schema(self) -> Schema:
+        return Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True))
+
+    async def astream_batches(self, batch_size: int = 1000) -> Any:
+        try:
+            for start in range(0, len(self.rows), batch_size):
+                yield self.rows[start : start + batch_size]
+        finally:
+            self.closed += 1
+
+
+@pytest.mark.asyncio
+async def test_abuild_with_astream_batches_only(tmp_path: Path) -> None:
+    rows = [{"id": str(i), "title": f"t{i}"} for i in range(1, 251)]
+    source = StreamOnly(rows)
+    ix = await SearchView("v", source).abuild(str(tmp_path / "ix"))
+    assert ix.doc_count() == 250
+    assert source.closed == 2  # validation sample and indexing both closed their stream

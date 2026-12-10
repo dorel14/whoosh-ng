@@ -253,6 +253,33 @@ class TestAsyncWriter:
         assert ix.doc_count() == 0
         await w.acancel()  # idempotent
 
+    async def test_failed_commit_cancels_writer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        ix = _index(tmp_path)
+        cancelled: list[bool] = []
+        orig_cancel = BatchIndexWriter.cancel
+
+        def boom(self: Any) -> int:
+            raise OSError("disk full")
+
+        def spy(self: Any) -> None:
+            cancelled.append(True)
+            orig_cancel(self)
+
+        monkeypatch.setattr(BatchIndexWriter, "close", boom)
+        monkeypatch.setattr(BatchIndexWriter, "cancel", spy)
+        w = AsyncBatchIndexWriter(ix)
+        await w.aadd_batch([{"id": "1", "title": "a"}])
+        with pytest.raises(OSError, match="disk full"):
+            await w.aclose()
+        assert cancelled == [True]
+        monkeypatch.undo()
+        # Lock released: a new writer can commit.
+        async with AsyncBatchIndexWriter(ix) as w2:
+            await w2.aadd_batch([{"id": "2", "title": "b"}])
+        assert ix.doc_count() == 1
+
 
 @pytest.mark.asyncio
 class TestAindex:

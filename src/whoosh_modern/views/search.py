@@ -498,16 +498,16 @@ class SearchView:
         """
         docs: list[dict[str, Any]] = []
         error: Exception | None = None
-        agen = self.source.aiter_documents()
+        # Same reader as indexing: works with astream_batches-only sources too.
+        batches = iter_async_batches(self.source, _VALIDATION_SAMPLE)
         try:
-            async for doc in agen:
-                docs.append(doc)
-                if len(docs) >= _VALIDATION_SAMPLE:
-                    break
-        except Exception as exc:
+            async for batch in batches:
+                docs.extend(batch[:_VALIDATION_SAMPLE])
+                break
+        except Exception as exc:  # CancelledError is a BaseException: it propagates.
             error = exc
         finally:
-            await agen.aclose()
+            await batches.aclose()
         return _Snapshot(schema, docs, error)
 
     async def _awrite_all(self, schema: Schema) -> int:

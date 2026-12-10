@@ -123,6 +123,12 @@ class AsyncBatchIndexWriter:
             return 0
         try:
             return await self._call(self._writer.close)
+        except BaseException:
+            # A failed commit leaves the core writer open: cancel it so its
+            # index lock is released.
+            with contextlib.suppress(Exception):
+                await asyncio.shield(self._call(self._writer.cancel))
+            raise
         finally:
             self._finished = True
             self._executor.shutdown(wait=False)
