@@ -156,6 +156,10 @@ class SubWriterTask(Process):
 
 
 class MpWriter(SegmentWriter):
+    # Commits through _merge_subsegments, not _flush_segment: merged segments
+    # must go through the sorting pool.
+    stream_merges = False
+
     def __init__(self, ix, procs=None, batchsize=100, subargs=None, multisegment=False, **kwargs):
         # One isolated, uniquely-named temporary storage shared between this
         # parent writer and all of its sub-processes, so job files can be passed
