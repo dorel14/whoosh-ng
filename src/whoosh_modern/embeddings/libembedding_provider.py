@@ -348,6 +348,10 @@ class LibEmbeddingProvider:
         if not texts:
             return []
         result = self._model.embed(texts)
+        # ndarray.tolist() already yields Python floats, about 5x faster than
+        # converting element by element.
+        if hasattr(result, "tolist"):
+            return result.tolist()
         return [[float(x) for x in vec.tolist()] for vec in result]
 
     def close(self) -> None:

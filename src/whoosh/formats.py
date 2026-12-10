@@ -278,6 +278,9 @@ class Positions(Format):
         for pos in poslist:
             deltas.append(pos - base)
             base = pos
+        if max(deltas, default=0) < 0x80:
+            # Fast path: every varint is a single byte equal to the delta.
+            return pack_uint(len(deltas)) + bytes(deltas)
         buf = bytearray(len(deltas) * 5 + _INT_SIZE)
         buf[:_INT_SIZE] = pack_uint(len(deltas))
         pos = _INT_SIZE
