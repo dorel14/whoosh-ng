@@ -214,3 +214,47 @@ view.build("indexdir")
 if not view.check_schema_version():
     print("Schema version mismatch, consider reindexing")
 ```
+
+## Async Sources
+
+With a source that has `astream_batches` or `aiter_documents` (for example
+`AsyncSQLAlchemySource`), use the async twins `abuild`, `arefresh` and
+`areindex`. Reading happens on the event loop; every index write runs on one
+dedicated thread. Validation samples the first 100 documents. Sources without
+async methods run the blocking version in a worker thread, so the same code
+works for any source.
+
+```python
+import asyncio
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+
+async def main() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    ) as source:
+        view = SearchView(
+            "articles",
+            source,
+            incremental_field="updated_at",
+            fields={"id": ID(stored=True, unique=True)},  # needed for updates
+        )
+        ix = await view.abuild("indexdir_view")
+        print(ix.doc_count(), "documents")
+        print(await view.arefresh(), "refreshed")  # first refresh re-reads everything
+        print(await view.arefresh(), "refreshed")  # nothing new since the watermark
+
+
+asyncio.run(main())
+```
+
+`arefresh` follows the same watermark rule as `refresh`: the next sync starts
+after the highest `incremental_field` value seen. A source given as an
+`AsyncEngine` must not be used on another event loop at the same time; see
+[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route.

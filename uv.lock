@@ -1240,20 +1240,20 @@ sdist = { url = "https://files.pythonhosted.org/packages/0e/72/a3add0e4eec4eb9e2
 
 [[package]]
 name = "libembedding-ng"
-version = "2.0.3"
+version = "2.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cffi" },
     { name = "numpy" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3c/ff/1ed8d1024b1e1918a5375741dfb4fc6c8580f238e6a05bc5386268c74c7f/libembedding_ng-2.0.3-cp313-cp313-android_24_arm64_v8a.whl", hash = "sha256:49b7382b3aa0b6688a35a9ee1db2ff13f02073a0d9ef67682e87165b33f1f239", size = 41467226, upload-time = "2026-12-06T17:43:07.4Z" },
-    { url = "https://files.pythonhosted.org/packages/d0/13/74a52da6773ce8d138c961f3c1e92aa5db3a763c8e4db78bf7ee0d3f87de/libembedding_ng-2.0.3-cp313-cp313-android_24_x86_64.whl", hash = "sha256:438979176eb98a8b2a01431dd1169c409fb87080a42bc99d8a8a0ef8a6c91815", size = 60465130, upload-time = "2026-12-06T17:43:12.082Z" },
-    { url = "https://files.pythonhosted.org/packages/d3/e4/cdaffedc695a724fd6c0b42fe04debdee570510a6966ddb4051416c64f6f/libembedding_ng-2.0.3-py3-none-macosx_14_0_arm64.whl", hash = "sha256:79bb032660427aa154d45e5afba69ea3d7100100718e19eea78bded8cb25fdd1", size = 15978334, upload-time = "2026-12-06T17:43:15.495Z" },
-    { url = "https://files.pythonhosted.org/packages/e3/82/fb2f10515d1469530b83f010efa92a4acc60b09b19f9689046960bd098bd/libembedding_ng-2.0.3-py3-none-manylinux_2_31_aarch64.whl", hash = "sha256:a45e271fc27a4a7a809632277644335896d18383d40686b92717d011f7ad5113", size = 17186043, upload-time = "2026-12-06T17:43:18.06Z" },
-    { url = "https://files.pythonhosted.org/packages/9e/2b/83294f6ede4822a9646871596bf2309f15a082da2b7191cf0728d05cd593/libembedding_ng-2.0.3-py3-none-manylinux_2_31_x86_64.whl", hash = "sha256:af05bbfd5599c932b326337f60fa55da27f4b14bd53ed08f306b4eb7028d9adb", size = 22626146, upload-time = "2026-12-06T17:43:20.965Z" },
-    { url = "https://files.pythonhosted.org/packages/42/d7/b66e40deeae88d2f0eaba04e9bfcc57999450c48553190482bd7b745358b/libembedding_ng-2.0.3-py3-none-manylinux_2_35_armv7l.whl", hash = "sha256:e4c3e1fdf98e9c6bb5a28ae88335f74cd30429eece3b283525d94b71767bed29", size = 13227827, upload-time = "2026-12-06T17:43:23.826Z" },
-    { url = "https://files.pythonhosted.org/packages/07/94/662cc3ffaa0facdfe35c0e6089a5473b3225d2846aaa17aff1f0ad2c4b4c/libembedding_ng-2.0.3-py3-none-win_amd64.whl", hash = "sha256:27a830aef7ae5b7e948ba1f3cb97edcf08f51e7d19c3fb9cc02de3fe4f12f452", size = 12259877, upload-time = "2026-12-06T17:43:26.277Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/35/ceab00e169bc7b0dbfd8380844c910791288d40e640c21ddda1896e53483/libembedding_ng-2.1.0-cp313-cp313-android_24_arm64_v8a.whl", hash = "sha256:1ec33fc4fef3bfefa5aff3ec09c24bad56a19bd090d026d1fd2f951b9da3336a", size = 41524963, upload-time = "2026-12-09T22:16:28.139Z" },
+    { url = "https://files.pythonhosted.org/packages/33/6b/cb5c7ab09671ba7a60167173bd92c7eb62fbbdc697dbea520fbb42df628c/libembedding_ng-2.1.0-cp313-cp313-android_24_x86_64.whl", hash = "sha256:a9ad2c3c060d33c7a3e3fb8ce07afea84ace8e7f51687240391a174f0ed864bd", size = 60525208, upload-time = "2026-12-09T22:16:45.759Z" },
+    { url = "https://files.pythonhosted.org/packages/b8/b4/6793565f8fd0de8ea7c3b3d9f68b8c1be93759840aeb4099992407556c18/libembedding_ng-2.1.0-py3-none-macosx_14_0_arm64.whl", hash = "sha256:4f71f943a4aa94fdfb853946c4a2241b80618c532d5768738a8884a48ee2c38d", size = 15993610, upload-time = "2026-12-09T22:16:49.096Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/f1/301e20f848c55f7702ce2953f2bac1884e2bb004f77e0e6a027c6d9559fe/libembedding_ng-2.1.0-py3-none-manylinux_2_31_aarch64.whl", hash = "sha256:e4fc3f7f9b9e573cf9e7a161222562197226798a7c8a8d0c9c03016c05aa420e", size = 17199321, upload-time = "2026-12-09T22:16:52.218Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/cf/c9dcbbd0e675335273216c457036a08b37e52e6205a6a91c141402f3a148/libembedding_ng-2.1.0-py3-none-manylinux_2_31_x86_64.whl", hash = "sha256:1561c5e95288654c871cc20d677bcbc7690f3cc73716e62b9f45e4719100ebeb", size = 22639879, upload-time = "2026-12-09T22:16:55.521Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/65/5a955b978dc769a314d4b5668d80514a2128096d61a900ab29cea5aef3f2/libembedding_ng-2.1.0-py3-none-manylinux_2_35_armv7l.whl", hash = "sha256:01f5c6ef71cdd76f11237e1f9f4fa8161b5346fa4cd875d9115a7aa57da83604", size = 13243773, upload-time = "2026-12-09T22:16:58.216Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/74/0473a66e249e5cd3fb5a5943ffeedf7fb8ece66969c977fcfc2c5e4fc433/libembedding_ng-2.1.0-py3-none-win_amd64.whl", hash = "sha256:bdae37bb6141bd0ccae73bdd16d8e10f83dc0fe2eb71c476e4b80c7b4070b5a2", size = 12274017, upload-time = "2026-12-09T22:17:00.645Z" },
 ]
 
 [[package]]
@@ -3974,8 +3974,8 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.100" },
     { name = "isort", marker = "extra == 'dev'", specifier = ">=8.0.1" },
     { name = "langdetect", marker = "extra == 'linguistic'" },
-    { name = "libembedding-ng", marker = "extra == 'embeddings'", specifier = ">=2.0,<3" },
-    { name = "libembedding-ng", marker = "extra == 'libembedding'", specifier = ">=2.0,<3" },
+    { name = "libembedding-ng", marker = "extra == 'embeddings'", specifier = ">=2.1,<3" },
+    { name = "libembedding-ng", marker = "extra == 'libembedding'", specifier = ">=2.1,<3" },
     { name = "lmdb", marker = "extra == 'lmdb'" },
     { name = "metaphone", marker = "extra == 'phonetic'" },
     { name = "msgspec", marker = "extra == 'models'", specifier = ">=0.19" },

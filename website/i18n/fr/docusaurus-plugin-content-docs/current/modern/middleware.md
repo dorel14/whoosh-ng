@@ -40,6 +40,15 @@ class MonMiddleware(Middleware):
 | `on_error(context, exc)` | Sur exception | Gestion d'erreur, fallbacks |
 | `on_commit(context)` | Après commit | Métriques, notifications |
 
+### Réécrire une recherche
+
+`MiddlewareSearcher` lance la recherche avec `context.metadata["search_query"]`
+(l'objet requête reçu) et `context.metadata["search_kwargs"]`, tels que les
+hooks `before_search` les laissent. Un hook peut remplacer la requête, ou
+ajouter et retirer des arguments. S'il remplace la requête, il met aussi à jour
+`context.query`, la forme texte qui sert de clé à `CacheMiddleware`.
+`QueryExpansionMiddleware` fonctionne ainsi.
+
 ## Classes intégrées
 
 ### MetricsMiddleware

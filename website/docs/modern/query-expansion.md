@@ -56,6 +56,48 @@ with ix.searcher() as s:
 
 The rewritten query is `Or([original, Term(field, t, boost=weight), ...])`. When nothing is added, the original query is returned unchanged.
 
+## Presets
+
+`QueryExpansionPresets` returns a ready-made `QueryExpander` for one field.
+Pass `synonyms` (a dict or a provider) to add dictionary terms.
+
+| Preset | Setup | Use when |
+|---|---|---|
+| `fast(field, synonyms=None)` | PRF on the top 5 hits, 3 terms (Bo1) | Low latency matters |
+| `precise(field, synonyms=None)` | PRF on the top 10 hits, 3 terms (KL, `min_score=0.1`), original query boosted x2 | Precision matters more than recall |
+| `semantic(field, synonyms)` | Synonyms (weight 0.8), then PRF (Bo2) on the top 10 hits | You have a good synonym dictionary |
+| `aggressive(field, synonyms=None)` | PRF on the top 20 hits, 10 terms (Bo1), up to 15 added terms | Recall matters most; expect some drift |
+
+```python
+from whoosh_modern.query_expansion import QueryExpansionPresets
+
+expander = QueryExpansionPresets.precise("body", {"car": ["automobile"]})
+with ix.searcher() as searcher:
+    results, explanation = expander.search(searcher, query)
+```
+
+## Expansion as middleware
+
+`QueryExpansionMiddleware` adds an `expand` keyword to a wrapped searcher.
+The keyword is removed before the real search runs.
+
+```python
+from whoosh.middleware.integration import apply_middleware_to_searcher
+from whoosh_modern.query_expansion import QueryExpansionMiddleware
+
+middleware = QueryExpansionMiddleware(QueryExpansionPresets.fast("body"))
+with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
+    results = searcher.search(query, expand=True)
+    print(results.expansion)        # ExpansionExplanation
+    plain = searcher.search(query)  # not expanded
+```
+
+- `default=True` expands every search unless the call passes `expand=False`.
+- `kwarg="qe"` renames the keyword.
+- Only query objects are expanded. `find()` query strings and
+  `search_with_collector()` pass through unchanged.
+- Put it before `CacheMiddleware`, so the cache keys on the expanded query.
+
 ## Advanced: custom expander
 
 Subclass `BaseExpander` and return only the added terms, with weights in `(0, 1]`:

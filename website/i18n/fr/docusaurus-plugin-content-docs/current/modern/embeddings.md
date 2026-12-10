@@ -138,8 +138,8 @@ Renseignez `workers` pour répartir `embed_batch` sur plusieurs sessions de
 modèle (`libembedding.TextEmbeddingPool`). Cela accélère les gros travaux
 d'indexation ; pour des requêtes isolées, un provider simple suffit.
 `threads` devient le nombre de threads de chaque worker. `backend` et
-`preferred_quantization` ne se combinent pas avec `workers` (le pool ne les
-gère pas) : le constructeur lève `ValueError`.
+`preferred_quantization` sont transmis au pool (libembedding-ng 2.1 ou
+ultérieur).
 
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
@@ -172,9 +172,12 @@ provider.embed("recherche vectorielle")  # servi par le cache
 
 `model_name="auto"` appelle `libembedding.auto_select_model(profile)`, qui
 mesure les modèles candidats sur cette machine et renvoie le meilleur pour le
-profil. Le benchmark est lent (environ deux minutes sur un CPU de portable)
-et s'exécute à chaque construction : choisissez le modèle une fois, puis
-fixez-le.
+profil. Le premier appel sur une machine lance le benchmark (environ deux
+minutes sur un CPU de portable) et enregistre la décision dans le cache
+d'autotune de libembedding ; les constructions suivantes, dans n'importe quel
+processus, la relisent (`provider.selection.from_cache` vaut alors `True`).
+libembedding refait la mesure quand le matériel, ONNX Runtime ou la version de
+la bibliothèque change, ou après `libembedding.clear_autotune_cache()`.
 
 ```python
 provider = LibEmbeddingProvider(model_name="auto", profile="speed")

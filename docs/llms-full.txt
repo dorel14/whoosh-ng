@@ -14228,9 +14228,92 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
-The source is async only: `SearchView` and the blocking `DataSource` methods
-(`iter_documents`, `discover_schema`) are not available on it. Use
-`SQLAlchemySource` for blocking code.
+### Indexing an async source with `aindex`
+
+`aindex` streams an async source into an index with bounded memory: a producer
+task reads batches into a queue of `queue_size` items while a single writer
+thread indexes them (the event loop is never blocked). If the run fails or the
+task is cancelled, the reader generator is closed (connections go back to the
+pool), the writer is cancelled and the index stays valid with only the
+documents committed so far (`commit_every`).
+
+```python
+import asyncio
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.indexing import aindex
+
+
+async def main() -> None:
+    schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True), body=TEXT)
+    os.makedirs("indexdir", exist_ok=True)
+    ix = create_in("indexdir", schema)
+
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+    ) as source:
+        report = await aindex(
+            source,
+            ix,
+            batch_size=500,
+            commit_every=10,  # keep committed batches if the run is interrupted
+            queue_size=4,  # at most 4 batches in memory between read and write
+            callback=lambda r: print(r.documents, "documents"),
+        )
+    print(report.documents, report.batches, f"{report.elapsed_seconds:.2f}s")
+
+
+asyncio.run(main())
+```
+
+`AsyncBatchIndexWriter` is the lower-level building block
+(`aadd_batch`, `aupdate_batch`, `adelete_batch`, `aapply_changes`, `aclose`,
+`acancel`); every call runs on one dedicated thread.
+
+### Using an async source from blocking code
+
+`SyncSourceAdapter` gives an async source the blocking `DataSource` interface
+(`discover_schema`, `iter_documents`, `stream_batches`, `iter_changes`,
+`document_count`, `health_check`), so it works with the synchronous
+`SearchView.build()`. It runs the source on a private event loop in a daemon
+thread. Breaking out of a loop early closes the async generator.
+
+```python
+from whoosh_modern.data_sources import SyncSourceAdapter
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+# Pass a URL (not an AsyncEngine): the engine is then created on the adapter's loop.
+with SyncSourceAdapter(
+    AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    )
+) as source:
+    view = SearchView("articles", source, incremental_field="updated_at")
+    ix = view.build("indexdir_sync")
+    print(ix.doc_count(), "documents")
+    for batch in source.stream_batches(4):
+        print(len(batch))
+```
+
+Two rules apply:
+
+- Do not call the adapter (or `AsyncBridge`) from a thread that runs an event
+  loop: it raises `RuntimeError`. In async code use the async API
+  (`aindex`, `SearchView.abuild`).
+- Loop affinity: an `AsyncEngine` must not be used on two event loops at the
+  same time. Give `AsyncSQLAlchemySource` a URL rather than an engine you also
+  use elsewhere, so the engine is created on the adapter's loop.
+
+For fully blocking code without the adapter, `SQLAlchemySource` remains available.
+
 
 ### PeeweeSource
 
@@ -16081,6 +16164,50 @@ if not view.check_schema_version():
     print("Schema version mismatch, consider reindexing")
 ```
 
+## Async Sources
+
+With a source that has `astream_batches` or `aiter_documents` (for example
+`AsyncSQLAlchemySource`), use the async twins `abuild`, `arefresh` and
+`areindex`. Reading happens on the event loop; every index write runs on one
+dedicated thread. Validation samples the first 100 documents. Sources without
+async methods run the blocking version in a worker thread, so the same code
+works for any source.
+
+```python
+import asyncio
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+
+async def main() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    ) as source:
+        view = SearchView(
+            "articles",
+            source,
+            incremental_field="updated_at",
+            fields={"id": ID(stored=True, unique=True)},  # needed for updates
+        )
+        ix = await view.abuild("indexdir_view")
+        print(ix.doc_count(), "documents")
+        print(await view.arefresh(), "refreshed")  # first refresh re-reads everything
+        print(await view.arefresh(), "refreshed")  # nothing new since the watermark
+
+
+asyncio.run(main())
+```
+
+`arefresh` follows the same watermark rule as `refresh`: the next sync starts
+after the highest `incremental_field` value seen. A source given as an
+`AsyncEngine` must not be used on another event loop at the same time; see
+[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route.
+
 
 ## DOCUMENT: Search
 
@@ -17399,9 +17526,8 @@ The `embedding:` config block forwards the same options except `quantization`,
 Set `workers` to spread `embed_batch` over several model sessions
 (`libembedding.TextEmbeddingPool`). It speeds up large indexing jobs; for
 single queries a plain provider is enough. `threads` becomes the thread
-count of each worker. `backend` and `preferred_quantization` cannot be
-combined with `workers` (the pool does not support them): the constructor
-raises `ValueError`.
+count of each worker. `backend` and `preferred_quantization` are forwarded
+to the pool (libembedding-ng 2.1 or later).
 
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
@@ -17434,8 +17560,12 @@ provider.embed("vector search")  # served from the cache
 
 `model_name="auto"` calls `libembedding.auto_select_model(profile)`, which
 benchmarks candidate models on this machine and returns the best one for
-the profile. The benchmark is slow (about two minutes on a laptop CPU) and
-runs at each construction, so pick the model once and then pin it.
+the profile. The first call on a machine runs the benchmark (about two
+minutes on a laptop CPU) and stores the decision in libembedding's autotune
+cache; later constructions, in any process, read it back
+(`provider.selection.from_cache` is then `True`). libembedding measures again
+when the hardware, ONNX Runtime or library version changes, or after
+`libembedding.clear_autotune_cache()`.
 
 ```python
 provider = LibEmbeddingProvider(model_name="auto", profile="speed")
@@ -18981,6 +19111,15 @@ class MyMiddleware(Middleware):
 | `after_search(context)` | After results returned | Logging, metrics, result modification |
 | `on_error(context, exc)` | On exception | Error handling, fallbacks |
 | `on_commit(context)` | After commit | Metrics, notifications |
+
+### Rewriting a search
+
+`MiddlewareSearcher` runs the search with `context.metadata["search_query"]`
+(the query object passed in) and `context.metadata["search_kwargs"]`, as the
+`before_search` hooks leave them. A hook can replace the query or add and
+remove keyword arguments. When it replaces the query, it should also set
+`context.query`, the string form that `CacheMiddleware` uses as its key.
+`QueryExpansionMiddleware` works this way.
 
 ## Built-in Middlewares
 
@@ -20863,6 +21002,48 @@ with ix.searcher() as s:
 ```
 
 The rewritten query is `Or([original, Term(field, t, boost=weight), ...])`. When nothing is added, the original query is returned unchanged.
+
+## Presets
+
+`QueryExpansionPresets` returns a ready-made `QueryExpander` for one field.
+Pass `synonyms` (a dict or a provider) to add dictionary terms.
+
+| Preset | Setup | Use when |
+|---|---|---|
+| `fast(field, synonyms=None)` | PRF on the top 5 hits, 3 terms (Bo1) | Low latency matters |
+| `precise(field, synonyms=None)` | PRF on the top 10 hits, 3 terms (KL, `min_score=0.1`), original query boosted x2 | Precision matters more than recall |
+| `semantic(field, synonyms)` | Synonyms (weight 0.8), then PRF (Bo2) on the top 10 hits | You have a good synonym dictionary |
+| `aggressive(field, synonyms=None)` | PRF on the top 20 hits, 10 terms (Bo1), up to 15 added terms | Recall matters most; expect some drift |
+
+```python
+from whoosh_modern.query_expansion import QueryExpansionPresets
+
+expander = QueryExpansionPresets.precise("body", {"car": ["automobile"]})
+with ix.searcher() as searcher:
+    results, explanation = expander.search(searcher, query)
+```
+
+## Expansion as middleware
+
+`QueryExpansionMiddleware` adds an `expand` keyword to a wrapped searcher.
+The keyword is removed before the real search runs.
+
+```python
+from whoosh.middleware.integration import apply_middleware_to_searcher
+from whoosh_modern.query_expansion import QueryExpansionMiddleware
+
+middleware = QueryExpansionMiddleware(QueryExpansionPresets.fast("body"))
+with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
+    results = searcher.search(query, expand=True)
+    print(results.expansion)        # ExpansionExplanation
+    plain = searcher.search(query)  # not expanded
+```
+
+- `default=True` expands every search unless the call passes `expand=False`.
+- `kwarg="qe"` renames the keyword.
+- Only query objects are expanded. `find()` query strings and
+  `search_with_collector()` pass through unchanged.
+- Put it before `CacheMiddleware`, so the cache keys on the expanded query.
 
 ## Advanced: custom expander
 
@@ -35636,9 +35817,93 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
-La source est uniquement asynchrone : `SearchView` et les méthodes bloquantes
-de `DataSource` (`iter_documents`, `discover_schema`) ne sont pas disponibles.
-Utilisez `SQLAlchemySource` pour du code bloquant.
+### Indexer une source async avec `aindex`
+
+`aindex` diffuse une source asynchrone vers un index avec une mémoire bornée :
+une tâche productrice lit des lots dans une file de `queue_size` éléments
+pendant qu'un thread d'écriture unique les indexe (la boucle d'événements n'est
+jamais bloquée). En cas d'erreur ou d'annulation de la tâche, le générateur de
+lecture est fermé (les connexions retournent au pool), l'écriture est annulée et
+l'index reste valide avec seulement les documents déjà validés (`commit_every`).
+
+```python
+import asyncio
+import os
+
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.index import create_in
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.indexing import aindex
+
+
+async def main() -> None:
+    schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True), body=TEXT)
+    os.makedirs("indexdir", exist_ok=True)
+    ix = create_in("indexdir", schema)
+
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+    ) as source:
+        report = await aindex(
+            source,
+            ix,
+            batch_size=500,
+            commit_every=10,  # keep committed batches if the run is interrupted
+            queue_size=4,  # at most 4 batches in memory between read and write
+            callback=lambda r: print(r.documents, "documents"),
+        )
+    print(report.documents, report.batches, f"{report.elapsed_seconds:.2f}s")
+
+
+asyncio.run(main())
+```
+
+`AsyncBatchIndexWriter` est la brique de plus bas niveau
+(`aadd_batch`, `aupdate_batch`, `adelete_batch`, `aapply_changes`, `aclose`,
+`acancel`) ; chaque appel s'exécute sur un thread dédié.
+
+### Utiliser une source async depuis du code bloquant
+
+`SyncSourceAdapter` donne à une source asynchrone l'interface bloquante de
+`DataSource` (`discover_schema`, `iter_documents`, `stream_batches`,
+`iter_changes`, `document_count`, `health_check`) : elle fonctionne donc avec
+`SearchView.build()` synchrone. La source tourne sur une boucle d'événements
+privée dans un thread daemon. Sortir d'une boucle `for` avant la fin ferme le
+générateur asynchrone.
+
+```python
+from whoosh_modern.data_sources import SyncSourceAdapter
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+# Pass a URL (not an AsyncEngine): the engine is then created on the adapter's loop.
+with SyncSourceAdapter(
+    AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    )
+) as source:
+    view = SearchView("articles", source, incremental_field="updated_at")
+    ix = view.build("indexdir_sync")
+    print(ix.doc_count(), "documents")
+    for batch in source.stream_batches(4):
+        print(len(batch))
+```
+
+Deux règles :
+
+- N'appelez pas l'adaptateur (ni `AsyncBridge`) depuis un thread qui exécute une
+  boucle d'événements : `RuntimeError`. En code async, utilisez l'API async
+  (`aindex`, `SearchView.abuild`).
+- Affinité de boucle : un `AsyncEngine` ne doit pas être utilisé sur deux boucles
+  en même temps. Donnez une URL à `AsyncSQLAlchemySource` plutôt qu'un moteur que
+  vous utilisez ailleurs : le moteur est alors créé sur la boucle de l'adaptateur.
+
+Pour du code entièrement bloquant sans l'adaptateur, `SQLAlchemySource` reste disponible.
+
 
 ### PeeweeSource
 
@@ -36818,6 +37083,51 @@ view = SearchView(
     strict=True,  # Lever ValidationError en cas d'échec
 )
 ```
+
+## Sources asynchrones
+
+Avec une source qui a `astream_batches` ou `aiter_documents` (par exemple
+`AsyncSQLAlchemySource`), utilisez les versions async `abuild`, `arefresh` et
+`areindex`. La lecture se fait sur la boucle d'événements ; toutes les écritures
+d'index passent par un thread dédié. La validation échantillonne les 100
+premiers documents. Les sources sans méthode async exécutent la version
+bloquante dans un thread de travail : le même code marche pour toute source.
+
+```python
+import asyncio
+
+from whoosh.fields import ID
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+from whoosh_modern.views import SearchView
+
+
+async def main() -> None:
+    async with AsyncSQLAlchemySource(
+        "sqlite+aiosqlite:///articles.db",
+        "SELECT * FROM articles",
+        incremental_field="updated_at",
+        id_field="id",
+    ) as source:
+        view = SearchView(
+            "articles",
+            source,
+            incremental_field="updated_at",
+            fields={"id": ID(stored=True, unique=True)},  # needed for updates
+        )
+        ix = await view.abuild("indexdir_view")
+        print(ix.doc_count(), "documents")
+        print(await view.arefresh(), "refreshed")  # first refresh re-reads everything
+        print(await view.arefresh(), "refreshed")  # nothing new since the watermark
+
+
+asyncio.run(main())
+```
+
+`arefresh` suit la même règle de filigrane que `refresh` : la synchro suivante
+démarre après la plus haute valeur de `incremental_field` vue. Une source donnée
+sous forme d'`AsyncEngine` ne doit pas être utilisée sur une autre boucle en même
+temps ; voir [Sources de données](data-sources.md) pour la voie bloquante
+`SyncSourceAdapter`.
 
 
 ## DOCUMENT (FR): Search
@@ -39311,8 +39621,8 @@ Renseignez `workers` pour répartir `embed_batch` sur plusieurs sessions de
 modèle (`libembedding.TextEmbeddingPool`). Cela accélère les gros travaux
 d'indexation ; pour des requêtes isolées, un provider simple suffit.
 `threads` devient le nombre de threads de chaque worker. `backend` et
-`preferred_quantization` ne se combinent pas avec `workers` (le pool ne les
-gère pas) : le constructeur lève `ValueError`.
+`preferred_quantization` sont transmis au pool (libembedding-ng 2.1 ou
+ultérieur).
 
 ```python
 from whoosh_modern.embeddings import LibEmbeddingProvider
@@ -39345,9 +39655,12 @@ provider.embed("recherche vectorielle")  # servi par le cache
 
 `model_name="auto"` appelle `libembedding.auto_select_model(profile)`, qui
 mesure les modèles candidats sur cette machine et renvoie le meilleur pour le
-profil. Le benchmark est lent (environ deux minutes sur un CPU de portable)
-et s'exécute à chaque construction : choisissez le modèle une fois, puis
-fixez-le.
+profil. Le premier appel sur une machine lance le benchmark (environ deux
+minutes sur un CPU de portable) et enregistre la décision dans le cache
+d'autotune de libembedding ; les constructions suivantes, dans n'importe quel
+processus, la relisent (`provider.selection.from_cache` vaut alors `True`).
+libembedding refait la mesure quand le matériel, ONNX Runtime ou la version de
+la bibliothèque change, ou après `libembedding.clear_autotune_cache()`.
 
 ```python
 provider = LibEmbeddingProvider(model_name="auto", profile="speed")
@@ -40809,6 +41122,15 @@ class MonMiddleware(Middleware):
 | `after_search(context)` | Après résultats | Logging, métriques, modification résultats |
 | `on_error(context, exc)` | Sur exception | Gestion d'erreur, fallbacks |
 | `on_commit(context)` | Après commit | Métriques, notifications |
+
+### Réécrire une recherche
+
+`MiddlewareSearcher` lance la recherche avec `context.metadata["search_query"]`
+(l'objet requête reçu) et `context.metadata["search_kwargs"]`, tels que les
+hooks `before_search` les laissent. Un hook peut remplacer la requête, ou
+ajouter et retirer des arguments. S'il remplace la requête, il met aussi à jour
+`context.query`, la forme texte qui sert de clé à `CacheMiddleware`.
+`QueryExpansionMiddleware` fonctionne ainsi.
 
 ## Classes intégrées
 
@@ -42479,6 +42801,49 @@ with ix.searcher() as s:
 ```
 
 La requête réécrite est `Or([original, Term(champ, t, boost=poids), ...])`. Si rien n'est ajouté, la requête d'origine est renvoyée telle quelle.
+
+## Préréglages
+
+`QueryExpansionPresets` renvoie un `QueryExpander` prêt à l'emploi pour un
+champ. Passez `synonyms` (un dict ou un fournisseur) pour ajouter des termes
+du dictionnaire.
+
+| Préréglage | Réglages | Quand l'utiliser |
+|---|---|---|
+| `fast(field, synonyms=None)` | PRF sur les 5 premiers résultats, 3 termes (Bo1) | La latence compte |
+| `precise(field, synonyms=None)` | PRF sur les 10 premiers, 3 termes (KL, `min_score=0.1`), requête d'origine boostée x2 | La précision compte plus que le rappel |
+| `semantic(field, synonyms)` | Synonymes (poids 0.8), puis PRF (Bo2) sur les 10 premiers | Vous avez un bon dictionnaire de synonymes |
+| `aggressive(field, synonyms=None)` | PRF sur les 20 premiers, 10 termes (Bo1), jusqu'à 15 termes ajoutés | Le rappel prime ; un peu de dérive est attendue |
+
+```python
+from whoosh_modern.query_expansion import QueryExpansionPresets
+
+expander = QueryExpansionPresets.precise("body", {"car": ["automobile"]})
+with ix.searcher() as searcher:
+    results, explanation = expander.search(searcher, query)
+```
+
+## L'expansion comme middleware
+
+`QueryExpansionMiddleware` ajoute un argument `expand` à un searcher
+enveloppé. L'argument est retiré avant la vraie recherche.
+
+```python
+from whoosh.middleware.integration import apply_middleware_to_searcher
+from whoosh_modern.query_expansion import QueryExpansionMiddleware
+
+middleware = QueryExpansionMiddleware(QueryExpansionPresets.fast("body"))
+with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
+    results = searcher.search(query, expand=True)
+    print(results.expansion)        # ExpansionExplanation
+    plain = searcher.search(query)  # sans expansion
+```
+
+- `default=True` étend chaque recherche, sauf si l'appel passe `expand=False`.
+- `kwarg="qe"` renomme l'argument.
+- Seuls les objets requête sont étendus. Les chaînes de `find()` et
+  `search_with_collector()` passent sans changement.
+- Placez-le avant `CacheMiddleware`, pour que le cache utilise la requête étendue.
 
 ## Avancé : expandeur personnalisé
 
