@@ -5,6 +5,10 @@ sidebar_position: 185
 
 # Backends API
 
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
+
 Storage backend abstractions.
 
 ## Backend (ABC)

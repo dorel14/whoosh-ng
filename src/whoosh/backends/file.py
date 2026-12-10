@@ -1,3 +1,10 @@
+"""File-system backend.
+
+Experimental: not used by ``whoosh.index.create_in`` or ``open_dir``,
+which use ``whoosh.filedb.filestore`` storages. The API may change
+without a deprecation period.
+"""
+
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
