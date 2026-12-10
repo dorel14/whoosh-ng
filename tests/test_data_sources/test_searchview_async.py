@@ -181,3 +181,56 @@ async def test_abuild_with_astream_batches_only(tmp_path: Path) -> None:
     ix = await SearchView("v", source).abuild(str(tmp_path / "ix"))
     assert ix.doc_count() == 250
     assert source.closed == 2  # validation sample and indexing both closed their stream
+
+
+class _PlainAsyncIterator:
+    """Hand-written async iterator without ``aclose()``."""
+
+    def __init__(self, items: list[Any]) -> None:
+        self._items = list(items)
+
+    def __aiter__(self) -> _PlainAsyncIterator:
+        return self
+
+    async def __anext__(self) -> Any:
+        if not self._items:
+            raise StopAsyncIteration
+        return self._items.pop(0)
+
+
+class PlainIteratorSource:
+    """Async source whose methods return iterators lacking ``aclose()``."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        self.rows = rows
+
+    async def adiscover_schema(self) -> Schema:
+        return Schema(
+            id=ID(stored=True, unique=True), title=TEXT(stored=True), ts=NUMERIC(stored=True)
+        )
+
+    def astream_batches(self, batch_size: int = 1000) -> _PlainAsyncIterator:
+        return _PlainAsyncIterator(
+            [self.rows[i : i + batch_size] for i in range(0, len(self.rows), batch_size)]
+        )
+
+    def aiter_documents(self) -> _PlainAsyncIterator:
+        return _PlainAsyncIterator(self.rows)
+
+    def aiter_changes(self, since: Any) -> _PlainAsyncIterator:
+        return _PlainAsyncIterator([r for r in self.rows if r["ts"] > since])
+
+
+@pytest.mark.asyncio
+async def test_iterators_without_aclose(tmp_path: Path) -> None:
+    from whoosh_modern.data_sources._async_bridge import iter_async_batches
+
+    rows = [{"id": str(i), "title": f"t{i}", "ts": i} for i in range(1, 6)]
+    source = PlainIteratorSource(rows)
+    batches = [b async for b in iter_async_batches(source, 2)]
+    assert [len(b) for b in batches] == [2, 2, 1]
+    view = SearchView("v", source, incremental_field="ts")
+    ix = await view.abuild(str(tmp_path / "ix"))
+    assert ix.doc_count() == 5
+    view._last_sync_value = 3
+    assert await view.arefresh() == 2
