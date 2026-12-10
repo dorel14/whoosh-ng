@@ -213,3 +213,66 @@ def test_prefix_query_block_quality_cached() -> None:
             ids.append(m.id())
             m.next()
         assert ids == list(range(500))
+
+
+def _wide_or_index(n_docs: int = 6000):
+    rng = random.Random(9)
+    vocab = [f"w{i}" for i in range(40)]
+    schema = fields.Schema(body=fields.TEXT)
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        for _ in range(n_docs):
+            w.add_document(body=" ".join(rng.choices(vocab, k=8)))
+    return ix, vocab
+
+
+def test_wide_or_preloads_on_large_index() -> None:
+    from whoosh.matching import ArrayUnionMatcher, UnionMatcher
+    from whoosh.query import Or
+
+    ix, vocab = _wide_or_index()
+    with ix.searcher() as s:
+        ctx = s.boolean_context().set(weighting=s.weighting)
+        narrow = Or([Term("body", t) for t in vocab[: Or.ARRAY_MIN_CLAUSES - 1]])
+        wide = Or([Term("body", t) for t in vocab[:12]])
+        assert isinstance(narrow.matcher(s, ctx), UnionMatcher)
+        assert isinstance(wide.matcher(s, ctx), ArrayUnionMatcher)
+
+
+def test_wide_or_results_match_tree() -> None:
+    from whoosh.query import Or
+
+    ix, vocab = _wide_or_index()
+    q = Or([Term("body", t) for t in vocab[:12]])
+    with ix.searcher() as s:
+        auto = [(h.docnum, round(h.score, 6)) for h in s.search(q, limit=25)]
+        try:
+            Or.matcher_type = Or.DEFAULT_MATCHER
+            tree = [(h.docnum, round(h.score, 6)) for h in s.search(q, limit=25)]
+        finally:
+            Or.matcher_type = Or.AUTO_MATCHER
+    assert auto == tree
+
+
+def test_hybrid_ties_ordered_by_doc_id() -> None:
+    from whoosh_modern.searching.hybrid import HybridSearcher
+    from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+    schema = fields.Schema(id=fields.ID(stored=True, unique=True), body=fields.TEXT(stored=True))
+    ix = RamStorage().create_index(schema)
+    ids = ["d7", "d2", "d9", "d1", "d5"]
+    with ix.writer() as w:
+        for doc_id in ids:
+            w.add_document(id=doc_id, body="same text")
+    vp = NumpyProvider()
+    vp.add([(doc_id, [1.0, 0.0, 0.0]) for doc_id in ids])
+    with ix.searcher() as s:
+        hs = HybridSearcher(s, vp, id_field="id")
+        for method in ("weighted", "rrf"):
+            res = hs.search("same", query_vector=[1.0, 0.0, 0.0], limit=3, method=method)
+            scores = [r.score for r in res]
+            assert scores == sorted(scores, reverse=True)
+            assert [r.rank for r in res] == [0, 1, 2]
+            assert all(r.fields["id"] == r.doc_id for r in res)
+        weighted = hs.search("same", query_vector=[1.0, 0.0, 0.0], limit=5, method="weighted")
+        assert [r.doc_id for r in weighted] == sorted(ids)
