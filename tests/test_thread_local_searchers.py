@@ -5,6 +5,8 @@ from __future__ import annotations
 import random
 import threading
 
+import pytest
+
 from whoosh import fields, index
 from whoosh.query import Or, Term
 from whoosh.searching.thread_local import ThreadLocalSearchers
@@ -38,8 +40,31 @@ def test_reuses_per_thread_and_refreshes(tmp_path) -> None:
     fresh = ts.get()
     assert fresh is not first
     assert fresh.doc_count() == 8001
+    assert first.is_closed
     ts.close()
     assert fresh.is_closed
+    with pytest.raises(RuntimeError):
+        ts.get()
+
+
+def test_reopen_keeps_searcher_kwargs(tmp_path) -> None:
+    from whoosh import scoring
+
+    ix = _index(tmp_path)
+    weighting = scoring.TF_IDF()
+    ts = ThreadLocalSearchers(ix, weighting=weighting, closereader=True)
+    with ix.writer() as w:
+        w.add_document(body="w1")
+    with ix.writer() as w:
+        w.add_document(body="w2")
+    first = ts.get()
+    with ix.writer() as w:
+        w.add_document(body="w3")
+    fresh = ts.get()
+    assert fresh is not first
+    assert fresh.weighting is weighting
+    assert fresh._closereader is True
+    ts.close()
 
 
 def test_finished_threads_searchers_are_closed(tmp_path) -> None:

@@ -107,7 +107,7 @@ try:
         """
         from whoosh.qparser import QueryParser
 
-        opened = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
             default_field = index.schema.names()[0] if index.schema.names() else "content"
             parser = QueryParser(default_field, index.schema)

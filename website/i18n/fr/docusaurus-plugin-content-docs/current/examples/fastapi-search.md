@@ -116,7 +116,7 @@ async def index_docs(docs: list[dict]):
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.
 - Tous les appels bloquants s'exécutent hors boucle d'événements via `run_sync`.
-- Chaque thread de travail garde un searcher ouvert (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposé dans `app.state.searchers`), rafraîchi quand l'index change et fermé à l'arrêt. Un searcher n'est pas thread-safe, il n'est donc jamais partagé entre threads. Sous Windows, appelez `app.state.searchers.close()` avant de supprimer le dossier de l'index si l'application n'est pas arrêtée.
+- Chaque thread de travail garde un searcher ouvert (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposé dans `app.state.searchers`), rafraîchi quand l'index change et fermé à l'arrêt. Un searcher n'est pas thread-safe, il n'est donc jamais partagé entre threads. Sous Windows, appelez `app.state.searchers.close()` avant de supprimer le dossier de l'index si l'application n'est pas arrêtée ; après `close()`, l'application ne peut plus chercher (`RuntimeError`).
 - Utilisez `BufferedWriter` pour l'indexation en masse.
 - `WhooshFastAPI` classe offre une enregistrement par endpoint pour les intégrations personnalisées.
 
