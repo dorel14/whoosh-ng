@@ -109,7 +109,7 @@ Arguments du constructeur :
 - `pooling`: `"mean"` ou `"cls"` (défaut: `"mean"`)
 - `batch_size`: taille de lot d'inférence optionnelle
 - `cache_size`: taille du cache LRU natif de libembedding (`None` = désactivé ; par worker avec `workers`)
-- `quantization`: mode de quantification optionnel (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
+- `quantization`: mode de quantification (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`). Défaut `"auto"` : sur CPU il choisit `"dynamic"` (poids int8), environ 2x plus rapide, avec des vecteurs à une similarité cosinus de 0,99 de la pleine précision (MiniLM, textes Reuters : 94 % du top 10 inchangé). Passez `"none"` pour la pleine précision.
 
 Options nommées (toutes facultatives) :
 

@@ -37,7 +37,10 @@ def test_libembedding_provider_init_with_model_name() -> None:
         provider = LibEmbeddingProvider(model_name="custom/model")
         assert provider.model_name == "custom/model"
         mock_cls.assert_called_once_with(
-            model_name="custom/model", pooling="mean", show_download_progress=False
+            model_name="custom/model",
+            pooling="mean",
+            quantization="auto",
+            show_download_progress=False,
         )
 
 
@@ -126,6 +129,7 @@ def test_libembedding_provider_forwards_new_options() -> None:
         mock_cls.assert_called_once_with(
             model_name="custom/model",
             pooling="mean",
+            quantization="auto",
             truncate_dim=128,
             cache_dir="/tmp/models",
             offline=True,
@@ -182,6 +186,7 @@ def test_workers_uses_text_embedding_pool() -> None:
             workers=3,
             autotune=False,
             pooling="mean",
+            quantization="auto",
             cache_size=128,
             show_download_progress=False,
             threads_per_worker=2,
