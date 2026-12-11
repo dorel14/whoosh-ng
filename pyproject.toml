@@ -422,8 +422,8 @@ omit = [
 ]
 
 [tool.coverage.report]
-# Ratchet: real total is 69 % (2026-12-08, after zero-coverage module tests). Raise as coverage grows; never lower.
-fail_under = 66
+# Ratchet: real total is 77 % (2026-12-11, after fst and profiling tests). Raise as coverage grows; never lower.
+fail_under = 75
 exclude_lines = [
   "pragma: no cover",
   "def __repr__",
