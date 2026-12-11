@@ -637,7 +637,8 @@ class BitSet(BaseBitSet):
 
     def discard(self, i):  # type: ignore[override]
         bucket = i >> 3
-        self.bits[bucket] &= ~(1 << (i & 7))
+        if bucket < len(self.bits):  # bits past the end are already clear
+            self.bits[bucket] &= ~(1 << (i & 7))
 
     def _resize_to_other(self, other):
         if isinstance(other, list | tuple | set | frozenset):
@@ -751,7 +752,7 @@ class SortedIntSet(DocIdSet):
     def discard(self, i):  # type: ignore[override]
         data = self.data
         pos = bisect_left(data, i)
-        if data[pos] == i:
+        if pos < len(data) and data[pos] == i:
             data.pop(pos)
 
     def clear(self):

@@ -359,7 +359,7 @@ class DisjunctionMaxMatcher(UnionMatcher):
         # It's kind of tedious to check for inactive sub-matchers all over
         # again here after we replace them, but it's probably better than
         # returning a replacement with an inactive sub-matcher
-        if not (a_active and b_active):
+        if not (a_active or b_active):
             return mcore.NullMatcher()
         elif not a_active:
             return b
@@ -367,17 +367,25 @@ class DisjunctionMaxMatcher(UnionMatcher):
             return a
         elif a is not self.a or b is not self.b:
             # If one of the sub-matchers changed, return a new DisMax
-            return self.__class__(a, b)
+            return self.__class__(a, b, tiebreak=self.tiebreak)
         else:
             return self
 
     def score(self):
-        if not self.a.is_active():
-            return self.b.score()
-        elif not self.b.is_active():
-            return self.a.score()
-        else:
-            return max(self.a.score(), self.b.score())
+        a = self.a
+        b = self.b
+        if not a.is_active():
+            return b.score()
+        elif not b.is_active():
+            return a.score()
+        # Only a sub-matcher on the current (lowest) document counts
+        a_id = a.id()
+        b_id = b.id()
+        if a_id < b_id:
+            return a.score()
+        elif b_id < a_id:
+            return b.score()
+        return max(a.score(), b.score())
 
     def max_quality(self) -> float:
         return max(self.a.max_quality(), self.b.max_quality())
@@ -735,7 +743,8 @@ class AndMaybeMatcher(AdditiveBiMatcher):
         ra = self.a.skip_to(id)
         rb = False
         if self.a.is_active() and self.b.is_active():
-            rb = self.b.skip_to(id)
+            # a may land past id: keep b on a's document
+            rb = self.b.skip_to(self.a.id())
         return ra or rb
 
     def replace(self, minquality=0) -> mcore.Matcher:
@@ -795,10 +804,13 @@ class AndMaybeMatcher(AdditiveBiMatcher):
                     b.next()
                 bq = b.block_quality() if b.is_active() else 0.0
 
+        # Leave b on a's document, as next() and skip_to() do
+        if a.is_active() and b.is_active() and b.id() < a.id():
+            b.skip_to(a.id())
         return skipped
 
     def weight(self):
-        if self.a.id() == self.b.id():
+        if self.b.is_active() and self.a.id() == self.b.id():
             return self.a.weight() + self.b.weight()
         else:
             return self.a.weight()
