@@ -44,6 +44,18 @@ def test_libembedding_provider_init_with_model_name() -> None:
         )
 
 
+def test_libembedding_provider_quantization_none_defers_to_library() -> None:
+    """quantization=None forwards no quantization argument to libembedding."""
+    with patch("libembedding.TextEmbedding") as mock_cls:
+        mock_cls.return_value.embed.return_value = np.array([[0.0] * 256])
+        LibEmbeddingProvider(model_name="custom/model", quantization=None)
+        mock_cls.assert_called_once_with(
+            model_name="custom/model",
+            pooling="mean",
+            show_download_progress=False,
+        )
+
+
 def test_libembedding_provider_embed() -> None:
     """Test embed returns a list of floats with the correct dimension."""
     with patch("libembedding.TextEmbedding") as mock_cls:
