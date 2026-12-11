@@ -143,6 +143,7 @@ api.register_index_endpoint("/documents", schema)
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
 - All blocking calls run off the event loop via `run_sync`.
+- Each worker thread keeps one open searcher (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposed as `app.state.searchers`), refreshed when the index changes and closed at shutdown. Searchers are not thread-safe, so they are never shared between threads. On Windows, call `app.state.searchers.close()` before deleting the index directory if the app is not shut down.
 - Use `BufferedWriter` for high-throughput indexing via POST.
 - `WhooshFastAPI` class offers per-endpoint registration for custom integrations.
 

@@ -18,12 +18,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, nullcontext, suppress
 from typing import Any
 
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
+from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh.util.async_utils import run_sync
 
 logger = logging.getLogger(__name__)
@@ -80,7 +81,11 @@ try:
         status: str
 
     def _run_search(
-        index: Index, query: str, timelimit: float | None = None, **kwargs: Any
+        index: Index,
+        query: str,
+        timelimit: float | None = None,
+        searchers: ThreadLocalSearchers | None = None,
+        **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
 
@@ -92,6 +97,8 @@ try:
                 is raised (partial results are discarded).
             **kwargs: Additional keyword arguments forwarded to the searcher
                 (e.g. ``limit``, ``offset``).
+            searchers: Optional per-thread searchers to reuse; without it a
+                searcher is opened and closed for this call.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -100,7 +107,8 @@ try:
         """
         from whoosh.qparser import QueryParser
 
-        with index.searcher() as searcher:
+        opened = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        with opened as searcher:
             default_field = index.schema.names()[0] if index.schema.names() else "content"
             parser = QueryParser(default_field, index.schema)
             parsed_query = parser.parse(query)
@@ -202,7 +210,19 @@ try:
             A configured FastAPI application with search, autocomplete,
             suggest, and health routes mounted under the given prefix.
         """
-        app = FastAPI(title="Whoosh-NG API", version="5.1.0")
+        # One reusable searcher per worker thread (searchers are not
+        # thread-safe), closed when the app shuts down.
+        searchers = ThreadLocalSearchers(index)
+
+        @asynccontextmanager
+        async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+            try:
+                yield
+            finally:
+                searchers.close()
+
+        app = FastAPI(title="Whoosh-NG API", version="5.1.0", lifespan=lifespan)
+        app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)
@@ -227,10 +247,19 @@ try:
             kwargs: dict[str, Any] = {"limit": request.limit}
             try:
                 if search_timeout is None:
-                    hits, total = await run_sync(_run_search, index, request.q, **kwargs)
+                    hits, total = await run_sync(
+                        _run_search, index, request.q, searchers=searchers, **kwargs
+                    )
                 else:
                     hits, total = await asyncio.wait_for(
-                        run_sync(_run_search, index, request.q, search_timeout, **kwargs),
+                        run_sync(
+                            _run_search,
+                            index,
+                            request.q,
+                            search_timeout,
+                            searchers=searchers,
+                            **kwargs,
+                        ),
                         timeout=search_timeout + _TIMEOUT_GRACE,
                     )
             except Exception as exc:
@@ -317,10 +346,9 @@ try:
             """
             _check_query(q)
             try:
-                with index.searcher() as searcher:
-                    fieldname = index.schema.names()[0] if index.schema.names() else "content"
-                    suggestions = searcher.suggest(fieldname, q)
-                    return {"suggestions": suggestions}
+                searcher = searchers.get()
+                fieldname = index.schema.names()[0] if index.schema.names() else "content"
+                return {"suggestions": searcher.suggest(fieldname, q)}
             except Exception as exc:
                 return _map_exception(exc)
 

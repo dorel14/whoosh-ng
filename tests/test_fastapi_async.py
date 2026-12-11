@@ -29,6 +29,7 @@ def app():
     tmp = _build_index()
     application = create_app(open_dir(tmp))
     yield application
+    application.state.searchers.close()  # release index files (Windows)
     for f in os.listdir(tmp):
         os.remove(os.path.join(tmp, f))
     os.rmdir(tmp)
