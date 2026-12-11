@@ -112,7 +112,9 @@ class SearchApplication:
         self._searcher = self._resolve_searcher_config(searcher)
         # Searcher kept open so returned Results stay usable; refreshed when
         # the index changes, closed by close().
-        self._open_searcher: Any = None
+        # One searcher per thread: a searcher is not safe to share between
+        # threads (posting reads seek a shared file position).
+        self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
 
     def close(self) -> None:
@@ -122,8 +124,8 @@ class SearchApplication:
         provider. Results returned by :meth:`search` cannot be read after this.
         """
         with self._searcher_lock:
-            searcher, self._open_searcher = self._open_searcher, None
-        if searcher is not None:
+            searchers, self._open_searchers = list(self._open_searchers.values()), {}
+        for searcher in searchers:
             searcher.close()
         provider = self._embedding_provider
         close = getattr(provider, "close", None)
@@ -256,9 +258,9 @@ class SearchApplication:
                 ),
             ]
         with self._searcher_lock:
-            stale, self._open_searcher = self._open_searcher, None
-        if stale is not None:
-            stale.close()
+            stale, self._open_searchers = list(self._open_searchers.values()), {}
+        for searcher in stale:
+            searcher.close()
         self._index = view.build(index_path)
         self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
         self._view = view
@@ -314,21 +316,33 @@ class SearchApplication:
         return self._current_searcher().search(query, **kwargs)
 
     def _current_searcher(self) -> Any:
-        """Return the open searcher, opening or refreshing it as needed."""
+        """Return this thread's searcher, opening or refreshing it as needed."""
         assert self._index is not None
+        ident = threading.get_ident()
         with self._searcher_lock:
-            searcher = self._open_searcher
-            if searcher is None:
-                weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
-                if weighting is not None:
-                    searcher = self._index.searcher(weighting=weighting)
-                else:
-                    searcher = self._index.searcher()
+            searcher = self._open_searchers.get(ident)
+        if searcher is None:
+            weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
+            if weighting is not None:
+                searcher = self._index.searcher(weighting=weighting)
             else:
-                # Returns the same searcher when the index has not changed.
-                searcher = searcher.refresh()
-            self._open_searcher = searcher
-            return searcher
+                searcher = self._index.searcher()
+            dead: list[Any] = []
+            with self._searcher_lock:
+                alive = {t.ident for t in threading.enumerate()}
+                for other in [k for k in self._open_searchers if k not in alive]:
+                    dead.append(self._open_searchers.pop(other))
+                self._open_searchers[ident] = searcher
+            for old in dead:  # searchers of finished threads
+                old.close()
+        else:
+            # Returns the same searcher when the index has not changed.
+            fresh = searcher.refresh()
+            if fresh is not searcher:
+                with self._searcher_lock:
+                    self._open_searchers[ident] = fresh
+                searcher = fresh
+        return searcher
 
 
 __all__ = ["SearchApplication"]
