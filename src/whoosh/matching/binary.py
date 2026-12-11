@@ -587,7 +587,9 @@ class AndNotMatcher(BiMatcher):
         self._find_first()
 
     def _find_first(self):
-        if self.a.is_active() and self.b.is_active() and self.a.id() == self.b.id():
+        # _find_next() first moves b up to a: b may start before a and still
+        # hold a's first document.
+        if self.a.is_active() and self.b.is_active():
             self._find_next()
 
     def is_active(self):
