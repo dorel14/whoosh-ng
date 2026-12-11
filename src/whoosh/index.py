@@ -37,6 +37,7 @@ import pickle
 import re
 import struct
 import sys
+import weakref
 from time import sleep, time
 from typing import Any
 
@@ -359,9 +360,14 @@ class Index:
         :param query: a :class:`whoosh.query.Query` object or a query string.
             If a string is provided, it is parsed using the index schema's first
             ``TEXT`` field as the default field.
-        :returns: search results.
+        :param args: positional arguments for :meth:`searcher`.
+        :param kwargs: ``weighting`` and ``closereader`` go to :meth:`searcher`;
+            the rest (``limit``, ``filter``, ...) go to ``Searcher.search``.
+        :returns: search results. Their searcher stays open, so hits can be
+            read, and is closed when the results are garbage collected.
         """
-        searcher = await asyncio.to_thread(self.searcher, *args, **kwargs)
+        searcher_kwargs = {k: kwargs.pop(k) for k in ("weighting", "closereader") if k in kwargs}
+        searcher = await asyncio.to_thread(self.searcher, *args, **searcher_kwargs)
         try:
             if isinstance(query, str):
                 from whoosh.fields import TEXT
@@ -375,9 +381,14 @@ class Index:
                     raise ValueError("Schema has no TEXT field to parse query string")
                 parser = QueryParser(default_field, schema=searcher.schema)
                 query = parser.parse(query)
-            return await asyncio.to_thread(searcher.search, query, **kwargs)
-        finally:
+            results = await asyncio.to_thread(searcher.search, query, **kwargs)
+        except BaseException:
             searcher.close()
+            raise
+        # Results read stored fields through the searcher: keep it open as
+        # long as the results live.
+        weakref.finalize(results, searcher.close)
+        return results
 
     async def awriter(self, *args: Any, **kwargs: Any) -> "AsyncWriterContext":
         """Async context manager wrapper around :meth:`writer`.

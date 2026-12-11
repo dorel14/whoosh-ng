@@ -378,7 +378,8 @@ class DFreeScorer(WeightLengthScorer):
         # Total term weight and total field length are global statistics, so
         # get them from the top-level searcher
         parent = searcher.get_parent()  # Returns self if no parent
-        self.cf = parent.weight(fieldname, text)
+        # Collection frequency of the term (Searcher has no weight() method)
+        self.cf = parent.frequency(fieldname, text)
         self.fl = parent.field_length(fieldname)
 
         self.qf = qf
@@ -777,6 +778,10 @@ class PositionBoostScorer(WeightLengthScorer):
         self._maxweight = ti.max_weight()
         self._avgfl = parent.avg_field_length(fieldname) or 1
         self.setup(searcher, fieldname, text)
+
+    def _score(self, weight, length):
+        # setup() computes the max quality through _score: use BM25F's
+        return self._base._score(weight, length)
 
     def supports_block_quality(self):
         return True
