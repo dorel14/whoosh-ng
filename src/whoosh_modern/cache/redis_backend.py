@@ -70,7 +70,7 @@ class RedisCacheBackend:
                     "RedisCacheBackend needs the redis package: pip install whoosh-ng[redis]"
                 ) from exc
             client = redis.Redis.from_url(url)
-        self._client = client
+        self._client: Any = client
         self._prefix = prefix
         self._default_ttl = default_ttl
         self._lock = threading.Lock()
@@ -101,6 +101,7 @@ class RedisCacheBackend:
         Raises:
             TypeError: If ``value`` has another type.
         """
+        # bool is an int subclass: refuse it, Redis would store b"True"
         if isinstance(value, bool) or not isinstance(value, _ALLOWED_TYPES):
             raise TypeError(
                 f"RedisCacheBackend stores bytes, str, int or float, not {type(value).__name__}"
@@ -116,21 +117,27 @@ class RedisCacheBackend:
         """Remove a key; no error if it is missing."""
         self._client.delete(self._key(key))
 
-    def _keys(self) -> list[Any]:
-        return list(self._client.scan_iter(match=self._prefix + "*", count=1000))
+    def _scan(self) -> Any:
+        return self._client.scan_iter(match=self._prefix + "*", count=1000)
 
     def clear(self) -> None:
-        """Delete every key under this backend's prefix."""
-        keys = self._keys()
-        for start in range(0, len(keys), 1000):
-            self._client.delete(*keys[start : start + 1000])
+        """Delete every key under this backend's prefix, 1000 keys per call."""
+        batch: list[Any] = []
+        for key in self._scan():
+            batch.append(key)
+            if len(batch) >= 1000:
+                self._client.delete(*batch)
+                batch = []
+        if batch:
+            self._client.delete(*batch)
 
     def stats(self) -> dict[str, Any]:
         """Return hit/miss counters and the number of keys under the prefix.
 
-        Counting keys scans the prefix: avoid calling this in a hot path.
+        Counting keys scans the prefix on the server: call it for monitoring
+        or debugging, not in a hot path.
         """
-        size = len(self._keys())
+        size = sum(1 for _ in self._scan())
         with self._lock:
             total = self._hits + self._misses
             hit_rate = (self._hits / total * 100) if total else 0.0

@@ -69,7 +69,7 @@ fastembed = [
   "fastembed",
 ]
 redis = [
-  "redis>=5",
+  "redis>=5,<9",
 ]
 libembedding = [
   "libembedding-ng>=2.1,<3",

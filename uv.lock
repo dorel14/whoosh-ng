@@ -4023,7 +4023,7 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'yaml'" },
     { name = "rapidfuzz", marker = "extra == 'fuzzy'" },
     { name = "re2", marker = "extra == 'profiling'" },
-    { name = "redis", marker = "extra == 'redis'", specifier = ">=5" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=5,<9" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11" },
     { name = "sentence-transformers", marker = "extra == 'embeddings-sentence-transformers'" },
     { name = "sqlalchemy", marker = "extra == 'models'", specifier = ">=2" },
