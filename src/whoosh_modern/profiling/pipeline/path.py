@@ -126,6 +126,7 @@ class IndexingPathProfiler:
 
             perdocwriter.finish_doc()
             writer.docnum += 1
+            writer._added = True  # otherwise commit() discards the documents
 
             doc_total = time.perf_counter() - doc_start
             profiler._doc_count += 1

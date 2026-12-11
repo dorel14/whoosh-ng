@@ -771,6 +771,10 @@ class Cursor(BaseCursor):
             curlabel = stack[-1].label
             keylabel = key[i]
             if curlabel == keylabel:
+                if i + 1 == len(key):
+                    # The top arc is the key's last label: the cursor is on
+                    # the key (following it would move past the key).
+                    return
                 _follow()
                 i += 1
             elif curlabel > keylabel:
@@ -811,6 +815,14 @@ class Cursor(BaseCursor):
         maxpre = min(len(stack), len(key))
         while i < maxpre and key[i] == stack[i].label:
             i += 1
+        if i == maxpre:
+            if i < len(key):
+                # The current path is a proper prefix of the key: let
+                # skip_to() follow the top arc and carry on from there.
+                return i - 1
+            # The key is a prefix of the current path, which is already at
+            # or after the key.
+            return i
         if stack[i].label > key[i]:
             self.current = None
             return
@@ -1008,6 +1020,7 @@ class GraphWriter:
         self.dbfile = dbfile
         self.vtype = vtype
         self.merge = merge
+        self.fieldname = None  # close() checks it even if no field was started
         self.fieldroots = {}
         self.arc_count = 0
         self.node_count = 0
@@ -1428,6 +1441,9 @@ class GraphReader(BaseGraphReader):
             arc.value = None
         if accept and flags & ARC_HAS_ACCEPT_VAL:
             arc.acceptval = self.vtype.read(dbfile)  # pyright: ignore[reportOptionalMemberAccess]  # vtype is set when ARC_HAS_ACCEPT_VAL flag is present
+        else:
+            # The cursor reuses Arc objects: clear the previous arc's value.
+            arc.acceptval = None
         arc.endpos = dbfile.tell()
         return arc
 
