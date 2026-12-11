@@ -323,3 +323,42 @@ class TestSearchResultsLifetime:
         assert searcher.is_closed
         assert len(app.search("title:hello")) == 3  # reopens on demand
         app.close()
+
+
+def test_search_from_many_threads_matches_sequential(tmp_path: Any) -> None:
+    import threading
+
+    words = [f"w{i}" for i in range(40)]
+    documents = [
+        {"title": " ".join(words[(i * k) % 40] for k in range(1, 9)), "content": "x"}
+        for i in range(600)
+    ]
+    app = SearchApplication(source=_FakeDataSource(documents), storage=FileStorage(str(tmp_path)))
+    app.build()
+    rng = __import__("random").Random(5)
+    for _ in range(3):  # several segments, many postings blocks
+        with app.index.writer() as w:
+            w.merge = False
+            for _ in range(2000):
+                w.add_document(title=" ".join(rng.choices(words, k=30)), content="x")
+    queries = [f"title:{words[i]} OR title:{words[(i * 7) % 40]}" for i in range(40)]
+    expected = [[h.docnum for h in app.search(q, limit=20)] for q in queries]
+    failures: list[str] = []
+
+    def worker(start: int) -> None:
+        for _ in range(5):
+            for i in range(start, len(queries), 8):
+                try:
+                    got = [h.docnum for h in app.search(queries[i], limit=20)]
+                    if got != expected[i]:
+                        failures.append(f"wrong {i}")
+                except Exception as exc:  # noqa: BLE001 - collect, assert below
+                    failures.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    app.close()
+    assert failures == []
