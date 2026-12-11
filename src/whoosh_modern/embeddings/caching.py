@@ -65,6 +65,7 @@ class CachingEmbeddingProvider:
         return getattr(self._provider, name)
 
     def _key(self, text: str) -> str:
+        # Cache key only, not a security use: SHA-1 is short and fast enough.
         digest = hashlib.sha1(text.encode("utf-8")).hexdigest()  # noqa: S324
         return f"emb:{self._namespace}:{digest}"
 

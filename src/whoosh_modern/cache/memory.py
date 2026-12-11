@@ -18,6 +18,8 @@ class MemoryCacheBackend:
     Entries are evicted least-recently-used first once ``maxsize`` is exceeded.
     Expired entries count as misses and are removed on access. Any object can
     be stored as is.
+    ``get`` returns the stored object itself, not a copy: do not mutate
+    a mutable value you got from the cache (store ``bytes`` to be safe).
 
     Example::
 

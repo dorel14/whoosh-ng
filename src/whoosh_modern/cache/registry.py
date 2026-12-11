@@ -44,10 +44,13 @@ class CacheRegistry:
         """
         with cls._lock:
             backend = cls._backends.get(name)
-            if backend is None:
-                backend = factory() if factory is not None else MemoryCacheBackend()
-                cls._backends[name] = backend
+        if backend is not None:
             return backend
+        # Build outside the lock: a factory may connect to a server or use
+        # the registry itself. If two threads race, the first one registered wins.
+        created = factory() if factory is not None else MemoryCacheBackend()
+        with cls._lock:
+            return cls._backends.setdefault(name, created)
 
     @classmethod
     def unregister(cls, name: str) -> None:

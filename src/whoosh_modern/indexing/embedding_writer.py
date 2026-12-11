@@ -187,6 +187,8 @@ class _BackendCacheAdapter:
     def get(self, text: str) -> bytes | None:
         """Return cached float32 bytes or None."""
         value = self._backend.get(self._PREFIX + text)
+        # The writer only stores float32 bytes under this prefix; anything
+        # else (another consumer misusing the prefix) is recomputed.
         return value if isinstance(value, bytes) else None
 
     def put(self, text: str, vector: bytes) -> None:
