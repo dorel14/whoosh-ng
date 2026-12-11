@@ -1,0 +1,146 @@
+"""Redis cache backend.
+
+Shares a cache between processes or machines, for example the query
+embeddings of several API workers. Requires the optional ``redis`` package
+(``pip install whoosh-ng[redis]``); it is imported only when a backend is
+created without a client.
+
+Values are stored as Redis strings: ``bytes``, ``str``, ``int`` and
+``float`` only. Nothing is pickled, because a shared Redis is not trusted
+input. :meth:`RedisCacheBackend.get` returns ``bytes`` (Redis does not keep
+the type), so store ``bytes`` when you need the exact value back, as
+:class:`~whoosh_modern.embeddings.caching.CachingEmbeddingProvider` does.
+
+Every key is prefixed (``"whoosh:"`` by default). :meth:`RedisCacheBackend.clear`
+deletes only the keys under that prefix, never the whole database.
+
+Author: dorel14
+Version: 1.0.0
+"""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+_ALLOWED_TYPES = (bytes, str, int, float)
+
+
+class RedisCacheBackend:
+    """Cache backend stored in Redis.
+
+    Example::
+
+        backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:")
+        provider = CachingEmbeddingProvider(real_provider, backend)
+
+    Hit and miss counters are local to this object; eviction is done by the
+    Redis server (``maxmemory-policy``), so ``evictions`` is always 0.
+    """
+
+    def __init__(
+        self,
+        url: str = "redis://localhost:6379/0",
+        *,
+        prefix: str = "whoosh:",
+        default_ttl: float | None = None,
+        client: Any | None = None,
+    ) -> None:
+        """Initialize the backend.
+
+        Args:
+            url: Redis URL, used when ``client`` is not given.
+            prefix: Prefix added to every key. Must not be empty.
+            default_ttl: TTL in seconds applied when ``set`` gets no ttl.
+                None means entries do not expire.
+            client: An existing ``redis.Redis`` client (or a compatible
+                object with ``get``, ``set``, ``delete`` and ``scan_iter``).
+
+        Raises:
+            ValueError: If ``prefix`` is empty.
+            ImportError: If ``client`` is None and ``redis`` is not installed.
+        """
+        if not prefix:
+            raise ValueError("prefix must not be empty: clear() deletes keys by prefix")
+        if client is None:
+            try:
+                import redis  # pyright: ignore[reportMissingImports]
+            except ImportError as exc:
+                raise ImportError(
+                    "RedisCacheBackend needs the redis package: pip install whoosh-ng[redis]"
+                ) from exc
+            client = redis.Redis.from_url(url)
+        self._client = client
+        self._prefix = prefix
+        self._default_ttl = default_ttl
+        self._lock = threading.Lock()
+        self._hits = 0
+        self._misses = 0
+
+    def _key(self, key: str) -> str:
+        return self._prefix + key
+
+    def get(self, key: str) -> bytes | None:
+        """Return the stored bytes, or None on a miss or an expired entry."""
+        value = self._client.get(self._key(key))
+        with self._lock:
+            if value is None:
+                self._misses += 1
+            else:
+                self._hits += 1
+        return value
+
+    def set(self, key: str, value: Any, ttl: float | None = None) -> None:
+        """Store a value.
+
+        Args:
+            key: Cache key (the prefix is added).
+            value: ``bytes``, ``str``, ``int`` or ``float``.
+            ttl: TTL in seconds; falls back to ``default_ttl``.
+
+        Raises:
+            TypeError: If ``value`` has another type.
+        """
+        if isinstance(value, bool) or not isinstance(value, _ALLOWED_TYPES):
+            raise TypeError(
+                f"RedisCacheBackend stores bytes, str, int or float, not {type(value).__name__}"
+            )
+        effective = ttl if ttl is not None else self._default_ttl
+        if effective is None:
+            self._client.set(self._key(key), value)
+        else:
+            # Milliseconds, at least 1: Redis rejects a zero expiry
+            self._client.set(self._key(key), value, px=max(1, int(effective * 1000)))
+
+    def delete(self, key: str) -> None:
+        """Remove a key; no error if it is missing."""
+        self._client.delete(self._key(key))
+
+    def _keys(self) -> list[Any]:
+        return list(self._client.scan_iter(match=self._prefix + "*", count=1000))
+
+    def clear(self) -> None:
+        """Delete every key under this backend's prefix."""
+        keys = self._keys()
+        for start in range(0, len(keys), 1000):
+            self._client.delete(*keys[start : start + 1000])
+
+    def stats(self) -> dict[str, Any]:
+        """Return hit/miss counters and the number of keys under the prefix.
+
+        Counting keys scans the prefix: avoid calling this in a hot path.
+        """
+        size = len(self._keys())
+        with self._lock:
+            total = self._hits + self._misses
+            hit_rate = (self._hits / total * 100) if total else 0.0
+            return {
+                "hits": self._hits,
+                "misses": self._misses,
+                "size": size,
+                "hit_rate": round(hit_rate, 2),
+                "evictions": 0,
+            }
+
+
+__all__ = ["RedisCacheBackend"]

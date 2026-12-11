@@ -68,6 +68,9 @@ embeddings-onnx = [
 fastembed = [
   "fastembed",
 ]
+redis = [
+  "redis>=5",
+]
 libembedding = [
   "libembedding-ng>=2.1,<3",
 ]

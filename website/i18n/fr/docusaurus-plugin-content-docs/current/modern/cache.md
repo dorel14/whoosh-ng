@@ -57,6 +57,21 @@ CacheRegistry.clear_all()
 
 `reset()` oublie toutes les inscriptions (utile dans les tests).
 
+## `RedisCacheBackend`
+
+Partage un cache entre processus ou machines, par exemple les embeddings de requêtes de plusieurs workers d'API. Installez l'extra : `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Les valeurs doivent être des `bytes`, `str`, `int` ou `float` ; tout autre type lève `TypeError`. Rien n'est sérialisé avec pickle, car un Redis partagé n'est pas une entrée de confiance. `get()` renvoie des `bytes`.
+- Chaque clé reçoit le préfixe (`"whoosh:"` par défaut). `clear()` ne supprime que les clés de ce préfixe, jamais toute la base.
+- `ttl` et `default_ttl` sont en secondes. L'éviction est faite par le serveur Redis (`maxmemory-policy`), donc `stats()["evictions"]` vaut toujours 0. `stats()["size"]` parcourt le préfixe : ne l'appelez pas dans un chemin critique.
+- Passez `client=` pour réutiliser un client `redis.Redis` existant.
+
 ## Mettre les embeddings en cache
 
 `CachingEmbeddingProvider` enveloppe n'importe quel provider. Les vecteurs sont
