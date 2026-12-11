@@ -812,7 +812,8 @@ class CompressedBytesColumn(Column):
 
         def __iter__(self):
             for v in VarBytesColumn.Reader.__iter__(self):
-                yield self._decompress(v)
+                # Missing documents are stored as b"" (not compressed)
+                yield self._decompress(v) if v else v
 
         def load(self):
             return list(self)

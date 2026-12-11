@@ -406,11 +406,6 @@ class TestDisjunctionMaxMatcher:
         m = DisjunctionMaxMatcher(lm([3], [20.0]), lm([3], [2.0]))
         assert m.score() == 20.0
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="score() takes max(a.score(), b.score()) even when b is positioned on a "
-        "different (later) document, so a doc only in a gets b's score",
-    )
     def test_score_on_non_shared_doc(self) -> None:
         m = DisjunctionMaxMatcher(lm([1], [1.0]), lm([2], [10.0]))
         assert m.id() == 1
@@ -479,11 +474,6 @@ class TestDisjunctionMaxMatcher:
         assert isinstance(r, DisjunctionMaxMatcher)
         assert r is not m
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="replace(): when one replaced child is inactive it returns NullMatcher "
-        "instead of the other child ('not (a and b)' check precedes the elif branches)",
-    )
     def test_replace_keeps_surviving_child(self) -> None:
         survivor = bl([2], [2.0])
         m = DisjunctionMaxMatcher(Dying([1], [1.0], format=_Fmt()), survivor)
@@ -704,11 +694,6 @@ class TestAndMaybeMatcher:
         assert m.id() == 7
         assert m.weight() == 4.0 + 40.0
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="skip_to(id) moves b to id instead of a's new position, so b can lag behind a "
-        "and the shared doc loses b's weight",
-    )
     def test_skip_to_between_ids(self) -> None:
         m = AndMaybeMatcher(lm(A, WA), lm(B, WB))
         m.skip_to(6)  # a -> 7, b -> 6
@@ -765,7 +750,6 @@ class TestAndMaybeMatcher:
         b.skip_to(10)
         assert AndMaybeMatcher(a, b).replace() is a
 
-    @pytest.mark.xfail(strict=True, reason="weight() reads b.id() without checking b.is_active()")
     def test_weight_when_b_exhausted(self) -> None:
         m = AndMaybeMatcher(lm([1, 2], [1.0, 2.0]), lm([1], [10.0]))
         m.next()

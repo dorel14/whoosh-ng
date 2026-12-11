@@ -257,9 +257,6 @@ class TestCompressedBytes:
         r = _roundtrip(col, {0: b"a", 1: b"b"}, 2)
         assert list(r) == [b"a", b"b"]
 
-    @pytest.mark.xfail(
-        strict=True, reason="__iter__ decompresses the b'' filler of missing docs -> zlib.error"
-    )
     def test_iter_with_gap(self) -> None:
         col = columns.CompressedBytesColumn()
         r = _roundtrip(col, {0: b"a", 2: b"b"}, 3)

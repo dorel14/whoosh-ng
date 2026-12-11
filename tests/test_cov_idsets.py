@@ -136,9 +136,6 @@ class TestBitSet:
         a2 = b.invert(12)
         assert list(a2) == [i for i in range(12) if i != 1]
 
-    @pytest.mark.xfail(
-        strict=True, reason="difference_update(set) discards ids beyond the bit array -> IndexError"
-    )
     def test_difference_update_out_of_range(self) -> None:
         a = BitSet([1, 2])
         a.difference_update({2, 500})
