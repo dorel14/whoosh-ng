@@ -415,6 +415,10 @@ omit = [
   "docs/*",
   "benchmark/*",
   "stress/*",
+  # Benchmark scripts shipped in the package (run by hand, like benchmark/*)
+  "src/whoosh/support/bench.py",
+  "src/whoosh_modern/profiling/benchmark.py",
+  "src/whoosh_modern/profiling/benchmarks/*",
 ]
 
 [tool.coverage.report]
