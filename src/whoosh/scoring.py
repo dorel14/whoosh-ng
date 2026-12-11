@@ -196,7 +196,11 @@ class WeightLengthScorer(BaseScorer):
         if not searcher.schema[fieldname].scorable:
             return WeightScorer(ti.max_weight())
 
-        self.dfl = lambda docid: searcher.doc_field_length(docid, fieldname, 1)
+        lookup = getattr(searcher.reader(), "field_length_lookup", None)
+        if lookup is not None:
+            self.dfl = lookup(fieldname, 1)
+        else:
+            self.dfl = lambda docid: searcher.doc_field_length(docid, fieldname, 1)
         self._maxquality = self._score(ti.max_weight(), ti.min_length())
 
     def supports_block_quality(self):

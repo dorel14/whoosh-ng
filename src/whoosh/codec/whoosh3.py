@@ -479,6 +479,24 @@ class W3PerDocReader(base.PerDocumentReader):
         if lbyte:
             return byte_to_length(lbyte)
 
+    def field_length_lookup(self, fieldname, default=0):
+        # A docnum -> length function for scorers: same result as
+        # doc_field_length() for valid document numbers, without the bounds
+        # check and the method and dictionary lookups on every hit.
+        lengths = self._field_length_bytes(fieldname)
+        if lengths is False:
+            return lambda docnum: default
+        count = len(lengths)
+        b2l = byte_to_length
+
+        def lookup(docnum):
+            lbyte = lengths[docnum] if docnum < count else 0
+            if lbyte:
+                return b2l(lbyte)
+            return None
+
+        return lookup
+
     def field_length(self, fieldname):
         return self._segment._fieldlengths.get(fieldname, 0)
 

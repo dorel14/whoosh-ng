@@ -34,6 +34,8 @@ python AND NOT java
 python AND (whoosh OR lucene)
 ```
 
+`python AND NOT java` donne `And([Term("python"), Not(Term("java"))])`. La recherche ne parcourt que les documents qui contiennent `python` et saute ceux qui contiennent `java` : un `NOT` coûte à peu près autant que les clauses positives. Chaque clause `NOT` ajoute 1,0 au score de chaque résultat, ce qui ne change pas le classement.
+
 ### Préfixe et jokers
 
 ```
