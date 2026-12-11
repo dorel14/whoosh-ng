@@ -15,6 +15,12 @@ from collections.abc import Callable
 from typing import Any
 
 
+def _copy_token(token: Any) -> Any:
+    """Copy a Whoosh Token (analyzers reuse one object); return other items as is."""
+    copy = getattr(token, "copy", None)
+    return copy() if copy is not None else token
+
+
 class AnalyzerCache:
     """LRU cache for analyzer results.
 
@@ -33,7 +39,8 @@ class AnalyzerCache:
                 if cache_key in cache:
                     tokens = cache[cache_key]
                 else:
-                    tokens = list(analyzer(value))
+                    # Whoosh analyzers reuse one Token object: copy each one.
+                    tokens = [_copy_token(t) for t in analyzer(value)]
                     cache[cache_key] = tokens
     """
 
@@ -243,12 +250,13 @@ class FieldAnalyzerCache:
             A list of tokens produced by the analyzer.
         """
         if field_name not in self._fields:
-            return list(self._analyzer(str(value)))
+            return [_copy_token(t) for t in self._analyzer(str(value))]
 
         cache_key = f"{field_name}:{value}"
         return self._cache.get_or_compute(
             cache_key,
-            lambda: list(self._analyzer(str(value))),
+            # Whoosh analyzers reuse one Token object: copy each one.
+            lambda: [_copy_token(t) for t in self._analyzer(str(value))],
         )
 
     def invalidate(self, field_name: str, value: Any) -> None:
