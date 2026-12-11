@@ -176,6 +176,20 @@ class SegmentReader(IndexReader):
             raise ReaderClosed
         return self._perdoc.doc_field_length(docnum, fieldname, default)
 
+    def field_length_lookup(self, fieldname, default=0):
+        """Return a ``docnum -> length`` function for one field.
+
+        Scorers call it once per term instead of calling
+        :meth:`doc_field_length` for every matching document.
+        """
+        if self.is_closed:
+            raise ReaderClosed
+        fast = getattr(self._perdoc, "field_length_lookup", None)
+        if fast is not None:
+            return fast(fieldname, default)
+        perdoc = self._perdoc
+        return lambda docnum: perdoc.doc_field_length(docnum, fieldname, default)
+
     def has_vector(self, docnum, fieldname):
         if self.is_closed:
             raise ReaderClosed
