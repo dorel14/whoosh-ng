@@ -193,7 +193,15 @@ def test_get_process_memory_returns_zero_when_nothing_works(
         raise OSError("no /proc")
 
     monkeypatch.setattr("builtins.open", boom)
+    monkeypatch.setitem(sys.modules, "resource", None)
     assert memory_mod._get_process_memory_mb() == 0.0
+
+
+def test_get_process_memory_without_psutil_is_positive(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Native fallback of the running platform (working set, /proc or getrusage)
+    monkeypatch.setitem(sys.modules, "psutil", None)
+    value = memory_mod._get_process_memory_mb()
+    assert 1 < value < 1024 * 1024
 
 
 def test_get_process_memory_real_value_is_positive() -> None:

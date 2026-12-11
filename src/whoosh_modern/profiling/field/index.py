@@ -20,11 +20,7 @@ import time
 from collections import defaultdict
 from typing import Any
 
-
-def _copy_token(token: Any) -> Any:
-    """Copy a Whoosh Token (analyzers reuse one object); return other items as is."""
-    copy = getattr(token, "copy", None)
-    return copy() if copy is not None else token
+from whoosh_modern.profiling.field._tokens import copy_token
 
 
 class _TimedStep:
@@ -41,7 +37,7 @@ class _TimedStep:
     def __call__(self, tokens: Any, **kwargs: Any) -> list[Any]:
         t0 = time.perf_counter()
         # Whoosh steps reuse one Token object: copy each one.
-        result = [_copy_token(t) for t in self._step(tokens, **kwargs)]
+        result = [copy_token(t) for t in self._step(tokens, **kwargs)]
         elapsed = time.perf_counter() - t0
         self._timings[self.name] += elapsed
         self._counts[self.name] += len(result)
