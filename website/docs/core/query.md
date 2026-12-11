@@ -53,6 +53,27 @@ pyth*                    # Prefix query
 pyth?n                   # Single character wildcard
 ```
 
+Prefix, wildcard, regex and fuzzy queries expand into the matching index
+terms and rank documents with the searcher's weighting (BM25F by default),
+like an `OR` of those terms. Pass `constantscore=True` when the clause is a
+filter: every match then scores the query `boost`, so the clause does not
+tilt the ranking of the other clauses.
+
+```python
+from whoosh.query import And, Prefix, Term
+
+ranked = Prefix("content", "pyth")                       # ranked (default)
+flt = Prefix("tags", "lang-", constantscore=True)        # every hit scores 1.0
+q = And([Term("content", "search"), flt])
+```
+
+:::note Changed in 7.0
+Before 7.0 these queries defaulted to `constantscore=True`, but the constant
+score only applied on small indexes (up to 5000 documents): larger indexes
+ranked them anyway. They are now ranked by default on every index, and
+`constantscore=True` gives the same score on every index.
+:::
+
 ### Range Queries
 
 ```
