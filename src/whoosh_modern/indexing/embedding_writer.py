@@ -34,6 +34,7 @@ from typing import Any
 import numpy as np
 
 from whoosh.index import Index
+from whoosh_modern.cache.backend import CacheBackend
 from whoosh_modern.embeddings.embedding_cache import EmbeddingCache
 from whoosh_modern.embeddings.provider_pool import ProviderPool  # noqa: F401 (used in docstring)
 from whoosh_modern.indexing.batch_writer import BatchIndexWriter
@@ -175,6 +176,40 @@ class ThreadSafeLRUCache:
             self._misses = 0
 
 
+class _BackendCacheAdapter:
+    """Adapt a ``CacheBackend`` to the get/put/stats API used by the writer."""
+
+    _PREFIX = "embw:"
+
+    def __init__(self, backend: CacheBackend) -> None:
+        self._backend = backend
+
+    def get(self, text: str) -> bytes | None:
+        """Return cached float32 bytes or None."""
+        value = self._backend.get(self._PREFIX + text)
+        # The writer only stores float32 bytes under this prefix; anything
+        # else (another consumer misusing the prefix) is recomputed.
+        return value if isinstance(value, bytes) else None
+
+    def put(self, text: str, vector: bytes) -> None:
+        """Store float32 bytes."""
+        self._backend.set(self._PREFIX + text, vector)
+
+    def stats(self) -> dict[str, Any]:
+        """Return stats with the keys of ``ThreadSafeLRUCache.stats``."""
+        raw = self._backend.stats()
+        hits = int(raw.get("hits", 0))
+        misses = int(raw.get("misses", 0))
+        return {
+            **raw,
+            "hits": hits,
+            "misses": misses,
+            "total": hits + misses,
+            "hit_rate_percent": raw.get("hit_rate", 0.0),
+            "size": raw.get("size", 0),
+        }
+
+
 class EmbeddingBatchWriter(BatchIndexWriter):
     """High-performance batch writer with strict embedding validation.
 
@@ -217,6 +252,7 @@ class EmbeddingBatchWriter(BatchIndexWriter):
         pool_size: int = 4,
         strict_errors: bool = True,
         cache_path: str | None = None,
+        cache_backend: CacheBackend | None = None,
         **writer_kwargs: Any,
     ) -> None:
         """Initialize the embedding batch writer.
@@ -241,6 +277,9 @@ class EmbeddingBatchWriter(BatchIndexWriter):
                 embeddings are written back when the writer is closed.
             strict_errors: If True, raise exceptions on embedding errors.
                 If False, log and continue (may produce zero-vectors).
+            cache_backend: Optional shared ``CacheBackend`` used instead of the
+                private in-memory LRU (keys prefixed ``"embw:"``). When given,
+                ``cache_size`` is ignored.
             **writer_kwargs: Additional keyword arguments for index.writer().
 
         Raises:
@@ -272,7 +311,11 @@ class EmbeddingBatchWriter(BatchIndexWriter):
             )
         self._dimension: int = dim_val
 
-        self._cache = ThreadSafeLRUCache(max_size=cache_size)
+        self._cache: ThreadSafeLRUCache | _BackendCacheAdapter = (
+            _BackendCacheAdapter(cache_backend)
+            if cache_backend is not None
+            else ThreadSafeLRUCache(max_size=cache_size)
+        )
         self._cache_path = cache_path
         self._disk_cache: dict[str, np.ndarray] = {}
         if cache_path:
