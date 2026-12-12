@@ -469,7 +469,6 @@ def test_u_to_utf8_skips_epsilon() -> None:
 # --------------------------------------------------------- known defects
 
 
-@pytest.mark.xfail(strict=True, reason="u_to_utf8 mutates the transitions dict while iterating it")
 def test_u_to_utf8_multibyte() -> None:
     d = DFA(0)
     d.add_transition(0, "\u00e9", 1)
@@ -478,16 +477,10 @@ def test_u_to_utf8_multibyte() -> None:
     assert d.accept(list("\u00e9".encode()))
 
 
-@pytest.mark.xfail(
-    strict=True, reason="FSA.all_states/__len__ fail on NFA (set values are unhashable)"
-)
 def test_nfa_len() -> None:
     assert len(string_nfa("ab")) == 3
 
 
-@pytest.mark.xfail(
-    strict=True, reason="DFA.reachable_from KeyError on states without outgoing transitions"
-)
 def test_reachable_from_on_strings_dfa() -> None:
     d = strings_dfa(["ab"])
     assert d.reachable_from(d.start()) == {0, 1, 2}
@@ -499,16 +492,12 @@ def test_intersection_of_word_dfas() -> None:
     assert set(fsa.intersection(d1, d2).generate_all()) == {"ab"}
 
 
-@pytest.mark.xfail(
-    strict=True, reason="product() KeyError on states without an entry in transitions"
-)
 def test_intersection_of_raw_strings_dfa() -> None:
     d1 = strings_dfa(["ab", "ac"])
     d2 = strings_dfa(["ab", "b"])
     assert set(fsa.intersection(d1, d2).generate_all()) == {"ab"}
 
 
-@pytest.mark.xfail(strict=True, reason="next_valid_string(asbytes=True) does 'path += int'")
 def test_next_valid_string_bytes_input() -> None:
     d = DFA(0)
     d.add_transition(0, 97, 1)
@@ -518,18 +507,12 @@ def test_next_valid_string_bytes_input() -> None:
     assert d.next_valid_string(b"b", asbytes=True) == b"c"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="product() only follows labels common to both automata, so union is wrong"
-)
 def test_union_of_word_dfas() -> None:
     d1 = total_dfa(["ab", "ac"])
     d2 = total_dfa(["ab", "b"])
     assert set(fsa.union(d1, d2).generate_all()) == {"ab", "ac", "b"}
 
 
-@pytest.mark.xfail(
-    strict=True, reason="DFA.minimize drops final states / KeyError on dead-end states"
-)
 def test_minimize_preserves_language() -> None:
     words = ["a", "ab", "b"]
     d = total_dfa(words)
