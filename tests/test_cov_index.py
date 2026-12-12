@@ -637,3 +637,25 @@ def test_index_base_writer_helpers_commit() -> None:
         [("delete_by_term", "f", "t"), ("commit",)],
         [("delete_by_query", q), ("commit",)],
     ]
+
+
+def test_asearch_routes_weighting_and_closes_searcher_on_gc() -> None:
+    import gc
+
+    from whoosh import scoring
+
+    ix = RamStorage().create_index(SCHEMA)
+    add_docs(ix, "alpha beta", "alpha gamma")
+    weighting = scoring.TF_IDF()
+
+    async def run() -> Any:
+        return await ix.asearch("alpha", weighting=weighting, limit=1)
+
+    results = asyncio.run(run())
+    searcher = results.searcher
+    assert searcher.weighting is weighting
+    assert results.scored_length() == 1
+    assert not searcher.is_closed
+    del results
+    gc.collect()
+    assert searcher.is_closed
