@@ -17076,6 +17076,109 @@ def suggest(query: str, limit: int = 5):
 ```
 
 
+## DOCUMENT: Cache
+
+# Cache backends
+
+Whoosh-NG has one cache contract, `CacheBackend`, shared by the embedding
+pipeline. Today the only implementation is in-memory; a remote backend (for
+example Redis) can implement the same protocol later without changing callers.
+
+> **Module:** `whoosh_modern.cache`
+
+## The `CacheBackend` protocol
+
+| Method | Behaviour |
+|---|---|
+| `get(key)` | Value, or `None` on a miss or an expired entry |
+| `set(key, value, ttl=None)` | Store; `ttl` in seconds, `None` means no expiry |
+| `delete(key)` | Remove; no error if missing |
+| `clear()` | Remove everything |
+| `stats()` | `hits`, `misses`, `size`, `hit_rate` (percent), `evictions` |
+
+Callers namespace their keys (for example `emb:<model>:<sha1>`). Values meant
+for a remote backend must be plain data such as `bytes`; the memory backend
+stores any object as is.
+
+## `MemoryCacheBackend`
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+
+cache = MemoryCacheBackend(maxsize=8192, default_ttl=300.0)
+cache.set("k", b"value")
+cache.set("short", b"x", ttl=5)
+cache.get("k")
+```
+
+- Thread-safe, LRU eviction once `maxsize` is exceeded (`maxsize <= 0` raises `ValueError`).
+- Expired entries count as misses and are removed on access.
+- `len(cache)` and `key in cache` are available; `in` is not a lookup (no stats).
+
+## `CacheRegistry`
+
+Share a backend between unrelated components by name:
+
+```python
+from whoosh_modern.cache import CacheRegistry
+
+cache = CacheRegistry.get("embeddings")            # created on first use
+CacheRegistry.get("embeddings") is cache           # True
+CacheRegistry.register("remote", my_backend)
+CacheRegistry.stats_all()
+CacheRegistry.clear_all()
+```
+
+`reset()` forgets every registration (useful in tests).
+
+## `RedisCacheBackend`
+
+Shares a cache between processes or machines, for example the query embeddings of several API workers. Install the extra: `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Values must be `bytes`, `str`, `int` or `float`; anything else raises `TypeError`. Nothing is pickled, because a shared Redis is not trusted input. `get()` returns `bytes`.
+- Every key gets the prefix (`"whoosh:"` by default). `clear()` deletes only the keys under that prefix, never the whole database.
+- `ttl` and `default_ttl` are in seconds. Eviction is done by the Redis server (`maxmemory-policy`), so `stats()["evictions"]` is always 0. `stats()["size"]` scans the prefix: do not call it in a hot path.
+- Pass `client=` to reuse an existing `redis.Redis` client.
+
+## Caching embeddings
+
+`CachingEmbeddingProvider` wraps any provider. Vectors are stored as float32
+bytes under `emb:<namespace>:<sha1(text)>`; the namespace defaults to the
+provider `model_name`, so two models never collide.
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+from whoosh_modern.indexing.embedding_writer import EmbeddingBatchWriter
+
+backend = MemoryCacheBackend(maxsize=50_000)
+
+# Search time: query embeddings
+query_provider = CachingEmbeddingProvider(provider, backend, ttl=3600)
+vec = query_provider.embed("red shoes")
+
+# Index time: the writer shares the same backend
+writer = EmbeddingBatchWriter(index, embedding_provider=provider, cache_backend=backend)
+```
+
+`embed_batch` sends only the misses (deduplicated) to the provider, once.
+Unknown attributes (`dimension`, ...) are forwarded to the wrapped provider.
+
+With `cache_backend`, `EmbeddingBatchWriter` stores its vectors under the
+`embw:` prefix and ignores `cache_size`. Without it, behaviour is unchanged.
+
+## What is not cached here
+
+Search `Results` (`CacheMiddleware`) stay in-process: they are bound to an open
+searcher and cannot be moved to a shared or remote backend.
+
+
 ## DOCUMENT: Configuration Engine
 
 # Configuration Engine
@@ -39192,6 +39295,113 @@ provider = AutocompleteProvider(ix, "query")
 suggestions = provider.suggest("de", limit=5)
 print(suggestions)  # ["demarrage python", ...]
 ```
+
+
+## DOCUMENT (FR): Cache
+
+# Backends de cache
+
+Whoosh-NG propose un contrat de cache unique, `CacheBackend`, utilisé par le
+pipeline d'embeddings. Aujourd'hui seule l'implémentation en mémoire existe ;
+un backend distant (par exemple Redis) pourra implémenter le même protocole
+sans changer les appelants.
+
+> **Module :** `whoosh_modern.cache`
+
+## Le protocole `CacheBackend`
+
+| Méthode | Comportement |
+|---|---|
+| `get(key)` | Valeur, ou `None` si absente ou expirée |
+| `set(key, value, ttl=None)` | Stocke ; `ttl` en secondes, `None` = sans expiration |
+| `delete(key)` | Supprime ; pas d'erreur si absente |
+| `clear()` | Vide le cache |
+| `stats()` | `hits`, `misses`, `size`, `hit_rate` (pourcentage), `evictions` |
+
+Les appelants préfixent leurs clés (par exemple `emb:<modèle>:<sha1>`). Les
+valeurs destinées à un backend distant doivent être des données simples comme
+`bytes` ; le backend mémoire stocke n'importe quel objet tel quel.
+
+## `MemoryCacheBackend`
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+
+cache = MemoryCacheBackend(maxsize=8192, default_ttl=300.0)
+cache.set("k", b"value")
+cache.set("short", b"x", ttl=5)
+cache.get("k")
+```
+
+- Thread-safe, éviction LRU au-delà de `maxsize` (`maxsize <= 0` lève `ValueError`).
+- Une entrée expirée compte comme un échec (miss) et est supprimée à l'accès.
+- `len(cache)` et `key in cache` sont disponibles ; `in` n'est pas une lecture (pas de stats).
+
+## `CacheRegistry`
+
+Partager un backend entre composants indépendants, par nom :
+
+```python
+from whoosh_modern.cache import CacheRegistry
+
+cache = CacheRegistry.get("embeddings")            # créé au premier appel
+CacheRegistry.get("embeddings") is cache           # True
+CacheRegistry.register("remote", my_backend)
+CacheRegistry.stats_all()
+CacheRegistry.clear_all()
+```
+
+`reset()` oublie toutes les inscriptions (utile dans les tests).
+
+## `RedisCacheBackend`
+
+Partage un cache entre processus ou machines, par exemple les embeddings de requêtes de plusieurs workers d'API. Installez l'extra : `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Les valeurs doivent être des `bytes`, `str`, `int` ou `float` ; tout autre type lève `TypeError`. Rien n'est sérialisé avec pickle, car un Redis partagé n'est pas une entrée de confiance. `get()` renvoie des `bytes`.
+- Chaque clé reçoit le préfixe (`"whoosh:"` par défaut). `clear()` ne supprime que les clés de ce préfixe, jamais toute la base.
+- `ttl` et `default_ttl` sont en secondes. L'éviction est faite par le serveur Redis (`maxmemory-policy`), donc `stats()["evictions"]` vaut toujours 0. `stats()["size"]` parcourt le préfixe : ne l'appelez pas dans un chemin critique.
+- Passez `client=` pour réutiliser un client `redis.Redis` existant.
+
+## Mettre les embeddings en cache
+
+`CachingEmbeddingProvider` enveloppe n'importe quel provider. Les vecteurs sont
+stockés en octets float32 sous `emb:<namespace>:<sha1(texte)>` ; le namespace
+vaut par défaut le `model_name` du provider, donc deux modèles ne se mélangent
+jamais.
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+from whoosh_modern.indexing.embedding_writer import EmbeddingBatchWriter
+
+backend = MemoryCacheBackend(maxsize=50_000)
+
+# Recherche : embeddings des requêtes
+query_provider = CachingEmbeddingProvider(provider, backend, ttl=3600)
+vec = query_provider.embed("chaussures rouges")
+
+# Indexation : le writer partage le même backend
+writer = EmbeddingBatchWriter(index, embedding_provider=provider, cache_backend=backend)
+```
+
+`embed_batch` n'envoie au provider que les absents (dédupliqués), en un seul
+appel. Les attributs inconnus (`dimension`, ...) sont transmis au provider
+enveloppé.
+
+Avec `cache_backend`, `EmbeddingBatchWriter` stocke ses vecteurs sous le
+préfixe `embw:` et ignore `cache_size`. Sans lui, le comportement est inchangé.
+
+## Ce qui n'est pas mis en cache ici
+
+Les `Results` de recherche (`CacheMiddleware`) restent dans le processus : ils
+sont liés à un searcher ouvert et ne peuvent pas passer par un backend partagé
+ou distant.
 
 
 ## DOCUMENT (FR): Configuration Engine
