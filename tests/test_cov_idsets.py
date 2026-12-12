@@ -293,7 +293,6 @@ class TestReverseIdSet:
     def test_iter_empty_inner(self) -> None:
         assert list(ReverseIdSet(SortedIntSet(), 3)) == [0, 1, 2]
 
-    @pytest.mark.xfail(strict=True, reason="last() calls idset.last() on empty set -> IndexError")
     def test_last_empty_inner(self) -> None:
         assert ReverseIdSet(SortedIntSet(), 3).last() == 2
 
@@ -305,9 +304,6 @@ class TestRoaringIdSet:
         assert 5 not in r
         assert 1 << 20 not in r
 
-    @pytest.mark.xfail(
-        strict=True, reason="RoaringIdSet.add/_find uses n << 16 as floor instead of bucket << 16"
-    )
     def test_add_contains_len(self) -> None:
         r = RoaringIdSet()
         r.add(5)
@@ -316,7 +312,6 @@ class TestRoaringIdSet:
         assert 70_000 in r
         assert len(r) == 2
 
-    @pytest.mark.xfail(strict=True, reason="__iter__ unpacks list of idsets as (i, idset) pairs")
     def test_iter(self) -> None:
         r = RoaringIdSet()
         r.add(5)
@@ -336,9 +331,6 @@ class TestMultiIdSet:
         with pytest.raises(AssertionError):
             MultiIdSet([SortedIntSet()], [0, 1])
 
-    @pytest.mark.xfail(
-        strict=True, reason="_document_set uses max() instead of locating the segment"
-    )
     def test_contains(self) -> None:
         m = MultiIdSet([SortedIntSet([0, 2]), SortedIntSet([1, 3])], [0, 10])
         assert 2 in m

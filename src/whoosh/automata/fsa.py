@@ -44,7 +44,12 @@ class FSA:
     def all_states(self):
         stateset = set(self.transitions)
         for trans in self.transitions.values():
-            stateset.update(trans.values())
+            for dest in trans.values():
+                # NFA targets are sets of states, DFA targets are single states
+                if isinstance(dest, (set, frozenset)):
+                    stateset.update(dest)
+                else:
+                    stateset.add(dest)
         return stateset
 
     def all_labels(self):
@@ -271,8 +276,9 @@ class DFA(FSA):
         while stack:
             path, state, label = stack.pop()
             label = self.find_next_edge(state, label, asbytes=asbytes)
-            if label:
-                path += label
+            if label is not None:
+                # With asbytes, labels are ints (byte values)
+                path += bytes([label]) if asbytes else label
                 state = self.next_state(state, label)
                 if self.is_final(state):
                     return path
@@ -281,7 +287,7 @@ class DFA(FSA):
 
     def find_next_edge(self, s, label, asbytes):
         if label is None:
-            label = b"\x00" if asbytes else "\0"
+            label = 0 if asbytes else "\0"
         else:
             label = (label + 1) if asbytes else chr(ord(label) + 1)
         trans = self.transitions.get(s, {})
@@ -310,7 +316,11 @@ class DFA(FSA):
         while stack:
             src = stack.pop()
             seen.add(src)
-            for dest in transitions[src].values():
+            # States without an entry in transitions are dead ends
+            dests = list(transitions.get(src, {}).values())
+            if src in self.defaults:
+                dests.append(self.defaults[src])
+            for dest in dests:
                 reached.add(dest)
                 if dest not in seen:
                     stack.append(dest)
@@ -318,6 +328,7 @@ class DFA(FSA):
 
     def minimize(self):
         transitions = self.transitions
+        defaults = self.defaults
         initial = self.initial
 
         # Step 1: Delete unreachable states
@@ -325,83 +336,65 @@ class DFA(FSA):
         for src in list(transitions):
             if src not in reachable:
                 del transitions[src]
+        for src in list(defaults):
+            if src not in reachable:
+                del defaults[src]
         final_states = self.final_states.intersection(reachable)
-        labels = self.all_labels()
 
-        # Step 2: Partition the states into equivalence sets
-        changed = True
-        parts = [final_states, reachable - final_states]
-        while changed:
-            changed = False
-            for i in range(len(parts)):
-                part = parts[i]
-                changed_part = False
-                for label in labels:
-                    next_part = None
-                    new_part = set()
-                    for state in part:
-                        dest = transitions[state].get(label)
-                        if dest is not None:
-                            if next_part is None:
-                                for p in parts:
-                                    if dest in p:
-                                        next_part = p
-                            elif dest not in next_part:
-                                new_part.add(state)
-                                changed = True
-                                changed_part = True
-                    if changed_part:
-                        old_part = part - new_part
-                        parts.pop(i)
-                        parts.append(old_part)
-                        parts.append(new_part)
-                        break
+        # Step 2: Moore partition refinement. An implicit dead state absorbs
+        # every missing transition, so dead-end states compare correctly. The
+        # default transition is treated as one extra pseudo-label.
+        dead = object()
+        default_label = object()
+        labels = list(self.all_labels())
+        if defaults:
+            labels.append(default_label)
 
-        # Choose one state from each equivalence set and map all equivalent
-        # states to it
+        def step(state, label):
+            if state is dead:
+                return dead
+            if label is default_label:
+                return defaults.get(state, dead)
+            return transitions.get(state, {}).get(label, dead)
+
+        states = list(reachable) + [dead]
+        block = {s: int(s in final_states) for s in states}
+        nblocks = len(set(block.values()))
+        while True:
+            sigs = {}
+            newblock = {}
+            for st in states:
+                sig = (block[st], tuple(block[step(st, lb)] for lb in labels))
+                newblock[st] = sigs.setdefault(sig, len(sigs))
+            block = newblock
+            if len(sigs) == nblocks:
+                break
+            nblocks = len(sigs)
+
+        # Step 3: pick one representative per block (the initial state wins
+        # for its own block) and drop the block of the dead state.
+        dead_block = block[dead]
+        rep = {block[initial]: initial}
+        for st in reachable:
+            rep.setdefault(block[st], st)
         new_trans = {}
-
-        # Create mapping
-        mapping = {}
-        new_initial = None
-        for part in parts:
-            representative = part.pop()
-            if representative is initial:
-                new_initial = representative
-            mapping[representative] = representative
-            new_trans[representative] = {}
-            for state in part:
-                if state is initial:
-                    new_initial = representative
-                mapping[state] = representative
-        assert new_initial is not None
-
-        # Apply mapping to existing transitions
-        new_finals = {mapping[s] for s in final_states}
-        for state, d in new_trans.items():
-            trans = transitions[state]
-            for label, dest in trans.items():
-                d[label] = mapping[dest]
-
-        # Remove dead states - non-final states with no outgoing arcs except
-        # to themselves
-        non_final_srcs = [src for src in new_trans if src not in new_finals]
-        removing = set()
-        for src in non_final_srcs:
-            dests = set(new_trans[src].values())
-            dests.discard(src)
-            if not dests:
-                removing.add(src)
-                del new_trans[src]
-        # Delete transitions to removed dead states
-        for t in new_trans.values():
-            for label in list(t):
-                if t[label] in removing:
-                    del t[label]
+        new_defaults = {}
+        for blk, st in rep.items():
+            if blk == dead_block and st is not initial:
+                continue
+            new_trans[st] = {}
+        for st, d in new_trans.items():
+            for label, dest in transitions.get(st, {}).items():
+                if block[dest] != dead_block:
+                    d[label] = rep[block[dest]]
+            if st in defaults and block[defaults[st]] != dead_block:
+                new_defaults[st] = rep[block[defaults[st]]]
 
         self.transitions = new_trans
-        self.initial = new_initial
-        self.final_states = new_finals
+        self.defaults = new_defaults
+        self.initial = rep[block[initial]]
+        self.final_states = {rep[block[s]] for s in final_states}
+        self.outlabels = {}
 
     def to_dfa(self):
         return self
@@ -434,11 +427,13 @@ def renumber_dfa(dfa, base=0):
 
 
 def u_to_utf8(dfa, base=0):
-    c = itertools.count(base)
     transitions = dfa.transitions
+    # New intermediate states must not collide with existing state numbers
+    existing = [st for st in dfa.all_states() if isinstance(st, int)]
+    c = itertools.count(max([base, *[st + 1 for st in existing]]))
 
-    for src, trans in transitions.items():
-        trans = transitions[src]
+    # Iterate over a snapshot: add_transition below mutates the dict
+    for src, trans in list(transitions.items()):
         for label, dest in list(trans.items()):
             if label is EPSILON:
                 continue
@@ -447,13 +442,14 @@ def u_to_utf8(dfa, base=0):
             else:
                 assert isinstance(label, str)
                 label8 = label.encode("utf8")
+                cur = src
                 for i, byte in enumerate(label8):
                     if i < len(label8) - 1:
                         st = next(c)
-                        dfa.add_transition(src, byte, st)
-                        src = st
+                        dfa.add_transition(cur, byte, st)
+                        cur = st
                     else:
-                        dfa.add_transition(src, byte, dest)
+                        dfa.add_transition(cur, byte, dest)
                 del trans[label]
 
 
@@ -503,20 +499,29 @@ def product(dfa1, op, dfa2):
     start = (dfa1.start(), dfa2.start())
     dfa = DFA(start)
     stack = [start]
+    seen = {start}
+    # A None component is the implicit dead sink of that automaton, so labels
+    # present in only one automaton are still followed (needed for union).
+    # With "and", pairs holding a dead side are dropped below.
     while stack:
         src = stack.pop()
         state1, state2 = src
-        trans1 = set(dfa1.transitions[state1])
-        trans2 = set(dfa2.transitions[state2])
-        for label in trans1.intersection(trans2):
-            state1 = dfa1.next_state(state1, label)
-            state2 = dfa2.next_state(state2, label)
-            if op(state1 is not None, state2 is not None):
-                dest = (state1, state2)
+        if op(dfa1.is_final(state1), dfa2.is_final(state2)):
+            dfa.add_final_state(src)
+        labels = set()
+        if state1 is not None:
+            labels.update(dfa1.transitions.get(state1, {}))
+        if state2 is not None:
+            labels.update(dfa2.transitions.get(state2, {}))
+        for label in labels:
+            dest1 = dfa1.next_state(state1, label) if state1 is not None else None
+            dest2 = dfa2.next_state(state2, label) if state2 is not None else None
+            if op(dest1 is not None, dest2 is not None):
+                dest = (dest1, dest2)
                 dfa.add_transition(src, label, dest)
-                stack.append(dest)
-                if op(dfa1.is_final(state1), dfa2.is_final(state2)):
-                    dfa.add_final_state(dest)
+                if dest not in seen:
+                    seen.add(dest)
+                    stack.append(dest)
     return dfa
 
 

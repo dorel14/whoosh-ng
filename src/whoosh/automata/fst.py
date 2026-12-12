@@ -592,21 +592,33 @@ class BaseCursor:
         raise NotImplementedError
 
     def skip_to(self, key):
-        """Moves the cursor to the path represented by the given key bytes."""
+        """Moves the cursor to the first key greater than or equal to the given
+        key bytes, walking forward in key order from the current position.
+        Returns True if the cursor is positioned on such a key, False if it ran
+        past the end of the graph.
+        """
 
+        if isinstance(key, str):
+            key = key.encode("utf-8")
+        elif not isinstance(key, bytes):
+            key = emptybytes.join(key)  # a sequence of label bytes
+
+        _is_active = self.is_active
         _accept = self.accept
-        _prefix = self.prefix
+        _stopped = self.stopped
+        _follow = self.follow
         _next_arc = self.next_arc
+        _prefix_bytes = self.prefix_bytes
 
-        keylist = list(key)
-        while True:
-            if _accept():
-                thiskey = list(_prefix())
-                if keylist == thiskey:
-                    return True
-                elif keylist > thiskey:
-                    return False
-            _next_arc()
+        # Same traversal order as flatten(), stopping at the first key >= key
+        while _is_active():
+            if _accept() and _prefix_bytes() >= key:
+                return True
+            if not _stopped():
+                _follow()
+            else:
+                _next_arc()
+        return False
 
     def flatten(self):
         """Yields the keys in the graph, starting at the current position."""
@@ -729,7 +741,8 @@ class Cursor(BaseCursor):
 
         v = self.sums[-1]
         current = stack[-1]
-        if current.value:
+        # Compare with None: an empty list (or 0) is a stored value, not "no value"
+        if current.value is not None:
             v = vtype.add(v, current.value)
         if current.accept and current.acceptval is not None:
             v = vtype.add(v, current.acceptval)
@@ -862,7 +875,7 @@ class UncompiledNode:
                     d.update(pack_long(arc.target))
                 else:
                     d.update(b"z")
-                if arc.value:
+                if arc.value is not None:  # [] and 0 are real values
                     d.update(vtype.to_bytes(arc.value))
                 if arc.accept:
                     d.update(b"T")
@@ -1080,7 +1093,6 @@ class GraphWriter:
 
         if not self._infield:
             raise Exception(f"Inserted {key!r} before starting a field")
-        self._inserted = True
         key = to_labels(key)  # Python 3 sucks
 
         vtype = self.vtype
@@ -1090,6 +1102,14 @@ class GraphWriter:
             raise KeyError(f"Can't store a null key {key!r}")
         if lastkey and lastkey > key:  # pyright: ignore[reportOperatorIssue]  # bytes/tuple comparison by design
             raise KeyError(f"Keys out of order {lastkey!r}..{key!r}")
+        # Validate the value before touching any state, so a rejected insert
+        # leaves the node stack consistent (finish_field/close still work)
+        if vtype:
+            if value is not None and not vtype.is_valid(value):
+                raise ValueError(f"{value!r} is not valid for {vtype}")
+        elif value:
+            raise Exception(f"Value {value!r} but no value type")
+        self._inserted = True
 
         # Find the common prefix shared by this key and the previous one
         prefixlen = 0
@@ -1111,9 +1131,6 @@ class GraphWriter:
         lastnode.accept = True
 
         if vtype:
-            if value is not None and not vtype.is_valid(value):
-                raise ValueError(f"{value!r} is not valid for {vtype}")
-
             # Push value commonalities through the tree
             common = None
             for i in range(1, prefixlen + 1):
@@ -1135,8 +1152,6 @@ class GraphWriter:
                 lastnode.value = self.merge(lastnode.value, value)  # pyright: ignore[reportOptionalCall]  # merge can return None for sentinel values
             else:
                 nodes[prefixlen].set_last_value(key[prefixlen], value)
-        elif value:
-            raise Exception(f"Value {value!r} but no value type")
 
         self.lastkey = key
 

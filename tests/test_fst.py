@@ -527,6 +527,33 @@ def test_base_cursor_skip_to_generic() -> None:
     assert cur.prefix_bytes() == b"a"
 
 
+def test_base_cursor_skip_to_bytes_keys() -> None:
+    r = word_graph(["a", "c", "e"])
+    # exact match
+    cur = r.cursor()
+    assert fst.BaseCursor.skip_to(cur, b"c")
+    assert cur.prefix_bytes() == b"c"
+    # between keys: positioned on the next greater key
+    cur = r.cursor()
+    assert fst.BaseCursor.skip_to(cur, b"b")
+    assert cur.prefix_bytes() == b"c"
+    # before the first key
+    cur = r.cursor()
+    assert fst.BaseCursor.skip_to(cur, b"")
+    assert cur.prefix_bytes() == b"a"
+    # past the last key
+    cur = r.cursor()
+    assert not fst.BaseCursor.skip_to(cur, b"z")
+    assert not cur.is_active()
+
+
+def test_base_cursor_skip_to_nested_keys() -> None:
+    r = word_graph(["ab", "abc", "b"])
+    cur = r.cursor()
+    assert fst.BaseCursor.skip_to(cur, b"abb")
+    assert cur.prefix_bytes() == b"abc"
+
+
 def test_cursor_peek_key() -> None:
     r = word_graph()
     cur = r.cursor()
@@ -886,3 +913,38 @@ def test_add_spelling_on_w3_index_sets_schema_flag() -> None:
     assert ix.schema["t"].spelling
     with ix.searcher() as s:
         assert "hello" in s.suggest("t", "helo")
+
+
+def test_failed_insert_leaves_writer_usable() -> None:
+    st = RamStorage()
+    gw = fst.GraphWriter(st.create_file("g"))  # no vtype
+    gw.start_field("f")
+    gw.insert("abc")
+    with pytest.raises(Exception, match="no value type"):
+        gw.insert("abd", 5)
+    gw.insert("abe")
+    gw.finish_field()  # used to raise AssertionError
+    gw.close()
+    r = fst.GraphReader(st.open_file("g"))
+    assert list(r.cursor().flatten()) == [b"abc", b"abe"]
+
+
+def test_failed_insert_invalid_value_leaves_writer_usable() -> None:
+    st = RamStorage()
+    gw = fst.GraphWriter(st.create_file("g"), vtype=fst.IntValues)
+    gw.start_field("f")
+    gw.insert("abc", 1)
+    with pytest.raises(ValueError, match="not valid"):
+        gw.insert("abd", -1)
+    gw.insert("abe", 2)
+    gw.finish_field()
+    gw.close()
+    r = fst.GraphReader(st.open_file("g"), vtype=fst.IntValues)
+    assert dict(r.cursor().flatten_v()) == {b"abc": 1, b"abe": 2}
+
+
+def test_int_list_values_empty_list_roundtrip() -> None:
+    items = [("a", []), ("ab", []), ("b", [1, 2]), ("c", [])]
+    r = build({"f": items}, vtype=fst.IntListValues)
+    got = dict(r.cursor().flatten_v())
+    assert got == {b"a": [], b"ab": [], b"b": [1, 2], b"c": []}

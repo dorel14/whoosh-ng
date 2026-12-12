@@ -286,14 +286,10 @@ class TestCompressedBlock:
         r = _roundtrip(col, {0: b"a", 3: b"d"}, 4, head=b"")
         assert list(r) == [b"a", b"", b"", b"d"]
 
-    @pytest.mark.xfail(strict=True, reason="_get_block adds basepos to an already absolute offset")
     def test_nonzero_basepos(self) -> None:
         r = _roundtrip(columns.CompressedBlockColumn(), {0: b"a"}, 1, head=b"HEAD")
         assert r[0] == b"a"
 
-    @pytest.mark.xfail(
-        strict=True, reason="__getitem__ raises KeyError for a missing doc inside a block range"
-    )
     def test_missing_doc_inside_block(self) -> None:
         r = _roundtrip(columns.CompressedBlockColumn(), {0: b"a", 2: b"c"}, 3, head=b"")
         assert r[1] == b""
@@ -302,9 +298,6 @@ class TestCompressedBlock:
         r = _roundtrip(columns.CompressedBlockColumn(), {}, 0, head=b"")
         assert r[0] == b""
 
-    @pytest.mark.xfail(
-        strict=True, reason="__iter__ emits one filler too many before/after blocks (off by one)"
-    )
     def test_iter_leading_and_trailing_gap(self) -> None:
         col = columns.CompressedBlockColumn()
         r = _roundtrip(col, {2: b"c"}, 5, head=b"")
@@ -377,15 +370,11 @@ class TestWrapped:
         assert w.sort_key(0) == -4
         assert col is not None
 
-    @pytest.mark.xfail(
-        strict=True, reason="Writer reads child._typecode but child is a column Writer"
-    )
     def test_clamped_numeric_passes_in_range_values(self) -> None:
         col = columns.ClampedNumericColumn(columns.NumericColumn("B"))
         r = _roundtrip(col, {0: 0}, 1)
         assert r[0] == 0
 
-    @pytest.mark.xfail(strict=True, reason="clamp uses min(v, tmin)/max(v, tmax): swapped bounds")
     def test_clamped_numeric_clamps(self) -> None:
         col = columns.ClampedNumericColumn(columns.NumericColumn("B"))
         r = _roundtrip(col, {0: 300, 1: 7}, 2)
