@@ -5,9 +5,10 @@ remote ones such as Redis later).
 
 Conventions:
 
-- Values handed to a remote backend must be plain serialisable data (for
-  example ``bytes``, ``str``, numbers, lists, dicts). The memory backend
-  stores any object as is, so code meant to be portable must not rely on that.
+- Values handed to a remote backend must be ``bytes``, ``str`` or numbers
+  (:class:`~whoosh_modern.cache.redis_backend.RedisCacheBackend` stores
+  nothing else and returns ``bytes``). The memory backend stores any object
+  as is, so code meant to be portable must store ``bytes``.
 - Keys are namespaced by callers, for example ``"emb:<model>:<sha1>"``, so
   several consumers can share one backend without collisions.
 

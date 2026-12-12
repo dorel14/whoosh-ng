@@ -56,6 +56,21 @@ CacheRegistry.clear_all()
 
 `reset()` forgets every registration (useful in tests).
 
+## `RedisCacheBackend`
+
+Shares a cache between processes or machines, for example the query embeddings of several API workers. Install the extra: `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Values must be `bytes`, `str`, `int` or `float`; anything else raises `TypeError`. Nothing is pickled, because a shared Redis is not trusted input. `get()` returns `bytes`.
+- Every key gets the prefix (`"whoosh:"` by default). `clear()` deletes only the keys under that prefix, never the whole database.
+- `ttl` and `default_ttl` are in seconds. Eviction is done by the Redis server (`maxmemory-policy`), so `stats()["evictions"]` is always 0. `stats()["size"]` scans the prefix: do not call it in a hot path.
+- Pass `client=` to reuse an existing `redis.Redis` client.
+
 ## Caching embeddings
 
 `CachingEmbeddingProvider` wraps any provider. Vectors are stored as float32
