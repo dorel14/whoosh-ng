@@ -80,6 +80,14 @@ class RedisCacheBackend:
     def _key(self, key: str) -> str:
         return self._prefix + key
 
+    @staticmethod
+    def _check(value: Any) -> None:
+        # bool is an int subclass: refuse it, Redis would store b"True"
+        if isinstance(value, bool) or not isinstance(value, _ALLOWED_TYPES):
+            raise TypeError(
+                f"RedisCacheBackend stores bytes, str, int or float, not {type(value).__name__}"
+            )
+
     def get(self, key: str) -> bytes | None:
         """Return the stored bytes, or None on a miss or an expired entry."""
         value = self._client.get(self._key(key))
@@ -101,17 +109,41 @@ class RedisCacheBackend:
         Raises:
             TypeError: If ``value`` has another type.
         """
-        # bool is an int subclass: refuse it, Redis would store b"True"
-        if isinstance(value, bool) or not isinstance(value, _ALLOWED_TYPES):
-            raise TypeError(
-                f"RedisCacheBackend stores bytes, str, int or float, not {type(value).__name__}"
-            )
+        self._check(value)
         effective = ttl if ttl is not None else self._default_ttl
         if effective is None:
             self._client.set(self._key(key), value)
         else:
             # Milliseconds, at least 1: Redis rejects a zero expiry
             self._client.set(self._key(key), value, px=max(1, int(effective * 1000)))
+
+    def get_many(self, keys: list[str]) -> list[bytes | None]:
+        """Return the values of several keys in one round trip (``MGET``)."""
+        if not keys:
+            return []
+        values = list(self._client.mget([self._key(k) for k in keys]))
+        found = sum(v is not None for v in values)
+        with self._lock:
+            self._hits += found
+            self._misses += len(values) - found
+        return values
+
+    def set_many(self, items: dict[str, Any], ttl: float | None = None) -> None:
+        """Store several values in one round trip (a pipeline).
+
+        Raises:
+            TypeError: If a value is not ``bytes``, ``str``, ``int`` or ``float``.
+        """
+        for value in items.values():
+            self._check(value)
+        effective = ttl if ttl is not None else self._default_ttl
+        pipe = self._client.pipeline(transaction=False)
+        for key, value in items.items():
+            if effective is None:
+                pipe.set(self._key(key), value)
+            else:
+                pipe.set(self._key(key), value, px=max(1, int(effective * 1000)))
+        pipe.execute()
 
     def delete(self, key: str) -> None:
         """Remove a key; no error if it is missing."""

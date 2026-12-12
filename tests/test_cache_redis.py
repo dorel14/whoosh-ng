@@ -24,6 +24,7 @@ class FakeRedis:
     def __init__(self) -> None:
         self.data: dict[str, bytes] = {}
         self.expiry: dict[str, int] = {}
+        self.round_trips = 0
 
     def get(self, key: str) -> bytes | None:
         return self.data.get(key)
@@ -37,11 +38,32 @@ class FakeRedis:
         if px is not None:
             self.expiry[key] = px
 
+    def mget(self, keys: list[str]) -> list[bytes | None]:
+        self.round_trips += 1
+        return [self.data.get(k) for k in keys]
+
+    def pipeline(self, transaction: bool = True) -> FakePipeline:
+        return FakePipeline(self)
+
     def delete(self, *keys: str) -> int:
         return sum(self.data.pop(k, None) is not None for k in keys)
 
     def scan_iter(self, match: str = "*", count: int = 10) -> list[str]:
         return [k for k in self.data if fnmatch.fnmatchcase(k, match)]
+
+
+class FakePipeline:
+    def __init__(self, client: FakeRedis) -> None:
+        self.client = client
+        self.ops: list[tuple[str, Any, int | None]] = []
+
+    def set(self, key: str, value: Any, px: int | None = None) -> None:
+        self.ops.append((key, value, px))
+
+    def execute(self) -> None:
+        self.client.round_trips += 1
+        for key, value, px in self.ops:
+            self.client.set(key, value, px=px)
 
 
 def _backend(**kw: Any) -> tuple[RedisCacheBackend, FakeRedis]:
@@ -172,3 +194,30 @@ def test_against_real_redis() -> None:
     finally:
         backend.clear()
     assert backend.stats()["size"] == 0
+
+
+def test_get_many_and_set_many_use_one_round_trip() -> None:
+    backend, client = _backend(prefix="p:")
+    backend.set_many({"a": b"1", "b": "2"}, ttl=1.0)
+    assert client.round_trips == 1
+    assert client.expiry == {"p:a": 1000, "p:b": 1000}
+    assert backend.get_many(["a", "missing", "b"]) == [b"1", None, b"2"]
+    assert client.round_trips == 2
+    stats = backend.stats()
+    assert (stats["hits"], stats["misses"]) == (2, 1)
+    with pytest.raises(TypeError):
+        backend.set_many({"x": [1]})
+    assert backend.get_many([]) == []
+
+
+def test_embed_batch_uses_batched_backend_calls() -> None:
+    client = FakeRedis()
+    provider = _CountingProvider()
+    cached = CachingEmbeddingProvider(provider, RedisCacheBackend(client=client))
+    first = cached.embed_batch(["a", "bb", "a", "ccc"])
+    assert provider.calls == 3
+    assert client.round_trips == 2  # one MGET, one pipeline
+    again = cached.embed_batch(["ccc", "a", "bb"])
+    assert provider.calls == 3
+    assert client.round_trips == 3  # one MGET, nothing to store
+    np.testing.assert_array_equal(again[0], first[3])
