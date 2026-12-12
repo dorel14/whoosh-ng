@@ -46,7 +46,7 @@ class FSA:
         for trans in self.transitions.values():
             for dest in trans.values():
                 # NFA targets are sets of states, DFA targets are single states
-                if isinstance(dest, (set, frozenset)):
+                if isinstance(dest, set | frozenset):
                     stateset.update(dest)
                 else:
                     stateset.add(dest)
