@@ -255,6 +255,17 @@ fragments = hit.highlights(
 )
 ```
 
+## Async Search
+
+`Index.asearch()` runs the search in a worker thread (`asyncio.to_thread`):
+
+```python
+results = await ix.asearch("title:hello", limit=10)
+print(results[0]["title"])
+```
+
+A string query is parsed on the first `TEXT` field. `weighting` and `closereader` go to the searcher; the other keyword arguments (`limit`, `filter`, `sortedby`...) go to `Searcher.search()`. The searcher stays open while the results are in use, so hits and stored fields can be read; it is closed when the results are garbage collected.
+
 ## Time-Limited Searches
 
 ```python

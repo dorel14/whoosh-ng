@@ -187,6 +187,17 @@ for hit in results:
     print(hit.highlights("content", top=2))
 ```
 
+## Recherche asynchrone
+
+`Index.asearch()` exécute la recherche dans un thread (`asyncio.to_thread`) :
+
+```python
+results = await ix.asearch("title:hello", limit=10)
+print(results[0]["title"])
+```
+
+Une requête texte est analysée sur le premier champ `TEXT`. `weighting` et `closereader` vont au searcher ; les autres arguments nommés (`limit`, `filter`, `sortedby`...) vont à `Searcher.search()`. Le searcher reste ouvert tant que les résultats sont utilisés, pour lire les hits et les champs stockés ; il est fermé quand les résultats sont libérés par le ramasse-miettes.
+
 ## Recherches à temps limité
 
 ```python
