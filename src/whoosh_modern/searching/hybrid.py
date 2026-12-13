@@ -15,10 +15,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from whoosh.qparser import QueryParser
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorHit, VectorProvider
 from whoosh_modern.reranking.base import BaseReranker
+from whoosh_modern.searching.parsing import parse_query
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
 
@@ -143,7 +143,8 @@ class HybridSearcher:
         """Run a hybrid search and return fused results.
 
         Args:
-            query: Text query for BM25 search, or a pre-parsed Query object.
+            query: Text query for BM25 search (searched in every TEXT
+                field), or a pre-parsed Query object.
             query_vector: Optional query vector for vector search. If
                 ``None``, only BM25 results are used.
             limit: Maximum number of fused results to return.
@@ -172,9 +173,7 @@ class HybridSearcher:
         if not (0.0 <= alpha <= 1.0):
             raise ValueError(f"alpha must be in [0, 1], got {alpha}")
 
-        schema = self._searcher.schema
-        parser = QueryParser(schema.names()[0] if schema else "content", schema)
-        parsed_query = parser.parse(query) if isinstance(query, str) else query
+        parsed_query = parse_query(query, self._searcher.schema)
 
         fetch = limit
         if self._reranker is not None and rerank_top_n is not None:

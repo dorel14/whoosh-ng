@@ -71,6 +71,7 @@ const sidebars: SidebarsConfig = {
       'modern/stemming-providers',
       'modern/auto-indexing',
       'modern/search-application',
+      'modern/multi-index-search',
       'modern/storage-providers',
       'modern/embeddings',
       'modern/cache',
