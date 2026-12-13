@@ -110,12 +110,15 @@ class RedisCacheBackend:
             TypeError: If ``value`` has another type.
         """
         self._check(value)
+        self._client.set(self._key(key), value, px=self._px(ttl))
+
+    def _px(self, ttl: float | None) -> int | None:
+        """Return the expiry in milliseconds, or None for no expiry."""
         effective = ttl if ttl is not None else self._default_ttl
         if effective is None:
-            self._client.set(self._key(key), value)
-        else:
-            # Milliseconds, at least 1: Redis rejects a zero expiry
-            self._client.set(self._key(key), value, px=max(1, int(effective * 1000)))
+            return None
+        # At least 1 ms: Redis rejects a zero expiry
+        return max(1, int(effective * 1000))
 
     def get_many(self, keys: list[str]) -> list[bytes | None]:
         """Return the values of several keys in one round trip (``MGET``)."""
@@ -136,13 +139,10 @@ class RedisCacheBackend:
         """
         for value in items.values():
             self._check(value)
-        effective = ttl if ttl is not None else self._default_ttl
+        px = self._px(ttl)
         pipe = self._client.pipeline(transaction=False)
         for key, value in items.items():
-            if effective is None:
-                pipe.set(self._key(key), value)
-            else:
-                pipe.set(self._key(key), value, px=max(1, int(effective * 1000)))
+            pipe.set(self._key(key), value, px=px)
         pipe.execute()
 
     def delete(self, key: str) -> None:
