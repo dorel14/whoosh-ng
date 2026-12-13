@@ -72,6 +72,7 @@ from whoosh.analysis.analyzers import (
     StandardAnalyzer,
     StemmingAnalyzer,
 )
+from whoosh.analysis.cjk import CJKAnalyzer, CJKBigramTokenizer
 from whoosh.analysis.filters import (
     STOP_WORDS,
     CharsetFilter,

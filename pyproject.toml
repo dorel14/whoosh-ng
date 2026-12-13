@@ -142,6 +142,9 @@ profiling = [
 fast-stemming = [
   "pystemmer",
 ]
+snowball = [
+  "snowballstemmer>=3.0",
+]
 
 [project.entry-points."whoosh_ng.plugins"]
 whoosh_autocomplete = "whoosh_modern.autocomplete.plugin:AutocompletePlugin"

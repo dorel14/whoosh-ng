@@ -26,13 +26,51 @@
 # those of the authors and should not be interpreted as representing official
 # policies, either expressed or implied, of Matt Chaput.
 
+import warnings
+
 from whoosh.analysis.filters import Filter
 from whoosh.lang.dmetaphone import double_metaphone
 from whoosh.lang.porter import stem
 from whoosh.util.cache import lfu_cache, unbound_cache
 
 # Current version of the Snowball ports (see StemFilter.snowball_version).
-SNOWBALL_VERSION = 2
+SNOWBALL_VERSION = 3
+
+
+class StemmerVersionWarning(UserWarning):
+    """The installed stemming library differs from the one an index was built with.
+
+    A new library version may stem some words differently, so queries can miss
+    documents indexed with the old stems until the index is rebuilt.
+    """
+
+
+def stemmer_library_version(dist):
+    """Return the installed version of the distribution ``dist``, or None."""
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version(dist)
+    except PackageNotFoundError:
+        return None
+
+
+def warn_if_stemmer_library_changed(dist, saved):
+    """Warn with :class:`StemmerVersionWarning` if ``dist`` changed since ``saved``.
+
+    :param dist: the distribution name, for example ``"PyStemmer"``.
+    :param saved: the version recorded when the stemmer was saved, or None when
+        it was saved before versions were recorded (no warning then).
+    """
+    current = stemmer_library_version(dist)
+    if saved is not None and current is not None and saved != current:
+        warnings.warn(
+            f"This index was built with {dist} {saved} but {dist} {current} is "
+            "installed: some words may now get different stems. Rebuild the index "
+            "with a new schema to use the new stems everywhere.",
+            StemmerVersionWarning,
+            stacklevel=4,
+        )
 
 
 class StemFilter(Filter):
@@ -126,7 +164,7 @@ class StemFilter(Filter):
         if self.lang:
             from whoosh.lang import stemmer_for_language
 
-            stemfn = stemmer_for_language(self.lang, legacy=self.snowball_version < 2)
+            stemfn = stemmer_for_language(self.lang, snowball_version=self.snowball_version)
         else:
             stemfn = self.stemfn
 
@@ -181,6 +219,9 @@ class PyStemmerFilter(StemFilter):
         self.lang = lang
         self.ignore = frozenset() if ignore is None else frozenset(ignore)
         self.cachesize = cachesize
+        # Pickled with the schema: a later PyStemmer version may stem
+        # differently, so unpickling compares it with the installed one.
+        self.library_version = stemmer_library_version("PyStemmer")
         self._stem = self._get_stemmer_fn()
 
     def algorithms(self):
@@ -220,8 +261,11 @@ class PyStemmerFilter(StemFilter):
             del state["cache"]
 
         self.__dict__.update(state)
+        if "library_version" not in state:
+            self.library_version = None
         # Set the _stem attribute
         self._stem = self._get_stemmer_fn()
+        warn_if_stemmer_library_changed("PyStemmer", self.library_version)
 
 
 class DoubleMetaphoneFilter(Filter):

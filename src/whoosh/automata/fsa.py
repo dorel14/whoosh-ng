@@ -278,7 +278,7 @@ class DFA(FSA):
             label = self.find_next_edge(state, label, asbytes=asbytes)
             if label is not None:
                 # With asbytes, labels are ints (byte values)
-                path += bytes([label]) if asbytes else label
+                path += bytes([int(label)]) if asbytes else label
                 state = self.next_state(state, label)
                 if self.is_final(state):
                     return path

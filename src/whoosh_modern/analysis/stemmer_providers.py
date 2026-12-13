@@ -4,6 +4,7 @@ Provides:
 - StemmerProvider protocol
 - InternalStemmerProvider
 - PyStemmerProvider
+- SnowballStemmerProvider
 - Auto-detection logic
 - Compatibility validation
 
@@ -36,7 +37,12 @@ import logging
 from collections.abc import Callable
 from typing import Any, Protocol, cast, runtime_checkable
 
-from whoosh.analysis.morph import PyStemmerFilter
+from whoosh.analysis.morph import (
+    SNOWBALL_VERSION,
+    PyStemmerFilter,
+    stemmer_library_version,
+    warn_if_stemmer_library_changed,
+)
 from whoosh.lang import stemmer_for_language
 from whoosh.lang.porter import stem as porter_stem
 
@@ -88,7 +94,28 @@ class InternalStemmerProvider:
             language: Language code for the stemmer (default: "english").
         """
         self._language = language
+        # Pickled with the provider so an index keeps the Snowball port it was
+        # built with (see whoosh.analysis.morph.SNOWBALL_VERSION).
+        self._snowball_version = SNOWBALL_VERSION
         self._stem_fn = self._load_stem_fn(language)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Return the picklable state: the language and the Snowball version.
+
+        The stem function is rebuilt on load. Pickling it would store a bound
+        method, which the index's safe unpickler refuses.
+        """
+        return {"_language": self._language, "_snowball_version": self._snowball_version}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Rebuild the stem function for the saved language and version."""
+        if "_stem_fn" in state:
+            # Pickled by an older version with the stemmer itself.
+            self.__dict__.update(state)
+            return
+        self._language = state["_language"]
+        self._snowball_version = state.get("_snowball_version", 1)
+        self._stem_fn = self._load_stem_fn(self._language)
 
     def _load_stem_fn(self, language: str) -> Callable[[str], str]:
         """Load the appropriate stem function for the language.
@@ -106,7 +133,10 @@ class InternalStemmerProvider:
             A callable that stems a single word.
         """
         try:
-            return cast(Callable[[str], str], stemmer_for_language(language))
+            return cast(
+                Callable[[str], str],
+                stemmer_for_language(language, snowball_version=self._snowball_version),
+            )
         except Exception:  # NoStemmer and any lazy-import failure
             logger.warning("No stemmer available for %r, falling back to English Porter", language)
             return cast(Callable[[str], str], porter_stem)
@@ -200,6 +230,91 @@ class PyStemmerProvider:
         return self._language
 
 
+class SnowballStemmerProvider:
+    """Stemmer from ``snowballstemmer``, the official pure-Python Snowball build.
+
+    It follows the current reference algorithms (36 languages) without a C
+    extension. The library version is pickled with the provider: when an index
+    is opened with another installed version, a
+    :class:`~whoosh.analysis.morph.StemmerVersionWarning` says that stems may
+    differ until the index is rebuilt.
+
+    Attributes:
+        _language: The language name or code given to ``snowballstemmer``.
+        _library_version: The ``snowballstemmer`` version the provider was
+            created with.
+        _stemmer: The underlying ``snowballstemmer`` stemmer (not pickled).
+    """
+
+    def __init__(self, language: str = "english") -> None:
+        """Initialize the SnowballStemmerProvider.
+
+        Args:
+            language: Language name or ISO code, as ``snowballstemmer.algorithms()``
+                lists them (default: "english").
+
+        Raises:
+            ImportError: If snowballstemmer is not installed.
+            KeyError: If snowballstemmer has no stemmer for ``language``.
+        """
+        self._language = language
+        self._library_version = stemmer_library_version("snowballstemmer")
+        self._stemmer = self._load_stemmer(language)
+
+    @staticmethod
+    def _load_stemmer(language: str) -> Any:
+        """Create the ``snowballstemmer`` stemmer for ``language``.
+
+        Args:
+            language: Language name or ISO code.
+
+        Returns:
+            A stemmer exposing ``stemWord``.
+
+        Raises:
+            ImportError: If snowballstemmer is not installed.
+        """
+        try:
+            import snowballstemmer  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
+        except ImportError:
+            raise ImportError(
+                "snowballstemmer is not installed. Install it with: pip install whoosh-ng[snowball]"
+            ) from None
+        return snowballstemmer.stemmer(language)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Return the picklable state (the stemmer is rebuilt on load)."""
+        return {"_language": self._language, "_library_version": self._library_version}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Rebuild the stemmer and warn if the library version changed."""
+        self._language = state["_language"]
+        self._library_version = state.get("_library_version")
+        self._stemmer = self._load_stemmer(self._language)
+        warn_if_stemmer_library_changed("snowballstemmer", self._library_version)
+
+    def stem(self, word: str) -> str:
+        """Stem a word with snowballstemmer.
+
+        Args:
+            word: The word to stem.
+
+        Returns:
+            The stemmed word.
+        """
+        return cast(str, self._stemmer.stemWord(word))
+
+    @property
+    def name(self) -> str:
+        """Return the stemmer provider name ("snowballstemmer")."""
+        return "snowballstemmer"
+
+    @property
+    def language(self) -> str:
+        """Return the language code for this stemmer."""
+        return self._language
+
+
 class IdentityStemmerProvider:
     """No-op stemmer for testing/compatibility.
 
@@ -229,6 +344,54 @@ class IdentityStemmerProvider:
 
 
 _registry: dict[str, StemmerProvider] = {}
+
+
+class ProviderStemFunction:
+    """Picklable stem function that calls ``provider.stem``.
+
+    ``StemFilter`` pickles its stem function into the index schema. A bound
+    method such as ``provider.stem`` is refused by the index's safe unpickler,
+    so analyzers built from a provider use this wrapper instead. A custom
+    provider must live in a module registered with
+    :func:`whoosh.util.safe_pickle.register_safe_module` to be reopened.
+
+    Attributes:
+        provider: The wrapped stemmer provider.
+    """
+
+    def __init__(self, provider: StemmerProvider) -> None:
+        """Wrap ``provider``.
+
+        Args:
+            provider: Any object with a ``stem(word)`` method.
+        """
+        self.provider = provider
+
+    def __call__(self, word: str) -> str:
+        """Stem ``word`` with the wrapped provider.
+
+        Args:
+            word: The word to stem.
+
+        Returns:
+            The stemmed word.
+        """
+        return self.provider.stem(word)
+
+    def _key(self) -> tuple[type, Any]:
+        """Return the provider type and language, which define its stems."""
+        return type(self.provider), getattr(self.provider, "language", None)
+
+    def __eq__(self, other: object) -> bool:
+        """Two wrappers are equal when they wrap the same kind of provider and language.
+
+        This keeps a schema equal to its unpickled copy.
+        """
+        return isinstance(other, ProviderStemFunction) and other._key() == self._key()
+
+    def __hash__(self) -> int:
+        """Hash consistently with ``__eq__``."""
+        return hash(self._key())
 
 
 def register_stemmer(name: str) -> Callable:
@@ -263,7 +426,8 @@ def get_stemmer(
     """Get a stemmer provider by backend name.
 
     Args:
-        backend: "auto", "internal", "pystemmer", or a registered name.
+        backend: "auto", "internal", "pystemmer", "snowballstemmer", or a
+            registered name.
         language: Language code for the stemmer.
 
     Returns:
@@ -278,6 +442,8 @@ def get_stemmer(
         return InternalStemmerProvider(language)
     elif backend == "pystemmer":
         return PyStemmerProvider(language)
+    elif backend == "snowballstemmer":
+        return SnowballStemmerProvider(language)
     elif backend in _registry:
         return _registry[backend]
     else:
@@ -319,9 +485,26 @@ def list_available_backends() -> dict[str, str]:
     backends = {
         "internal": "available",
         "pystemmer": "available" if _is_pystemmer_available() else "not installed",
+        "snowballstemmer": (
+            "available" if _is_module_available("snowballstemmer") else "not installed"
+        ),
     }
     backends.update({name: "registered" for name in _registry})
     return backends
+
+
+def _is_module_available(module: str) -> bool:
+    """Check whether ``module`` can be imported without importing it.
+
+    Args:
+        module: Top-level module name.
+
+    Returns:
+        True if the module is installed.
+    """
+    from importlib.util import find_spec
+
+    return find_spec(module) is not None
 
 
 def _is_pystemmer_available() -> bool:
