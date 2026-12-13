@@ -76,3 +76,30 @@ def test_cached_positions_and_plain_call() -> None:
     # Whoosh reuses one Token object, so read pos while iterating.
     assert [t.pos for t in analyzer("running cats", positions=True)] == [0, 1]
     assert CachedStemmingAnalyzer()("x", positions=True) == []
+
+
+def test_cached_analyzer_keeps_every_token() -> None:
+    """Plain calls return every token, not N copies of the last reused Token."""
+    from whoosh.analysis import LanguageAnalyzer
+    from whoosh_modern.analysis import CachedStemmingAnalyzer
+
+    analyzer = CachedStemmingAnalyzer(LanguageAnalyzer("en"))
+    assert analyzer("running cats quickly") == ["run", "cat", "quick"]
+    assert analyzer("running cats quickly") == ["run", "cat", "quick"]  # cached
+
+
+def test_multilingual_preset_indexes_every_word() -> None:
+    """The multilingual analyzer indexes each word, not only the last one."""
+    from whoosh import fields
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh_modern.analysis import AnalyzerPresets
+
+    storage = RamStorage()
+    ix = storage.create_index(
+        fields.Schema(body=fields.TEXT(analyzer=AnalyzerPresets.multilingual()))
+    )
+    with ix.writer() as writer:
+        writer.add_document(body="running cats quickly")
+    with storage.open_index().searcher() as searcher:
+        lexicon = set(searcher.lexicon("body"))
+    assert {b"run", b"cat"} <= lexicon

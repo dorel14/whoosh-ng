@@ -54,7 +54,8 @@ class MultiLanguageAnalyzer:
         """
         tokens: list[Any] = []
         for analyzer in self._analyzers:
-            tokens.extend(analyzer(text, **kwargs))
+            # Whoosh tokenizers reuse one Token object: copy each one.
+            tokens.extend(token.copy() for token in analyzer(text, **kwargs))
         return tokens
 
 
