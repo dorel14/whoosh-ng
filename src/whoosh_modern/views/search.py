@@ -25,10 +25,16 @@ from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
 from whoosh_modern.data_sources._async_bridge import close_async_iterator, iter_async_batches
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
-from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
+from whoosh_modern.exceptions import SchemaDriftError, SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
 from whoosh_modern.schema_contract import FieldSpec, QualityReport
-from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
+from whoosh_modern.schema_discovery import (
+    SchemaDiff,
+    coerce_for_field,
+    compare_schemas,
+    resolve_field_type,
+    schema_fingerprint,
+)
 from whoosh_modern.validation import ValidationFramework, ValidationResult
 
 logger = logging.getLogger(__name__)
@@ -176,6 +182,7 @@ class SearchView:
         schema_mode: str = "merge",
         exclude: Iterable[str] | None = None,
         on_quality_issue: Callable[[str, Any, Exception], None] | None = None,
+        on_drift: str = "warn",
     ) -> None:
         """Initialize a SearchView.
 
@@ -203,14 +210,19 @@ class SearchView:
                 (``"merge"``/``"discover"``).
             on_quality_issue: Called as ``callback(field, raw_value, error)``
                 for each value a ``FieldSpec`` rejects.
+            on_drift: What :meth:`refresh` does when the source schema no
+                longer matches the index (see :meth:`schema_drift`):
+                ``"warn"`` (default) logs and goes on, ``"raise"`` refuses
+                the refresh with :class:`~whoosh_modern.exceptions.SchemaDriftError`
+                (rebuild to apply the new schema), ``"ignore"`` skips the check.
 
         Raises:
-            ValueError: If ``schema_mode`` is unknown, or ``"discover"`` is
-                combined with ``fields``.
+            ValueError: If ``schema_mode`` or ``on_drift`` is unknown, or
+                ``"discover"`` is combined with ``fields``.
         """
         self.name = name
         self.source = source
-        self.fields = fields or {}
+        self.fields = dict(fields or {})
         self.facets = facets or {}
         self.incremental_field = incremental_field
         self.strict = strict
@@ -230,6 +242,9 @@ class SearchView:
         self.schema_mode = schema_mode
         self.exclude = frozenset(exclude or ())
         self.on_quality_issue = on_quality_issue
+        if on_drift not in ("warn", "raise", "ignore"):
+            raise ValueError(f"on_drift must be warn|raise|ignore, got {on_drift!r}")
+        self.on_drift = on_drift
         self._specs: dict[str, FieldSpec] = {
             name: spec for name, spec in self.fields.items() if isinstance(spec, FieldSpec)
         }
@@ -344,12 +359,17 @@ class SearchView:
 
         Raises:
             RuntimeError: If the index has not been built yet.
+            SchemaDriftError: If the source schema drifted and ``on_drift``
+                is ``"raise"``; nothing is written.
         """
         if self._index is None or self._index_path is None:
             raise RuntimeError("Index not built yet, call build() first")
 
         if not self.incremental_field:
             return 0
+
+        if self.on_drift != "ignore":
+            self._apply_drift_policy(self._drift_from(self._rediscover()))
 
         since = self._last_sync_value if self._last_sync_value else datetime.min
 
@@ -489,6 +509,8 @@ class SearchView:
 
         Raises:
             RuntimeError: If the index has not been built yet.
+            SchemaDriftError: If the source schema drifted and ``on_drift``
+                is ``"raise"``; nothing is written.
         """
         if not _is_async_source(self.source) or not hasattr(self.source, "aiter_changes"):
             return await asyncio.to_thread(self.refresh)
@@ -496,6 +518,9 @@ class SearchView:
             raise RuntimeError("Index not built yet, call build() first")
         if not self.incremental_field:
             return 0
+        if self.on_drift != "ignore":
+            self._reset_source_schema()
+            self._apply_drift_policy(self._drift_from(await self._adiscover()))
 
         since = self._last_sync_value if self._last_sync_value else datetime.min
         tracker = _Watermark(self.incremental_field)
@@ -661,6 +686,94 @@ class SearchView:
         """
         return self._quality
 
+    def schema_drift(self) -> SchemaDiff:
+        """Compare the schema the source gives now with the index schema.
+
+        The source schema is discovered again (sources that cache it are
+        asked to forget it through ``reset_schema()``) and goes through the same
+        ``fields``/``exclude``/``schema_mode`` rules as :meth:`build`. In
+        ``"contract"`` mode only required contract fields the source no longer
+        provides count, reported as ``removed``. A source with nothing to
+        sample reports no drift.
+
+        Returns:
+            The difference (falsy when the schemas match).
+
+        Raises:
+            RuntimeError: If the index has not been built yet.
+        """
+        return self._drift_from(self._rediscover())
+
+    def _reset_source_schema(self) -> None:
+        """Make the source discover its schema again (``reset_schema()``, if any)."""
+        reset = getattr(self.source, "reset_schema", None)
+        if callable(reset):
+            reset()
+
+    def _rediscover(self) -> Schema:
+        """Discover the source schema again, bypassing the source's cache.
+
+        Returns:
+            The schema the source gives now.
+        """
+        self._reset_source_schema()
+        return cast(Schema, self.source.discover_schema())
+
+    def _drift_from(self, discovered: Schema) -> SchemaDiff:
+        """Compute the drift between a freshly discovered schema and the index.
+
+        Args:
+            discovered: The schema the source gives now.
+
+        Returns:
+            The difference (falsy when the schemas match).
+
+        Raises:
+            RuntimeError: If the index has not been built yet.
+        """
+        if self._index is None:
+            raise RuntimeError("Index not built yet, call build() first")
+        if not list(discovered.names()):
+            return SchemaDiff()
+        if self.schema_mode == "contract":
+            return SchemaDiff(removed=tuple(self._missing_contract_fields(discovered)))
+        return compare_schemas(self._index.schema, self._apply_field_overrides(discovered))
+
+    def _apply_drift_policy(self, diff: SchemaDiff) -> None:
+        """Warn about or refuse a schema drift, as ``on_drift`` says.
+
+        Args:
+            diff: The drift found by :meth:`_drift_from`.
+
+        Raises:
+            SchemaDriftError: If there is a drift and ``on_drift`` is ``"raise"``.
+        """
+        if not diff:
+            return
+        if self.on_drift == "raise":
+            raise SchemaDriftError(
+                f"source schema drifted from index {self._index_path!r} ({diff.summary()}); "
+                "rebuild with on_schema_change='rebuild' to apply it, nothing was written",
+                diff=diff,
+            )
+        logger.warning("Source schema drifted from the index: %s", diff.summary())
+
+    def _missing_contract_fields(self, discovered: Schema) -> list[str]:
+        """List the required contract fields absent from a discovered schema.
+
+        Args:
+            discovered: The schema discovered from the source.
+
+        Returns:
+            Field names, in contract order.
+        """
+        names = set(discovered.names())
+        return [
+            name
+            for name, spec in self.fields.items()
+            if name not in names and (not isinstance(spec, FieldSpec) or spec.required)
+        ]
+
     def _check_contract(self, discovered: Schema) -> None:
         """In contract mode, check the source provides every required field.
 
@@ -675,14 +788,9 @@ class SearchView:
         """
         if self.schema_mode != "contract":
             return
-        names = set(discovered.names())
-        if not names:
+        if not list(discovered.names()):
             return
-        missing = [
-            name
-            for name, spec in self.fields.items()
-            if name not in names and (not isinstance(spec, FieldSpec) or spec.required)
-        ]
+        missing = self._missing_contract_fields(discovered)
         if missing:
             raise ValidationError(
                 f"source {getattr(self.source, 'name', self.source)!r} lacks contract "
@@ -787,7 +895,8 @@ class SearchView:
         """Store schema version and update timestamp in a sidecar JSON file.
 
         Writes ``schema_metadata.json`` inside the index directory so the
-        metadata does not become an extra searchable document.
+        metadata does not become an extra searchable document. It holds the
+        schema version, the index schema fingerprint and the update time.
         """
         if self._index is None or self._index_path is None:
             return
@@ -798,6 +907,7 @@ class SearchView:
                 json.dumps(
                     {
                         "schema_version": self.schema_version,
+                        "schema_fingerprint": schema_fingerprint(self._index.schema),
                         "updated_at": time.time(),
                     }
                 )
@@ -825,10 +935,16 @@ class SearchView:
             return False
 
     def evolve_schema(self, new_fields: dict[str, Any]) -> None:
-        """Evolve the schema by adding new fields without a full reindex.
+        """Add fields to the index without a full reindex.
+
+        Fields already in the index are left alone. The added fields are
+        also recorded in :attr:`fields`, so later refreshes fill them and
+        :meth:`schema_drift` does not report them, and the schema
+        fingerprint in the index metadata is updated. Existing documents
+        stay without the new fields until they are updated or reindexed.
 
         Args:
-            new_fields: Dict of field_name -> Whoosh field type to add.
+            new_fields: Field name -> Whoosh field (instance, class or alias).
 
         Raises:
             RuntimeError: If the index has not been built yet.
@@ -836,19 +952,25 @@ class SearchView:
         if self._index is None or self._index_path is None:
             raise RuntimeError("Index not built yet, call build() first")
 
-        assert self._schema is not None
-        existing_fields = {name for name, _ in self._schema.items()}
-        fields_to_add = {name: ft for name, ft in new_fields.items() if name not in existing_fields}
-
+        existing_fields = set(self._index.schema.names())
+        fields_to_add = {
+            name: resolve_field_type(ft)
+            for name, ft in new_fields.items()
+            if name not in existing_fields
+        }
         if not fields_to_add:
             return
-
-        from whoosh.index import open_dir
 
         ix = open_dir(self._index_path)
         with ix.writer() as writer:
             for field_name, field_type in fields_to_add.items():
-                try:
-                    writer.add_field(field_name, field_type)
-                except Exception:
-                    logger.debug("Could not add field %s", field_name, exc_info=True)
+                writer.add_field(field_name, field_type)
+        self._index = open_dir(self._index_path)
+        if self.schema_mode == "contract":
+            # Optional contract fields: older sources need not provide them.
+            specs = {name: FieldSpec(ft, required=False) for name, ft in fields_to_add.items()}
+            self.fields.update(specs)
+            self._specs.update(specs)
+        else:
+            self.fields.update(fields_to_add)
+        self._store_schema_metadata()

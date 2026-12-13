@@ -208,6 +208,28 @@ is left out of `year` and kept in `year_raw`.
 - A plain field (not a `FieldSpec`) still raises `ValidationError` on a value it cannot hold.
 - `QualityReport.sample_limit` (default 20) caps the distinct samples kept per field.
 
+## Schema drift
+
+The source can change after the index was built (a column added, dropped or retyped). `schema_drift()` discovers the source schema again and returns a `SchemaDiff` (`added`, `removed`, `changed`; falsy when the schemas match). Sources that cache their schema (pandas, polars, SQLAlchemy, Peewee, Tortoise, async SQLAlchemy) expose `reset_schema()`, called first so the source is read again.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # e.g. "added: author"
+```
+
+`on_drift` sets what `refresh()` and `arefresh()` do, before writing anything:
+
+| `on_drift` | Behaviour |
+|---|---|
+| `"warn"` (default) | Logs the drift and refreshes |
+| `"raise"` | Raises `SchemaDriftError` (a subclass of `SchemaMismatchError`, with `.diff`); nothing is written. Rebuild to apply the new schema |
+| `"ignore"` | No check |
+
+Any other value raises `ValueError`. The same `fields`, `exclude` and `schema_mode` rules as `build()` apply. In `contract` mode, only required contract fields the source no longer provides count, reported as `removed`.
+
+`schema_metadata.json` in the index directory holds `schema_version`, `schema_fingerprint` and `updated_at`.
+
 ## Facets
 
 Configure facet settings:
@@ -264,6 +286,8 @@ view.evolve_schema({
     "new_field": TEXT(stored=True),
 })
 ```
+
+Fields already in the index are left alone. The added fields are recorded in `view.fields` (as optional `FieldSpec` in `contract` mode), so later refreshes fill them and `schema_drift()` does not report them, and `schema_fingerprint` is updated. Existing documents stay without the new fields until they are updated or reindexed.
 
 ### Schema Version Checking
 
