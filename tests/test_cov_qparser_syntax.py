@@ -107,7 +107,7 @@ def test_group_list_api() -> None:
     g.insert(0, c)
     assert g.pop() is c
     g.reverse()
-    assert g[0] is b or g[0] is c
+    assert list(g) == [b, a, c]
     a.set_range(1, 2)
     b.set_range(3, 4)
     g2 = AndGroup([a, b])

@@ -125,15 +125,17 @@ def test_overlapping_categorizer_posting_path() -> None:
         assert cat.key_for(None, 2) is None
 
 
-def test_overlapping_categorizer_column_path() -> None:
+def test_overlapping_categorizer_sortable_keyword_uses_postings() -> None:
+    # A sortable KEYWORD stores one VarBytesColumn value per document, not a
+    # list, so the categorizer reads the postings instead of the column.
     schema = fields.Schema(t=fields.ID(stored=True), tag=fields.KEYWORD(sortable=True))
     ix = _index(schema, [{"t": "1", "tag": "a b"}, {"t": "2", "tag": "b"}])
     with ix.searcher() as s:
         cat = fc.OverlappingCategorizer(s, "tag")
-        if cat._use_column:
-            cat.set_searcher(s, 0)
-            assert list(cat.keys_for(None, 0))
-            cat.key_for(None, 0)
+        assert not cat._use_column
+        cat.set_searcher(s, 0)
+        assert sorted(cat.keys_for(None, 0)) == ["a", "b"]
+        assert cat.key_for(None, 1) == "b"
         r = s.search(_everything(), groupedby=sorting.FieldFacet("tag", allow_overlap=True))
         assert sorted(r.groups()["b"]) == [0, 1]
 
@@ -199,7 +201,10 @@ def test_date_range_facet() -> None:
     with ix.searcher() as s:
         f = sorting.DateRangeFacet("d", base, base + timedelta(days=20), timedelta(days=10))
         g = s.search(_everything(), groupedby=f).groups()
-        assert sorted(sum(g.values(), [])) == [0, 1]
+        assert g == {
+            (base, base + timedelta(days=10)): [0],
+            (base + timedelta(days=10), base + timedelta(days=20)): [1],
+        }
 
 
 def test_score_facet_and_multi() -> None:
