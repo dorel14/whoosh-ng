@@ -43,6 +43,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` takes a dict or keyword fields (`writer.add_document(id="1", body="...")`).
+Documents are buffered and written `batch_size` at a time; the buffer is written
+before any other operation and when the writer closes, and `cancel()` drops it.
+`doc_count` counts documents once their batch is written. `update_document()` and
+`delete_document(doc_id)` are the one-document forms of `update_batch()` and
+`delete_batch()` (they need a unique field, see below).
+
 ### Parameters
 
 | Parameter | Default | Description |
