@@ -37,6 +37,7 @@ import pickle
 import re
 import struct
 import sys
+import weakref
 from time import sleep, time
 from typing import Any
 
@@ -353,31 +354,47 @@ class Index:
 
         return Searcher(self.reader(), fromindex=self, **kwargs)
 
-    async def asearch(self, query: Any, *args: Any, **kwargs: Any) -> Any:
+    async def asearch(self, query: Any, **kwargs: Any) -> Any:
         """Async equivalent of searching via ``searcher`` using ``asyncio.to_thread``.
 
         :param query: a :class:`whoosh.query.Query` object or a query string.
             If a string is provided, it is parsed using the index schema's first
             ``TEXT`` field as the default field.
-        :returns: search results.
+        :param kwargs: ``weighting`` and ``closereader`` go to :meth:`searcher`;
+            the rest (``limit``, ``filter``, ...) go to ``Searcher.search``.
+        :returns: search results. Their searcher stays open, so hits can be
+            read, and is closed when the results are garbage collected.
         """
-        searcher = await asyncio.to_thread(self.searcher, *args, **kwargs)
-        try:
-            if isinstance(query, str):
-                from whoosh.fields import TEXT
-                from whoosh.qparser import QueryParser
+        searcher_kwargs = {k: kwargs.pop(k) for k in ("weighting", "closereader") if k in kwargs}
 
-                default_field = next(
-                    (name for name, field in searcher.schema.items() if isinstance(field, TEXT)),
-                    None,
-                )
-                if default_field is None:
-                    raise ValueError("Schema has no TEXT field to parse query string")
-                parser = QueryParser(default_field, schema=searcher.schema)
-                query = parser.parse(query)
-            return await asyncio.to_thread(searcher.search, query, **kwargs)
-        finally:
-            searcher.close()
+        def run() -> Any:
+            # Open, search and register the cleanup in one worker call: if the
+            # awaiting task is cancelled, the thread still finishes and the
+            # finalizer closes the searcher once the results are dropped.
+            searcher = self.searcher(**searcher_kwargs)
+            try:
+                q = query
+                if isinstance(q, str):
+                    from whoosh.fields import TEXT
+                    from whoosh.qparser import QueryParser
+
+                    default_field = next(
+                        (n for n, field in searcher.schema.items() if isinstance(field, TEXT)),
+                        None,
+                    )
+                    if default_field is None:
+                        raise ValueError("Schema has no TEXT field to parse query string")
+                    q = QueryParser(default_field, schema=searcher.schema).parse(q)
+                results = searcher.search(q, **kwargs)
+            except BaseException:
+                searcher.close()
+                raise
+            # Results read stored fields through the searcher: keep it open
+            # as long as the results live.
+            weakref.finalize(results, searcher.close)
+            return results
+
+        return await asyncio.to_thread(run)
 
     async def awriter(self, *args: Any, **kwargs: Any) -> "AsyncWriterContext":
         """Async context manager wrapper around :meth:`writer`.
