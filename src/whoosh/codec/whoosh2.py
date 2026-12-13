@@ -2024,14 +2024,11 @@ class OLD_NUMERIC(NUMERIC):
 
         self.type = type
         if self.type is int:
-            # This will catch the Python 3 int type
+            # Python 3 has a single int type: always use the 64-bit encoding,
+            # matching ``bits = 64`` in ``__setstate__``.
             self._to_text = long_to_text
             self._from_text = text_to_long
             self.sortable_typecode = "q" if signed else "Q"
-        elif self.type is int:
-            self._to_text = int_to_text
-            self._from_text = text_to_int
-            self.sortable_typecode = "i" if signed else "I"
         elif self.type is float:
             self._to_text = float_to_text
             self._from_text = text_to_float
