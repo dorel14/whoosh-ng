@@ -385,6 +385,7 @@ source = AsyncIterableSource(
 with BatchIndexWriter(ix) as writer:
     async for batch in source.astream_batches(500):
         writer.add_batch(batch)
+last_sync = source.watermark
 
 # Later: upsert what changed since the last sync.
 with BatchIndexWriter(ix) as writer:

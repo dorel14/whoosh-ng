@@ -31,6 +31,7 @@ from collections.abc import (
     Iterable,
     Mapping,
 )
+from contextlib import closing
 from typing import Any
 
 from whoosh.fields import Schema
@@ -205,11 +206,12 @@ class IterableSource(_IterableSourceBase):
         if batch_size < 1:
             raise ValueError("batch_size must be >= 1")
         batch: list[dict[str, Any]] = []
-        for doc in self.iter_documents():
-            batch.append(doc)
-            if len(batch) >= batch_size:
-                yield batch
-                batch = []
+        with closing(self.iter_documents()) as documents:
+            for doc in documents:
+                batch.append(doc)
+                if len(batch) >= batch_size:
+                    yield batch
+                    batch = []
         if batch:
             yield batch
 
@@ -228,9 +230,10 @@ class IterableSource(_IterableSourceBase):
         """
         if self.changes_factory is None:
             raise _no_changes_error(self.name)
-        for doc in self._documents(self.changes_factory(since)):
-            self._track(doc)
-            yield doc
+        with closing(self._documents(self.changes_factory(since))) as documents:
+            for doc in documents:
+                self._track(doc)
+                yield doc
 
     def discover_schema(self) -> Schema:
         """Return the given schema, or infer one from the first documents.

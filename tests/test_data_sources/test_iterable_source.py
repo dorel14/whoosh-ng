@@ -98,6 +98,21 @@ def test_abandoned_iteration_closes_the_generator() -> None:
     assert factory.closed == 2
 
 
+def test_abandoned_batches_and_changes_close_the_generator() -> None:
+    """Closing stream_batches or iter_changes early closes the inner generator."""
+    factory = _Counter(ROWS)
+    changes = _Counter(ROWS)
+    source = IterableSource(factory, changes_factory=lambda since: changes())
+    batches = source.stream_batches(1)
+    next(batches)
+    batches.close()
+    assert factory.closed == 1
+    changed = source.iter_changes(0)
+    next(changed)
+    changed.close()
+    assert changes.closed == 1
+
+
 def test_discover_schema_inferred_or_given() -> None:
     """The schema is inferred from a sample unless one is given."""
     inferred = IterableSource(lambda: ROWS, exclude=["updated"]).discover_schema()
