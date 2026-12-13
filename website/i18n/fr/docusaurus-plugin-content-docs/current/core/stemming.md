@@ -162,6 +162,35 @@ from whoosh.lang.isri import ISRIStemmer
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
 
+### Chinois, japonais et coréen (CJK)
+
+Le racinement ne s'applique pas à ces langues : le problème est que les mots ne
+sont pas séparés par des espaces. Un analyseur classique fait de
+`東京は日本の首都です` un seul token, donc une recherche sur `日本` ne trouve rien.
+
+`CJKAnalyzer` découpe chaque suite de caractères Han, kana ou Hangul en bigrammes
+qui se chevauchent, comme le `CJKAnalyzer` de Lucene et l'analyseur `cjk`
+d'Elasticsearch. Le texte dans les autres écritures est découpé en mots en
+minuscules, comme d'habitude. Aucun dictionnaire n'est nécessaire.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+Un mot de requête de plus de deux caractères devient lui aussi plusieurs bigrammes.
+Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleure
+précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
+
+Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
+mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
+pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
+
 ### Double Métaphone pour la correspondance phonétique
 
 ```python
