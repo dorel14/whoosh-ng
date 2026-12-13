@@ -13580,6 +13580,20 @@ from whoosh.lang.snowball import EnglishStemmer
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
 
+### Snowball port versions
+
+The Danish, English and Portuguese Snowball ports were aligned with the reference
+Snowball algorithm (version 2 of the port). Some words now get a different stem,
+for example `realization` gives `realiz` instead of `realize`.
+
+Existing indexes are not affected. `StemFilter` stores a `snowball_version` in the
+schema of the index: a filter saved before this change loads as version 1 and keeps
+the old stems, so queries still match the documents already indexed. New indexes
+use version 2.
+
+To move an existing index to version 2, rebuild it from your data with the current
+schema. The old stemmer stays available with `stemmer_for_language(lang, legacy=True)`.
+
 ### Language-Aware Stemmer Selection
 
 ```python
@@ -35330,6 +35344,21 @@ from whoosh.lang.snowball import EnglishStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
+
+### Versions des ports Snowball
+
+Les ports Snowball danois, anglais et portugais ont été alignés sur l'algorithme
+Snowball de référence (version 2 du port). Certains mots ont maintenant une autre
+racine : par exemple `realization` donne `realiz` au lieu de `realize`.
+
+Les index existants ne changent pas. `StemFilter` enregistre un `snowball_version`
+dans le schéma de l'index : un filtre enregistré avant ce changement se charge en
+version 1 et garde les anciennes racines, donc les requêtes trouvent toujours les
+documents déjà indexés. Les nouveaux index utilisent la version 2.
+
+Pour passer un index existant en version 2, reconstruisez-le depuis vos données avec
+le schéma actuel. L'ancien stemmer reste disponible avec
+`stemmer_for_language(lang, legacy=True)`.
 
 ### Sélection de racine selon la langue
 
