@@ -43,6 +43,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` accepte un dict ou des champs nommés (`writer.add_document(id="1", body="...")`).
+Les documents sont mis en tampon et écrits par lots de `batch_size` ; le tampon est
+écrit avant toute autre opération et à la fermeture du writer, et `cancel()`
+l'abandonne. `doc_count` compte les documents une fois leur lot écrit.
+`update_document()` et `delete_document(doc_id)` sont les formes à un document de
+`update_batch()` et `delete_batch()` (elles demandent un champ unique, voir plus bas).
+
 ### Paramètres
 
 | Paramètre | Par défaut | Description |
