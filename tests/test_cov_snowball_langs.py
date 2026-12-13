@@ -165,18 +165,22 @@ CLASSES = {
 CASES = [(lang, word, stem) for lang, words in WORDS.items() for word, stem in words.items()]
 
 
+def _stemmer(lang: str):
+    """Return a new stemmer of the module ``whoosh.lang.snowball.<lang>``."""
+    module = importlib.import_module(f"whoosh.lang.snowball.{lang}")
+    return getattr(module, CLASSES[lang])()
+
+
 @pytest.mark.parametrize(("lang", "word", "stem"), CASES)
 def test_stem_snapshot(lang: str, word: str, stem: str) -> None:
     """Each stemmer returns the pinned stem for the word."""
-    mod = importlib.import_module(f"whoosh.lang.snowball.{lang}")
-    assert getattr(mod, CLASSES[lang])().stem(word) == stem
+    assert _stemmer(lang).stem(word) == stem
 
 
 @pytest.mark.parametrize("lang", sorted(CLASSES))
 def test_stemmer_reusable_and_idempotent_state(lang: str) -> None:
     """A stemmer instance gives the same result when stemming twice."""
-    mod = importlib.import_module(f"whoosh.lang.snowball.{lang}")
-    stemmer = getattr(mod, CLASSES[lang])()
+    stemmer = _stemmer(lang)
     word = next(iter(WORDS[lang]))
     assert stemmer.stem(word) == stemmer.stem(word)
 
@@ -184,8 +188,7 @@ def test_stemmer_reusable_and_idempotent_state(lang: str) -> None:
 @pytest.mark.parametrize("lang", sorted(CLASSES))
 def test_uppercase_and_short_words(lang: str) -> None:
     """Input is lower-cased and very short words are returned unchanged."""
-    mod = importlib.import_module(f"whoosh.lang.snowball.{lang}")
-    stemmer = getattr(mod, CLASSES[lang])()
+    stemmer = _stemmer(lang)
     word = next(iter(WORDS[lang]))
     assert stemmer.stem(word.upper()) == stemmer.stem(word)
     assert stemmer.stem("a") == "a"
