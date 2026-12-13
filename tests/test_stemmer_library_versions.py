@@ -231,3 +231,35 @@ def test_provider_stem_function_equality() -> None:
     assert en != ProviderStemFunction(IdentityStemmerProvider())
     assert en != "english"
     assert en("running") == "run"
+
+
+class _UpperStemmer:
+    """Custom provider used to test reopening with register_safe_module."""
+
+    language = "any"
+
+    def stem(self, word: str) -> str:
+        return word.upper()
+
+
+def test_custom_provider_needs_register_safe_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A custom provider reopens only once its module is registered as safe."""
+    from whoosh import fields
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.util import safe_pickle
+    from whoosh.util.safe_pickle import UnsafePickleError, register_safe_module
+    from whoosh_modern.analysis import StemmingAnalyzer
+
+    monkeypatch.setattr(safe_pickle, "_SAFE_PREFIXES", list(safe_pickle._SAFE_PREFIXES))
+    storage = RamStorage()
+    schema = fields.Schema(body=fields.TEXT(analyzer=StemmingAnalyzer(stemmer=_UpperStemmer())))
+    ix = storage.create_index(schema)
+    with ix.writer() as writer:
+        writer.add_document(body="running")
+
+    with pytest.raises(UnsafePickleError):
+        storage.open_index()
+
+    register_safe_module(_UpperStemmer.__module__)
+    with storage.open_index().searcher() as searcher:
+        assert list(searcher.lexicon("body")) == [b"RUNNING"]
