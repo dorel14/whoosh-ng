@@ -48,9 +48,12 @@ _TOKEN_PATTERN = re.compile(
 )
 
 
+_CJK_CHAR = re.compile(f"[{_CJK_RANGES}]")
+
+
 def is_cjk(char: str) -> bool:
     """Return True if ``char`` is a Han, kana or Hangul character."""
-    return re.fullmatch(f"[{_CJK_RANGES}]", char) is not None
+    return _CJK_CHAR.fullmatch(char) is not None
 
 
 class CJKBigramTokenizer(Tokenizer):
