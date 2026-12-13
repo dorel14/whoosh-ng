@@ -25,21 +25,32 @@ class CachedStemmingAnalyzer:
         self._cache_size = cache_size
         self._cache: dict[str, list[str]] = {}
 
-    def __call__(self, text: str) -> Any:
+    def __call__(self, text: str, **kwargs: Any) -> Any:
         """Analyze text with cached results.
+
+        A plain ``analyzer(text)`` call returns cached token strings. When
+        Whoosh passes options (``mode``, ``positions``, ``chars``,
+        ``removestops``...), the cache is bypassed and the wrapped analyzer's
+        token stream is returned, since the output depends on those options
+        and Whoosh needs ``Token`` objects.
 
         Args:
             text: Input text.
+            **kwargs: Options forwarded to the wrapped analyzer.
 
         Returns:
-            List of analyzed token strings.
+            List of analyzed token strings, or the token stream when options
+            are given.
         """
         if self._analyzer is None:
             return []
+        if kwargs:
+            return self._analyzer(text, **kwargs)
         if text in self._cache:
             return self._cache[text]
-        tokens = list(self._analyzer(text))
-        result = [token.text for token in tokens]
+        # Whoosh tokenizers reuse one Token object: read each text as it is
+        # yielded (list() first would keep N references to the last token).
+        result = [token.text for token in self._analyzer(text)]
         self._cache[text] = result
         if len(self._cache) > self._cache_size:
             self._cache.pop(next(iter(self._cache)))

@@ -76,7 +76,7 @@ WORDS = {
         "nyvätizsiinsi": "nyvätizs",
         "hefelöbymmaa": "hefelöby",
         "nuvebäviiiseen": "nuvebäv",
-        "bökäfivohänsti": "bökäfivohän",
+        "bökäfivohänsti": "bökäfivoh",
         "rohabaiiden": "rohabai",
         "honekstaan": "honek",
         "gegänään": "gegä",
@@ -103,7 +103,7 @@ WORDS = {
         "gúkálicuékéban": "gúkálicue",
         "bősoraratebanéé": "bősorarateban",
         "vápeástulért": "vápe",
-        "fífúgúpákiéntõl": "fífúgúpa",
+        "fífúgúpákiéntől": "fífúgúpa",
         "gükönízárüéstülképpen": "gükönízárü",
     },
     "italian": {

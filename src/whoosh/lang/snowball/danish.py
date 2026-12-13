@@ -107,6 +107,11 @@ class DanishStemmer(ScandinavianStemmer):
     __step2_suffixes = ("gd", "dt", "gt", "kt")
     __step3_suffixes = ("elig", "l\xf8st", "lig", "els", "ig")
 
+    # Instances pickled before ``legacy`` existed (for example a stemmer stored
+    # in an index schema) have no instance attribute: they fall back to this
+    # one and keep the stems they were built with.
+    legacy = True
+
     def __init__(self, legacy=False):
         """
         :param legacy: reproduce the stems of the Snowball port version 1 (before the

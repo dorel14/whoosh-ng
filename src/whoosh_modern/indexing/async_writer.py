@@ -43,6 +43,8 @@ class AsyncBatchIndexWriter:
 
         async with AsyncBatchIndexWriter(index, commit_every=10) as writer:
             await writer.aadd_batch(docs)
+            await writer.aupdate_document(id="1", title="New title")
+            await writer.acommit()  # visible now, writer still open
     """
 
     def __init__(self, index: Index, **batch_writer_kwargs: Any) -> None:
@@ -112,6 +114,50 @@ class AsyncBatchIndexWriter:
             Counts of applied operations.
         """
         return await self._call(self._writer.apply_changes, list(changes))
+
+    async def aadd_document(self, doc: dict[str, Any] | None = None, **fields: Any) -> None:
+        """Add one document, buffered until a full batch (see ``add_document``).
+
+        Args:
+            doc: The document as a dict. Mutually exclusive with ``fields``.
+            **fields: The document as keyword arguments.
+
+        Raises:
+            TypeError: If both ``doc`` and keyword fields are given, or neither.
+        """
+        await self._call(partial(self._writer.add_document, doc, **fields))
+
+    async def aupdate_document(self, doc: dict[str, Any] | None = None, **fields: Any) -> None:
+        """Upsert one document by unique field.
+
+        Args:
+            doc: The document as a dict. Mutually exclusive with ``fields``.
+            **fields: The document as keyword arguments.
+
+        Raises:
+            TypeError: If both ``doc`` and keyword fields are given, or neither.
+            ValueError: If no valid unique field is available.
+        """
+        await self._call(partial(self._writer.update_document, doc, **fields))
+
+    async def adelete_document(self, doc_id: str) -> None:
+        """Delete one document by unique field value.
+
+        Args:
+            doc_id: Value of the unique field.
+
+        Raises:
+            ValueError: If no valid unique field is available.
+        """
+        await self._call(self._writer.delete_document, doc_id)
+
+    async def acommit(self) -> None:
+        """Commit everything written so far; the writer stays usable.
+
+        Committed documents are visible to new searchers and survive a later
+        :meth:`acancel`.
+        """
+        await self._call(self._writer.commit)
 
     async def aclose(self) -> int:
         """Commit pending documents and release the writer thread.
