@@ -87,6 +87,7 @@ class FinnishStemmer(StandardStemmer):
         "hon",
         "h\xe4n",
         "h\xf6n",
+        "hun",
         "den",
         "tta",
         "tt\xe4",
@@ -125,6 +126,13 @@ class FinnishStemmer(StandardStemmer):
         "eja",
         "ej\xe4",
     )
+
+    def __init__(self, legacy=False):
+        """
+        :param legacy: reproduce the stems of the Snowball port version 1 (before
+            the reference-alignment fixes). Indexes built with it keep using it.
+        """
+        self.legacy = legacy
 
     def stem(self, word):  # noqa: C901
         """
@@ -219,12 +227,16 @@ class FinnishStemmer(StandardStemmer):
         # STEP 3: Cases
         for suffix in self.__step3_suffixes:
             if r1.endswith(suffix):
-                if suffix in ("han", "hen", "hin", "hon", "h\xe4n", "h\xf6n"):
+                if suffix == "hun" and self.legacy:
+                    # Version 1 did not know this ending.
+                    continue
+                if suffix in ("han", "hen", "hin", "hon", "hun", "h\xe4n", "h\xf6n"):
                     if (
                         (suffix == "han" and word[-4] == "a")
                         or (suffix == "hen" and word[-4] == "e")
                         or (suffix == "hin" and word[-4] == "i")
                         or (suffix == "hon" and word[-4] == "o")
+                        or (suffix == "hun" and word[-4] == "u")
                         or (suffix == "h\xe4n" and word[-4] == "\xe4")
                         or (suffix == "h\xf6n" and word[-4] == "\xf6")
                     ):
@@ -232,6 +244,9 @@ class FinnishStemmer(StandardStemmer):
                         r1 = r1[:-3]
                         r2 = r2[:-3]
                         step3_success = True
+                    elif not self.legacy:
+                        # Snowball falls back to a shorter ending ("n").
+                        continue
 
                 elif suffix in ("siin", "den", "tten"):
                     if (

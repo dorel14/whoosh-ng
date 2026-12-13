@@ -32,7 +32,7 @@ class HungarianStemmer:
 
     """
 
-    __vowels = "aeiou\xf6\xfc\xe1\xe9\xed\xf3\xf5\xfa\xfb"
+    __vowels = "aeiou\xf6\xfc\xe1\xe9\xed\xf3\u0151\xfa\u0171"
     __digraphs = ("cs", "dz", "dzs", "gy", "ly", "ny", "ty", "zs")
     __double_consonants = (
         "bb",
@@ -75,11 +75,11 @@ class HungarianStemmer:
         "val",
         "vel",
         "t\xf3l",
-        "t\xf5l",
+        "t\u0151l",
         "r\xf3l",
-        "r\xf5l",
+        "r\u0151l",
         "b\xf3l",
-        "b\xf5l",
+        "b\u0151l",
         "hoz",
         "hez",
         "h\xf6z",
@@ -210,6 +210,21 @@ class HungarianStemmer:
     )
     __step9_suffixes = ("\xe1k", "\xe9k", "\xf6k", "ok", "ek", "ak", "k")
 
+    # Version 1 of the port spelled "ő" and "ű" as the Latin-1 "õ" and "û", so
+    # real Hungarian text never matched them. Kept for existing indexes.
+    __legacy_map = str.maketrans("\u0151\u0171", "\xf5\xfb")
+    __legacy_vowels = __vowels.translate(__legacy_map)
+    __legacy_step2_suffixes = tuple(
+        map(str.translate, __step2_suffixes, [__legacy_map] * len(__step2_suffixes))
+    )
+
+    def __init__(self, legacy=False):
+        """
+        :param legacy: reproduce the stems of the Snowball port version 1 (before
+            the reference-alignment fixes). Indexes built with it keep using it.
+        """
+        self.legacy = legacy
+
     def stem(self, word):
         """
         Stem an Hungarian word and return the stemmed form.
@@ -222,7 +237,8 @@ class HungarianStemmer:
         """
         word = word.lower()
 
-        r1 = self.__r1_hungarian(word, self.__vowels, self.__digraphs)
+        vowels = self.__legacy_vowels if self.legacy else self.__vowels
+        r1 = self.__r1_hungarian(word, vowels, self.__digraphs)
 
         # STEP 1: Remove instrumental case
         if r1.endswith(self.__step1_suffixes):
@@ -235,7 +251,8 @@ class HungarianStemmer:
                     break
 
         # STEP 2: Remove frequent cases
-        for suffix in self.__step2_suffixes:
+        step2_suffixes = self.__legacy_step2_suffixes if self.legacy else self.__step2_suffixes
+        for suffix in step2_suffixes:
             if word.endswith(suffix):
                 if r1.endswith(suffix):
                     word = word[: -len(suffix)]
