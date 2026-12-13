@@ -23,7 +23,6 @@ class PortugueseStemmer(StandardStemmer):
     __step1_suffixes = (
         "amentos",
         "imentos",
-        "uciones",
         "amento",
         "imento",
         "adoras",
@@ -40,7 +39,6 @@ class PortugueseStemmer(StandardStemmer):
         "antes",
         "\xe2ncia",
         "log\xeda",
-        "uci\xf3n",
         "\xeancia",
         "mente",
         "idade",
@@ -250,10 +248,6 @@ class PortugueseStemmer(StandardStemmer):
                     if suffix in ("log\xeda", "log\xedas"):
                         word = word[:-2]
                         rv = rv[:-2]
-
-                    elif suffix in ("uci\xf3n", "uciones"):
-                        word = "".join((word[: -len(suffix)], "u"))
-                        rv = "".join((rv[: -len(suffix)], "u"))
 
                     elif suffix in ("\xeancia", "\xeancias"):
                         word = "".join((word[: -len(suffix)], "ente"))

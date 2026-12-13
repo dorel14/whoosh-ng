@@ -331,17 +331,13 @@ class EnglishStemmer(StandardStemmer):
                         r2 = r2[:-2]
 
                     elif suffix in ("izer", "ization"):
+                        # R1/R2 are positions in the word: keep their start and
+                        # re-slice the new word (the new "ize" may straddle them).
+                        p1 = len(word) - len(r1)
+                        p2 = len(word) - len(r2)
                         word = "".join((word[: -len(suffix)], "ize"))
-
-                        if len(r1) >= len(suffix):
-                            r1 = "".join((r1[: -len(suffix)], "ize"))
-                        else:
-                            r1 = ""
-
-                        if len(r2) >= len(suffix):
-                            r2 = "".join((r2[: -len(suffix)], "ize"))
-                        else:
-                            r2 = ""
+                        r1 = word[p1:]
+                        r2 = word[p2:]
 
                     elif suffix in ("ational", "ation", "ator"):
                         word = "".join((word[: -len(suffix)], "ate"))

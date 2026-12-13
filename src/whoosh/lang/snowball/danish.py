@@ -30,25 +30,17 @@ class DanishStemmer(ScandinavianStemmer):
     __consonants = "bcdfghjklmnpqrstvwxz"
     __double_consonants = (
         "bb",
-        "cc",
         "dd",
         "ff",
         "gg",
-        "hh",
-        "jj",
         "kk",
         "ll",
         "mm",
         "nn",
         "pp",
-        "qq",
         "rr",
         "ss",
         "tt",
-        "vv",
-        "ww",
-        "xx",
-        "zz",
     )
     __s_ending = "abcdfghjklmnoprtvyz\xe5"
 
@@ -132,7 +124,7 @@ class DanishStemmer(ScandinavianStemmer):
                 break
 
         # STEP 3
-        if r1.endswith("igst"):
+        if word.endswith("igst"):
             word = word[:-2]
             r1 = r1[:-2]
 

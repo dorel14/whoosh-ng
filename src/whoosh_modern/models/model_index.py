@@ -15,7 +15,7 @@ import enum
 import inspect
 from typing import Any
 
-from whoosh.fields import ID, Schema
+from whoosh.fields import ID, TEXT, Schema
 
 from ._protocols import HasFields
 from .type_mapper import TypeMapper, _extract_search_options  # pyright: ignore[reportPrivateUsage]
@@ -119,14 +119,11 @@ class ModelIndex:
                     options = attr.options
                 fields[name] = TypeMapper.map(annotation, options)
 
-        id_field = self._detect_id_field(
-            fields,
-            annotations
-            if not dataclasses.is_dataclass(model)
-            and not hasattr(model, "__mapper__")
-            and not (isinstance(model, type) and isinstance(model, HasFields))
-            else {},
-        )
+        if not annotations:
+            # Dataclass / Pydantic / SQLAlchemy models: only string-like
+            # fields may become the ID field (an ``id: int`` stays numeric).
+            annotations = {name: None for name, f in fields.items() if isinstance(f, TEXT)}
+        id_field = self._detect_id_field(fields, annotations)
         if id_field:
             fields[id_field] = ID(stored=True, unique=True)
 
