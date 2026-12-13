@@ -373,6 +373,7 @@ class SearchView:
                         assert change.document is not None
                         prepared = self._coerce_doc(change.document, schema)
                         if prepared is None:
+                            self._drop_stale(writer, change.document, schema)
                             seen(change.document)
                             continue
                         writer.update_document(**prepared)
@@ -383,6 +384,7 @@ class SearchView:
                     seen(doc)
                     prepared = self._coerce_doc(doc, schema)
                     if prepared is None:
+                        self._drop_stale(writer, doc, schema)
                         continue
                     writer.update_document(**prepared)
                     count += 1
@@ -509,9 +511,11 @@ class SearchView:
             written = 0
             for doc in docs:
                 prepared = self._coerce_doc(doc, schema)
-                if prepared is not None:
-                    writer.update_document(**prepared)
-                    written += 1
+                if prepared is None:
+                    self._drop_stale(writer, doc, schema)
+                    continue
+                writer.update_document(**prepared)
+                written += 1
             return written
 
         async with _WriterThread(lambda: self._middleware_writer(index.writer())) as wt:
@@ -733,7 +737,7 @@ class SearchView:
                         f"field {field_name!r} cannot hold {raw!r}: {exc}"
                     ) from exc
                 if spec.on_error == "skip_document":
-                    self._quality.skipped_documents += 1
+                    self._quality.record_skip()
                     return None
                 if spec.on_error == "default" and spec.default is not None:
                     prepared[field_name] = spec.default
@@ -741,6 +745,32 @@ class SearchView:
             if value is not None:
                 prepared[field_name] = value
         return prepared
+
+    def _drop_stale(self, writer: Any, doc: dict[str, Any], schema: Schema) -> None:
+        """Delete the indexed copy of a document the contract rejected.
+
+        An update skipped by ``on_error="skip_document"`` must not leave the
+        previous version searchable. The document is found by the unique
+        fields of the schema; without one there is nothing to match on.
+
+        Args:
+            writer: The open index writer.
+            doc: The rejected source document.
+            schema: The Whoosh Schema of the index.
+        """
+        specs: dict[str, FieldSpec] = getattr(self, "_specs", {})
+        for name, field_type in schema.items():
+            if not getattr(field_type, "unique", False) or doc.get(name) is None:
+                continue
+            raw = doc[name]
+            spec = specs.get(name)
+            try:
+                value = coerce_for_field(
+                    spec.convert(raw) if spec is not None else raw, field_type, name
+                )
+            except Exception:
+                value = raw
+            writer.delete_by_term(name, value)
 
     def _prepare_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any] | None:
         """Prepare a document for indexing.

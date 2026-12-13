@@ -358,6 +358,56 @@ def test_refresh_applies_field_specs(tmp_path: Path) -> None:
     assert view.quality_report().rejected == {"year": 1}
 
 
+def _skip_view(conn: sqlite3.Connection) -> SearchView:
+    return SearchView(
+        "albums",
+        _source(conn, incremental_field="updated_at"),
+        incremental_field="updated_at",
+        fields={
+            "id": ID(stored=True, unique=True),
+            "year": FieldSpec(NUMERIC(int, stored=True), coerce="int", on_error="skip_document"),
+        },
+    )
+
+
+def test_refresh_skip_document_removes_stale_version(tmp_path: Path) -> None:
+    conn = _db(ROWS[:1])
+    view = _skip_view(conn)
+    view.build(str(tmp_path))
+    conn.execute("UPDATE albums SET year = 'bad', updated_at = '2024-02-01' WHERE id = 1")
+    conn.commit()
+    view.refresh()
+    assert _stored(view._index) == {}
+    assert view.quality_report().skipped_documents == 1
+
+
+def test_arefresh_skip_document_removes_stale_version(tmp_path: Path) -> None:
+    conn = _db(ROWS[:1])
+    view = _skip_view(conn)
+    view.build(str(tmp_path))
+    conn.execute("UPDATE albums SET year = 'bad', updated_at = '2024-02-01' WHERE id = 1")
+    conn.commit()
+    asyncio.run(view.arefresh())
+    assert _stored(view._index) == {}
+
+
+def test_quality_report_concurrent_records() -> None:
+    from concurrent.futures import ThreadPoolExecutor
+
+    report = QualityReport()
+
+    def work(_: int) -> None:
+        for i in range(500):
+            report.record("year", i % 5)
+            report.record_skip()
+
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(work, range(4)))
+    assert report.rejected == {"year": 2000}
+    assert report.skipped_documents == 2000
+    assert report.to_dict()["total_rejected"] == 2000
+
+
 def test_coerce_doc_without_init_state() -> None:
     view = SearchView.__new__(SearchView)
     schema = SearchView("v", _source(_db())).source.discover_schema()
