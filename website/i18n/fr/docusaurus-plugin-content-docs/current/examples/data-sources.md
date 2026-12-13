@@ -315,6 +315,73 @@ source = TortoiseSource(
 
 ---
 
+## Sources alimentées par l'application
+
+`IterableSource` et `AsyncIterableSource` indexent les lignes que l'application lit
+elle-même. Utilisez-les quand whoosh-ng ne doit pas posséder de connexion à la base,
+par exemple dans une API où seule l'API parle à la base, via sa propre `AsyncSession`.
+
+Chaque source garde une *fabrique*, une fonction qui renvoie les lignes. La fabrique
+est rappelée à chaque lecture : la source peut donc être lue plusieurs fois, et le
+constructeur ne fait aucune entrée-sortie. Quand une lecture s'arrête tôt
+(échantillonnage du schéma, tâche annulée), le générateur de l'application est fermé,
+ce qui libère sa session.
+
+```python
+from whoosh_modern.data_sources.iterable import AsyncIterableSource
+from whoosh_modern.indexing import BatchIndexWriter
+
+
+async def track_rows():
+    async with sessionmaker() as session:  # la session propre à l'application
+        result = await session.stream(select(Track))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "year": track.year}
+
+
+async def changed_rows(since):
+    async with sessionmaker() as session:
+        result = await session.stream(select(Track).where(Track.updated_at > since))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "updated_at": track.updated_at}
+
+
+source = AsyncIterableSource(
+    track_rows,
+    name="tracks",
+    changes_factory=changed_rows,
+    id_field="id",
+    incremental_field="updated_at",
+)
+
+with BatchIndexWriter(ix) as writer:
+    async for batch in source.astream_batches(500):
+        writer.add_batch(batch)
+
+# Plus tard : mettre à jour ce qui a changé depuis la dernière synchronisation.
+with BatchIndexWriter(ix) as writer:
+    writer.update_batch([doc async for doc in source.aiter_changes(last_sync)])
+last_sync = source.watermark
+```
+
+Options (les deux classes) :
+
+| Option | Description |
+|---|---|
+| `factory` | Fonction renvoyant un itérable (sync) ou un itérable asynchrone (async) de lignes |
+| `changes_factory` | Fonction prenant `since` et renvoyant les lignes modifiées ; active `iter_changes()` / `aiter_changes()` |
+| `row_mapper` | Transforme une ligne en document, ou renvoie `None` pour l'ignorer (peut être une coroutine pour la source async) |
+| `schema` | Schéma renvoyé par `discover_schema()` au lieu d'en inférer un à partir d'un échantillon |
+| `id_field` | Champ d'identifiant unique du document, pour les mises à jour |
+| `incremental_field` | Champ dont la dernière valeur devient `source.watermark` pendant un flux de changements |
+| `sample_size`, `overrides`, `exclude` | Options d'inférence du schéma, comme pour les autres sources |
+
+`IterableSource` fonctionne de la même façon avec une fonction ou un générateur
+classique, par exemple `IterableSource(lambda: rows)`. Les deux peuvent aussi être
+créées avec `DataSourceConfig(type="iterable", factory=...)` ou
+`type="async_iterable"` ; la fabrique se définit dans le code, pas dans un fichier
+de configuration.
+
 ## RESTSource
 
 `RESTSource` récupère les documents depuis des API REST avec pagination et authentification.
@@ -502,3 +569,5 @@ source = config.create_source()
 | `PeeweeSource` | ORM Peewee | `peewee` |
 | `TortoiseSource` | ORM Tortoise | `tortoise-orm` |
 | `PydanticSource` | Modèles Pydantic | `pydantic` |
+| `IterableSource` | Lignes produites par l'application | aucune |
+| `AsyncIterableSource` | Lignes produites par l'application (asyncio) | aucune |

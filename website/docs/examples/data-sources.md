@@ -344,6 +344,71 @@ count = source.document_count()
 
 ---
 
+## Application-fed sources
+
+`IterableSource` and `AsyncIterableSource` index rows that the application reads
+itself. Use them when whoosh-ng must not own a database connection, for example in
+an API where only the API talks to the database through its own `AsyncSession`.
+
+Each source stores a *factory*, a callable that returns the rows. The factory is
+called again for every read, so the source can be read many times, and the
+constructor does no I/O. When a read stops early (schema sampling, a cancelled
+task), the application's generator is closed, which releases its session.
+
+```python
+from whoosh_modern.data_sources.iterable import AsyncIterableSource
+from whoosh_modern.indexing import BatchIndexWriter
+
+
+async def track_rows():
+    async with sessionmaker() as session:  # the application's own session
+        result = await session.stream(select(Track))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "year": track.year}
+
+
+async def changed_rows(since):
+    async with sessionmaker() as session:
+        result = await session.stream(select(Track).where(Track.updated_at > since))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "updated_at": track.updated_at}
+
+
+source = AsyncIterableSource(
+    track_rows,
+    name="tracks",
+    changes_factory=changed_rows,
+    id_field="id",
+    incremental_field="updated_at",
+)
+
+with BatchIndexWriter(ix) as writer:
+    async for batch in source.astream_batches(500):
+        writer.add_batch(batch)
+
+# Later: upsert what changed since the last sync.
+with BatchIndexWriter(ix) as writer:
+    writer.update_batch([doc async for doc in source.aiter_changes(last_sync)])
+last_sync = source.watermark
+```
+
+Options (both classes):
+
+| Option | Description |
+|---|---|
+| `factory` | Callable returning an iterable (sync) or async iterable (async) of row mappings |
+| `changes_factory` | Callable taking `since` and returning the changed rows; enables `iter_changes()` / `aiter_changes()` |
+| `row_mapper` | Turns a row into a document dict, or returns `None` to skip it (may be a coroutine function for the async source) |
+| `schema` | Schema returned by `discover_schema()` instead of inferring one from a sample |
+| `id_field` | Unique document id field, for upserts |
+| `incremental_field` | Field whose last value becomes `source.watermark` during a changes stream |
+| `sample_size`, `overrides`, `exclude` | Schema inference options, as for the other sources |
+
+`IterableSource` works the same way with a plain function or generator, for example
+`IterableSource(lambda: rows)`. Both can also be built with
+`DataSourceConfig(type="iterable", factory=...)` or `type="async_iterable"`; the
+factory is set from code, not from a configuration file.
+
 ## RESTSource
 
 `RESTSource` fetches documents from REST APIs with pagination and authentication.
@@ -619,3 +684,5 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 | `PeeweeSource` | Peewee ORM | `peewee` |
 | `TortoiseSource` | Tortoise ORM | `tortoise-orm` |
 | `PydanticSource` | Pydantic models | `pydantic` |
+| `IterableSource` | Rows produced by the application | none |
+| `AsyncIterableSource` | Rows produced by the application (asyncio) | none |
