@@ -44,18 +44,26 @@ stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 
 ### Versions des ports Snowball
 
-Les ports Snowball danois, anglais et portugais ont été alignés sur l'algorithme
-Snowball de référence (version 2 du port). Certains mots ont maintenant une autre
-racine : par exemple `realization` donne `realiz` au lieu de `realize`.
+Certains ports Snowball ont été alignés sur l'algorithme Snowball de référence, donc
+certains mots ont maintenant une autre racine :
+
+| Version | Langues alignées | Exemple |
+|---|---|---|
+| 2 | danois, anglais, portugais | `realization` donne `realiz` au lieu de `realize` |
+| 3 | finnois, hongrois, espagnol | le hongrois `kertről` donne `kert` au lieu de `kertről` |
+
+Le port hongrois écrivait « ő » et « ű » sous la forme « õ » et « û » : les
+terminaisons comme `-ről` ou `-től` n'étaient jamais retirées d'un vrai texte hongrois.
 
 Les index existants ne changent pas. `StemFilter` enregistre un `snowball_version`
 dans le schéma de l'index : un filtre enregistré avant ce changement se charge en
-version 1 et garde les anciennes racines, donc les requêtes trouvent toujours les
-documents déjà indexés. Les nouveaux index utilisent la version 2.
+version 1 et garde les anciennes racines, et un filtre enregistré en version 2 garde
+les racines de la version 2 : les requêtes trouvent donc toujours les documents déjà
+indexés. Les nouveaux index utilisent la version actuelle (3).
 
-Pour passer un index existant en version 2, reconstruisez-le depuis vos données avec
-le schéma actuel. L'ancien stemmer reste disponible avec
-`stemmer_for_language(lang, legacy=True)`.
+Pour passer un index existant à la version actuelle, reconstruisez-le depuis vos données avec
+le schéma actuel. Les anciens ports restent disponibles avec
+`stemmer_for_language(lang, snowball_version=N)`, ou `legacy=True` pour la version 1.
 
 ### Sélection de racine selon la langue
 

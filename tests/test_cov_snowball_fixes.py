@@ -14,6 +14,7 @@ import random
 
 import pytest
 
+from whoosh.analysis.morph import SNOWBALL_VERSION
 from whoosh.lang.snowball.danish import DanishStemmer
 from whoosh.lang.snowball.english import EnglishStemmer
 from whoosh.lang.snowball.portugese import PortugueseStemmer
@@ -133,7 +134,7 @@ def test_stemfilter_unpickled_without_version_keeps_v1(
     from whoosh.analysis import StemFilter
 
     new = StemFilter(lang=lang)
-    assert new.snowball_version == 2
+    assert new.snowball_version == SNOWBALL_VERSION
     assert pickle.loads(pickle.dumps(new))._stem(word) == v2
 
     old_state = new.__getstate__()
@@ -166,3 +167,71 @@ def test_index_keeps_its_snowball_version() -> None:
         assert list(searcher.lexicon("body")) == [b"realize"]
         query = QueryParser("body", reopened.schema).parse("realization")
         assert len(searcher.search(query)) == 1
+
+
+# --- Version 3: Finnish, Hungarian and Spanish ------------------------------
+
+# (language, word, version 2 stem, version 3 stem = reference Snowball)
+_V3_DIFFS = [
+    ("hu", "kertről", "kertről", "kert"),
+    ("fi", "bamylh\xf6n", "bamylh\xf6n", "bamylh\xf6"),
+    ("fi", "hosuhun", "hosuhu", "hosu"),
+    ("es", "derevoda\xe9amos", "derevod", "derevoda"),
+]
+
+
+@pytest.mark.parametrize(("lang", "word", "v2", "v3"), _V3_DIFFS)
+def test_snowball_version_3(lang: str, word: str, v2: str, v3: str) -> None:
+    """Version 2 keeps the old Finnish/Hungarian/Spanish ports, 3 aligns them."""
+    from whoosh.lang import stemmer_for_language
+
+    assert stemmer_for_language(lang, snowball_version=2)(word) == v2
+    assert stemmer_for_language(lang, snowball_version=1)(word) == v2
+    assert stemmer_for_language(lang, legacy=True)(word) == v2
+    assert stemmer_for_language(lang)(word) == v3
+    assert stemmer_for_language(lang, snowball_version=3)(word) == v3
+
+
+def test_version_2_keeps_danish_english_portuguese_fixes() -> None:
+    """An index saved in version 2 keeps the version 2 Danish stems."""
+    from whoosh.lang import stemmer_for_language
+
+    assert stemmer_for_language("da", snowball_version=2)("kaffehh") == "kaffehh"
+
+
+@pytest.mark.parametrize(("lang", "word", "v2", "v3"), _V3_DIFFS)
+def test_stemfilter_saved_in_version_2_keeps_its_stems(
+    lang: str, word: str, v2: str, v3: str
+) -> None:
+    """A StemFilter unpickled with snowball_version=2 keeps the v2 stems."""
+    from whoosh.analysis import StemFilter
+
+    state = StemFilter(lang=lang).__getstate__()
+    state["snowball_version"] = 2
+    old = StemFilter.__new__(StemFilter)
+    old.__setstate__(state)
+    assert old._stem(word) == v2
+    assert StemFilter(lang=lang)._stem(word) == v3
+
+
+@pytest.mark.parametrize(
+    ("module", "cls", "word", "old"),
+    [
+        ("danish", "DanishStemmer", "kaffehh", "kaffeh"),
+        ("finnish", "FinnishStemmer", "bamylh\xf6n", "bamylh\xf6n"),
+    ],
+)
+def test_stemmer_unpickled_without_legacy_keeps_old_stems(
+    module: str, cls: str, word: str, old: str
+) -> None:
+    """A stemmer pickled before ``legacy`` existed (empty state) keeps the old stems.
+
+    ``__new__`` without ``__init__`` is what unpickling such an instance gives,
+    for example from a schema that stored ``InternalStemmerProvider``.
+    """
+    import importlib
+
+    stemmer_class = getattr(importlib.import_module(f"whoosh.lang.snowball.{module}"), cls)
+    old_instance = stemmer_class.__new__(stemmer_class)
+    assert old_instance.stem(word) == old
+    assert stemmer_class().stem(word) != old
