@@ -986,16 +986,10 @@ def test_hash_over_plain_bytesio() -> None:
     assert rd[b"k"] == b"v"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="W2TermsReader has no cursor(), so SegmentReader.terms_within / searcher.suggest "
-    "cannot work on a W2 segment (needs a design decision: add cursor support or fall back "
-    "to the spelling graph)",
-)
 def test_suggest_on_w2_segment() -> None:
     ix = _build()
     try:
-        with ix.searcher() as s:
+        with ix.searcher() as s, pytest.warns(UserWarning, match="optimize"):
             assert "apple" in s.suggest("body", "aple")
     finally:
         ix.close()

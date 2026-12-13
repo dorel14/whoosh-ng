@@ -1077,6 +1077,13 @@ class W2TermsReader(PostingIndexBase):
     def indexed_field_names(self):
         return iter(self.names)
 
+    def cursor(self, fieldname, fieldobj):
+        # W2 has no sorted term cursor; SegmentReader.terms_within falls back
+        # to a full term scan when it gets this error.
+        raise NotImplementedError(
+            "W2 codec has no term cursor; run Index.optimize() to migrate to W3"
+        )
+
     def term_info(self, fieldname, text):
         return self[fieldname, text]
 

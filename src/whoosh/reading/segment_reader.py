@@ -27,6 +27,7 @@
 # policies, either expressed or implied, of Matt Chaput.
 """The :class:`SegmentReader` and :class:`EmptyReader` classes."""
 
+import warnings
 from abc import abstractmethod
 from bisect import bisect_right
 from heapq import heapify, heappop, heapreplace, nlargest
@@ -314,7 +315,19 @@ class SegmentReader(IndexReader):
         fieldobj = self.schema[fieldname]
         spellfield = fieldobj.spelling_fieldname(fieldname)
         auto = self._codec.automata(self._storage, self._segment)
-        fieldcur = self.cursor(spellfield)
+        try:
+            fieldcur = self.cursor(spellfield)
+        except NotImplementedError:
+            # Legacy codecs (W2) have no term cursor: fall back to the slow
+            # scan over every term of the field.
+            warnings.warn(
+                f"Codec {type(self._codec).__name__} has no term cursor: spelling "
+                "suggestions scan every term (slow). Run Index.optimize() to "
+                "rewrite the index with the current codec.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return IndexReader.terms_within(self, fieldname, text, maxdist, prefix)
         return auto.terms_within(fieldcur, text, maxdist, prefix)
 
     # Column methods
