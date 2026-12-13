@@ -99,6 +99,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 
 Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
 
+## Valider sans fermer
+
+`writer.commit()` écrit les documents en tampon et les valide : les nouveaux searchers les voient, et un `cancel()` ultérieur les conserve. Le writer reste ouvert et garde ses compteurs.
+
+## Writer asynchrone
+
+`AsyncBatchIndexWriter` (dans `whoosh_modern.indexing.async_writer`) exécute un `BatchIndexWriter` sur un thread dédié, sans jamais bloquer la boucle d'événements. Il prend les mêmes arguments nommés et propose une version asynchrone de chaque opération : `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible tout de suite, writer toujours ouvert
+```
+
+Le bloc `async with` valide à la sortie, ou annule le travail non validé si le bloc lève une exception.
+
 ## AnalyzerCache
 
 `AnalyzerCache` fournit un cache LRU pour les résultats d'analyse, évitant les travaux d'analyse redondants sur des valeurs de champ répétées.

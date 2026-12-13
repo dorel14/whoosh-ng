@@ -467,6 +467,15 @@ class BatchIndexWriter:
             total += self.add_batch(batch)
         return total
 
+    def commit(self) -> None:
+        """Commit everything written so far and keep the writer usable.
+
+        Buffered documents are written first. Unlike :meth:`close`, the
+        counters are kept; the next operation opens a new core writer.
+        """
+        self._flush_buffer()
+        self._flush_pending()
+
     def close(self) -> int:
         """Close the writer and commit any pending documents.
 
