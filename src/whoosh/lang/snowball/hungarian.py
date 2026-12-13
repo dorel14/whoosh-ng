@@ -218,6 +218,11 @@ class HungarianStemmer:
         map(str.translate, __step2_suffixes, [__legacy_map] * len(__step2_suffixes))
     )
 
+    # Instances pickled before ``legacy`` existed (for example a stemmer stored
+    # in an index schema) have no instance attribute: they fall back to this
+    # one and keep the stems they were built with.
+    legacy = True
+
     def __init__(self, legacy=False):
         """
         :param legacy: reproduce the stems of the Snowball port version 1 (before

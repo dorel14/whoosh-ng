@@ -212,3 +212,20 @@ def test_stemfilter_saved_in_version_2_keeps_its_stems(
     old.__setstate__(state)
     assert old._stem(word) == v2
     assert StemFilter(lang=lang)._stem(word) == v3
+
+
+@pytest.mark.parametrize(
+    ("lang", "word", "old"),
+    [("danish", "kaffehh", "kaffeh"), ("finnish", "bamylh\xf6n", "bamylh\xf6n")],
+)
+def test_stemmer_instance_pickled_without_legacy_keeps_old_stems(
+    lang: str, word: str, old: str
+) -> None:
+    """A stemmer instance pickled before ``legacy`` existed still stems, as before."""
+    import pickle
+
+    from whoosh_modern.analysis.stemmer_providers import InternalStemmerProvider
+
+    provider = pickle.loads(pickle.dumps(InternalStemmerProvider(lang)))
+    del provider._stem_fn.__self__.__dict__["legacy"]  # as in an old schema
+    assert provider.stem(word) == old
