@@ -432,7 +432,7 @@ class Characters(Positions):
         for v in vs:
             for pos, sc, ec in self.decode_characters(v):
                 if pos in s:
-                    old_sc, old_ec = pos[s]
+                    old_sc, old_ec = s[pos]
                     s[pos] = (min(sc, old_sc), max(ec, old_ec))
                 else:
                     s[pos] = (sc, ec)
@@ -576,7 +576,7 @@ class CharacterBoosts(Characters):
         for v in vs:
             for pos, sc, ec, boost in self.decode_character_boosts(v):
                 if pos in s:
-                    old_sc, old_ec, old_boost = pos[s]
+                    old_sc, old_ec, old_boost = s[pos]
                     s[pos] = (min(sc, old_sc), max(ec, old_ec), old_boost + boost)
                 else:
                     s[pos] = (sc, ec, boost)
