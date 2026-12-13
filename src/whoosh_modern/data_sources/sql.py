@@ -397,8 +397,9 @@ class SQLSource:
     def _iter_changed_rows(self, since: datetime) -> Iterator[dict[str, Any]]:
         """Yield every row changed since a timestamp, deleted or not.
 
-        Appends ``AND <incremental_field> > :since`` (or a ``WHERE``
-        clause if none exists) to the base query.
+        Wraps the base query in a subquery filtered on
+        ``<incremental_field> > ?``, so base queries ending in
+        ``ORDER BY``, ``LIMIT`` or ``GROUP BY`` stay valid.
 
         Args:
             since: A ``datetime`` value to compare against the
@@ -426,10 +427,10 @@ class SQLSource:
 
         cursor = self.connection.cursor()
         placeholder = "?"
+        base = self.query.strip().rstrip(";")
         query = (
-            f"{self.query} AND {self.incremental_field} > {placeholder}"
-            if "WHERE" in self.query.upper()
-            else f"{self.query} WHERE {self.incremental_field} > {placeholder}"
+            f"SELECT * FROM ({base}) AS _whoosh_changes "
+            f"WHERE {self.incremental_field} > {placeholder}"
         )
         if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.

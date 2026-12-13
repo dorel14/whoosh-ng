@@ -154,6 +154,11 @@ class TestSQLSource:
         s2 = SQLSource(conn, "SELECT * FROM t WHERE id > 0", incremental_field="updated")
         assert [d["id"] for d in s2.iter_changes(20)] == [3, 4]  # type: ignore[arg-type]
 
+    def test_iter_changes_order_by_query(self, conn):
+        # Regression: the filter was appended after ORDER BY, giving invalid SQL.
+        s = SQLSource(conn, "SELECT * FROM t ORDER BY id DESC;", incremental_field="updated")
+        assert [d["id"] for d in s.iter_changes(20)] == [4, 3]  # type: ignore[arg-type]
+
     def test_iter_changes_datetime(self, conn):
         conn.execute("CREATE TABLE d (id INTEGER, ts TEXT)")
         conn.execute("INSERT INTO d VALUES (1, '2024-01-02 00:00:00')")

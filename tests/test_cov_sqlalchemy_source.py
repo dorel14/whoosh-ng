@@ -194,6 +194,14 @@ def test_iter_changes_where_variants(engine):
     assert [d["id"] for d in s2.iter_changes(30)] == [4, 5]
 
 
+def test_iter_changes_order_by_query(engine):
+    # Regression: the filter was appended after ORDER BY, giving invalid SQL.
+    s = SQLAlchemySource(
+        engine, "SELECT * FROM articles ORDER BY id DESC", incremental_field="updated"
+    )
+    assert [d["id"] for d in s.iter_changes(30)] == [5, 4]
+
+
 def test_iter_changes_skips_deleted_and_events(engine):
     s = SQLAlchemySource(
         engine,
