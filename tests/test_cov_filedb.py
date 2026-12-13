@@ -404,9 +404,6 @@ def test_overlay_storage_reads_and_writes() -> None:
     o.close()
 
 
-@pytest.mark.xfail(
-    strict=True, reason="OverlayStorage.create_index/open_index discard the index they build"
-)
 def test_overlay_storage_create_index_returns_index() -> None:
     o = OverlayStorage(RamStorage(), RamStorage())
     ix = o.create_index(SCHEMA)
@@ -573,25 +570,18 @@ def test_subfile_negative_remaining_returns_empty() -> None:
     assert sf.read() == b""
 
 
-@pytest.mark.xfail(
-    strict=True, reason="SubFile.seek(whence=2) computes length - where instead of length + where"
-)
 def test_subfile_seek_from_end() -> None:
     sf = SubFile(io.BytesIO(b"0123456789"), 2, 5)
     sf.seek(-1, 2)
     assert sf.tell() == 4
 
 
-@pytest.mark.xfail(strict=True, reason="SubFile.subset asserts bounds with inverted comparisons")
 def test_subfile_subset() -> None:
     sf = SubFile(io.BytesIO(b"0123456789"), 2, 6)
     sub = sf.subset(1, 3)
     assert sub.read() == b"345"
 
 
-@pytest.mark.xfail(
-    strict=True, reason="CompoundStorage.__repr__ reads the non-existent attribute _name"
-)
 def test_compound_storage_repr() -> None:
     st = RamStorage()
     make_compound(st, FILES)

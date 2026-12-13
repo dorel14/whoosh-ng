@@ -97,7 +97,8 @@ class CompoundStorage(FileStorage):
                 self._file = None
 
     def __repr__(self):
-        return f"<{self.__class__.__name__} ({self._name})>"
+        # The file handle may be None (mmap case), so use the directory offset
+        return f"<{self.__class__.__name__} (dir@{self._diroffset})>"
 
     def close(self):
         if self.is_closed:
@@ -212,8 +213,8 @@ class SubFile:
         start = self._offset + position
         end = start + length
         name = name or self.name
-        assert self._offset >= start >= self._end
-        assert self._offset >= end >= self._end
+        assert self._offset <= start <= self._end
+        assert self._offset <= end <= self._end
         return SubFile(self._file, self._offset + position, length, name=name)
 
     def read(self, size=None):
@@ -246,7 +247,7 @@ class SubFile:
         elif whence == 1:  # Relative
             pos = self._pos + where
         elif whence == 2:  # From end
-            pos = self._length - where
+            pos = self._length + where
         else:
             raise ValueError
 

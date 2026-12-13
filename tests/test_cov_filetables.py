@@ -56,7 +56,6 @@ class TestHashWriterReader:
             assert r.get(k) == v
         assert r.file() is r.dbfile
 
-    @pytest.mark.xfail(strict=True, reason="cdb_hash calls ord() on ints when given bytes keys")
     def test_cdb_hashtype(self) -> None:
         _write_hash(ITEMS, 2)
 
@@ -276,15 +275,10 @@ class TestFieldedOrderedHash:
         with pytest.raises(KeyError):
             r.range_for_term("nofield", b"a1")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="fielded_ranges walks into the index array after the last field -> IndexError",
-    )
     def test_single_field_iteration(self) -> None:
         r = _fielded({"a": [b"a1", b"a2", b"a3"]})
         assert list(r.iter_terms()) == [("a", b"a1"), ("a", b"a2"), ("a", b"a3")]
 
-    @pytest.mark.xfail(strict=True, reason="same defect as iter_terms")
     def test_single_field_iteration_items(self) -> None:
         r = _fielded({"a": [b"a1"]})
         assert list(r.iter_term_items()) == [("a", b"a1", b"a1-val")]
@@ -297,7 +291,7 @@ class TestFieldedOrderedHash:
 
     def test_closest_term_two_keys(self) -> None:
         # index item size equals the key count only for two keys with typecode H,
-        # which is the only layout where the lookups below are correct (see xfail)
+        # which is the only layout where the lookups below are correct
         r = _fielded({"a": [b"a1", b"a5"]})
         assert r.closest_term("a", b"a1") == b"a1"
         assert r.closest_term("a", b"a2") == b"a5"
@@ -325,17 +319,10 @@ class TestFieldedOrderedHash:
         with pytest.raises(ValueError, match="increase"):
             w.add(b"a", b"2")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="closest_term_pos uses the key count as index item size (right only for 2 keys)",
-    )
     def test_closest_term_three_keys(self) -> None:
         r = _fielded({"a": [b"a1", b"a2", b"a3"]})
         assert r.closest_term("a", b"a2") == b"a2"
 
-    @pytest.mark.xfail(
-        strict=True, reason="fielded_ranges parses per-field index arrays as key/value records"
-    )
     def test_two_field_iteration(self) -> None:
         r = _fielded({"a": [b"a1"], "b": [b"b1", b"b2"]})
         assert list(r.iter_terms()) == [("a", b"a1"), ("b", b"b1"), ("b", b"b2")]
