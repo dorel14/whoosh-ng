@@ -743,6 +743,19 @@ class Searcher:
             c = collectors.FilterCollector(c, filter, mask)
         return c
 
+    def explain(self, q, docnum):
+        """Explain how document ``docnum`` scores for query ``q``.
+
+        :param q: the query.
+        :param docnum: top-level document number, such as ``hit.docnum``.
+        :returns: a :class:`whoosh.searching.explain.Explanation` tree whose
+            root score equals the document's score in :meth:`search`.
+        :raises ValueError: if ``docnum`` is not in the index.
+        """
+        from whoosh.searching.explain import explain
+
+        return explain(self, q, docnum)
+
     def search(self, q, **kwargs):
         """Runs a :class:`whoosh.query.Query` object on this searcher and
         returns a :class:`Results` object. See :doc:`/searching` for more
