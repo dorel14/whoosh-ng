@@ -78,7 +78,8 @@ _4GB = 4 * 1024 * 1024 * 1024
 def cdb_hash(key):
     h = 5381
     for c in key:
-        h = (h + (h << 5)) & 0xFFFFFFFF ^ ord(c)
+        # Iterating bytes yields ints; accept str keys too.
+        h = (h + (h << 5)) & 0xFFFFFFFF ^ (c if isinstance(c, int) else ord(c))
     return h
 
 
@@ -497,7 +498,8 @@ class W2Codec(base.Codec):
     def graph_reader(self, storage, segment):
         try:
             dawgfile = segment.open_file(storage, self.DAWG_EXT)
-        except ValueError:
+        except (ValueError, NameError, OSError):
+            # Missing file: ValueError, NameError (Ram/compound storage) or OSError
             raise NoGraphError
         return GraphReader(dawgfile)
 
@@ -672,7 +674,8 @@ class W2FieldWriter(base.FieldWriter):
         self.fieldname = fieldname
         self.field = fieldobj
         self.format = fieldobj.format
-        self.spelling = fieldobj.spelling and not fieldobj.separate_spelling()
+        # Only TEXT-like fields define ``spelling`` (ID, NUMERIC, ... do not).
+        self.spelling = getattr(fieldobj, "spelling", False) and not fieldobj.separate_spelling()
         self._dawgfield = False
         if self.spelling or fieldobj.separate_spelling():
             if self.dawg is None:
@@ -1071,6 +1074,9 @@ class W2TermsReader(PostingIndexBase):
     def terms(self):
         return self.keys()
 
+    def indexed_field_names(self):
+        return iter(self.names)
+
     def term_info(self, fieldname, text):
         return self[fieldname, text]
 
@@ -1326,6 +1332,8 @@ class InMemoryLengths(ByteLengthsBase):
     def _minmax(self, fieldname, op, cache):
         if fieldname in cache:
             return cache[fieldname]
+        elif fieldname not in self.lengths:
+            return 0
         else:
             ls = self.lengths[fieldname]
             if ls:
@@ -1577,7 +1585,7 @@ class W2Segment(base.Segment):
                 self.deleted = set()
             self.deleted.add(docnum)
         elif self.deleted is not None and docnum in self.deleted:
-            self.deleted.clear(docnum)
+            self.deleted.discard(docnum)
 
     def is_deleted(self, docnum):
         if self.deleted is None:
@@ -1664,6 +1672,10 @@ class W2Block:
 
     def max_weight(self):
         return self.maxweight
+
+    def max_wol(self):
+        # Highest weight-over-length ratio in the block (weight / shortest field)
+        return self.maxweight / (self.minlength or 1)
 
     def add(self, id_, weight, valuestring, length=None):
         self.ids.append(id_)
@@ -2006,16 +2018,16 @@ class OLD_NUMERIC(NUMERIC):
         self.type = type
         if self.type is int:
             # This will catch the Python 3 int type
-            self._to_text = self._long_to_text
-            self._from_text = self._text_to_long
+            self._to_text = long_to_text
+            self._from_text = text_to_long
             self.sortable_typecode = "q" if signed else "Q"
         elif self.type is int:
-            self._to_text = self._int_to_text
-            self._from_text = self._text_to_int
+            self._to_text = int_to_text
+            self._from_text = text_to_int
             self.sortable_typecode = "i" if signed else "I"
         elif self.type is float:
-            self._to_text = self._float_to_text
-            self._from_text = self._text_to_float
+            self._to_text = float_to_text
+            self._from_text = text_to_float
             self.sortable_typecode = "f"
         elif self.type is Decimal:
             raise TypeError(
