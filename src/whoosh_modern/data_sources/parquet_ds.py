@@ -154,8 +154,12 @@ class ParquetSource:
             import pyarrow.parquet as pq  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
         except ImportError:
             df = self._read_parquet()
-            for _, row in df.iterrows():
-                yield {k: _to_datetime(v) for k, v in row.to_dict().items()}
+            if hasattr(df, "iter_rows"):  # polars
+                rows = df.iter_rows(named=True)
+            else:  # pandas
+                rows = (row.to_dict() for _, row in df.iterrows())
+            for row in rows:
+                yield {k: _to_datetime(v) for k, v in row.items()}
             return
 
         pf = pq.ParquetFile(self.path)
@@ -182,8 +186,8 @@ class ParquetSource:
             import pyarrow.parquet as pq  # pyright: ignore[reportMissingImports, reportMissingTypeStubs]
 
             pf = pq.ParquetFile(self.path)
-            batch = next(pf.iter_batches(batch_size=1))
-            keys = list(batch.to_pydict().keys())
+            # Read column names from the schema: an empty file has no batch.
+            keys = list(pf.schema_arrow.names)
 
             def _pyarrow_mapper(batch_dict: dict[str, Any], length: int) -> list[dict[str, Any]]:
                 result = []
