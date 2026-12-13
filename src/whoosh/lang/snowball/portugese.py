@@ -196,6 +196,11 @@ class PortugueseStemmer(StandardStemmer):
     )
     __step4_suffixes = ("os", "a", "i", "o", "\xe1", "\xed", "\xf3")
 
+    # Instances pickled before ``legacy`` existed (for example a stemmer stored
+    # in an index schema) have no instance attribute: they fall back to this
+    # one and keep the stems they were built with.
+    legacy = True
+
     def __init__(self, legacy=False):
         """
         :param legacy: reproduce the stems of the Snowball port version 1 (before the

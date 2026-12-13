@@ -32,7 +32,7 @@ from whoosh.lang.porter import stem
 from whoosh.util.cache import lfu_cache, unbound_cache
 
 # Current version of the Snowball ports (see StemFilter.snowball_version).
-SNOWBALL_VERSION = 2
+SNOWBALL_VERSION = 3
 
 
 class StemFilter(Filter):
@@ -126,7 +126,7 @@ class StemFilter(Filter):
         if self.lang:
             from whoosh.lang import stemmer_for_language
 
-            stemfn = stemmer_for_language(self.lang, legacy=self.snowball_version < 2)
+            stemfn = stemmer_for_language(self.lang, snowball_version=self.snowball_version)
         else:
             stemfn = self.stemfn
 
