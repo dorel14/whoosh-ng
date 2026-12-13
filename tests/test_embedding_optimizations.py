@@ -205,44 +205,22 @@ class TestModelPreload:
 class TestNumpyProviderIncrementalAdd:
     """Test NumpyProvider lazy consolidation."""
 
-    @pytest.mark.skip(reason="Requires full numpy setup")
     def test_lazy_consolidation(self):
-        """Test that matrix consolidation is deferred."""
+        """The matrix is rebuilt at the next search, not on each add."""
+        pytest.importorskip("numpy")
         from whoosh_modern.vector.numpy_provider import NumpyProvider
 
-        provider = NumpyProvider(dimension=384)
-
-        # Add vectors
-        vectors = [(f"doc_{i}", [0.1] * 384) for i in range(100)]
-        provider.add(vectors)
-
-        # Matrix should not be consolidated yet
+        provider = NumpyProvider()
+        provider.add([(f"doc_{i}", [float(i), 1.0, 0.0]) for i in range(100)])
         assert provider._consolidation_needed is True
 
-        # Search triggers consolidation
-        provider.search([0.1] * 384, k=10)
-
-        # Matrix should be consolidated
+        hits = provider.search([99.0, 1.0, 0.0], k=3)
         assert provider._consolidation_needed is False
+        assert len(hits) == 3
 
-
-class TestEmbeddingMiddlewareBatch:
-    """Test EmbeddingMiddleware batch accumulation."""
-
-    @pytest.mark.skip(reason="Requires middleware context")
-    def test_batch_accumulation(self):
-        """Test that middleware accumulates docs for batching."""
-        from whoosh_modern.middleware.embedding import EmbeddingMiddleware
-
-        provider = MagicMock()
-        provider.embed_batch = MagicMock(return_value=[[0.1] * 384 for _ in range(32)])
-
-        middleware = EmbeddingMiddleware(
-            embedding_provider=provider,
-            batch_size=32,
-        )
-
-        # TODO: Test batch accumulation logic
+        provider.add([("late", [0.0, 0.0, 1.0])])
+        assert provider._consolidation_needed is True
+        assert provider.search([0.0, 0.0, 1.0], k=1)[0].doc_id == "late"
 
 
 if __name__ == "__main__":
