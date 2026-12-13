@@ -327,7 +327,7 @@ class SegmentReader(IndexReader):
                 UserWarning,
                 stacklevel=2,
             )
-            return IndexReader.terms_within(self, fieldname, text, maxdist, prefix)
+            return super().terms_within(fieldname, text, maxdist, prefix)
         return auto.terms_within(fieldcur, text, maxdist, prefix)
 
     # Column methods
