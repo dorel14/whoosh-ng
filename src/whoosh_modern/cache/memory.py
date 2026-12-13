@@ -87,6 +87,15 @@ class MemoryCacheBackend:
                 self._data.popitem(last=False)
                 self._evictions += 1
 
+    def get_many(self, keys: list[str]) -> list[Any | None]:
+        """Return the values of several keys (same as ``get`` for each)."""
+        return [self.get(k) for k in keys]
+
+    def set_many(self, items: dict[str, Any], ttl: float | None = None) -> None:
+        """Store several values (same as ``set`` for each)."""
+        for key, value in items.items():
+            self.set(key, value, ttl)
+
     def delete(self, key: str) -> None:
         """Remove a key if present."""
         with self._lock:

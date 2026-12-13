@@ -99,14 +99,17 @@ class CachingEmbeddingProvider:
         """
         results: dict[str, Any] = {}
         misses: list[str] = []
-        for text in texts:
-            if text in results:
-                continue
-            hit = self._lookup(text)
-            if hit is not None:
-                results[text] = hit
+        unique = list(dict.fromkeys(texts))
+        # One round trip for backends that support it (Redis MGET)
+        get_many = getattr(self._backend, "get_many", None)
+        if get_many is not None:
+            blobs = get_many([self._key(t) for t in unique])
+        else:
+            blobs = [self._backend.get(self._key(t)) for t in unique]
+        for text, blob in zip(unique, blobs, strict=True):
+            if blob is not None:
+                results[text] = np.frombuffer(blob, dtype=np.float32).copy()
             else:
-                results[text] = None
                 misses.append(text)
         if misses:
             batch = getattr(self._provider, "embed_batch", None)
@@ -119,9 +122,16 @@ class CachingEmbeddingProvider:
                 raise RuntimeError(
                     f"Provider returned {len(vectors)} vectors for {len(misses)} texts"
                 )
+            to_store: dict[str, bytes] = {}
             for text, vector in zip(misses, vectors, strict=True):
                 results[text] = vector
-                self._store(text, vector)
+                to_store[self._key(text)] = np.asarray(vector, dtype=np.float32).tobytes()
+            set_many = getattr(self._backend, "set_many", None)
+            if set_many is not None:
+                set_many(to_store, self._ttl)
+            else:
+                for key, blob in to_store.items():
+                    self._backend.set(key, blob, self._ttl)
         return [results[t] for t in texts]
 
     def stats(self) -> dict[str, Any]:

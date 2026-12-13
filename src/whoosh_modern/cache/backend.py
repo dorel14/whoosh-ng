@@ -9,6 +9,9 @@ Conventions:
   (:class:`~whoosh_modern.cache.redis_backend.RedisCacheBackend` stores
   nothing else and returns ``bytes``). The memory backend stores any object
   as is, so code meant to be portable must store ``bytes``.
+- Backends may also offer ``get_many(keys)`` and ``set_many(items, ttl)``
+  for batches (one round trip on Redis). They are optional: callers check
+  for them with ``getattr`` and fall back to ``get``/``set``.
 - Keys are namespaced by callers, for example ``"emb:<model>:<sha1>"``, so
   several consumers can share one backend without collisions.
 
