@@ -44,7 +44,8 @@ def test_basic_delegation() -> None:
     r.generation()
     assert "SegmentReader" in repr(r)
     assert r.has_deletions()
-    assert r.doc_count() == 2 and r.doc_count_all() == 3
+    assert r.doc_count() == 2
+    assert r.doc_count_all() == 3
     assert r.is_deleted(1)
     assert 1 in r.deleted_docs_set
     assert ("body", "alpha") in r
@@ -191,10 +192,13 @@ def test_empty_reader() -> None:
     with pytest.raises(KeyError):
         e.stored_fields(0)
     assert list(e.all_stored_fields()) == []
-    assert e.doc_count_all() == 0 and e.doc_count() == 0
-    assert e.frequency("a", "x") == 0 and e.doc_frequency("a", "x") == 0
+    assert e.doc_count_all() == 0
+    assert e.doc_count() == 0
+    assert e.frequency("a", "x") == 0
+    assert e.doc_frequency("a", "x") == 0
     assert e.field_length("a") == 0
-    assert e.min_field_length("a") == 0 and e.max_field_length("a") == 0
+    assert e.min_field_length("a") == 0
+    assert e.max_field_length("a") == 0
     assert e.doc_field_length(0, "a", 7) == 7
     with pytest.raises(TermNotFound):
         e.postings("a", "x")

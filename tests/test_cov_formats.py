@@ -52,7 +52,8 @@ def test_existence() -> None:
 def test_frequency() -> None:
     f = Frequency(field_boost=2.0)
     vals = {w: (fr, wt, v) for w, fr, wt, v in f.word_values("a b a", AN)}
-    assert vals["a"][0] == 2 and vals["a"][1] == 4.0
+    assert vals["a"][0] == 2
+    assert vals["a"][1] == 4.0
     assert f.decode_frequency(vals["a"][2]) == 2
     assert f.decode_weight(vals["a"][2]) == 4.0
     assert f.decode_frequency(f.combine([pack_uint(2), pack_uint(3)])) == 5
