@@ -948,3 +948,19 @@ def test_int_list_values_empty_list_roundtrip() -> None:
     r = build({"f": items}, vtype=fst.IntListValues)
     got = dict(r.cursor().flatten_v())
     assert got == {b"a": [], b"ab": [], b"b": [1, 2], b"c": []}
+
+
+def test_cursor_skip_to_returns_bool():
+    st = RamStorage()
+    f = st.create_file("test")
+    gw = fst.GraphWriter(f)
+    gw.start_field("f")
+    for key in (b"alfa", b"bravo", b"charlie"):
+        gw.insert(key)
+    gw.finish_field()
+    gw.close()
+    gr = fst.GraphReader(st.open_file("test"))
+    cur = gr.cursor("f")
+    assert cur.skip_to(b"b") is True
+    assert cur.peek_key_bytes() == b"bravo"
+    assert cur.skip_to(b"zulu") is False

@@ -768,7 +768,7 @@ class Cursor(BaseCursor):
         return self
 
     # Override: more efficient implementation manipulating the stack
-    def skip_to(self, key):  # pyright: ignore[reportIncompatibleMethodOverride]  # return type mismatch: base returns bool, override returns None/Cursor
+    def skip_to(self, key):
         key = to_labels(key)
         stack = self.stack
         if not stack:
@@ -787,13 +787,15 @@ class Cursor(BaseCursor):
                 if i + 1 == len(key):
                     # The top arc is the key's last label: the cursor is on
                     # the key (following it would move past the key).
-                    return
+                    return True
                 _follow()
                 i += 1
             elif curlabel > keylabel:
-                return
+                return True
             else:
                 _next_arc()
+        # Same contract as BaseCursor.skip_to: False once past the end.
+        return bool(stack)
 
     # Override: more efficient implementation using find_arc
     def switch_to(self, label):
