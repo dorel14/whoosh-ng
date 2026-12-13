@@ -30,6 +30,22 @@ class DanishStemmer(ScandinavianStemmer):
     __consonants = "bcdfghjklmnpqrstvwxz"
     __double_consonants = (
         "bb",
+        "dd",
+        "ff",
+        "gg",
+        "kk",
+        "ll",
+        "mm",
+        "nn",
+        "pp",
+        "rr",
+        "ss",
+        "tt",
+    )
+    # Version 1 of the port also undoubled these (the reference algorithm
+    # does not).
+    __legacy_double_consonants = (
+        "bb",
         "cc",
         "dd",
         "ff",
@@ -91,6 +107,14 @@ class DanishStemmer(ScandinavianStemmer):
     __step2_suffixes = ("gd", "dt", "gt", "kt")
     __step3_suffixes = ("elig", "l\xf8st", "lig", "els", "ig")
 
+    def __init__(self, legacy=False):
+        """
+        :param legacy: reproduce the stems of the Snowball port version 1 (before the
+            reference-alignment fixes), which diverged from the Snowball
+            algorithm. Indexes built with that version keep using it.
+        """
+        self.legacy = legacy
+
     def stem(self, word):
         """
         Stem a Danish word and return the stemmed form.
@@ -132,7 +156,7 @@ class DanishStemmer(ScandinavianStemmer):
                 break
 
         # STEP 3
-        if r1.endswith("igst"):
+        if (r1 if self.legacy else word).endswith("igst"):
             word = word[:-2]
             r1 = r1[:-2]
 
@@ -151,7 +175,8 @@ class DanishStemmer(ScandinavianStemmer):
                 break
 
         # STEP 4: Undouble
-        for double_cons in self.__double_consonants:
+        doubles = self.__legacy_double_consonants if self.legacy else self.__double_consonants
+        for double_cons in doubles:
             if word.endswith(double_cons) and len(word) > 3:
                 word = word[:-1]
                 break

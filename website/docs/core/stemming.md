@@ -43,6 +43,20 @@ from whoosh.lang.snowball import EnglishStemmer
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
 
+### Snowball port versions
+
+The Danish, English and Portuguese Snowball ports were aligned with the reference
+Snowball algorithm (version 2 of the port). Some words now get a different stem,
+for example `realization` gives `realiz` instead of `realize`.
+
+Existing indexes are not affected. `StemFilter` stores a `snowball_version` in the
+schema of the index: a filter saved before this change loads as version 1 and keeps
+the old stems, so queries still match the documents already indexed. New indexes
+use version 2.
+
+To move an existing index to version 2, rebuild it from your data with the current
+schema. The old stemmer stays available with `stemmer_for_language(lang, legacy=True)`.
+
 ### Language-Aware Stemmer Selection
 
 ```python

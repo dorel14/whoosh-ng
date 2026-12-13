@@ -31,6 +31,9 @@ from whoosh.lang.dmetaphone import double_metaphone
 from whoosh.lang.porter import stem
 from whoosh.util.cache import lfu_cache, unbound_cache
 
+# Current version of the Snowball ports (see StemFilter.snowball_version).
+SNOWBALL_VERSION = 2
+
 
 class StemFilter(Filter):
     """Stems (removes suffixes from) the text of tokens using the Porter
@@ -84,6 +87,9 @@ class StemFilter(Filter):
 
         self.stemfn = stemfn
         self.lang = lang
+        # Version of the Snowball ports used with ``lang``. It is pickled with
+        # the schema, so an index keeps the stems it was built with.
+        self.snowball_version = SNOWBALL_VERSION
         self.ignore = frozenset() if ignore is None else frozenset(ignore)
         self.cachesize = cachesize
         # clear() sets the _stem attr to a cached wrapper around self.stemfn
@@ -105,6 +111,10 @@ class StemFilter(Filter):
             self.ignore = frozenset()
         if "lang" not in state:
             self.lang = None
+        if "snowball_version" not in state:
+            # Pickled before the Danish/English/Portuguese fixes: keep the
+            # stems the index was built with.
+            self.snowball_version = 1
         if "cache" in state:
             del state["cache"]
 
@@ -116,7 +126,7 @@ class StemFilter(Filter):
         if self.lang:
             from whoosh.lang import stemmer_for_language
 
-            stemfn = stemmer_for_language(self.lang)
+            stemfn = stemmer_for_language(self.lang, legacy=self.snowball_version < 2)
         else:
             stemfn = self.stemfn
 

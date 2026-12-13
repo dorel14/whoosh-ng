@@ -136,7 +136,18 @@ def has_stopwords(lang):
         return False
 
 
-def stemmer_for_language(lang):
+# Languages whose Snowball port changed in version 2 (aligned with the
+# reference algorithm); version 1 stays available for existing indexes.
+_LEGACY_SNOWBALL = frozenset(("da", "en", "pt"))
+
+
+def stemmer_for_language(lang, legacy=False):
+    """Return a stemming function for ``lang``.
+
+    :param lang: a language name or code, or ``"en_porter"``.
+    :param legacy: for Danish, English and Portuguese, return the version 1
+        Snowball port that older indexes were built with.
+    """
     if lang == "en_porter":
         # Original porter stemming algorithm is several times faster than the
         # more correct porter2 algorithm in snowball package
@@ -154,6 +165,8 @@ def stemmer_for_language(lang):
     from .snowball import classes as snowball_classes
 
     if tlc in snowball_classes:
+        if legacy and tlc in _LEGACY_SNOWBALL:
+            return snowball_classes[tlc](legacy=True).stem
         return snowball_classes[tlc]().stem
 
     raise NoStemmer(f"No stemmer available for {lang!r}")

@@ -49,7 +49,7 @@ def b85encode(text, pad=False):
     l = len(text)
     r = l % 4
     if r:
-        text += "\0" * (4 - r)
+        text += b"\0" * (4 - r)
     longs = len(text) >> 2
     out = []
     words = struct.unpack(">" + "L" * longs, text[0 : longs * 4])
@@ -57,7 +57,7 @@ def b85encode(text, pad=False):
         rems = [0, 0, 0, 0, 0]
         for i in range(4, -1, -1):
             rems[i] = b85chars[word % 85]
-            word /= 85
+            word //= 85
         out.extend(rems)
 
     out = "".join(out)
@@ -68,7 +68,7 @@ def b85encode(text, pad=False):
     olen = l % 4
     if olen:
         olen += 1
-    olen += l / 4 * 5
+    olen += l // 4 * 5
     return out[0:olen]
 
 
@@ -95,7 +95,7 @@ def b85decode(text):
             acc += 0xFFFFFF >> (cl - 2) * 8
         out[-1] = acc
 
-    out = struct.pack(">" + "L" * ((l + 4) / 5), *out)
+    out = struct.pack(">" + "L" * ((l + 4) // 5), *out)
     if cl:
         out = out[: -(5 - cl)]
 
