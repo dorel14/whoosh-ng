@@ -215,17 +215,23 @@ def test_stemfilter_saved_in_version_2_keeps_its_stems(
 
 
 @pytest.mark.parametrize(
-    ("lang", "word", "old"),
-    [("danish", "kaffehh", "kaffeh"), ("finnish", "bamylh\xf6n", "bamylh\xf6n")],
+    ("module", "cls", "word", "old"),
+    [
+        ("danish", "DanishStemmer", "kaffehh", "kaffeh"),
+        ("finnish", "FinnishStemmer", "bamylh\xf6n", "bamylh\xf6n"),
+    ],
 )
-def test_stemmer_instance_pickled_without_legacy_keeps_old_stems(
-    lang: str, word: str, old: str
+def test_stemmer_unpickled_without_legacy_keeps_old_stems(
+    module: str, cls: str, word: str, old: str
 ) -> None:
-    """A stemmer instance pickled before ``legacy`` existed still stems, as before."""
-    import pickle
+    """A stemmer pickled before ``legacy`` existed (empty state) keeps the old stems.
 
-    from whoosh_modern.analysis.stemmer_providers import InternalStemmerProvider
+    ``__new__`` without ``__init__`` is what unpickling such an instance gives,
+    for example from a schema that stored ``InternalStemmerProvider``.
+    """
+    import importlib
 
-    provider = pickle.loads(pickle.dumps(InternalStemmerProvider(lang)))
-    del provider._stem_fn.__self__.__dict__["legacy"]  # as in an old schema
-    assert provider.stem(word) == old
+    stemmer_class = getattr(importlib.import_module(f"whoosh.lang.snowball.{module}"), cls)
+    old_instance = stemmer_class.__new__(stemmer_class)
+    assert old_instance.stem(word) == old
+    assert stemmer_class().stem(word) != old
