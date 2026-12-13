@@ -34,16 +34,18 @@ class AutoCompleteAnalyzer:
             | NgramFilter(minsize=minsize, maxsize=maxsize, at="start")
         )
 
-    def __call__(self, text: str) -> Any:
+    def __call__(self, text: str, **kwargs: Any) -> Any:
         """Analyze text and return a stream of tokens.
 
         Args:
             text: Input text.
+            **kwargs: Whoosh options (``mode``, ``positions``, ``chars``...)
+                forwarded to the pipeline.
 
         Returns:
             Generator of analyzed tokens.
         """
-        return self._analyzer(text)
+        return self._analyzer(text, **kwargs)
 
 
 __all__ = ["AutoCompleteAnalyzer"]
