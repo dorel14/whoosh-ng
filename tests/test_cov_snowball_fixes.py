@@ -91,3 +91,78 @@ def test_vocabulary_agrees_with_reference(
     words = _vocabulary(alphabet, suffixes)
     bad = [w for w in words if stemmer.stem(w) != reference.stemWord(w)]  # type: ignore[attr-defined]
     assert len(bad) <= len(words) // 100, bad[:10]
+
+
+# --- Version 1 compatibility for existing indexes ---------------------------
+
+# (language, word, version 1 stem, version 2 stem)
+_VERSION_DIFFS = [
+    ("da", "kaffehh", "kaffeh", "kaffehh"),
+    ("en", "realization", "realize", "realiz"),
+    ("en", "ionization", "ionize", "ioniz"),
+    ("pt", "revoluci\xf3n", "revolu", "revoluci\xf3n"),
+    ("pt", "evoluciones", "evolu", "evolucion"),
+]
+
+
+@pytest.mark.parametrize(("lang", "word", "v1", "v2"), _VERSION_DIFFS)
+def test_stemmer_for_language_legacy(lang: str, word: str, v1: str, v2: str) -> None:
+    """``legacy=True`` returns the version 1 port, the default version 2."""
+    from whoosh.lang import stemmer_for_language
+
+    assert stemmer_for_language(lang, legacy=True)(word) == v1
+    assert stemmer_for_language(lang)(word) == v2
+
+
+def test_legacy_flag_ignored_for_unchanged_languages() -> None:
+    """Languages whose port did not change ignore ``legacy``."""
+    from whoosh.lang import stemmer_for_language
+
+    assert stemmer_for_language("fr", legacy=True)("chevaux") == stemmer_for_language("fr")(
+        "chevaux"
+    )
+
+
+@pytest.mark.parametrize(("lang", "word", "v1", "v2"), _VERSION_DIFFS)
+def test_stemfilter_unpickled_without_version_keeps_v1(
+    lang: str, word: str, v1: str, v2: str
+) -> None:
+    """A StemFilter pickled before versioning (an existing index) keeps v1."""
+    import pickle
+
+    from whoosh.analysis import StemFilter
+
+    new = StemFilter(lang=lang)
+    assert new.snowball_version == 2
+    assert pickle.loads(pickle.dumps(new))._stem(word) == v2
+
+    old_state = new.__getstate__()
+    del old_state["snowball_version"]
+    old = StemFilter.__new__(StemFilter)
+    old.__setstate__(old_state)
+    assert old.snowball_version == 1
+    assert old._stem(word) == v1
+
+
+def test_index_keeps_its_snowball_version() -> None:
+    """An index built with version 1 still matches its documents on reopen."""
+    from whoosh import fields
+    from whoosh.analysis import LowercaseFilter, RegexTokenizer, StemFilter
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.qparser import QueryParser
+
+    stem_filter = StemFilter(lang="en")
+    analyzer = RegexTokenizer() | LowercaseFilter() | stem_filter
+    stem_filter.snowball_version = 1  # as unpickled from an old index
+    stem_filter.clear()
+
+    storage = RamStorage()
+    ix = storage.create_index(fields.Schema(body=fields.TEXT(analyzer=analyzer)))
+    with ix.writer() as writer:
+        writer.add_document(body="realization")
+
+    reopened = storage.open_index()
+    with reopened.searcher() as searcher:
+        assert list(searcher.lexicon("body")) == [b"realize"]
+        query = QueryParser("body", reopened.schema).parse("realization")
+        assert len(searcher.search(query)) == 1
