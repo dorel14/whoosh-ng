@@ -64,6 +64,7 @@ const sidebars: SidebarsConfig = {
       'modern/vector',
       'modern/sparse-retrieval',
       'modern/reranking',
+      'modern/evaluation',
       'modern/modern-indexing',
       'modern/monitoring',
       'modern/performance',
