@@ -227,6 +227,9 @@ def test_aggs_respect_filter_and_mask(ix: Index) -> None:
     ("spec", "message"),
     [
         ({"x": {"terms": {"field": "p", "size": True}}}, "size"),
+        ({"x": {"terms": {"field": "p"}, "aggs": []}}, "'aggs' must be an object"),
+        ({"x": {"terms": {"field": "p"}, "aggs": 0}}, "'aggs' must be an object"),
+        ({"x": {"histogram": {"field": "p", "interval": float("inf")}}}, "finite"),
         ({"x": {"date_histogram": {"field": "p", "interval": 1e20}}}, "'x'"),
     ],
 )
@@ -279,3 +282,9 @@ def parse(text: str) -> Any:
     from whoosh.query import Term
 
     return Term("name", text)
+
+
+def test_from_dict_null_aggs_means_none() -> None:
+    assert aggregations_from_dict({"x": {"terms": {"field": "p"}, "aggs": None}}) == {
+        "x": Terms("p")
+    }

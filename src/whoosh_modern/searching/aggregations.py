@@ -454,7 +454,9 @@ def _from_dict(name: str, body: Any) -> Any:
     params = body[kind]
     if not isinstance(params, Mapping) or not isinstance(params.get("field"), str):
         raise ValueError(f"aggregation {name!r}: {kind} needs a 'field'")
-    sub = body.get("aggs") or {}
+    sub = body.get("aggs", {})
+    if sub is None:
+        sub = {}
     if sub and kind not in _BUCKET_TYPES:
         raise ValueError(f"aggregation {name!r}: a {kind} metric cannot have sub-aggregations")
     if not isinstance(sub, Mapping):
@@ -477,6 +479,8 @@ def _from_dict(name: str, body: Any) -> Any:
             interval = params.get("interval")
             if isinstance(interval, bool) or not isinstance(interval, int | float):
                 raise ValueError("interval must be a number")
+            if not math.isfinite(interval):
+                raise ValueError("interval must be finite")
             return Histogram(fieldname, interval, aggs=children)
         if kind == "date_histogram":
             interval = params.get("interval")
