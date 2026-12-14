@@ -34,6 +34,20 @@ from whoosh.util import fib
 # being written).
 
 
+def _merge_segment(writer, segment):
+    """Merges one segment of the index into the writer's new segment."""
+    add_segment = getattr(writer, "add_segment", None)
+    if add_segment is not None:
+        add_segment(segment)
+        return
+
+    from whoosh.reading import SegmentReader
+
+    reader = SegmentReader(writer.storage, writer.schema, segment)
+    writer.add_reader(reader)
+    reader.close()
+
+
 def NO_MERGE(writer, segments):
     """This policy does not merge any existing segments."""
     _ = writer
@@ -44,8 +58,6 @@ def MERGE_SMALL(writer, segments):
     """This policy merges small segments, where "small" is defined using a
     heuristic based on the fibonacci sequence.
     """
-
-    from whoosh.reading import SegmentReader
 
     unchanged_segments = []
     segments_to_merge = []
@@ -67,10 +79,8 @@ def MERGE_SMALL(writer, segments):
                 merge_point_found = True
 
     if merge_point_found and len(segments_to_merge) > 1:
-        for seg, i in segments_to_merge:
-            reader = SegmentReader(writer.storage, writer.schema, seg)
-            writer.add_reader(reader)
-            reader.close()
+        for seg, _i in segments_to_merge:
+            _merge_segment(writer, seg)
         return unchanged_segments
     else:
         return segments
@@ -79,12 +89,8 @@ def MERGE_SMALL(writer, segments):
 def OPTIMIZE(writer, segments):
     """This policy merges all existing segments."""
 
-    from whoosh.reading import SegmentReader
-
     for seg in segments:
-        reader = SegmentReader(writer.storage, writer.schema, seg)
-        writer.add_reader(reader)
-        reader.close()
+        _merge_segment(writer, seg)
     return []
 
 

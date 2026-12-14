@@ -110,6 +110,15 @@ class SQLAlchemySource:
         except Exception:
             return False
 
+    def reset_schema(self) -> None:
+        """Forget the cached discovered schema.
+
+        The next schema discovery reads the source again, so a
+        :class:`~whoosh_modern.views.search.SearchView` drift check sees
+        columns added or removed since the first discovery.
+        """
+        self._schema = None
+
     def discover_schema(self) -> Schema:
         """Discover schema from query result metadata using SQLAlchemy.
 
@@ -402,9 +411,9 @@ class SQLAlchemySource:
     def _iter_changed_rows(self, since: Any) -> Iterator[dict[str, Any]]:
         """Yield every row changed since ``since`` using SQLAlchemy, deleted or not.
 
-        Appends an ``AND <incremental_field> > :since`` (or ``WHERE``
-        clause if none exists) to the base query to filter for recent
-        changes.
+        Wraps the base query in a subquery filtered on
+        ``<incremental_field> > :since``, so base queries ending in
+        ``ORDER BY``, ``LIMIT`` or ``GROUP BY`` stay valid.
 
         Args:
             since: A value (timestamp, ID, etc.) to compare against
@@ -430,11 +439,8 @@ class SQLAlchemySource:
 
         _validate_identifier(self.incremental_field)
 
-        query = (
-            f"{self.query} AND {self.incremental_field} > :since"
-            if "WHERE" in self.query.upper()
-            else f"{self.query} WHERE {self.incremental_field} > :since"
-        )
+        base = self.query.strip().rstrip(";")
+        query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {self.incremental_field} > :since"
 
         with self._engine.connect() as conn:
             stmt = text(query)

@@ -604,6 +604,7 @@ class NumericColumn(FixedBytesColumn):
     class Writer(FixedBytesColumn.Writer):
         def __init__(self, dbfile, typecode, default):
             self._dbfile = dbfile
+            self._typecode = typecode  # read by ClampedNumericColumn.Writer
             self._pack = struct.Struct("!" + typecode).pack
             self._default = default
             self._defaultbytes = self._pack(default)
@@ -812,7 +813,8 @@ class CompressedBytesColumn(Column):
 
         def __iter__(self):
             for v in VarBytesColumn.Reader.__iter__(self):
-                yield self._decompress(v)
+                # Missing documents are stored as b"" (not compressed)
+                yield self._decompress(v) if v else v
 
         def load(self):
             return list(self)
@@ -922,7 +924,8 @@ class CompressedBlockColumn(Column):
             blocklen = block[3]
             lengths = block[4]
 
-            data = self._decompress(self._dbfile.get(self._basepos + pos, blocklen))
+            # pos is already absolute (recorded from dbfile.tell() in __init__)
+            data = self._decompress(self._dbfile.get(pos, blocklen))
             values = {}
             base = 0
             for docnum, vlen in lengths:
@@ -934,7 +937,7 @@ class CompressedBlockColumn(Column):
             i = self._find_block(docnum)
             if i is None:
                 return emptybytes
-            return self._get_block(i)[docnum]
+            return self._get_block(i).get(docnum, emptybytes)
 
         def __iter__(self):
             last = -1
@@ -942,7 +945,7 @@ class CompressedBlockColumn(Column):
                 startdoc = block[0]
                 enddoc = block[1]
                 if startdoc > (last + 1):
-                    for _ in range(startdoc - last):
+                    for _ in range(startdoc - last - 1):
                         yield emptybytes
                 values = self._get_block(i)
                 for docnum in range(startdoc, enddoc + 1):
@@ -951,8 +954,8 @@ class CompressedBlockColumn(Column):
                     else:
                         yield emptybytes
                 last = enddoc
-            if enddoc < self._doccount - 1:
-                for _ in range(self._doccount - enddoc):
+            if last < self._doccount - 1:
+                for _ in range(self._doccount - 1 - last):
                     yield emptybytes
 
 
@@ -1180,8 +1183,8 @@ class ClampedNumericColumn(WrappedColumn):
             self._max = typecode_max[child._typecode]
 
         def add(self, docnum, v):
-            v = min(v, self._min)
-            v = max(v, self._max)
+            v = max(v, self._min)
+            v = min(v, self._max)
             self._child.add(docnum, v)
 
 

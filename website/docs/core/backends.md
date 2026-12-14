@@ -5,6 +5,10 @@ sidebar_position: 45
 
 # Backends
 
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
+
 Whoosh-NG supports pluggable storage backends through the Provider Architecture. The default backend stores data as files on disk, but you can use SQLite, PostgreSQL, S3, and more.
 
 ## Built-in Backends

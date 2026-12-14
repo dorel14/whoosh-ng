@@ -74,6 +74,14 @@ from whoosh.spelling import ListCorrector
 corrector = ListCorrector(word_list)
 ```
 
+### Index écrits avec l'ancien codec W2
+
+Les index créés par Whoosh 2.x utilisent le codec W2, qui n'a pas de curseur de
+termes triés. Sur ces segments, `suggest()` et `terms_within()` fonctionnent
+toujours, mais parcourent tous les termes du champ et émettent un
+`UserWarning`. Lancez `ix.optimize()` une fois pour réécrire l'index avec le
+codec actuel et retrouver des suggestions rapides.
+
 ## Merging two or more correctors
 
 You can combine suggestions from two sources (for example, the contents of an

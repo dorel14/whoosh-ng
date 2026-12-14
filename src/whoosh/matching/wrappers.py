@@ -113,6 +113,48 @@ class WrappingMatcher(mcore.Matcher):
         return self.child.score() * self.boost
 
 
+class ScoreOffsetMatcher(WrappingMatcher):
+    """Adds a constant to the score of every document of the child matcher.
+
+    ``And`` uses it to keep the score that ``Not`` clauses used to add
+    (``InverseMatcher`` scores 1.0) when it runs them as an ``AndNotMatcher``.
+    """
+
+    def __init__(self, child, offset=0.0):
+        self.child = child
+        self.offset = offset
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}({self.child!r}, offset={self.offset})"
+
+    def copy(self):
+        return self.__class__(self.child.copy(), offset=self.offset)
+
+    def _replacement(self, newchild):
+        return self.__class__(newchild, offset=self.offset)
+
+    def replace(self, minquality=0):
+        r = self.child.replace(max(0, minquality - self.offset) if minquality else 0)
+        if r is not self.child:
+            return self._replacement(r)
+        return self
+
+    def skip_to_quality(self, minquality):
+        return self.child.skip_to_quality(minquality - self.offset)
+
+    def max_quality(self):
+        return self.child.max_quality() + self.offset
+
+    def block_quality(self):
+        return self.child.block_quality() + self.offset
+
+    def weight(self):
+        return self.child.weight()
+
+    def score(self):
+        return self.child.score() + self.offset
+
+
 class MultiMatcher(mcore.Matcher):
     """Serializes the results of a list of sub-matchers."""
 
@@ -228,7 +270,13 @@ class MultiMatcher(mcore.Matcher):
         return r
 
     def supports_block_quality(self):
-        return all(mr.supports_block_quality() for mr in self.matchers[self.current :])
+        # Asked per document by the collector: cache the answer for the
+        # current sub-matcher position.
+        cached = getattr(self, "_block_quality", None)
+        if cached is None or cached[0] != self.current:
+            value = all(mr.supports_block_quality() for mr in self.matchers[self.current :])
+            cached = self._block_quality = (self.current, value)
+        return cached[1]
 
     def max_quality(self):
         return max(m.max_quality() for m in self.matchers[self.current :])
@@ -525,6 +573,9 @@ class CoordMatcher(WrappingMatcher):
         WrappingMatcher.__init__(self, child)
         self._termcount = len(list(child.term_matchers()))
         self._scale = scale
+
+    def copy(self):
+        return self.__class__(self.child.copy(), scale=self._scale)
 
     def _replacement(self, newchild):
         return self.__class__(newchild, scale=self._scale)

@@ -53,6 +53,7 @@ from whoosh.matching.wrappers import (
     InverseMatcher,
     MultiMatcher,
     RequireMatcher,
+    ScoreOffsetMatcher,
     SingleTermMatcher,
     WrappingMatcher,
 )

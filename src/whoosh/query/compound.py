@@ -286,9 +286,33 @@ class And(CompoundQuery):
     def _matcher(self, subs, searcher, context):
         r = searcher.reader()
         q_weight_fn = lambda q: 0 - q.estimate_size(r)
-        return self._tree_matcher(
-            subs, matching.IntersectionMatcher, searcher, context, q_weight_fn
-        )
+
+        from whoosh.query.wrappers import Not
+
+        nots = [q for q in subs if isinstance(q, Not)]
+        if not nots or len(nots) == len(subs):
+            return self._tree_matcher(
+                subs, matching.IntersectionMatcher, searcher, context, q_weight_fn
+            )
+
+        # Run the Not clauses as an AndNotMatcher: it skips straight to the
+        # next document of the positive clauses, where an InverseMatcher in
+        # the intersection walks every document number of the segment.
+        pos = [q for q in subs if not isinstance(q, Not)]
+        if len(pos) == 1:
+            m = pos[0].matcher(searcher, context)
+        else:
+            w_subms = [(q_weight_fn(q), q.matcher(searcher, context)) for q in pos]
+            m = make_weighted_tree(matching.IntersectionMatcher, w_subms)
+        bcontext = searcher.boolean_context()
+        notms = [q.query.matcher(searcher, bcontext) for q in nots]
+        notm = notms[0] if len(notms) == 1 else make_binary_tree(matching.UnionMatcher, notms)
+        m = matching.AndNotMatcher(m, notm)
+        # Each Not clause used to score 1.0 (InverseMatcher): keep the scores.
+        m = matching.ScoreOffsetMatcher(m, float(len(nots)))
+        if self.boost != 1.0:
+            m = matching.WrappingMatcher(m, self.boost)
+        return m
 
 
 class Or(CompoundQuery):
@@ -305,6 +329,11 @@ class Or(CompoundQuery):
     JOINT = " OR "
     intersect_merge = False
     TOO_MANY_CLAUSES = 1024
+    # From this many clauses, pre-loading beats the binary tree of
+    # UnionMatchers even on large indexes: the tree re-computes max_quality
+    # down every branch on each replace(), which grows faster than the
+    # number of clauses (measured 2.5x slower at 8 terms, 10x at 64).
+    ARRAY_MIN_CLAUSES = 8
     minmatch: int = 0
     scale: float | None = None
 
@@ -361,7 +390,10 @@ class Or(CompoundQuery):
         if matcher_type == self.AUTO_MATCHER:
             dc = searcher.doc_count_all()
             if len(subs) < self.TOO_MANY_CLAUSES and (
-                needs_current or self.scale or len(subs) == 2 or dc > 5000  # type: ignore[attr-defined]
+                needs_current
+                or self.scale  # type: ignore[attr-defined]
+                or len(subs) == 2
+                or (dc > 5000 and len(subs) < self.ARRAY_MIN_CLAUSES)
             ):
                 # If the parent matcher needs the current match, or there's just
                 # two sub-matchers, use the standard binary tree of Unions

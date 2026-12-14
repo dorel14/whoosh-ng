@@ -1379,6 +1379,10 @@ Raised when operating on a cursor that is not at a valid position.
 
 # Backends API
 
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
+
 Storage backend abstractions.
 
 ## Backend (ABC)
@@ -8881,6 +8885,10 @@ objects.
 
 # Backends
 
+:::caution Experimental
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+:::
+
 Whoosh-NG supports pluggable storage backends through the Provider Architecture. The default backend stores data as files on disk, but you can use SQLite, PostgreSQL, S3, and more.
 
 ## Built-in Backends
@@ -11962,9 +11970,34 @@ explicit ledger of debt, and each sprint chips away at it.
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 6.0.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
 
-> **Target release**: 6.0.0. See [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 7.0.0. See [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 7.0
+
+### Breaking change: ranked multi-term queries
+
+`Prefix`, `Wildcard`, `Regex` and `FuzzyTerm` now default to `constantscore=False`: hits are ranked like an `OR` of the expanded terms, on every index. Before 7.0 the default was `constantscore=True`, but the constant score only applied on small indexes (up to 5000 documents) or past 1024 expanded terms; in other cases hits were ranked with BM25 anyway, so the same query ranked differently depending on index size.
+
+To keep a constant score, pass `constantscore=True`. It now gives every hit the query boost, on every index:
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # 7.0 default: ranked
+flat = Prefix("tags", "lang-", constantscore=True)     # every hit scores the boost
+```
+
+Query strings parsed by `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) follow the new default. See [Queries](query.md) for details.
+
+### Other behaviour changes to check
+
+These are bug fixes, but search results can differ after the upgrade:
+
+- **Query strings search every `TEXT` field.** `SearchApplication.search`, `HybridSearcher.search` and the `whoosh_fastapi` `/search` endpoint parsed a query string against the alphabetically first schema field only. They now search every `TEXT` field (every indexed field when there is none). Pass a parsed `Query` to restrict the fields.
+- **Snowball stemmers, version 3.** New indexes use stemmers aligned with Snowball 3 (Danish, English, Portuguese, Hungarian, Finnish, Spanish). Existing indexes keep the stems they were built with: their schema records the stemmer version. Rebuild an index to use the new stems. See [Stemming](stemming.md).
+- **Stemmer library versions are recorded.** Opening an index built with another version of PyStemmer or snowballstemmer emits `StemmerVersionWarning`, since some words may stem differently. See [Stemming providers](../modern/stemming-providers.md).
 
 ## Upgrading to 6.0
 
@@ -12427,12 +12460,35 @@ python AND NOT java
 python AND (whoosh OR lucene)
 ```
 
+`python AND NOT java` parses to `And([Term("python"), Not(Term("java"))])`. The search walks only the documents that contain `python` and skips those that contain `java`, so a `NOT` costs about as much as the positive clauses. Each `NOT` clause adds 1.0 to the score of every hit, so it does not change the ranking.
+
 ### Prefix and Wildcard
 
 ```
 pyth*                    # Prefix query
 pyth?n                   # Single character wildcard
 ```
+
+Prefix, wildcard, regex and fuzzy queries expand into the matching index
+terms and rank documents with the searcher's weighting (BM25F by default),
+like an `OR` of those terms. Pass `constantscore=True` when the clause is a
+filter: every match then scores the query `boost`, so the clause does not
+tilt the ranking of the other clauses.
+
+```python
+from whoosh.query import And, Prefix, Term
+
+ranked = Prefix("content", "pyth")                       # ranked (default)
+flt = Prefix("tags", "lang-", constantscore=True)        # every hit scores 1.0
+q = And([Term("content", "search"), flt])
+```
+
+:::note Changed in 7.0
+Before 7.0 these queries defaulted to `constantscore=True`, but the constant
+score only applied on small indexes (up to 5000 documents): larger indexes
+ranked them anyway. They are now ranked by default on every index, and
+`constantscore=True` gives the same score on every index.
+:::
 
 ### Range Queries
 
@@ -13254,6 +13310,32 @@ with ix.searcher(weighting=MyScorer()) as s:
     results = s.search(query)
 ```
 
+### Explaining a Score
+
+`searcher.explain(query, docnum)` shows how a document got its score. It returns an `Explanation` tree (`whoosh.searching.explain`) with one node per matcher. Each node has `score`, `description`, `matched`, `details` and `children`. The root score equals the hit's score, including any `final()` adjustment of the weighting model.
+
+```python
+from whoosh.query import And, Term
+
+q = And([Term("body", "blue"), Term("body", "sea")])
+with ix.searcher() as s:
+    hit = s.search(q)[0]
+    print(s.explain(q, hit.docnum))
+```
+
+With four short documents (the top hit is "the blue sky over the blue sea"), this prints:
+
+```text
+2.4988 sum of (all required)
+  0.8800 bm25 term body:'sea' [tf=1.0000, field_length=5, idf=1.0000, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+  1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+```
+
+- BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
+- Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
+- A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
+- `to_dict()` returns the tree as JSON-ready data.
+
 ## Sorting
 
 Sort by a field or facet:
@@ -13343,6 +13425,17 @@ fragments = hit.highlights(
     formatter=...
 )
 ```
+
+## Async Search
+
+`Index.asearch()` runs the search in a worker thread (`asyncio.to_thread`):
+
+```python
+results = await ix.asearch("title:hello", limit=10)
+print(results[0]["title"])
+```
+
+A string query is parsed on the first `TEXT` field. `weighting` and `closereader` go to the searcher; the other keyword arguments (`limit`, `filter`, `sortedby`...) go to `Searcher.search()`. The searcher stays open while the results are in use, so hits and stored fields can be read; it is closed when the results are garbage collected.
 
 ## Time-Limited Searches
 
@@ -13458,6 +13551,13 @@ from whoosh.spelling import ListCorrector
 corrector = ListCorrector(word_list)
 ```
 
+### Indexes written with the legacy W2 codec
+
+Indexes created by Whoosh 2.x use the W2 codec, which has no sorted term
+cursor. On those segments `suggest()` and `terms_within()` still work, but they
+scan every term of the field and emit a `UserWarning`. Run `ix.optimize()` once
+to rewrite the index with the current codec and get fast suggestions back.
+
 ## Merging two or more correctors
 
 You can combine suggestions from two sources (for example, the contents of an
@@ -13551,6 +13651,28 @@ from whoosh.lang.snowball import EnglishStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
+
+### Snowball port versions
+
+Some Snowball ports were aligned with the reference Snowball algorithm, so some
+words now get a different stem:
+
+| Version | Languages aligned | Example |
+|---|---|---|
+| 2 | Danish, English, Portuguese | `realization` gives `realiz` instead of `realize` |
+| 3 | Finnish, Hungarian, Spanish | Hungarian `kertről` gives `kert` instead of `kertről` |
+
+The Hungarian port used to spell "ő" and "ű" as "õ" and "û", so endings such as
+`-ről` or `-től` were never removed from real Hungarian text.
+
+Existing indexes are not affected. `StemFilter` stores a `snowball_version` in the
+schema of the index: a filter saved before this change loads as version 1 and keeps
+the old stems, and a filter saved in version 2 keeps the version 2 stems, so queries
+still match the documents already indexed. New indexes use the current version (3).
+
+To move an existing index to the current version, rebuild it from your data with the current
+schema. Older ports stay available with `stemmer_for_language(lang, snowball_version=N)`,
+or `legacy=True` for version 1.
 
 ### Language-Aware Stemmer Selection
 
@@ -13655,6 +13777,34 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinese, Japanese and Korean (CJK)
+
+Stemming does not apply to these languages: the problem is that words are not
+separated by spaces. A regular analyzer turns `東京は日本の首都です` into a single
+token, so a search for `日本` finds nothing.
+
+`CJKAnalyzer` splits each run of Han, kana or Hangul characters into overlapping
+bigrams, like Lucene's `CJKAnalyzer` and Elasticsearch's `cjk` analyzer. Text in
+other scripts is split into lowercase words as usual. It needs no dictionary.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+A query word longer than two characters also becomes several bigrams. With
+`multitoken_query="phrase"` they must appear in sequence, which gives the best
+precision; the default joins them with the parser's default operator (AND).
+
+Bigrams find words reliably but can match across word boundaries. Dictionary
+segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
+they are planned as optional extras.
 
 ### Double Metaphone for Phonetic Matching
 
@@ -14350,6 +14500,72 @@ count = source.document_count()
 
 ---
 
+## Application-fed sources
+
+`IterableSource` and `AsyncIterableSource` index rows that the application reads
+itself. Use them when whoosh-ng must not own a database connection, for example in
+an API where only the API talks to the database through its own `AsyncSession`.
+
+Each source stores a *factory*, a callable that returns the rows. The factory is
+called again for every read, so the source can be read many times, and the
+constructor does no I/O. When a read stops early (schema sampling, a cancelled
+task), the application's generator is closed, which releases its session.
+
+```python
+from whoosh_modern.data_sources.iterable import AsyncIterableSource
+from whoosh_modern.indexing import BatchIndexWriter
+
+
+async def track_rows():
+    async with sessionmaker() as session:  # the application's own session
+        result = await session.stream(select(Track))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "year": track.year}
+
+
+async def changed_rows(since):
+    async with sessionmaker() as session:
+        result = await session.stream(select(Track).where(Track.updated_at > since))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "updated_at": track.updated_at}
+
+
+source = AsyncIterableSource(
+    track_rows,
+    name="tracks",
+    changes_factory=changed_rows,
+    id_field="id",
+    incremental_field="updated_at",
+)
+
+with BatchIndexWriter(ix) as writer:
+    async for batch in source.astream_batches(500):
+        writer.add_batch(batch)
+last_sync = source.watermark
+
+# Later: upsert what changed since the last sync.
+with BatchIndexWriter(ix) as writer:
+    writer.update_batch([doc async for doc in source.aiter_changes(last_sync)])
+last_sync = source.watermark
+```
+
+Options (both classes):
+
+| Option | Description |
+|---|---|
+| `factory` | Callable returning an iterable (sync) or async iterable (async) of row mappings |
+| `changes_factory` | Callable taking `since` and returning the changed rows; enables `iter_changes()` / `aiter_changes()` |
+| `row_mapper` | Turns a row into a document dict, or returns `None` to skip it (may be a coroutine function for the async source) |
+| `schema` | Schema returned by `discover_schema()` instead of inferring one from a sample |
+| `id_field` | Unique document id field, for upserts |
+| `incremental_field` | Field whose last value becomes `source.watermark` during a changes stream |
+| `sample_size`, `overrides`, `exclude` | Schema inference options, as for the other sources |
+
+`IterableSource` works the same way with a plain function or generator, for example
+`IterableSource(lambda: rows)`. Both can also be built with
+`DataSourceConfig(type="iterable", factory=...)` or `type="async_iterable"`; the
+factory is set from code, not from a configuration file.
+
 ## RESTSource
 
 `RESTSource` fetches documents from REST APIs with pagination and authentication.
@@ -14625,6 +14841,8 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 | `PeeweeSource` | Peewee ORM | `peewee` |
 | `TortoiseSource` | Tortoise ORM | `tortoise-orm` |
 | `PydanticSource` | Pydantic models | `pydantic` |
+| `IterableSource` | Rows produced by the application | none |
+| `AsyncIterableSource` | Rows produced by the application (asyncio) | none |
 
 
 ## DOCUMENT: Embeddings Fastembed
@@ -15040,6 +15258,7 @@ api.register_index_endpoint("/documents", schema)
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
 - All blocking calls run off the event loop via `run_sync`.
+- Each worker thread keeps one open searcher (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposed as `app.state.searchers`), refreshed when the index changes and closed at shutdown. Searchers are not thread-safe, so they are never shared between threads. On Windows, call `app.state.searchers.close()` before deleting the index directory if the app is not shut down; after `close()` the app can no longer search (`RuntimeError`).
 - Use `BufferedWriter` for high-throughput indexing via POST.
 - `WhooshFastAPI` class offers per-endpoint registration for custom integrations.
 
@@ -16095,6 +16314,89 @@ view = SearchView(
 )
 ```
 
+## Schema contracts and data quality
+
+`SearchView` has three `schema_mode` values:
+
+| Mode | Schema |
+|---|---|
+| `"merge"` (default) | Discovered schema, with the types in `fields=` replacing the discovered ones |
+| `"discover"` | Discovered schema only. `fields=` must be empty (`ValueError` otherwise) |
+| `"contract"` | `fields=` only (`ValueError` if empty). Discovery just checks that the source provides every required field, before anything is written (`ValidationError` otherwise) |
+
+`exclude=[...]` leaves discovered fields out of the schema (`merge` and `discover`).
+
+In `fields=`, a `FieldSpec` declares the type and what to do with values that do not fit:
+
+| Option | Behaviour |
+|---|---|
+| `field` | Whoosh field (instance, class or alias) |
+| `coerce` | Name from `COERCIONS` (`int`, `float`, `bool`, `date`, `datetime`, `str`) or a callable |
+| `on_error` | `"null"` (default): leave the field out; `"default"`: use `default`; `"skip_document"`: drop the document; `"raise"`: `ValidationError` |
+| `default` | Value used when `on_error="default"` |
+| `keep_raw` | Name of a stored-only field receiving the raw source value |
+| `required` | In `contract` mode, the source must provide the field (default `True`) |
+
+Example: a music catalogue whose `year` column is text with dirty values such as `"invalid-year"`.
+
+```python
+from whoosh.fields import ID, NUMERIC, TEXT
+from whoosh_modern.schema_contract import FieldSpec
+from whoosh_modern.views import SearchView
+
+view = SearchView(
+    name="albums",
+    source=source,  # rows: (1, "Nevermind", "1991"), (2, "Red", "invalid-year")
+    schema_mode="contract",
+    fields={
+        "id": ID(stored=True, unique=True),
+        "title": FieldSpec(TEXT(stored=True)),
+        "year": FieldSpec(
+            NUMERIC(int, stored=True),
+            coerce="int",
+            on_error="null",
+            keep_raw="year_raw",
+        ),
+    },
+    on_quality_issue=lambda field, raw, exc: print(field, raw, exc),
+)
+ix = view.build("indexdir")
+
+report = view.quality_report()
+print(report.rejected)  # {"year": 1}
+print(report.samples)   # {"year": ["invalid-year"]}
+```
+
+Clean years become numbers (range filters and sorting work). The dirty value
+is left out of `year` and kept in `year_raw`.
+
+- `on_quality_issue(field, raw_value, error)` is called for each rejected value, whatever the `on_error` policy.
+- `quality_report()` returns a `QualityReport` (`rejected`, `samples`, `skipped_documents`, `total_rejected`, `to_dict()`). It is reset at the start of each build, refresh and reindex, and `refresh()` applies the same specs.
+- A plain field (not a `FieldSpec`) still raises `ValidationError` on a value it cannot hold.
+- `QualityReport.sample_limit` (default 20) caps the distinct samples kept per field.
+
+## Schema drift
+
+The source can change after the index was built (a column added, dropped or retyped). `schema_drift()` discovers the source schema again and returns a `SchemaDiff` (`added`, `removed`, `changed`; falsy when the schemas match). Sources that cache their schema (pandas, polars, SQLAlchemy, Peewee, Tortoise, async SQLAlchemy) expose `reset_schema()`, called first so the source is read again.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # e.g. "added: author"
+```
+
+`on_drift` sets what `refresh()` and `arefresh()` do, before writing anything:
+
+| `on_drift` | Behaviour |
+|---|---|
+| `"warn"` (default) | Logs the drift and refreshes |
+| `"raise"` | Raises `SchemaDriftError` (a subclass of `SchemaMismatchError`, with `.diff`); nothing is written. Rebuild to apply the new schema |
+| `"ignore"` | No check |
+
+Any other value raises `ValueError`. The same `fields`, `exclude` and `schema_mode` rules as `build()` apply. In `contract` mode, only required contract fields the source no longer provides count, reported as `removed`.
+
+`schema_metadata.json` in the index directory holds `schema_version`, `schema_fingerprint` and `updated_at`.
+
 ## Facets
 
 Configure facet settings:
@@ -16151,6 +16453,8 @@ view.evolve_schema({
     "new_field": TEXT(stored=True),
 })
 ```
+
+Fields already in the index are left alone. The added fields are recorded in `view.fields` (as optional `FieldSpec` in `contract` mode), so later refreshes fill them and `schema_drift()` does not report them, and `schema_fingerprint` is updated. Existing documents stay without the new fields until they are updated or reindexed.
 
 ### Schema Version Checking
 
@@ -17065,6 +17369,110 @@ def suggest(query: str, limit: int = 5):
 ```
 
 
+## DOCUMENT: Cache
+
+# Cache backends
+
+Whoosh-NG has one cache contract, `CacheBackend`, shared by the embedding
+pipeline. Today the only implementation is in-memory; a remote backend (for
+example Redis) can implement the same protocol later without changing callers.
+
+> **Module:** `whoosh_modern.cache`
+
+## The `CacheBackend` protocol
+
+| Method | Behaviour |
+|---|---|
+| `get(key)` | Value, or `None` on a miss or an expired entry |
+| `set(key, value, ttl=None)` | Store; `ttl` in seconds, `None` means no expiry |
+| `delete(key)` | Remove; no error if missing |
+| `clear()` | Remove everything |
+| `stats()` | `hits`, `misses`, `size`, `hit_rate` (percent), `evictions` |
+
+Callers namespace their keys (for example `emb:<model>:<sha1>`). Values meant
+for a remote backend must be plain data such as `bytes`; the memory backend
+stores any object as is.
+
+## `MemoryCacheBackend`
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+
+cache = MemoryCacheBackend(maxsize=8192, default_ttl=300.0)
+cache.set("k", b"value")
+cache.set("short", b"x", ttl=5)
+cache.get("k")
+```
+
+- Thread-safe, LRU eviction once `maxsize` is exceeded (`maxsize <= 0` raises `ValueError`).
+- Expired entries count as misses and are removed on access.
+- `len(cache)` and `key in cache` are available; `in` is not a lookup (no stats).
+
+## `CacheRegistry`
+
+Share a backend between unrelated components by name:
+
+```python
+from whoosh_modern.cache import CacheRegistry
+
+cache = CacheRegistry.get("embeddings")            # created on first use
+CacheRegistry.get("embeddings") is cache           # True
+CacheRegistry.register("remote", my_backend)
+CacheRegistry.stats_all()
+CacheRegistry.clear_all()
+```
+
+`reset()` forgets every registration (useful in tests).
+
+## `RedisCacheBackend`
+
+Shares a cache between processes or machines, for example the query embeddings of several API workers. Install the extra: `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Values must be `bytes`, `str`, `int` or `float`; anything else raises `TypeError`. Nothing is pickled, because a shared Redis is not trusted input. `get()` returns `bytes`.
+- Every key gets the prefix (`"whoosh:"` by default). `clear()` deletes only the keys under that prefix, never the whole database.
+- `ttl` and `default_ttl` are in seconds. Eviction is done by the Redis server (`maxmemory-policy`), so `stats()["evictions"]` is always 0. `stats()["size"]` scans the prefix: do not call it in a hot path.
+- Pass `client=` to reuse an existing `redis.Redis` client.
+- `get_many(keys)` and `set_many(items, ttl)` read or write a batch in one round trip (`MGET`, pipeline). `CachingEmbeddingProvider.embed_batch` uses them when the backend has them: re-embedding 1000 unchanged documents through a local Redis drops from 0.61 s to 0.06 s.
+
+## Caching embeddings
+
+`CachingEmbeddingProvider` wraps any provider. Vectors are stored as float32
+bytes under `emb:<namespace>:<sha1(text)>`; the namespace defaults to the
+provider `model_name`, so two models never collide.
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+from whoosh_modern.indexing.embedding_writer import EmbeddingBatchWriter
+
+backend = MemoryCacheBackend(maxsize=50_000)
+
+# Search time: query embeddings
+query_provider = CachingEmbeddingProvider(provider, backend, ttl=3600)
+vec = query_provider.embed("red shoes")
+
+# Index time: the writer shares the same backend
+writer = EmbeddingBatchWriter(index, embedding_provider=provider, cache_backend=backend)
+```
+
+`embed_batch` sends only the misses (deduplicated) to the provider, once.
+Unknown attributes (`dimension`, ...) are forwarded to the wrapped provider.
+
+With `cache_backend`, `EmbeddingBatchWriter` stores its vectors under the
+`embw:` prefix and ignores `cache_size`. Without it, behaviour is unchanged.
+
+## What is not cached here
+
+Search `Results` (`CacheMiddleware`) stay in-process: they are bound to an open
+searcher and cannot be moved to a shared or remote backend.
+
+
 ## DOCUMENT: Configuration Engine
 
 # Configuration Engine
@@ -17497,7 +17905,7 @@ Constructor arguments:
 - `pooling`: `"mean"` or `"cls"` (default: `"mean"`)
 - `batch_size`: optional inference batch size
 - `cache_size`: size of libembedding's native LRU embedding cache (`None` = disabled; per worker with `workers`)
-- `quantization`: optional quantization mode (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
+- `quantization`: quantization mode (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`). Default `"auto"`: on CPU it picks `"dynamic"` (int8 weights), about 2x faster, with vectors at a cosine similarity of 0.99 to full precision (MiniLM, Reuters texts: 94% of the top 10 unchanged). Pass `"none"` for full precision.
 
 Keyword-only options (all optional):
 
@@ -19652,6 +20060,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` takes a dict or keyword fields (`writer.add_document(id="1", body="...")`).
+Documents are buffered and written `batch_size` at a time; the buffer is written
+before any other operation and when the writer closes, and `cancel()` drops it.
+`doc_count` counts documents once their batch is written. `update_document()` and
+`delete_document(doc_id)` are the one-document forms of `update_batch()` and
+`delete_batch()` (they need a unique field, see below).
+
 ### Parameters
 
 | Parameter | Default | Description |
@@ -19700,6 +20115,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 ```
 
 A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
+
+## Committing without closing
+
+`writer.commit()` writes the buffered documents and commits them: new searchers see them, and a later `cancel()` keeps them. The writer stays open and keeps its counters.
+
+## Async writer
+
+`AsyncBatchIndexWriter` (in `whoosh_modern.indexing.async_writer`) runs a `BatchIndexWriter` on one dedicated thread, so the event loop never blocks. It takes the same keyword arguments and has an async version of each operation: `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible now, writer still open
+```
+
+The `async with` block commits on exit, or cancels uncommitted work if the block raises.
 
 ## AnalyzerCache
 
@@ -19872,6 +20307,127 @@ pip install whoosh-ng[metrics]
 2. Expose `/metrics` in production.
 3. Use `/health` for load balancer health checks.
 4. Emit `DocumentIndexed` and `SearchExecuted` events.
+
+
+## DOCUMENT: Multi Index Search
+
+# Multi-Index Search
+
+`MultiIndexSearcher` (`whoosh_modern.searching.multi`) runs one query on several indexes, each with its own schema and analyzers, and merges the hits into one ranked list. A target is a Whoosh `Index` or a [`SearchApplication`](search-application.md).
+
+```python
+from whoosh_modern.searching.multi import MultiIndexSearcher
+
+multi = MultiIndexSearcher({"products": products_ix, "docs": docs_ix, "tickets": tickets_app})
+results = multi.search("iphone", limit=20, weights={"products": 2.0})
+
+for hit in results:
+    print(hit.index, hit.rank, hit.score, hit.raw_score, hit.fields)
+
+results.counts   # {"products": 120, "docs": 45, "tickets": 3}: matches per index
+results.total    # 168
+```
+
+## Query
+
+- A query **string** is parsed separately for each index, over all its `TEXT` fields. `fields={"docs": ["title"]}` restricts the fields for one index.
+- A **query object** (`Term("name", "iphone")`) is used as is. An index without that field returns no hits for it; this is not an error.
+- `indexes=["products", "docs"]` searches a subset.
+
+## Fusion
+
+BM25 scores of different indexes are not comparable, because idf and average field lengths differ from one index to another. `fusion=` chooses how hits are merged:
+
+| `fusion` | Score | When |
+|---|---|---|
+| `"rrf"` (default) | `weight / (rrf_k + rank)`, with the rank counted from 1 inside each index | Any mix of indexes, no tuning |
+| `"minmax"` | Scores of each index scaled to `[0, 1]`, times the weight | When score gaps matter |
+| `"raw"` | Raw score times the weight | Only for indexes built alike |
+
+`weights={"products": 2.0}` favours an index (default 1.0). `rrf_k` (default 60) is set on the constructor. Ties are broken by index name, then rank inside the index.
+
+`limit` caps the fused list (None for all). `per_index_limit` sets how many hits each index contributes (default `limit`).
+
+## Results
+
+Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (global, from 0), `index_rank` and `fields` (a copy of the stored fields, readable after the searchers close). `MultiResults` is iterable and has `counts`, `total`, `errors`, `fusion` and `to_dict()` (JSON-ready).
+
+## Errors and parallelism
+
+- By default (`on_error="collect"`), an index that fails does not stop the search. Its exception is stored in `results.errors[name]`, and the other indexes are still returned. `on_error="raise"` re-raises the exception.
+- `parallel=True` searches the indexes at the same time, one thread each. The results are the same as a sequential run.
+
+## Explanations and facets
+
+```python
+results = multi.search("iphone", explain=True, facets=["brand"])
+print(results[0].explanation)   # how its index computed raw_score
+print(results.facets)           # {"brand": {"acme": 3, "zeta": 1}}
+```
+
+- `explain=True` attaches to each hit the [score explanation](../core/searching.md#explaining-a-score) of its raw score, computed in its own index. The explanation explains `raw_score`, not the fused score. It costs one extra matcher walk per hit, so leave it off in production queries.
+- `facets` counts the values of each field over **every** matching document, not only the hits returned. The counts of all indexes are summed. An index without the field is left out of that field's counts. Values are sorted by count, then by value.
+- `to_dict()` includes the facets and, when present, each hit's explanation.
+
+## Default fields of a query string
+
+`SearchApplication.search()` and `HybridSearcher.search()` now search a query string in every `TEXT` field of the schema, as `MultiIndexSearcher` does. Before, they searched only the first field in alphabetical order. The helpers live in `whoosh_modern.searching.parsing`:
+- `default_search_fields(schema)` returns the `TEXT` fields, or every indexed field when there is none.
+- `parse_query(query, schema, fields=None)` parses a string over those fields and returns query objects unchanged.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) keeps indexes under names, each with a default weight, and groups them into collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # one index per subdirectory, named after it
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # every registered index
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped, and so is an index that fails to open (the error is logged). Index files use pickle: only point it at directories you control.
+- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) are passed on to `MultiIndexSearcher.search`.
+- Unknown names raise `KeyError`.
+
+## HTTP API
+
+`whoosh_fastapi.create_hub_app` serves a hub over HTTP (extra `api`):
+
+```python
+import uvicorn
+from whoosh_fastapi import create_hub_app
+
+app = create_hub_app(hub, auth=require_api_key, max_limit=100, search_timeout=10.0)
+uvicorn.run(app)
+```
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/health` | `{"status": "ok"}`, no auth. |
+| `GET /api/v1/indexes` | `{"indexes": {name: weight}, "collections": {name: [members]}}`. |
+| `POST /api/v1/multi-search` | Body: `q`, `limit`, `fusion`, `indexes` or `collection`, `weights`, `per_index_limit`, `explain`, `facets`. Response: `hits`, `total`, `counts`, `errors`, `facets`, `fusion`. |
+
+```bash
+curl -X POST localhost:8000/api/v1/multi-search \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "iphone", "collection": "catalog", "facets": ["brand"], "limit": 20}'
+```
+
+- `auth` is a FastAPI dependency applied to every route except `/health`, as in `create_app`.
+- `limit` and `per_index_limit` must be between 1 and `max_limit`; a query longer than 1000 characters, or an unknown `fusion`, gives HTTP 422.
+- Errors use the shape `{"error": {"code", "message"}}`: 404 `unknown_index` (unknown index or collection), 400 `invalid_request` (`collection` with `indexes`, negative weight), 504 `search_timeout`.
+- An index that fails does not fail the request. `errors` gives its error code (`invalid_query`, `index_unavailable`, `index_locked`, `internal_error`); details go to the server log only.
+- On timeout, the search thread is not interrupted: it finishes in the background.
 
 
 ## DOCUMENT: Performance
@@ -21474,7 +22030,7 @@ Search the index.
 - When a `searcher` configuration was provided at construction time or via `config`, the index is opened with the configured `weighting` model. Otherwise the default Whoosh searcher is used.
 - Delegates to `searcher.search()`.
 
-Returns search results from the Whoosh searcher.
+Returns search results from the Whoosh searcher. The application keeps that searcher open and reuses it while the index is unchanged; when the index changes, the next `search()` refreshes it. Results stay readable (hits, stored fields, `len()`, highlights) until that refresh or until `close()`, which also closes the searcher.
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
@@ -21898,6 +22454,7 @@ print(backends)
 |---------------|------------------|-----------------------------------|
 | `internal`    | `"available"`    | None (always bundled)             |
 | `pystemmer`   | `"available"` / `"not installed"` | `pip install whoosh-ng[fast-stemming]` |
+| `snowballstemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[snowball]` |
 | Custom        | `"registered"`   | Registered via `@register_stemmer` |
 
 ## Built-in Stemmer Providers
@@ -21927,6 +22484,36 @@ print(stemmer.stem("cats"))    # "cat"
 ```
 
 **Note**: This provider calls `self._stemmer.stemWord(word)` to stem words. Ensure PyStemmer is installed or auto-detection will fall back to the internal stemmer.
+
+### SnowballStemmerProvider
+
+`snowballstemmer` is the official pure-Python build of Snowball: it follows the
+current reference algorithms for 36 languages, without a C extension. It is never
+picked by `"auto"`, so installing it does not change the stems of existing analyzers.
+
+```python
+# Requires: pip install whoosh-ng[snowball]
+from whoosh_modern.analysis import StemmingAnalyzer, get_stemmer
+
+provider = get_stemmer("snowballstemmer", "french")
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer", language="french")
+```
+
+### Library versions and existing indexes
+
+The index schema stores the analyzer, including the stemmer it uses:
+
+- The `internal` backend stores its language and the Snowball port version, so an
+  index keeps its stems when whoosh-NG updates a port (see
+  [Stemming](../core/stemming.md#snowball-port-versions)).
+- The `pystemmer` and `snowballstemmer` backends store the version of their library.
+  If an index is opened with another installed version, a
+  `whoosh.analysis.morph.StemmerVersionWarning` warns that some words may now get
+  different stems. Rebuild the index with a new schema to use the new stems everywhere.
+
+Analyzers built from a provider pickle it through `ProviderStemFunction`, which the
+index's safe unpickler accepts. A custom provider must live in a module registered
+with `whoosh.util.safe_pickle.register_safe_module()` for the index to reopen.
 
 ### IdentityStemmerProvider
 
@@ -22131,6 +22718,9 @@ pip install whoosh-ng
 
 # With PyStemmer (recommended, faster)
 pip install whoosh-ng[fast-stemming]
+
+# With the official pure-Python Snowball stemmers
+pip install whoosh-ng[snowball]
 
 # Full modern analysis
 pip install whoosh-ng[modern]
@@ -24680,6 +25270,10 @@ Raised when operating on a cursor that is not at a valid position.
 ## DOCUMENT (FR): Backends
 
 # API Backends
+
+:::caution Expérimental
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+:::
 
 Architecture de stockage pliable via backends.
 
@@ -30689,6 +31283,10 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 
 # Backends
 
+:::caution Expérimental
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+:::
+
 Whoosh-NG supporte des backends de stockage pluggables via l'architecture Provider. Le backend par défaut stocke les données comme fichiers sur disque, mais vous pouvez utiliser SQLite, PostgreSQL, S3, et plus encore.
 
 ## Backends intégrés
@@ -33707,9 +34305,34 @@ registre explicite de la dette, et chaque sprint la réduit.
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 6.0.
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 7.0.
 
-> **Version cible** : 6.0.0. Voir [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+> **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 7.0
+
+### Changement cassant : requêtes multi-termes classées
+
+`Prefix`, `Wildcard`, `Regex` et `FuzzyTerm` utilisent désormais `constantscore=False` par défaut : les résultats sont classés comme un `OR` des termes développés, sur tous les index. Avant la 7.0, le défaut était `constantscore=True`, mais le score constant ne s'appliquait que sur les petits index (jusqu'à 5000 documents) ou au-delà de 1024 termes développés ; sinon, les résultats étaient quand même classés avec BM25, si bien qu'une même requête se classait différemment selon la taille de l'index.
+
+Pour garder un score constant, passez `constantscore=True`. Il donne maintenant à chaque résultat le boost de la requête, sur tous les index :
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # défaut 7.0 : classé
+flat = Prefix("tags", "lang-", constantscore=True)     # chaque résultat vaut le boost
+```
+
+Les chaînes analysées par `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) suivent le nouveau défaut. Voir [Langage de requête](query.md).
+
+### Autres changements de comportement à vérifier
+
+Ce sont des corrections de bugs, mais les résultats peuvent changer après la mise à jour :
+
+- **Les chaînes de requête cherchent dans tous les champs `TEXT`.** `SearchApplication.search`, `HybridSearcher.search` et l'endpoint `/search` de `whoosh_fastapi` analysaient une chaîne de requête sur le premier champ du schéma par ordre alphabétique seulement. Ils cherchent maintenant dans tous les champs `TEXT` (tous les champs indexés s'il n'y en a aucun). Passez une `Query` déjà analysée pour limiter les champs.
+- **Stemmers Snowball, version 3.** Les nouveaux index utilisent des stemmers alignés sur Snowball 3 (danois, anglais, portugais, hongrois, finnois, espagnol). Les index existants gardent les racines avec lesquelles ils ont été construits : leur schéma enregistre la version du stemmer. Reconstruisez un index pour utiliser les nouvelles racines. Voir [Racinement](stemming.md).
+- **Les versions des bibliothèques de stemmers sont enregistrées.** Ouvrir un index construit avec une autre version de PyStemmer ou snowballstemmer émet `StemmerVersionWarning`, car certains mots peuvent avoir une autre racine. Voir [Fournisseurs de racinisation](../modern/stemming-providers.md).
 
 ## Passer à la 6.0
 
@@ -34131,12 +34754,36 @@ python AND NOT java
 python AND (whoosh OR lucene)
 ```
 
+`python AND NOT java` donne `And([Term("python"), Not(Term("java"))])`. La recherche ne parcourt que les documents qui contiennent `python` et saute ceux qui contiennent `java` : un `NOT` coûte à peu près autant que les clauses positives. Chaque clause `NOT` ajoute 1,0 au score de chaque résultat, ce qui ne change pas le classement.
+
 ### Préfixe et jokers
 
 ```
 pyth*                     # Requête préfixe
 pyth?n                    # Joker caractère unique
 ```
+
+Les requêtes préfixe, joker, regex et floues se développent en termes de
+l'index et classent les documents avec la pondération du searcher (BM25F par
+défaut), comme un `OR` de ces termes. Passez `constantscore=True` quand la
+clause sert de filtre : chaque document trouvé reçoit alors le `boost` de la
+requête, et la clause ne fausse pas le classement des autres clauses.
+
+```python
+from whoosh.query import And, Prefix, Term
+
+classee = Prefix("content", "pyth")                      # classée (défaut)
+filtre = Prefix("tags", "lang-", constantscore=True)     # score 1.0 partout
+q = And([Term("content", "recherche"), filtre])
+```
+
+:::note Changé en 7.0
+Avant la 7.0, ces requêtes avaient `constantscore=True` par défaut, mais le
+score constant ne s'appliquait que sur les petits index (jusqu'à 5000
+documents) : les gros index les classaient quand même. Elles sont désormais
+classées par défaut sur tous les index, et `constantscore=True` donne le même
+score sur tous les index.
+:::
 
 ### Requêtes de plage
 
@@ -34900,6 +35547,32 @@ with ix.searcher(weighting=MyScorer()) as s:
     results = s.search(query)
 ```
 
+### Expliquer un score
+
+`searcher.explain(query, docnum)` montre comment un document a obtenu son score. La méthode renvoie un arbre `Explanation` (`whoosh.searching.explain`), avec un nœud par matcher. Chaque nœud a `score`, `description`, `matched`, `details` et `children`. Le score de la racine est égal à celui du hit, ajustement `final()` du modèle de pondération compris.
+
+```python
+from whoosh.query import And, Term
+
+q = And([Term("body", "blue"), Term("body", "sea")])
+with ix.searcher() as s:
+    hit = s.search(q)[0]
+    print(s.explain(q, hit.docnum))
+```
+
+Avec quatre documents courts (le premier hit est « the blue sky over the blue sea »), on obtient :
+
+```text
+2.4988 sum of (all required)
+  0.8800 bm25 term body:'sea' [tf=1.0000, field_length=5, idf=1.0000, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+  1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+```
+
+- Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
+- Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
+- Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
+- `to_dict()` renvoie l'arbre sous forme de données prêtes pour JSON.
+
 ## Tri
 
 ```python
@@ -34952,6 +35625,17 @@ results = searcher.search(query, terms=True)
 for hit in results:
     print(hit.highlights("content", top=2))
 ```
+
+## Recherche asynchrone
+
+`Index.asearch()` exécute la recherche dans un thread (`asyncio.to_thread`) :
+
+```python
+results = await ix.asearch("title:hello", limit=10)
+print(results[0]["title"])
+```
+
+Une requête texte est analysée sur le premier champ `TEXT`. `weighting` et `closereader` vont au searcher ; les autres arguments nommés (`limit`, `filter`, `sortedby`...) vont à `Searcher.search()`. Le searcher reste ouvert tant que les résultats sont utilisés, pour lire les hits et les champs stockés ; il est fermé quand les résultats sont libérés par le ramasse-miettes.
 
 ## Recherches à temps limité
 
@@ -35074,6 +35758,14 @@ from whoosh.spelling import ListCorrector
 corrector = ListCorrector(word_list)
 ```
 
+### Index écrits avec l'ancien codec W2
+
+Les index créés par Whoosh 2.x utilisent le codec W2, qui n'a pas de curseur de
+termes triés. Sur ces segments, `suggest()` et `terms_within()` fonctionnent
+toujours, mais parcourent tous les termes du champ et émettent un
+`UserWarning`. Lancez `ix.optimize()` une fois pour réécrire l'index avec le
+codec actuel et retrouver des suggestions rapides.
+
 ## Merging two or more correctors
 
 You can combine suggestions from two sources (for example, the contents of an
@@ -35168,6 +35860,29 @@ from whoosh.lang.snowball import EnglishStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
+
+### Versions des ports Snowball
+
+Certains ports Snowball ont été alignés sur l'algorithme Snowball de référence, donc
+certains mots ont maintenant une autre racine :
+
+| Version | Langues alignées | Exemple |
+|---|---|---|
+| 2 | danois, anglais, portugais | `realization` donne `realiz` au lieu de `realize` |
+| 3 | finnois, hongrois, espagnol | le hongrois `kertről` donne `kert` au lieu de `kertről` |
+
+Le port hongrois écrivait « ő » et « ű » sous la forme « õ » et « û » : les
+terminaisons comme `-ről` ou `-től` n'étaient jamais retirées d'un vrai texte hongrois.
+
+Les index existants ne changent pas. `StemFilter` enregistre un `snowball_version`
+dans le schéma de l'index : un filtre enregistré avant ce changement se charge en
+version 1 et garde les anciennes racines, et un filtre enregistré en version 2 garde
+les racines de la version 2 : les requêtes trouvent donc toujours les documents déjà
+indexés. Les nouveaux index utilisent la version actuelle (3).
+
+Pour passer un index existant à la version actuelle, reconstruisez-le depuis vos données avec
+le schéma actuel. Les anciens ports restent disponibles avec
+`stemmer_for_language(lang, snowball_version=N)`, ou `legacy=True` pour la version 1.
 
 ### Sélection de racine selon la langue
 
@@ -35273,6 +35988,35 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinois, japonais et coréen (CJK)
+
+Le racinement ne s'applique pas à ces langues : le problème est que les mots ne
+sont pas séparés par des espaces. Un analyseur classique fait de
+`東京は日本の首都です` un seul token, donc une recherche sur `日本` ne trouve rien.
+
+`CJKAnalyzer` découpe chaque suite de caractères Han, kana ou Hangul en bigrammes
+qui se chevauchent, comme le `CJKAnalyzer` de Lucene et l'analyseur `cjk`
+d'Elasticsearch. Le texte dans les autres écritures est découpé en mots en
+minuscules, comme d'habitude. Aucun dictionnaire n'est nécessaire.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+Un mot de requête de plus de deux caractères devient lui aussi plusieurs bigrammes.
+Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleure
+précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
+
+Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
+mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
+pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
 
 ### Double Métaphone pour la correspondance phonétique
 
@@ -35930,6 +36674,74 @@ source = TortoiseSource(
 
 ---
 
+## Sources alimentées par l'application
+
+`IterableSource` et `AsyncIterableSource` indexent les lignes que l'application lit
+elle-même. Utilisez-les quand whoosh-ng ne doit pas posséder de connexion à la base,
+par exemple dans une API où seule l'API parle à la base, via sa propre `AsyncSession`.
+
+Chaque source garde une *fabrique*, une fonction qui renvoie les lignes. La fabrique
+est rappelée à chaque lecture : la source peut donc être lue plusieurs fois, et le
+constructeur ne fait aucune entrée-sortie. Quand une lecture s'arrête tôt
+(échantillonnage du schéma, tâche annulée), le générateur de l'application est fermé,
+ce qui libère sa session.
+
+```python
+from whoosh_modern.data_sources.iterable import AsyncIterableSource
+from whoosh_modern.indexing import BatchIndexWriter
+
+
+async def track_rows():
+    async with sessionmaker() as session:  # la session propre à l'application
+        result = await session.stream(select(Track))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "year": track.year}
+
+
+async def changed_rows(since):
+    async with sessionmaker() as session:
+        result = await session.stream(select(Track).where(Track.updated_at > since))
+        async for track in result.scalars():
+            yield {"id": str(track.id), "title": track.title, "updated_at": track.updated_at}
+
+
+source = AsyncIterableSource(
+    track_rows,
+    name="tracks",
+    changes_factory=changed_rows,
+    id_field="id",
+    incremental_field="updated_at",
+)
+
+with BatchIndexWriter(ix) as writer:
+    async for batch in source.astream_batches(500):
+        writer.add_batch(batch)
+last_sync = source.watermark
+
+# Plus tard : mettre à jour ce qui a changé depuis la dernière synchronisation.
+with BatchIndexWriter(ix) as writer:
+    writer.update_batch([doc async for doc in source.aiter_changes(last_sync)])
+last_sync = source.watermark
+```
+
+Options (les deux classes) :
+
+| Option | Description |
+|---|---|
+| `factory` | Fonction renvoyant un itérable (sync) ou un itérable asynchrone (async) de lignes |
+| `changes_factory` | Fonction prenant `since` et renvoyant les lignes modifiées ; active `iter_changes()` / `aiter_changes()` |
+| `row_mapper` | Transforme une ligne en document, ou renvoie `None` pour l'ignorer (peut être une coroutine pour la source async) |
+| `schema` | Schéma renvoyé par `discover_schema()` au lieu d'en inférer un à partir d'un échantillon |
+| `id_field` | Champ d'identifiant unique du document, pour les mises à jour |
+| `incremental_field` | Champ dont la dernière valeur devient `source.watermark` pendant un flux de changements |
+| `sample_size`, `overrides`, `exclude` | Options d'inférence du schéma, comme pour les autres sources |
+
+`IterableSource` fonctionne de la même façon avec une fonction ou un générateur
+classique, par exemple `IterableSource(lambda: rows)`. Les deux peuvent aussi être
+créées avec `DataSourceConfig(type="iterable", factory=...)` ou
+`type="async_iterable"` ; la fabrique se définit dans le code, pas dans un fichier
+de configuration.
+
 ## RESTSource
 
 `RESTSource` récupère les documents depuis des API REST avec pagination et authentification.
@@ -36117,6 +36929,8 @@ source = config.create_source()
 | `PeeweeSource` | ORM Peewee | `peewee` |
 | `TortoiseSource` | ORM Tortoise | `tortoise-orm` |
 | `PydanticSource` | Modèles Pydantic | `pydantic` |
+| `IterableSource` | Lignes produites par l'application | aucune |
+| `AsyncIterableSource` | Lignes produites par l'application (asyncio) | aucune |
 
 
 ## DOCUMENT (FR): Facets
@@ -36285,6 +37099,7 @@ async def index_docs(docs: list[dict]):
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.
 - Tous les appels bloquants s'exécutent hors boucle d'événements via `run_sync`.
+- Chaque thread de travail garde un searcher ouvert (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposé dans `app.state.searchers`), rafraîchi quand l'index change et fermé à l'arrêt. Un searcher n'est pas thread-safe, il n'est donc jamais partagé entre threads. Sous Windows, appelez `app.state.searchers.close()` avant de supprimer le dossier de l'index si l'application n'est pas arrêtée ; après `close()`, l'application ne peut plus chercher (`RuntimeError`).
 - Utilisez `BufferedWriter` pour l'indexation en masse.
 - `WhooshFastAPI` classe offre une enregistrement par endpoint pour les intégrations personnalisées.
 
@@ -37072,6 +37887,89 @@ for result in results:
     print(f"Niveau {result.level}: {'PASS' if result.passed else 'FAIL'}")
 ```
 
+## Contrats de schéma et qualité des données
+
+`SearchView` accepte trois valeurs de `schema_mode` :
+
+| Mode | Schéma |
+|---|---|
+| `"merge"` (défaut) | Schéma découvert, dont les types donnés dans `fields=` remplacent ceux découverts |
+| `"discover"` | Schéma découvert uniquement. `fields=` doit être vide (sinon `ValueError`) |
+| `"contract"` | `fields=` uniquement (`ValueError` si vide). La découverte vérifie seulement que la source fournit tous les champs requis, avant toute écriture (sinon `ValidationError`) |
+
+`exclude=[...]` retire des champs découverts du schéma (`merge` et `discover`).
+
+Dans `fields=`, un `FieldSpec` déclare le type et le traitement des valeurs qui ne conviennent pas :
+
+| Option | Comportement |
+|---|---|
+| `field` | Champ Whoosh (instance, classe ou alias) |
+| `coerce` | Nom dans `COERCIONS` (`int`, `float`, `bool`, `date`, `datetime`, `str`) ou fonction |
+| `on_error` | `"null"` (défaut) : le champ est omis ; `"default"` : utilise `default` ; `"skip_document"` : le document est écarté ; `"raise"` : `ValidationError` |
+| `default` | Valeur utilisée quand `on_error="default"` |
+| `keep_raw` | Nom d'un champ stocké seul qui reçoit la valeur brute de la source |
+| `required` | En mode `contract`, la source doit fournir le champ (défaut `True`) |
+
+Exemple : un catalogue musical dont la colonne `year` est du texte avec des valeurs sales comme `"invalid-year"`.
+
+```python
+from whoosh.fields import ID, NUMERIC, TEXT
+from whoosh_modern.schema_contract import FieldSpec
+from whoosh_modern.views import SearchView
+
+view = SearchView(
+    name="albums",
+    source=source,  # lignes : (1, "Nevermind", "1991"), (2, "Red", "invalid-year")
+    schema_mode="contract",
+    fields={
+        "id": ID(stored=True, unique=True),
+        "title": FieldSpec(TEXT(stored=True)),
+        "year": FieldSpec(
+            NUMERIC(int, stored=True),
+            coerce="int",
+            on_error="null",
+            keep_raw="year_raw",
+        ),
+    },
+    on_quality_issue=lambda field, raw, exc: print(field, raw, exc),
+)
+ix = view.build("indexdir")
+
+report = view.quality_report()
+print(report.rejected)  # {"year": 1}
+print(report.samples)   # {"year": ["invalid-year"]}
+```
+
+Les années valides deviennent des nombres (filtres par intervalle et tri
+fonctionnent). La valeur sale est omise de `year` et conservée dans `year_raw`.
+
+- `on_quality_issue(field, raw_value, error)` est appelé pour chaque valeur rejetée, quelle que soit la politique `on_error`.
+- `quality_report()` renvoie un `QualityReport` (`rejected`, `samples`, `skipped_documents`, `total_rejected`, `to_dict()`). Il est remis à zéro au début de chaque build, refresh et reindex, et `refresh()` applique les mêmes specs.
+- Un champ simple (hors `FieldSpec`) lève toujours `ValidationError` sur une valeur qu'il ne peut pas contenir.
+- `QualityReport.sample_limit` (défaut 20) plafonne le nombre d'échantillons distincts conservés par champ.
+
+## Dérive de schéma
+
+La source peut changer après la construction de l'index (colonne ajoutée, supprimée ou retypée). `schema_drift()` redécouvre le schéma de la source et renvoie un `SchemaDiff` (`added`, `removed`, `changed` ; faux si les schémas concordent). Les sources qui mettent leur schéma en cache (pandas, polars, SQLAlchemy, Peewee, Tortoise, SQLAlchemy asynchrone) exposent `reset_schema()`, appelé d'abord pour relire la source.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # ex. "added: author"
+```
+
+`on_drift` décide ce que font `refresh()` et `arefresh()`, avant toute écriture :
+
+| `on_drift` | Comportement |
+|---|---|
+| `"warn"` (défaut) | Journalise la dérive et rafraîchit |
+| `"raise"` | Lève `SchemaDriftError` (sous-classe de `SchemaMismatchError`, avec `.diff`) ; rien n'est écrit. Reconstruire pour appliquer le nouveau schéma |
+| `"ignore"` | Aucune vérification |
+
+Toute autre valeur lève `ValueError`. Les règles `fields`, `exclude` et `schema_mode` sont les mêmes que pour `build()`. En mode `contract`, seuls comptent les champs requis du contrat que la source ne fournit plus, signalés dans `removed`.
+
+`schema_metadata.json`, dans le répertoire de l'index, contient `schema_version`, `schema_fingerprint` et `updated_at`.
+
 ## Mode strict
 
 ```python
@@ -37080,6 +37978,33 @@ view = SearchView(
     source=source,
     strict=True,  # Lever ValidationError en cas d'échec
 )
+```
+
+## Évolution du schéma
+
+Ajouter des champs à un index existant sans réindexation complète :
+
+```python
+view = SearchView(name="articles", source=source)
+view.build("indexdir")
+
+# Ajouter un champ
+view.evolve_schema({
+    "new_field": TEXT(stored=True),
+})
+```
+
+Les champs déjà présents dans l'index ne sont pas touchés. Les champs ajoutés sont enregistrés dans `view.fields` (en `FieldSpec` optionnel en mode `contract`) : les rafraîchissements suivants les remplissent, `schema_drift()` ne les signale pas, et `schema_fingerprint` est mis à jour. Les documents existants restent sans ces champs jusqu'à leur mise à jour ou une réindexation.
+
+### Vérification de la version du schéma
+
+```python
+view = SearchView(name="articles", source=source, schema_version="2.1")
+view.build("indexdir")
+
+# La version stockée correspond-elle ?
+if not view.check_schema_version():
+    print("Version de schéma différente, envisager une réindexation")
 ```
 
 ## Sources asynchrones
@@ -39172,6 +40097,114 @@ print(suggestions)  # ["demarrage python", ...]
 ```
 
 
+## DOCUMENT (FR): Cache
+
+# Backends de cache
+
+Whoosh-NG propose un contrat de cache unique, `CacheBackend`, utilisé par le
+pipeline d'embeddings. Aujourd'hui seule l'implémentation en mémoire existe ;
+un backend distant (par exemple Redis) pourra implémenter le même protocole
+sans changer les appelants.
+
+> **Module :** `whoosh_modern.cache`
+
+## Le protocole `CacheBackend`
+
+| Méthode | Comportement |
+|---|---|
+| `get(key)` | Valeur, ou `None` si absente ou expirée |
+| `set(key, value, ttl=None)` | Stocke ; `ttl` en secondes, `None` = sans expiration |
+| `delete(key)` | Supprime ; pas d'erreur si absente |
+| `clear()` | Vide le cache |
+| `stats()` | `hits`, `misses`, `size`, `hit_rate` (pourcentage), `evictions` |
+
+Les appelants préfixent leurs clés (par exemple `emb:<modèle>:<sha1>`). Les
+valeurs destinées à un backend distant doivent être des données simples comme
+`bytes` ; le backend mémoire stocke n'importe quel objet tel quel.
+
+## `MemoryCacheBackend`
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+
+cache = MemoryCacheBackend(maxsize=8192, default_ttl=300.0)
+cache.set("k", b"value")
+cache.set("short", b"x", ttl=5)
+cache.get("k")
+```
+
+- Thread-safe, éviction LRU au-delà de `maxsize` (`maxsize <= 0` lève `ValueError`).
+- Une entrée expirée compte comme un échec (miss) et est supprimée à l'accès.
+- `len(cache)` et `key in cache` sont disponibles ; `in` n'est pas une lecture (pas de stats).
+
+## `CacheRegistry`
+
+Partager un backend entre composants indépendants, par nom :
+
+```python
+from whoosh_modern.cache import CacheRegistry
+
+cache = CacheRegistry.get("embeddings")            # créé au premier appel
+CacheRegistry.get("embeddings") is cache           # True
+CacheRegistry.register("remote", my_backend)
+CacheRegistry.stats_all()
+CacheRegistry.clear_all()
+```
+
+`reset()` oublie toutes les inscriptions (utile dans les tests).
+
+## `RedisCacheBackend`
+
+Partage un cache entre processus ou machines, par exemple les embeddings de requêtes de plusieurs workers d'API. Installez l'extra : `pip install whoosh-ng[redis]`.
+
+```python
+from whoosh_modern.cache import RedisCacheBackend
+
+backend = RedisCacheBackend("redis://localhost:6379/0", prefix="myapp:", default_ttl=86400)
+```
+
+- Les valeurs doivent être des `bytes`, `str`, `int` ou `float` ; tout autre type lève `TypeError`. Rien n'est sérialisé avec pickle, car un Redis partagé n'est pas une entrée de confiance. `get()` renvoie des `bytes`.
+- Chaque clé reçoit le préfixe (`"whoosh:"` par défaut). `clear()` ne supprime que les clés de ce préfixe, jamais toute la base.
+- `ttl` et `default_ttl` sont en secondes. L'éviction est faite par le serveur Redis (`maxmemory-policy`), donc `stats()["evictions"]` vaut toujours 0. `stats()["size"]` parcourt le préfixe : ne l'appelez pas dans un chemin critique.
+- Passez `client=` pour réutiliser un client `redis.Redis` existant.
+- `get_many(keys)` et `set_many(items, ttl)` lisent ou écrivent un lot en un seul aller-retour (`MGET`, pipeline). `CachingEmbeddingProvider.embed_batch` les utilise quand le backend les fournit : ré-embedder 1000 documents inchangés via un Redis local passe de 0,61 s à 0,06 s.
+
+## Mettre les embeddings en cache
+
+`CachingEmbeddingProvider` enveloppe n'importe quel provider. Les vecteurs sont
+stockés en octets float32 sous `emb:<namespace>:<sha1(texte)>` ; le namespace
+vaut par défaut le `model_name` du provider, donc deux modèles ne se mélangent
+jamais.
+
+```python
+from whoosh_modern.cache import MemoryCacheBackend
+from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+from whoosh_modern.indexing.embedding_writer import EmbeddingBatchWriter
+
+backend = MemoryCacheBackend(maxsize=50_000)
+
+# Recherche : embeddings des requêtes
+query_provider = CachingEmbeddingProvider(provider, backend, ttl=3600)
+vec = query_provider.embed("chaussures rouges")
+
+# Indexation : le writer partage le même backend
+writer = EmbeddingBatchWriter(index, embedding_provider=provider, cache_backend=backend)
+```
+
+`embed_batch` n'envoie au provider que les absents (dédupliqués), en un seul
+appel. Les attributs inconnus (`dimension`, ...) sont transmis au provider
+enveloppé.
+
+Avec `cache_backend`, `EmbeddingBatchWriter` stocke ses vecteurs sous le
+préfixe `embw:` et ignore `cache_size`. Sans lui, le comportement est inchangé.
+
+## Ce qui n'est pas mis en cache ici
+
+Les `Results` de recherche (`CacheMiddleware`) restent dans le processus : ils
+sont liés à un searcher ouvert et ne peuvent pas passer par un backend partagé
+ou distant.
+
+
 ## DOCUMENT (FR): Configuration Engine
 
 # Moteur de Configuration
@@ -39590,7 +40623,7 @@ Arguments du constructeur :
 - `pooling`: `"mean"` ou `"cls"` (défaut: `"mean"`)
 - `batch_size`: taille de lot d'inférence optionnelle
 - `cache_size`: taille du cache LRU natif de libembedding (`None` = désactivé ; par worker avec `workers`)
-- `quantization`: mode de quantification optionnel (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`)
+- `quantization`: mode de quantification (`"none"`, `"static"`, `"dynamic"`, `"fp16"`, `"auto"`). Défaut `"auto"` : sur CPU il choisit `"dynamic"` (poids int8), environ 2x plus rapide, avec des vecteurs à une similarité cosinus de 0,99 de la pleine précision (MiniLM, textes Reuters : 94 % du top 10 inchangé). Passez `"none"` pour la pleine précision.
 
 Options nommées (toutes facultatives) :
 
@@ -41505,6 +42538,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` accepte un dict ou des champs nommés (`writer.add_document(id="1", body="...")`).
+Les documents sont mis en tampon et écrits par lots de `batch_size` ; le tampon est
+écrit avant toute autre opération et à la fermeture du writer, et `cancel()`
+l'abandonne. `doc_count` compte les documents une fois leur lot écrit.
+`update_document()` et `delete_document(doc_id)` sont les formes à un document de
+`update_batch()` et `delete_batch()` (elles demandent un champ unique, voir plus bas).
+
 ### Paramètres
 
 | Paramètre | Par défaut | Description |
@@ -41553,6 +42593,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 ```
 
 Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
+
+## Valider sans fermer
+
+`writer.commit()` écrit les documents en tampon et les valide : les nouveaux searchers les voient, et un `cancel()` ultérieur les conserve. Le writer reste ouvert et garde ses compteurs.
+
+## Writer asynchrone
+
+`AsyncBatchIndexWriter` (dans `whoosh_modern.indexing.async_writer`) exécute un `BatchIndexWriter` sur un thread dédié, sans jamais bloquer la boucle d'événements. Il prend les mêmes arguments nommés et propose une version asynchrone de chaque opération : `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible tout de suite, writer toujours ouvert
+```
+
+Le bloc `async with` valide à la sortie, ou annule le travail non validé si le bloc lève une exception.
 
 ## AnalyzerCache
 
@@ -41734,6 +42794,127 @@ def on_searched(event: SearchExecuted):
 3. **Endpoint health**: Utilisez `/health` pour les health checks load balancer
 4. **Logging structuré**: Corrélez les événements search/index avec des request IDs
 5. **Alerting**: Définissez des alertes sur les taux d'erreur et les latences
+
+
+## DOCUMENT (FR): Multi Index Search
+
+# Recherche multi-index
+
+`MultiIndexSearcher` (`whoosh_modern.searching.multi`) exécute une requête sur plusieurs index, chacun avec son schéma et ses analyseurs, et fusionne les résultats en une seule liste classée. Une cible est un `Index` Whoosh ou une [`SearchApplication`](search-application.md).
+
+```python
+from whoosh_modern.searching.multi import MultiIndexSearcher
+
+multi = MultiIndexSearcher({"products": products_ix, "docs": docs_ix, "tickets": tickets_app})
+results = multi.search("iphone", limit=20, weights={"products": 2.0})
+
+for hit in results:
+    print(hit.index, hit.rank, hit.score, hit.raw_score, hit.fields)
+
+results.counts   # {"products": 120, "docs": 45, "tickets": 3} : correspondances par index
+results.total    # 168
+```
+
+## Requête
+
+- Une **chaîne** est analysée séparément pour chaque index, sur tous ses champs `TEXT`. `fields={"docs": ["title"]}` restreint les champs d'un index.
+- Un **objet requête** (`Term("name", "iphone")`) est utilisé tel quel. Un index sans ce champ ne renvoie simplement aucun résultat pour lui ; ce n'est pas une erreur.
+- `indexes=["products", "docs"]` limite la recherche à certains index.
+
+## Fusion
+
+Les scores BM25 de deux index ne sont pas comparables : l'idf et la longueur moyenne des champs diffèrent d'un index à l'autre. `fusion=` choisit comment fusionner :
+
+| `fusion` | Score | Quand |
+|---|---|---|
+| `"rrf"` (défaut) | `poids / (rrf_k + rang)`, le rang étant compté à partir de 1 dans chaque index | Tout mélange d'index, sans réglage |
+| `"minmax"` | Scores de chaque index ramenés à `[0, 1]`, multipliés par le poids | Quand les écarts de score comptent |
+| `"raw"` | Score brut multiplié par le poids | Seulement pour des index construits à l'identique |
+
+`weights={"products": 2.0}` favorise un index (poids 1.0 par défaut). `rrf_k` (60 par défaut) se règle dans le constructeur. Les égalités sont départagées par le nom de l'index, puis par le rang dans l'index.
+
+`limit` plafonne la liste fusionnée (None pour tout). `per_index_limit` fixe le nombre de résultats pris dans chaque index (par défaut `limit`).
+
+## Résultats
+
+Chaque `MultiHit` a `index`, `docnum`, `score` (fusionné), `raw_score`, `rank` (global, à partir de 0), `index_rank` et `fields` (copie des champs stockés, lisible après fermeture des searchers). `MultiResults` est itérable et a `counts`, `total`, `errors`, `fusion` et `to_dict()` (prêt pour JSON).
+
+## Erreurs et parallélisme
+
+- Par défaut (`on_error="collect"`), un index en échec n'arrête pas la recherche. Son exception est rangée dans `results.errors[nom]`, et les résultats des autres index sont renvoyés. `on_error="raise"` relève l'exception.
+- `parallel=True` interroge les index en même temps, un thread chacun. Les résultats sont identiques à une exécution séquentielle.
+
+## Explications et facettes
+
+```python
+results = multi.search("iphone", explain=True, facets=["brand"])
+print(results[0].explanation)   # comment son index a calculé raw_score
+print(results.facets)           # {"brand": {"acme": 3, "zeta": 1}}
+```
+
+- `explain=True` attache à chaque résultat l'[explication du score](../core/searching.md#expliquer-un-score) de son score brut, calculée dans son propre index. L'explication porte sur `raw_score`, pas sur le score fusionné. Elle coûte un parcours de matcher de plus par résultat : laissez-la désactivée pour les requêtes de production.
+- `facets` compte les valeurs de chaque champ sur **tous** les documents trouvés, pas seulement sur les résultats renvoyés. Les comptes de tous les index sont additionnés. Un index sans ce champ n'entre pas dans ses comptes. Les valeurs sont triées par nombre, puis par valeur.
+- `to_dict()` inclut les facettes et, quand elle existe, l'explication de chaque résultat.
+
+## Champs par défaut d'une chaîne de requête
+
+`SearchApplication.search()` et `HybridSearcher.search()` cherchent désormais une chaîne dans tous les champs `TEXT` du schéma, comme `MultiIndexSearcher`. Avant, ils ne cherchaient que dans le premier champ par ordre alphabétique. Les helpers sont dans `whoosh_modern.searching.parsing` :
+- `default_search_fields(schema)` renvoie les champs `TEXT`, ou tous les champs indexés s'il n'y en a aucun.
+- `parse_query(query, schema, fields=None)` analyse une chaîne sur ces champs et renvoie les objets requête tels quels.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) garde des index sous des noms, chacun avec un poids par défaut, et les regroupe en collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # un index par sous-répertoire, nommé d'après lui
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # tous les index enregistrés
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (retire aussi l'index de ses collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés, tout comme un index qui ne s'ouvre pas (l'erreur est journalisée). Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
+- `search()` prend `collection` ou `indexes`, pas les deux ; sans eux, il interroge tous les index. `weights` remplace les poids enregistrés, et les autres arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) sont transmis à `MultiIndexSearcher.search`.
+- Un nom inconnu lève `KeyError`.
+
+## API HTTP
+
+`whoosh_fastapi.create_hub_app` expose un hub en HTTP (extra `api`) :
+
+```python
+import uvicorn
+from whoosh_fastapi import create_hub_app
+
+app = create_hub_app(hub, auth=require_api_key, max_limit=100, search_timeout=10.0)
+uvicorn.run(app)
+```
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/health` | `{"status": "ok"}`, sans authentification. |
+| `GET /api/v1/indexes` | `{"indexes": {nom: poids}, "collections": {nom: [membres]}}`. |
+| `POST /api/v1/multi-search` | Corps : `q`, `limit`, `fusion`, `indexes` ou `collection`, `weights`, `per_index_limit`, `explain`, `facets`. Réponse : `hits`, `total`, `counts`, `errors`, `facets`, `fusion`. |
+
+```bash
+curl -X POST localhost:8000/api/v1/multi-search \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "iphone", "collection": "catalog", "facets": ["brand"], "limit": 20}'
+```
+
+- `auth` est une dépendance FastAPI appliquée à toutes les routes sauf `/health`, comme dans `create_app`.
+- `limit` et `per_index_limit` doivent être entre 1 et `max_limit` ; une requête de plus de 1000 caractères, ou une `fusion` inconnue, donne HTTP 422.
+- Les erreurs ont la forme `{"error": {"code", "message"}}` : 404 `unknown_index` (index ou collection inconnu), 400 `invalid_request` (`collection` avec `indexes`, poids négatif), 504 `search_timeout`.
+- Un index en échec ne fait pas échouer la requête. `errors` donne son code d'erreur (`invalid_query`, `index_unavailable`, `index_locked`, `internal_error`) ; le détail ne va que dans le journal du serveur.
+- En cas de dépassement du délai, le thread de recherche n'est pas interrompu : il se termine en arrière-plan.
 
 
 ## DOCUMENT (FR): Performance
@@ -43274,7 +44455,7 @@ Recherche dans l'index.
 - Lorsqu'une configuration `searcher` a été fournie lors de la construction ou via `config`, l'index est ouvert avec le modèle de pondération configuré. Sinon, le searcher Whoosh par défaut est utilisé.
 - Délègue à `searcher.search()`.
 
-Retourne les résultats de recherche du searcher Whoosh.
+Retourne les résultats de recherche du searcher Whoosh. L'application garde ce searcher ouvert et le réutilise tant que l'index ne change pas ; quand l'index change, le `search()` suivant le rafraîchit. Les résultats restent lisibles (hits, champs stockés, `len()`, surlignage) jusqu'à ce rafraîchissement ou jusqu'à `close()`, qui ferme aussi le searcher.
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
@@ -43705,6 +44886,7 @@ print(backends)
 |-------------|---------------------|------------------------------------|
 | `internal`  | `"available"`       | Aucun (toujours fourni)            |
 | `pystemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[fast-stemming]` |
+| `snowballstemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[snowball]` |
 | Custom      | `"registered"`      | Enregistré via `@register_stemmer` |
 
 ## Providers de stemmers intégrés
@@ -43738,6 +44920,38 @@ print(stemmer.stem("cats"))    # "cat"
 **Note** : ce provider appelle `self._stemmer.stemWord(word)` pour stemmer les
 mots. Assurez-vous que PyStemmer est installé, sinon l'auto-détection repliera
 sur le stemmer interne.
+
+### SnowballStemmerProvider
+
+`snowballstemmer` est la version officielle de Snowball en Python pur : elle suit les
+algorithmes de référence actuels pour 36 langues, sans extension C. Le mode `"auto"`
+ne la choisit jamais : l'installer ne change donc pas les racines des analyseurs existants.
+
+```python
+# Nécessite : pip install whoosh-ng[snowball]
+from whoosh_modern.analysis import StemmingAnalyzer, get_stemmer
+
+provider = get_stemmer("snowballstemmer", "french")
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer", language="french")
+```
+
+### Versions des bibliothèques et index existants
+
+Le schéma de l'index enregistre l'analyseur, y compris son stemmer :
+
+- Le moteur `internal` enregistre sa langue et la version du port Snowball : un index
+  garde ses racines quand whoosh-NG met à jour un port (voir
+  [Racinement](../core/stemming.md#versions-des-ports-snowball)).
+- Les moteurs `pystemmer` et `snowballstemmer` enregistrent la version de leur
+  bibliothèque. Si l'index est ouvert avec une autre version installée, un
+  `whoosh.analysis.morph.StemmerVersionWarning` signale que certains mots peuvent
+  avoir une autre racine. Reconstruisez l'index avec un nouveau schéma pour utiliser
+  partout les nouvelles racines.
+
+Les analyseurs construits à partir d'un fournisseur l'enregistrent via
+`ProviderStemFunction`, que le désérialiseur sécurisé de l'index accepte. Un
+fournisseur personnalisé doit se trouver dans un module enregistré avec
+`whoosh.util.safe_pickle.register_safe_module()` pour que l'index se rouvre.
 
 ### IdentityStemmerProvider
 
@@ -43949,6 +45163,9 @@ pip install whoosh-ng
 
 # Avec PyStemmer (recommandé, plus rapide)
 pip install whoosh-ng[fast-stemming]
+
+# Avec les stemmers Snowball officiels en Python pur
+pip install whoosh-ng[snowball]
 
 # Analyse moderne complète
 pip install whoosh-ng[modern]

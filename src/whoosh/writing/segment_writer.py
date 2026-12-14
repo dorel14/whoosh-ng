@@ -43,6 +43,11 @@ from whoosh.writing.writer import IndexWriter
 
 
 class SegmentWriter(IndexWriter):
+    # Merged segments of this index stream their postings at flush time (see
+    # add_segment). Subclasses that do not flush through _flush_segment set
+    # this to False.
+    stream_merges = True
+
     def __init__(
         self,
         ix,
@@ -94,6 +99,9 @@ class SegmentWriter(IndexWriter):
         self.compound = compound and newsegment.should_assemble()
         self.is_closed = False
         self._added = False
+        # (segment, startdoc, docmap) of segments merged with add_segment():
+        # their postings are streamed into the new segment at flush time.
+        self._stream_sources = []
         self.pool = PostingPool(self._tempstorage, self.newsegment, limitmb=limitmb)
 
         # Set up writers
@@ -276,6 +284,45 @@ class SegmentWriter(IndexWriter):
             self.docnum += 1
 
         return docmap
+
+    def add_segment(self, segment):
+        """Merges an existing segment of this index into the new segment.
+
+        Same result as ``add_reader(SegmentReader(storage, schema, segment))``,
+        but the segment's postings skip the sorting pool: they are already
+        sorted, so they are merged with the pool's output while the new
+        segment is written. Writers that cannot do this (``stream_merges``
+        is False) fall back to :meth:`add_reader`.
+        """
+        from whoosh.reading import SegmentReader
+
+        reader = SegmentReader(self.storage, self.schema, segment)
+        try:
+            if not self.stream_merges:
+                self.add_reader(reader)
+                return
+            self._check_state()
+            basedoc = self.docnum
+            ndxnames = {fname for fname in reader.indexed_field_names() if fname in self.schema}
+            fieldnames = set(self.schema.names()) | ndxnames
+            docmap = self.write_per_doc(fieldnames, reader)
+            self._stream_sources.append((segment, basedoc, docmap))
+            self._added = True
+        finally:
+            reader.close()
+
+    @staticmethod
+    def _sorted_reader_postings(reader):
+        # Same tuples as reader.iter_postings(), with fields in str order (the
+        # order of the sorting pool) so heapq.merge can interleave the streams.
+        # Fields removed from the schema are skipped, as in all_terms().
+        schema = reader.schema
+        for fieldname in sorted(f for f in reader.indexed_field_names() if f in schema):
+            for btext in reader.lexicon(fieldname):
+                m = reader.postings(fieldname, btext)
+                while m.is_active():
+                    yield (fieldname, btext, m.id(), m.weight(), m.value())
+                    m.next()
 
     def add_reader(self, reader):
         self._check_state()
@@ -488,7 +535,26 @@ class SegmentWriter(IndexWriter):
         else:
             pdr = None
         postings = self.pool.iter_postings()
-        self.fieldwriter.add_postings(self.schema, pdr, postings)
+        readers = []
+        try:
+            if self._stream_sources:
+                from heapq import merge
+
+                from whoosh.reading import SegmentReader
+
+                sources = [postings]
+                for segment, startdoc, docmap in self._stream_sources:
+                    reader = SegmentReader(self.storage, self.schema, segment)
+                    readers.append(reader)
+                    items = self._sorted_reader_postings(reader)
+                    sources.append(self._process_posts(items, startdoc, docmap))
+                # Docnums never collide between sources, so tuples compare on
+                # (fieldname, text, docnum) only.
+                postings = merge(*sources)
+            self.fieldwriter.add_postings(self.schema, pdr, postings)
+        finally:
+            for reader in readers:
+                reader.close()
         self.fieldwriter.close()
         if pdr:
             pdr.close()

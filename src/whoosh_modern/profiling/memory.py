@@ -7,7 +7,12 @@ import sys
 
 
 def _get_process_memory_mb() -> float:
-    """Return current process RSS memory in MB."""
+    """Return current process RSS memory in MB.
+
+    Uses psutil when installed, otherwise the process working set on
+    Windows, ``/proc/self/status`` on Linux, or the peak RSS from
+    ``resource.getrusage`` elsewhere. Returns 0.0 if nothing is available.
+    """
     try:
         import psutil  # pyright: ignore[reportMissingImports]
 
@@ -18,26 +23,37 @@ def _get_process_memory_mb() -> float:
     if sys.platform == "win32":
         try:
             import ctypes
+            from ctypes import wintypes
 
-            kernel32 = ctypes.windll.kernel32
-
-            class MEMORYSTATUSEX(ctypes.Structure):
+            class ProcessMemoryCounters(ctypes.Structure):
                 _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                    ("cb", wintypes.DWORD),
+                    ("PageFaultCount", wintypes.DWORD),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
                 ]
 
-            mem = MEMORYSTATUSEX()
-            mem.dwLength = ctypes.sizeof(mem)
-            if kernel32.GlobalMemoryStatusEx(ctypes.byref(mem)):
-                return float(mem.ullTotalPhys / (1024 * 1024) - mem.ullAvailPhys / (1024 * 1024))
+            kernel32 = ctypes.windll.kernel32  # pyright: ignore[reportAttributeAccessIssue]
+            kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+            kernel32.K32GetProcessMemoryInfo.argtypes = [
+                wintypes.HANDLE,
+                ctypes.POINTER(ProcessMemoryCounters),
+                wintypes.DWORD,
+            ]
+            kernel32.K32GetProcessMemoryInfo.restype = wintypes.BOOL
+            counters = ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(counters)
+            # Working set of this process (its RSS), not the whole system's memory
+            if kernel32.K32GetProcessMemoryInfo(
+                kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb
+            ):
+                return float(counters.WorkingSetSize / (1024 * 1024))
         except Exception:
             pass
 
@@ -46,6 +62,16 @@ def _get_process_memory_mb() -> float:
             for line in f:
                 if line.startswith("VmRSS:"):
                     return int(line.split()[1]) / 1024
+    except Exception:
+        pass
+
+    try:
+        # No /proc (macOS, BSD): fall back to the peak RSS of the process.
+        import resource
+
+        maxrss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss  # pyright: ignore[reportAttributeAccessIssue]  # POSIX only
+        # ru_maxrss is in bytes on macOS and in kilobytes elsewhere
+        return float(maxrss / (1024 * 1024) if sys.platform == "darwin" else maxrss / 1024)
     except Exception:
         pass
 

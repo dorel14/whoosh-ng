@@ -147,6 +147,89 @@ view = SearchView(
 )
 ```
 
+## Schema contracts and data quality
+
+`SearchView` has three `schema_mode` values:
+
+| Mode | Schema |
+|---|---|
+| `"merge"` (default) | Discovered schema, with the types in `fields=` replacing the discovered ones |
+| `"discover"` | Discovered schema only. `fields=` must be empty (`ValueError` otherwise) |
+| `"contract"` | `fields=` only (`ValueError` if empty). Discovery just checks that the source provides every required field, before anything is written (`ValidationError` otherwise) |
+
+`exclude=[...]` leaves discovered fields out of the schema (`merge` and `discover`).
+
+In `fields=`, a `FieldSpec` declares the type and what to do with values that do not fit:
+
+| Option | Behaviour |
+|---|---|
+| `field` | Whoosh field (instance, class or alias) |
+| `coerce` | Name from `COERCIONS` (`int`, `float`, `bool`, `date`, `datetime`, `str`) or a callable |
+| `on_error` | `"null"` (default): leave the field out; `"default"`: use `default`; `"skip_document"`: drop the document; `"raise"`: `ValidationError` |
+| `default` | Value used when `on_error="default"` |
+| `keep_raw` | Name of a stored-only field receiving the raw source value |
+| `required` | In `contract` mode, the source must provide the field (default `True`) |
+
+Example: a music catalogue whose `year` column is text with dirty values such as `"invalid-year"`.
+
+```python
+from whoosh.fields import ID, NUMERIC, TEXT
+from whoosh_modern.schema_contract import FieldSpec
+from whoosh_modern.views import SearchView
+
+view = SearchView(
+    name="albums",
+    source=source,  # rows: (1, "Nevermind", "1991"), (2, "Red", "invalid-year")
+    schema_mode="contract",
+    fields={
+        "id": ID(stored=True, unique=True),
+        "title": FieldSpec(TEXT(stored=True)),
+        "year": FieldSpec(
+            NUMERIC(int, stored=True),
+            coerce="int",
+            on_error="null",
+            keep_raw="year_raw",
+        ),
+    },
+    on_quality_issue=lambda field, raw, exc: print(field, raw, exc),
+)
+ix = view.build("indexdir")
+
+report = view.quality_report()
+print(report.rejected)  # {"year": 1}
+print(report.samples)   # {"year": ["invalid-year"]}
+```
+
+Clean years become numbers (range filters and sorting work). The dirty value
+is left out of `year` and kept in `year_raw`.
+
+- `on_quality_issue(field, raw_value, error)` is called for each rejected value, whatever the `on_error` policy.
+- `quality_report()` returns a `QualityReport` (`rejected`, `samples`, `skipped_documents`, `total_rejected`, `to_dict()`). It is reset at the start of each build, refresh and reindex, and `refresh()` applies the same specs.
+- A plain field (not a `FieldSpec`) still raises `ValidationError` on a value it cannot hold.
+- `QualityReport.sample_limit` (default 20) caps the distinct samples kept per field.
+
+## Schema drift
+
+The source can change after the index was built (a column added, dropped or retyped). `schema_drift()` discovers the source schema again and returns a `SchemaDiff` (`added`, `removed`, `changed`; falsy when the schemas match). Sources that cache their schema (pandas, polars, SQLAlchemy, Peewee, Tortoise, async SQLAlchemy) expose `reset_schema()`, called first so the source is read again.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # e.g. "added: author"
+```
+
+`on_drift` sets what `refresh()` and `arefresh()` do, before writing anything:
+
+| `on_drift` | Behaviour |
+|---|---|
+| `"warn"` (default) | Logs the drift and refreshes |
+| `"raise"` | Raises `SchemaDriftError` (a subclass of `SchemaMismatchError`, with `.diff`); nothing is written. Rebuild to apply the new schema |
+| `"ignore"` | No check |
+
+Any other value raises `ValueError`. The same `fields`, `exclude` and `schema_mode` rules as `build()` apply. In `contract` mode, only required contract fields the source no longer provides count, reported as `removed`.
+
+`schema_metadata.json` in the index directory holds `schema_version`, `schema_fingerprint` and `updated_at`.
+
 ## Facets
 
 Configure facet settings:
@@ -203,6 +286,8 @@ view.evolve_schema({
     "new_field": TEXT(stored=True),
 })
 ```
+
+Fields already in the index are left alone. The added fields are recorded in `view.fields` (as optional `FieldSpec` in `contract` mode), so later refreshes fill them and `schema_drift()` does not report them, and `schema_fingerprint` is updated. Existing documents stay without the new fields until they are updated or reindexed.
 
 ### Schema Version Checking
 

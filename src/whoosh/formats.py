@@ -33,6 +33,7 @@ occurance of a term.
 """
 
 from collections import defaultdict
+from itertools import accumulate
 from pickle import dumps
 
 from whoosh.analysis import entoken, unstopped
@@ -65,6 +66,11 @@ def _decode_varint_values(valuestring, arity):
     n = unpack_uint(valuestring[:_INT_SIZE])[0]
     if size - _INT_SIZE < n * arity:
         return None
+    if arity == 1 and size - _INT_SIZE == n:
+        # Fast path: n single-byte varints (every delta < 128).
+        payload = valuestring[_INT_SIZE:]
+        if not n or max(payload) < 0x80:
+            return list(payload)
     codes = []
     pos = _INT_SIZE
     try:
@@ -278,6 +284,9 @@ class Positions(Format):
         for pos in poslist:
             deltas.append(pos - base)
             base = pos
+        if max(deltas, default=0) < 0x80:
+            # Fast path: every varint is a single byte equal to the delta.
+            return pack_uint(len(deltas)) + bytes(deltas)
         buf = bytearray(len(deltas) * 5 + _INT_SIZE)
         buf[:_INT_SIZE] = pack_uint(len(deltas))
         pos = _INT_SIZE
@@ -294,12 +303,7 @@ class Positions(Format):
         codes = _decode_varint_values(valuestring, 1)
         if codes is None:
             return self._decode_positions_legacy(valuestring)
-        position = 0
-        positions = []
-        for code in codes:
-            position += code
-            positions.append(position)
-        return positions
+        return list(accumulate(codes))
 
     def _decode_positions_legacy(self, valuestring):
         if not valuestring.endswith(b"."):
@@ -428,7 +432,7 @@ class Characters(Positions):
         for v in vs:
             for pos, sc, ec in self.decode_characters(v):
                 if pos in s:
-                    old_sc, old_ec = pos[s]
+                    old_sc, old_ec = s[pos]
                     s[pos] = (min(sc, old_sc), max(ec, old_ec))
                 else:
                     s[pos] = (sc, ec)
@@ -572,7 +576,7 @@ class CharacterBoosts(Characters):
         for v in vs:
             for pos, sc, ec, boost in self.decode_character_boosts(v):
                 if pos in s:
-                    old_sc, old_ec, old_boost = pos[s]
+                    old_sc, old_ec, old_boost = s[pos]
                     s[pos] = (min(sc, old_sc), max(ec, old_ec), old_boost + boost)
                 else:
                     s[pos] = (sc, ec, boost)

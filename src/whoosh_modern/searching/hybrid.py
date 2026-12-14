@@ -15,10 +15,10 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from whoosh.qparser import QueryParser
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorHit, VectorProvider
 from whoosh_modern.reranking.base import BaseReranker
+from whoosh_modern.searching.parsing import parse_query
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
 
@@ -143,7 +143,8 @@ class HybridSearcher:
         """Run a hybrid search and return fused results.
 
         Args:
-            query: Text query for BM25 search, or a pre-parsed Query object.
+            query: Text query for BM25 search (searched in every TEXT
+                field), or a pre-parsed Query object.
             query_vector: Optional query vector for vector search. If
                 ``None``, only BM25 results are used.
             limit: Maximum number of fused results to return.
@@ -172,9 +173,7 @@ class HybridSearcher:
         if not (0.0 <= alpha <= 1.0):
             raise ValueError(f"alpha must be in [0, 1], got {alpha}")
 
-        schema = self._searcher.schema
-        parser = QueryParser(schema.names()[0] if schema else "content", schema)
-        parsed_query = parser.parse(query) if isinstance(query, str) else query
+        parsed_query = parse_query(query, self._searcher.schema)
 
         fetch = limit
         if self._reranker is not None and rerank_top_n is not None:
@@ -308,7 +307,7 @@ class HybridSearcher:
         bm25_min, bm25_max = norm_bm25
         vec_min, vec_max = norm_vector
 
-        fused: list[HybridResult] = []
+        scored: list[tuple[float, Any, float, float]] = []
         for doc_id in all_doc_ids:
             bm25_score, bm25_rank = bm25_map.get(doc_id, (0.0, -1))
             vector_score, vector_rank = vector_map.get(doc_id, (0.0, -1))
@@ -324,22 +323,22 @@ class HybridSearcher:
                 vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
                 score = alpha * bm25_norm + (1.0 - alpha) * vector_norm
 
-            fields = self._fields_for(doc_id)
-            fused.append(
-                HybridResult(
-                    doc_id=doc_id,
-                    score=score,
-                    bm25_score=bm25_score,
-                    vector_score=vector_score,
-                    rank=0,
-                    fields=fields,
-                )
-            )
+            scored.append((score, doc_id, bm25_score, vector_score))
 
-        fused.sort(key=lambda r: r.score, reverse=True)
-        for i, result in enumerate(fused[:limit]):
-            result.rank = i
-        return fused[:limit]
+        # Ties are broken by doc_id so the order does not depend on set order;
+        # stored fields are only loaded for the results actually returned.
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        return [
+            HybridResult(
+                doc_id=doc_id,
+                score=score,
+                bm25_score=bm25_score,
+                vector_score=vector_score,
+                rank=rank,
+                fields=self._fields_for(doc_id),
+            )
+            for rank, (score, doc_id, bm25_score, vector_score) in enumerate(scored[:limit])
+        ]
 
     def _fuse_by_docnum(
         self,
@@ -360,7 +359,7 @@ class HybridSearcher:
         bm25_min, bm25_max = norm_bm25
         vec_min, vec_max = norm_vector
 
-        fused: list[HybridResult] = []
+        scored: list[tuple[float, Any, float, float]] = []
         searcher = self._searcher
         for docnum in all_docnums:
             bm25_score, bm25_rank = bm25_scores.get(docnum, (0.0, -1))
@@ -377,23 +376,25 @@ class HybridSearcher:
                 vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
                 score = alpha * bm25_norm + (1.0 - alpha) * vector_norm
 
-            fields = dict(searcher.stored_fields(docnum)) if searcher.stored_fields(docnum) else {}
-            doc_id = self._doc_id_for(docnum) or str(docnum)
-            fused.append(
+            scored.append((score, docnum, bm25_score, vector_score))
+
+        # Ties are broken by docnum; stored fields are read once, and only for
+        # the results actually returned.
+        scored.sort(key=lambda item: (-item[0], item[1]))
+        results: list[HybridResult] = []
+        for rank, (score, docnum, bm25_score, vector_score) in enumerate(scored[:limit]):
+            stored = searcher.stored_fields(docnum)
+            results.append(
                 HybridResult(
-                    doc_id=doc_id,
+                    doc_id=self._doc_id_for(docnum) or str(docnum),
                     score=score,
                     bm25_score=bm25_score,
                     vector_score=vector_score,
-                    rank=0,
-                    fields=fields,
+                    rank=rank,
+                    fields=dict(stored) if stored else {},
                 )
             )
-
-        fused.sort(key=lambda r: r.score, reverse=True)
-        for i, result in enumerate(fused[:limit]):
-            result.rank = i
-        return fused[:limit]
+        return results
 
     def _normalize(self, scores: Iterable[tuple[float, int]]) -> tuple[float, float]:
         """Return (min, max) of the score values."""

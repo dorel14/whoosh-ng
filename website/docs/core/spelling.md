@@ -69,6 +69,13 @@ from whoosh.spelling import ListCorrector
 corrector = ListCorrector(word_list)
 ```
 
+### Indexes written with the legacy W2 codec
+
+Indexes created by Whoosh 2.x use the W2 codec, which has no sorted term
+cursor. On those segments `suggest()` and `terms_within()` still work, but they
+scan every term of the field and emit a `UserWarning`. Run `ix.optimize()` once
+to rewrite the index with the current codec and get fast suggestions back.
+
 ## Merging two or more correctors
 
 You can combine suggestions from two sources (for example, the contents of an

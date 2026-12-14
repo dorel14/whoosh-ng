@@ -446,7 +446,11 @@ def add_spelling(ix, fieldnames, commit=True):
     segments = writer.segments
 
     for segment in segments:
-        ext = segment.codec().FST_EXT
+        # Codecs without word graphs (W3, the default) read spelling words
+        # straight from the term dictionary: only the schema flag is needed.
+        ext = getattr(segment.codec(), "FST_EXT", None)
+        if ext is None:
+            continue
 
         r = SegmentReader(storage, schema, segment)
         f = segment.create_file(storage, ext)

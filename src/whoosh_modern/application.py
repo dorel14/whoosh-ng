@@ -8,6 +8,7 @@ Version: 3.3.0
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 from whoosh.index import Index
@@ -109,9 +110,23 @@ class SearchApplication:
         self._embedding_fields = embedding_fields
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
+        # Searcher kept open so returned Results stay usable; refreshed when
+        # the index changes, closed by close().
+        # One searcher per thread: a searcher is not safe to share between
+        # threads (posting reads seek a shared file position).
+        self._open_searchers: dict[int, Any] = {}
+        self._searcher_lock = threading.Lock()
 
     def close(self) -> None:
-        """Release resources owned by the application (embedding provider)."""
+        """Release resources owned by the application.
+
+        Closes the searcher kept open for :meth:`search` and the embedding
+        provider. Results returned by :meth:`search` cannot be read after this.
+        """
+        with self._searcher_lock:
+            searchers, self._open_searchers = list(self._open_searchers.values()), {}
+        for searcher in searchers:
+            searcher.close()
         provider = self._embedding_provider
         close = getattr(provider, "close", None)
         if callable(close):
@@ -242,6 +257,10 @@ class SearchApplication:
                     # Use default batch_size (32) for batch embedding optimization
                 ),
             ]
+        with self._searcher_lock:
+            stale, self._open_searchers = list(self._open_searchers.values()), {}
+        for searcher in stale:
+            searcher.close()
         self._index = view.build(index_path)
         self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
         self._view = view
@@ -272,12 +291,16 @@ class SearchApplication:
         """Search the index.
 
         Args:
-            query: Query string or pre-parsed Query object.
+            query: Query string (searched in every TEXT field) or pre-parsed
+                Query object.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
         Returns:
-            Search results object from the Whoosh searcher.
+            Search results object from the Whoosh searcher. The application
+            keeps that searcher open, so the results (hits, stored fields,
+            ``len()``, highlights) stay readable until the index changes and
+            a later search refreshes the searcher, or until :meth:`close`.
 
         Raises:
             RuntimeError: If ``build()`` has not been called yet.
@@ -285,19 +308,40 @@ class SearchApplication:
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if isinstance(query, str):
-            from whoosh.qparser import QueryParser
+            from whoosh_modern.searching.parsing import parse_query
 
-            default_field = self._schema.names()[0] if self._schema else "content"
-            parser = QueryParser(default_field, self._schema)
-            query = parser.parse(query)
+            query = parse_query(query, self._schema or self._index.schema)
 
-        weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
-        if weighting is not None:
-            searcher_obj = self._index.searcher(weighting=weighting)
+        return self._current_searcher().search(query, **kwargs)
+
+    def _current_searcher(self) -> Any:
+        """Return this thread's searcher, opening or refreshing it as needed."""
+        assert self._index is not None
+        ident = threading.get_ident()
+        with self._searcher_lock:
+            searcher = self._open_searchers.get(ident)
+        if searcher is None:
+            weighting = getattr(self._searcher, "weighting", None) if self._searcher else None
+            if weighting is not None:
+                searcher = self._index.searcher(weighting=weighting)
+            else:
+                searcher = self._index.searcher()
+            dead: list[Any] = []
+            with self._searcher_lock:
+                alive = {t.ident for t in threading.enumerate()}
+                for other in [k for k in self._open_searchers if k not in alive]:
+                    dead.append(self._open_searchers.pop(other))
+                self._open_searchers[ident] = searcher
+            for old in dead:  # searchers of finished threads
+                old.close()
         else:
-            searcher_obj = self._index.searcher()
-        with searcher_obj as searcher:
-            return searcher.search(query, **kwargs)
+            # Returns the same searcher when the index has not changed.
+            fresh = searcher.refresh()
+            if fresh is not searcher:
+                with self._searcher_lock:
+                    self._open_searchers[ident] = fresh
+                searcher = fresh
+        return searcher
 
 
 __all__ = ["SearchApplication"]

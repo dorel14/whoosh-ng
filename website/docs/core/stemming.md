@@ -43,6 +43,28 @@ from whoosh.lang.snowball import EnglishStemmer
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
 
+### Snowball port versions
+
+Some Snowball ports were aligned with the reference Snowball algorithm, so some
+words now get a different stem:
+
+| Version | Languages aligned | Example |
+|---|---|---|
+| 2 | Danish, English, Portuguese | `realization` gives `realiz` instead of `realize` |
+| 3 | Finnish, Hungarian, Spanish | Hungarian `kertről` gives `kert` instead of `kertről` |
+
+The Hungarian port used to spell "ő" and "ű" as "õ" and "û", so endings such as
+`-ről` or `-től` were never removed from real Hungarian text.
+
+Existing indexes are not affected. `StemFilter` stores a `snowball_version` in the
+schema of the index: a filter saved before this change loads as version 1 and keeps
+the old stems, and a filter saved in version 2 keeps the version 2 stems, so queries
+still match the documents already indexed. New indexes use the current version (3).
+
+To move an existing index to the current version, rebuild it from your data with the current
+schema. Older ports stay available with `stemmer_for_language(lang, snowball_version=N)`,
+or `legacy=True` for version 1.
+
 ### Language-Aware Stemmer Selection
 
 ```python
@@ -146,6 +168,34 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinese, Japanese and Korean (CJK)
+
+Stemming does not apply to these languages: the problem is that words are not
+separated by spaces. A regular analyzer turns `東京は日本の首都です` into a single
+token, so a search for `日本` finds nothing.
+
+`CJKAnalyzer` splits each run of Han, kana or Hangul characters into overlapping
+bigrams, like Lucene's `CJKAnalyzer` and Elasticsearch's `cjk` analyzer. Text in
+other scripts is split into lowercase words as usual. It needs no dictionary.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+A query word longer than two characters also becomes several bigrams. With
+`multitoken_query="phrase"` they must appear in sequence, which gives the best
+precision; the default joins them with the parser's default operator (AND).
+
+Bigrams find words reliably but can match across word boundaries. Dictionary
+segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
+they are planned as optional extras.
 
 ### Double Metaphone for Phonetic Matching
 

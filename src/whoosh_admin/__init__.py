@@ -10,10 +10,12 @@ Version: 3.1.0
 from __future__ import annotations
 
 import warnings
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from typing import Any
 
 from whoosh.index import Index
+from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 
 try:
@@ -82,7 +84,19 @@ try:
                 UserWarning,
                 stacklevel=2,
             )
-        app = FastAPI(title="Whoosh-NG Admin", version="5.1.0")
+        # One reusable searcher per thread (searchers are not thread-safe),
+        # closed when the app shuts down.
+        searchers = ThreadLocalSearchers(index)
+
+        @asynccontextmanager
+        async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+            try:
+                yield
+            finally:
+                searchers.close()
+
+        app = FastAPI(title="Whoosh-NG Admin", version="5.1.0", lifespan=lifespan)
+        app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
         # One manager per app so POSTed synonyms survive across requests.
         manager = synonym_manager if synonym_manager is not None else SynonymManager()
@@ -121,11 +135,9 @@ try:
             """
             from whoosh.query import Every
 
-            with index.searcher() as searcher:
-                documents = []
-                for hit in searcher.search(Every(), limit=100):
-                    documents.append(dict(hit))
-                return {"documents": documents}
+            searcher = searchers.get()
+            documents = [dict(hit) for hit in searcher.search(Every(), limit=100)]
+            return {"documents": documents}
 
         @app.get(f"{prefix}/schema", dependencies=guard)
         async def schema_explorer() -> dict[str, Any]:
@@ -159,13 +171,11 @@ try:
             )
             parser = QueryParser(field, index.schema)
             query = parser.parse(query_string)
-            with index.searcher() as searcher:
-                results = searcher.search(query, limit=request.limit)
-                hits = [
-                    {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)}
-                    for hit in results
-                ]
-                return {"hits": hits, "total": len(results)}
+            results = searchers.get().search(query, limit=request.limit)
+            hits = [
+                {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)} for hit in results
+            ]
+            return {"hits": hits, "total": len(results)}
 
         @app.get(f"{prefix}/synonyms", dependencies=guard)
         async def synonym_list() -> dict[str, Any]:

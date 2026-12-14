@@ -132,6 +132,15 @@ class PeeweeSource:
             return self._get_database().execute_sql(self.query)
         raise DataSourceError("No query or model provided", source="peewee")
 
+    def reset_schema(self) -> None:
+        """Forget the cached discovered schema.
+
+        The next schema discovery reads the source again, so a
+        :class:`~whoosh_modern.views.search.SearchView` drift check sees
+        columns added or removed since the first discovery.
+        """
+        self._schema = None
+
     def discover_schema(self) -> Schema:
         """Discover schema from Peewee model fields.
 

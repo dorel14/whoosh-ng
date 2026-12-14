@@ -70,3 +70,44 @@ def searcher(index):
     """Fresh searcher per test."""
     with index.searcher() as s:
         yield s
+
+
+# Zipf corpus: frequent terms have long posting lists and repeat inside a
+# document, so AND/phrase queries exercise skip_to() and position decoding
+# (position deltas >= 46 included, see #497).
+ZIPF_DOCS = 6000
+ZIPF_VOCAB = [f"z{i}" for i in range(5000)]
+_ZIPF_WEIGHTS = [1.0 / (i + 1) for i in range(len(ZIPF_VOCAB))]
+
+
+def make_zipf_docs(n: int = ZIPF_DOCS, seed: int = SEED) -> list[dict]:
+    """Return ``n`` deterministic documents with a Zipf-like vocabulary."""
+    rng = random.Random(seed)
+    return [
+        {
+            "id": str(i),
+            "title": " ".join(rng.choices(ZIPF_VOCAB, _ZIPF_WEIGHTS, k=6)),
+            "body": " ".join(rng.choices(ZIPF_VOCAB, _ZIPF_WEIGHTS, k=100)),
+            "price": rng.randint(1, 10_000),
+        }
+        for i in range(n)
+    ]
+
+
+@pytest.fixture(scope="session")
+def zipf_docs() -> list[dict]:
+    """Zipf documents."""
+    return make_zipf_docs()
+
+
+@pytest.fixture(scope="session")
+def zipf_index(zipf_docs):
+    """Prebuilt Zipf index."""
+    return build_index(zipf_docs)
+
+
+@pytest.fixture
+def zipf_searcher(zipf_index):
+    """Fresh searcher on the Zipf index."""
+    with zipf_index.searcher() as s:
+        yield s

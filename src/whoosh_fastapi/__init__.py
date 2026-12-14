@@ -1,6 +1,8 @@
 """FastAPI plugin for Whoosh-NG.
 
-Provides HTTP endpoints for search, autocomplete, suggest, health, and metrics.
+Provides HTTP endpoints for search, autocomplete, suggest, health, and metrics,
+and (:func:`create_hub_app`) a multi-index search over a
+:class:`~whoosh_modern.searching.hub.SearchHub`.
 All blocking core calls are executed off the event loop via
 :func:`whoosh.utils.async_utils.run_sync` so the async server stays responsive.
 
@@ -18,12 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable
-from contextlib import suppress
-from typing import Any
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, nullcontext, suppress
+from typing import Any, Literal
 
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
+from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh.util.async_utils import run_sync
 
 logger = logging.getLogger(__name__)
@@ -31,7 +34,7 @@ logger = logging.getLogger(__name__)
 try:
     from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
     from fastapi.responses import JSONResponse
-    from pydantic import BaseModel
+    from pydantic import BaseModel, Field
 
     class SearchRequest(BaseModel):
         """Request model for search endpoint.
@@ -61,6 +64,63 @@ try:
         limit: int
         offset: int
 
+    class MultiSearchRequest(BaseModel):
+        """Request model for the multi-index search endpoint.
+
+        Attributes:
+            q: The search query string, parsed for each index.
+            limit: Maximum number of fused hits.
+            fusion: ``"rrf"``, ``"minmax"`` or ``"raw"``.
+            indexes: Names of the indexes to search (default all).
+            collection: Name of a hub collection to search instead.
+            weights: Index name -> weight, overriding the hub's weights.
+            per_index_limit: Hits taken from each index before fusion.
+            explain: Attach the score explanation of each hit.
+            facets: Fields whose values are counted over all matches.
+        """
+
+        q: str
+        limit: int = 10
+        fusion: Literal["rrf", "minmax", "raw"] = "rrf"
+        indexes: list[str] | None = None
+        collection: str | None = None
+        weights: dict[str, float] | None = None
+        per_index_limit: int | None = None
+        explain: bool = False
+        facets: list[str] = Field(default_factory=list)
+
+    class MultiSearchResponse(BaseModel):
+        """Response model for the multi-index search endpoint.
+
+        Attributes:
+            hits: Fused hits, best first (``index``, ``docnum``, ``score``,
+                ``raw_score``, ``rank``, ``index_rank``, ``fields`` and,
+                with ``explain``, ``explanation``).
+            total: Matching documents over all indexes.
+            counts: Matching documents per index.
+            errors: Error code of each index that failed.
+            facets: Field -> value -> count.
+            fusion: The fusion method used.
+        """
+
+        hits: list[dict[str, Any]]
+        total: int
+        counts: dict[str, int]
+        errors: dict[str, str]
+        facets: dict[str, dict[str, int]]
+        fusion: str
+
+    class IndexesResponse(BaseModel):
+        """Response model for the hub's index list.
+
+        Attributes:
+            indexes: Index name -> default weight.
+            collections: Collection name -> member index names.
+        """
+
+        indexes: dict[str, float]
+        collections: dict[str, list[str]]
+
     class AutocompleteResponse(BaseModel):
         """Response model for autocomplete endpoint.
 
@@ -80,7 +140,11 @@ try:
         status: str
 
     def _run_search(
-        index: Index, query: str, timelimit: float | None = None, **kwargs: Any
+        index: Index,
+        query: str,
+        timelimit: float | None = None,
+        searchers: ThreadLocalSearchers | None = None,
+        **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
 
@@ -92,18 +156,19 @@ try:
                 is raised (partial results are discarded).
             **kwargs: Additional keyword arguments forwarded to the searcher
                 (e.g. ``limit``, ``offset``).
+            searchers: Optional per-thread searchers to reuse; without it a
+                searcher is opened and closed for this call.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
             containing ``docnum``, ``score``, and ``fields`` keys, and
             ``total`` is the total number of matching documents.
         """
-        from whoosh.qparser import QueryParser
+        from whoosh_modern.searching.parsing import parse_query
 
-        with index.searcher() as searcher:
-            default_field = index.schema.names()[0] if index.schema.names() else "content"
-            parser = QueryParser(default_field, index.schema)
-            parsed_query = parser.parse(query)
+        opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        with opened as searcher:
+            parsed_query = parse_query(query, index.schema)
             if timelimit is None:
                 results = searcher.search(parsed_query, **kwargs)
             else:
@@ -140,6 +205,22 @@ try:
     #: collector-level ``TimeLimit`` normally fires first.
     _TIMEOUT_GRACE = 1.0
 
+    def _error_code(exc: BaseException) -> tuple[int, str, str]:
+        """Return the HTTP status, code and public message of a core exception."""
+        from whoosh.fields import UnknownFieldError
+        from whoosh.qparser.common import QueryParserError
+        from whoosh.searching import TimeLimit
+
+        if isinstance(exc, TimeLimit | TimeoutError):
+            return 504, "search_timeout", "Search timed out"
+        if isinstance(exc, QueryParserError | UnknownFieldError):
+            return 400, "invalid_query", "Invalid query"
+        if isinstance(exc, WhooshIndexError | FileNotFoundError):
+            return 503, "index_unavailable", "Index unavailable"
+        if isinstance(exc, LockError):
+            return 503, "index_locked", "Index is locked, retry later"
+        return 500, "internal_error", "Internal server error"
+
     def _error(status: int, code: str, message: str) -> JSONResponse:
         """Build the stable error body ``{"error": {"code", "message"}}``."""
         return JSONResponse(
@@ -148,22 +229,12 @@ try:
 
     def _map_exception(exc: Exception) -> JSONResponse:
         """Translate a core exception into a stable, non-leaking JSON error."""
-        from whoosh.fields import UnknownFieldError
-        from whoosh.qparser.common import QueryParserError
-        from whoosh.searching import TimeLimit
-
-        if isinstance(exc, TimeLimit | TimeoutError):
-            return _error(504, "search_timeout", "Search timed out")
-        if isinstance(exc, QueryParserError | UnknownFieldError):
-            return _error(400, "invalid_query", "Invalid query")
-        if isinstance(exc, WhooshIndexError | FileNotFoundError):
-            logger.error("Index unavailable: %s", exc)
-            return _error(503, "index_unavailable", "Index unavailable")
-        if isinstance(exc, LockError):
-            logger.error("Index locked: %s", exc)
-            return _error(503, "index_locked", "Index is locked, retry later")
-        logger.error("Unexpected error", exc_info=exc)
-        return _error(500, "internal_error", "Internal server error")
+        status, code, message = _error_code(exc)
+        if code == "internal_error":
+            logger.error("Unexpected error", exc_info=exc)
+        elif status == 503:
+            logger.error("%s: %s", message, exc)
+        return _error(status, code, message)
 
     def create_app(
         index: Index,
@@ -202,7 +273,19 @@ try:
             A configured FastAPI application with search, autocomplete,
             suggest, and health routes mounted under the given prefix.
         """
-        app = FastAPI(title="Whoosh-NG API", version="5.1.0")
+        # One reusable searcher per worker thread (searchers are not
+        # thread-safe), closed when the app shuts down.
+        searchers = ThreadLocalSearchers(index)
+
+        @asynccontextmanager
+        async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+            try:
+                yield
+            finally:
+                searchers.close()
+
+        app = FastAPI(title="Whoosh-NG API", version="5.1.0", lifespan=lifespan)
+        app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)
@@ -227,10 +310,19 @@ try:
             kwargs: dict[str, Any] = {"limit": request.limit}
             try:
                 if search_timeout is None:
-                    hits, total = await run_sync(_run_search, index, request.q, **kwargs)
+                    hits, total = await run_sync(
+                        _run_search, index, request.q, searchers=searchers, **kwargs
+                    )
                 else:
                     hits, total = await asyncio.wait_for(
-                        run_sync(_run_search, index, request.q, search_timeout, **kwargs),
+                        run_sync(
+                            _run_search,
+                            index,
+                            request.q,
+                            search_timeout,
+                            searchers=searchers,
+                            **kwargs,
+                        ),
                         timeout=search_timeout + _TIMEOUT_GRACE,
                     )
             except Exception as exc:
@@ -317,10 +409,9 @@ try:
             """
             _check_query(q)
             try:
-                with index.searcher() as searcher:
-                    fieldname = index.schema.names()[0] if index.schema.names() else "content"
-                    suggestions = searcher.suggest(fieldname, q)
-                    return {"suggestions": suggestions}
+                searcher = searchers.get()
+                fieldname = index.schema.names()[0] if index.schema.names() else "content"
+                return {"suggestions": searcher.suggest(fieldname, q)}
             except Exception as exc:
                 return _map_exception(exc)
 
@@ -350,6 +441,115 @@ try:
         )
         app.mount(prefix, api_app)
 
+    def _run_multi_search(hub: Any, request: MultiSearchRequest) -> dict[str, Any]:
+        """Run a hub search and return a JSON-ready body (errors as codes)."""
+        results = hub.search(
+            request.q,
+            limit=request.limit,
+            collection=request.collection,
+            indexes=request.indexes,
+            weights=request.weights,
+            fusion=request.fusion,
+            per_index_limit=request.per_index_limit,
+            explain=request.explain,
+            facets=request.facets,
+        )
+        body = results.to_dict()
+        for name, exc in results.errors.items():
+            logger.warning("Index %r failed in a multi-index search: %r", name, exc)
+        body["errors"] = {name: _error_code(exc)[1] for name, exc in results.errors.items()}
+        body["facets"] = {facet: _string_keys(values) for facet, values in results.facets.items()}
+        return body
+
+    def _string_keys(values: dict[Any, int]) -> dict[str, int]:
+        """Key facet counts by their JSON text, summing values that collide.
+
+        ``True`` becomes ``"true"`` and ``None`` ``"null"``, as in JSON; bytes
+        are decoded. Values with the same text (``1`` and ``"1"``) are summed.
+        """
+        merged: dict[str, int] = {}
+        for value, count in values.items():
+            if isinstance(value, bool):
+                key = "true" if value else "false"
+            elif value is None:
+                key = "null"
+            elif isinstance(value, bytes):
+                key = value.decode("utf-8", "replace")
+            else:
+                key = str(value)
+            merged[key] = merged.get(key, 0) + count
+        return dict(sorted(merged.items(), key=lambda item: (-item[1], item[0])))
+
+    def create_hub_app(
+        hub: Any,
+        *,
+        prefix: str = "/api/v1",
+        auth: Callable[..., Any] | None = None,
+        max_limit: int = 100,
+        search_timeout: float | None = 10.0,
+    ) -> FastAPI:
+        """Create a FastAPI application searching several indexes at once.
+
+        Routes, under ``prefix``: ``GET /health``, ``GET /indexes`` (names,
+        weights and collections) and ``POST /multi-search``
+        (:class:`MultiSearchRequest` -> :class:`MultiSearchResponse`).
+
+        Args:
+            hub: A :class:`~whoosh_modern.searching.hub.SearchHub`.
+            prefix: API endpoint prefix (default: ``/api/v1``).
+            auth: Optional FastAPI dependency applied to every route except
+                ``/health``, see :func:`create_app`.
+            max_limit: Upper bound for ``limit`` and ``per_index_limit``.
+            search_timeout: Seconds allowed for a search (``None`` disables).
+                On expiry the response is HTTP 504 ``search_timeout``; the
+                search thread is not interrupted and finishes in the
+                background.
+
+        An unknown index or collection gives HTTP 404 ``unknown_index``;
+        ``collection`` with ``indexes`` or a negative weight gives HTTP 400
+        ``invalid_request``. An index that fails does not fail the request:
+        its error code (as in :func:`create_app`) is in ``errors``.
+
+        Returns:
+            The FastAPI application.
+        """
+        app = FastAPI(title="Whoosh-NG Multi-Index API", version="5.1.0")
+        guard: list[Any] = [Depends(auth)] if auth is not None else []
+
+        @app.get(f"{prefix}/health", response_model=HealthResponse)
+        async def health_check() -> dict[str, str]:
+            """Return the service health status."""
+            return {"status": "ok"}
+
+        @app.get(f"{prefix}/indexes", response_model=IndexesResponse, dependencies=guard)
+        async def list_indexes() -> dict[str, Any]:
+            """List the hub's indexes with their weights, and its collections."""
+            return {
+                "indexes": hub.weights(),
+                "collections": hub.collections(),
+            }
+
+        @app.post(f"{prefix}/multi-search", response_model=MultiSearchResponse, dependencies=guard)
+        async def multi_search_endpoint(request: MultiSearchRequest) -> Any:
+            """Search several indexes and return the fused hits."""
+            _check_query(request.q)
+            _check_limit(request.limit, max_limit)
+            if request.per_index_limit is not None:
+                _check_limit(request.per_index_limit, max_limit)
+            try:
+                call = run_sync(_run_multi_search, hub, request)
+                if search_timeout is None:
+                    return await call
+                return await asyncio.wait_for(call, timeout=search_timeout)
+            except KeyError:
+                return _error(404, "unknown_index", "Unknown index or collection")
+            except ValueError:
+                return _error(400, "invalid_request", "Invalid request")
+            except Exception as exc:
+                return _map_exception(exc)
+
+        return app
+
 except ImportError as exc:
     raise ImportError(
         "FastAPI plugin requires fastapi. Install with: pip install whoosh-ng[api]"
@@ -358,7 +558,11 @@ except ImportError as exc:
 
 __all__ = [
     "create_app",
+    "create_hub_app",
     "mount",
+    "MultiSearchRequest",
+    "MultiSearchResponse",
+    "IndexesResponse",
     "SearchRequest",
     "SearchResponse",
     "AutocompleteResponse",

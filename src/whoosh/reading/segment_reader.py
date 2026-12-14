@@ -27,6 +27,7 @@
 # policies, either expressed or implied, of Matt Chaput.
 """The :class:`SegmentReader` and :class:`EmptyReader` classes."""
 
+import warnings
 from abc import abstractmethod
 from bisect import bisect_right
 from heapq import heapify, heappop, heapreplace, nlargest
@@ -176,6 +177,20 @@ class SegmentReader(IndexReader):
             raise ReaderClosed
         return self._perdoc.doc_field_length(docnum, fieldname, default)
 
+    def field_length_lookup(self, fieldname, default=0):
+        """Return a ``docnum -> length`` function for one field.
+
+        Scorers call it once per term instead of calling
+        :meth:`doc_field_length` for every matching document.
+        """
+        if self.is_closed:
+            raise ReaderClosed
+        fast = getattr(self._perdoc, "field_length_lookup", None)
+        if fast is not None:
+            return fast(fieldname, default)
+        perdoc = self._perdoc
+        return lambda docnum: perdoc.doc_field_length(docnum, fieldname, default)
+
     def has_vector(self, docnum, fieldname):
         if self.is_closed:
             raise ReaderClosed
@@ -300,7 +315,19 @@ class SegmentReader(IndexReader):
         fieldobj = self.schema[fieldname]
         spellfield = fieldobj.spelling_fieldname(fieldname)
         auto = self._codec.automata(self._storage, self._segment)
-        fieldcur = self.cursor(spellfield)
+        try:
+            fieldcur = self.cursor(spellfield)
+        except NotImplementedError:
+            # Legacy codecs (W2) have no term cursor: fall back to the slow
+            # scan over every term of the field.
+            warnings.warn(
+                f"Codec {type(self._codec).__name__} has no term cursor: spelling "
+                "suggestions scan every term (slow). Run Index.optimize() to "
+                "rewrite the index with the current codec.",
+                UserWarning,
+                stacklevel=2,
+            )
+            return super().terms_within(fieldname, text, maxdist, prefix)
         return auto.terms_within(fieldcur, text, maxdist, prefix)
 
     # Column methods

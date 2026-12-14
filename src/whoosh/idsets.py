@@ -637,7 +637,8 @@ class BitSet(BaseBitSet):
 
     def discard(self, i):  # type: ignore[override]
         bucket = i >> 3
-        self.bits[bucket] &= ~(1 << (i & 7))
+        if bucket < len(self.bits):  # bits past the end are already clear
+            self.bits[bucket] &= ~(1 << (i & 7))
 
     def _resize_to_other(self, other):
         if isinstance(other, list | tuple | set | frozenset):
@@ -751,7 +752,7 @@ class SortedIntSet(DocIdSet):
     def discard(self, i):  # type: ignore[override]
         data = self.data
         pos = bisect_left(data, i)
-        if data[pos] == i:
+        if pos < len(data) and data[pos] == i:
             data.pop(pos)
 
     def clear(self):
@@ -844,7 +845,7 @@ class ReverseIdSet(DocIdSet):
     def last(self):
         idset = self.idset
         maxid = self.limit - 1
-        if idset.last() < maxid - 1:
+        if len(idset) == 0 or idset.last() < maxid - 1:
             return maxid
 
         for i in range(maxid, -1, -1):
@@ -882,14 +883,14 @@ class RoaringIdSet(DocIdSet):
         return (n - (bucket << 16)) in self.idsets[bucket]
 
     def __iter__(self):
-        for i, idset in self.idsets:
+        for i, idset in enumerate(self.idsets):
             floor = i << 16
             for n in idset:
                 yield floor + n
 
     def _find(self, n):
         bucket = n >> 16
-        floor = n << 16
+        floor = bucket << 16
         if bucket >= len(self.idsets):
             self.idsets.extend([SortedIntSet() for _ in range(len(self.idsets), bucket + 1)])
         idset = self.idsets[bucket]
@@ -928,7 +929,8 @@ class MultiIdSet(DocIdSet):
 
     def _document_set(self, n):
         offsets = self.offsets
-        return max(bisect_left(offsets, n), len(self.offsets) - 1)
+        # last segment whose offset is <= n
+        return max(bisect_right(offsets, n) - 1, 0)
 
     def _set_and_docnum(self, n):
         setnum = self._document_set(n)

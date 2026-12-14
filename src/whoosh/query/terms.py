@@ -220,22 +220,21 @@ class MultiTerm(qcore.Query):
         if not qs:
             return matching.NullMatcher()
 
+        if constantscore:
+            # Every match scores the boost, whatever the index size and the
+            # matcher Or picks: the expansion is matched unscored, then wrapped.
+            from whoosh.query.wrappers import ConstantScoreQuery
+            from whoosh.searching import SearchContext
+
+            context = (context or SearchContext()).set(weighting=None)
+            child = qs[0] if len(qs) == 1 else Or(qs)
+            return ConstantScoreQuery(child, self.boost).matcher(searcher, context)
+
         if len(qs) == 1:
             # If there's only one term, just use it
-            m = qs[0].matcher(searcher, context)
-        else:
-            if constantscore:
-                # To tell the sub-query that score doesn't matter, set weighting
-                # to None
-                if context:
-                    context = context.set(weighting=None)
-                else:
-                    from whoosh.searching import SearchContext
-
-                    context = SearchContext(weighting=None)
-            # Or the terms together
-            m = Or(qs, boost=self.boost).matcher(searcher, context)
-        return m
+            return qs[0].matcher(searcher, context)
+        # Or the terms together
+        return Or(qs, boost=self.boost).matcher(searcher, context)
 
 
 class PatternQuery(MultiTerm):
@@ -243,7 +242,16 @@ class PatternQuery(MultiTerm):
 
     __inittypes__ = {"fieldname": str, "text": str, "boost": float}
 
-    def __init__(self, fieldname, text, boost=1.0, constantscore=True):
+    def __init__(self, fieldname, text, boost=1.0, constantscore=False):
+        """
+        :param fieldname: The name of the field to search.
+        :param text: The pattern to match.
+        :param boost: A boost factor to apply to scores of matching documents.
+        :param constantscore: If False (the default), matching documents are
+            ranked by the searcher's weighting over the expanded terms. If
+            True, every match gets the same score (``boost``), which suits
+            a filter-like clause.
+        """
         self.fieldname = fieldname
         self.text = text
         self.boost = boost
@@ -436,7 +444,7 @@ class FuzzyTerm(ExpandingTerm):
         "prefixlength": int,
     }
 
-    def __init__(self, fieldname, text, boost=1.0, maxdist=1, prefixlength=1, constantscore=True):
+    def __init__(self, fieldname, text, boost=1.0, maxdist=1, prefixlength=1, constantscore=False):
         """
         :param fieldname: The name of the field to search.
         :param text: The text to search for.
@@ -447,6 +455,9 @@ class FuzzyTerm(ExpandingTerm):
             characters with 'text'. For example, if text is "light" and
             prefixlength is 2, then only terms starting with "li" are checked
             for similarity.
+        :param constantscore: If False (the default), matching documents are
+            ranked by the searcher's weighting over the expanded terms. If
+            True, every match gets the same score (``boost``).
         """
 
         self.fieldname = fieldname

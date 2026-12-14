@@ -42,6 +42,29 @@ from whoosh.lang.snowball import EnglishStemmer
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 ```
 
+### Versions des ports Snowball
+
+Certains ports Snowball ont été alignés sur l'algorithme Snowball de référence, donc
+certains mots ont maintenant une autre racine :
+
+| Version | Langues alignées | Exemple |
+|---|---|---|
+| 2 | danois, anglais, portugais | `realization` donne `realiz` au lieu de `realize` |
+| 3 | finnois, hongrois, espagnol | le hongrois `kertről` donne `kert` au lieu de `kertről` |
+
+Le port hongrois écrivait « ő » et « ű » sous la forme « õ » et « û » : les
+terminaisons comme `-ről` ou `-től` n'étaient jamais retirées d'un vrai texte hongrois.
+
+Les index existants ne changent pas. `StemFilter` enregistre un `snowball_version`
+dans le schéma de l'index : un filtre enregistré avant ce changement se charge en
+version 1 et garde les anciennes racines, et un filtre enregistré en version 2 garde
+les racines de la version 2 : les requêtes trouvent donc toujours les documents déjà
+indexés. Les nouveaux index utilisent la version actuelle (3).
+
+Pour passer un index existant à la version actuelle, reconstruisez-le depuis vos données avec
+le schéma actuel. Les anciens ports restent disponibles avec
+`stemmer_for_language(lang, snowball_version=N)`, ou `legacy=True` pour la version 1.
+
 ### Sélection de racine selon la langue
 
 ```python
@@ -146,6 +169,35 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinois, japonais et coréen (CJK)
+
+Le racinement ne s'applique pas à ces langues : le problème est que les mots ne
+sont pas séparés par des espaces. Un analyseur classique fait de
+`東京は日本の首都です` un seul token, donc une recherche sur `日本` ne trouve rien.
+
+`CJKAnalyzer` découpe chaque suite de caractères Han, kana ou Hangul en bigrammes
+qui se chevauchent, comme le `CJKAnalyzer` de Lucene et l'analyseur `cjk`
+d'Elasticsearch. Le texte dans les autres écritures est découpé en mots en
+minuscules, comme d'habitude. Aucun dictionnaire n'est nécessaire.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+Un mot de requête de plus de deux caractères devient lui aussi plusieurs bigrammes.
+Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleure
+précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
+
+Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
+mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
+pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
 
 ### Double Métaphone pour la correspondance phonétique
 
