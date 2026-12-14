@@ -236,3 +236,18 @@ def test_auth_checked_before_search(monkeypatch):
     client = _client(auth=_deny)
     assert client.post("/api/v1/search", json={"q": "x"}).status_code == 403
     assert not called
+
+
+def test_search_covers_every_text_field():
+    from fastapi.testclient import TestClient
+
+    from whoosh.fields import ID, TEXT, Schema
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh_fastapi import create_app
+
+    ix = RamStorage().create_index(Schema(id=ID(stored=True), body=TEXT, title=TEXT))
+    with ix.writer() as w:
+        w.add_document(id="1", body="alpha", title="beta")
+    client = TestClient(create_app(ix))
+    for q in ("alpha", "beta"):
+        assert client.post("/api/v1/search", json={"q": q}).json()["total"] == 1
