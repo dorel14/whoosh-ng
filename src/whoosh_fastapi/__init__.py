@@ -513,9 +513,7 @@ try:
                 "collections": hub.collections(),
             }
 
-        @app.post(
-            f"{prefix}/multi-search", response_model=MultiSearchResponse, dependencies=guard
-        )
+        @app.post(f"{prefix}/multi-search", response_model=MultiSearchResponse, dependencies=guard)
         async def multi_search_endpoint(request: MultiSearchRequest) -> Any:
             """Search several indexes and return the fused hits."""
             _check_query(request.q)
