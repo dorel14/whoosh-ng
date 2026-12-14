@@ -187,6 +187,7 @@
 - [Cache](https://dorel14.github.io/whoosh-ng/fr/modern/cache/)
 - [Configuration Engine](https://dorel14.github.io/whoosh-ng/fr/modern/configuration-engine/)
 - [Embeddings](https://dorel14.github.io/whoosh-ng/fr/modern/embeddings/)
+- [Facets](https://dorel14.github.io/whoosh-ng/fr/modern/facets/)
 - [Linguistics](https://dorel14.github.io/whoosh-ng/fr/modern/linguistics/)
 - [Middleware Pipeline](https://dorel14.github.io/whoosh-ng/fr/modern/middleware-pipeline/)
 - [Middleware](https://dorel14.github.io/whoosh-ng/fr/modern/middleware/)
