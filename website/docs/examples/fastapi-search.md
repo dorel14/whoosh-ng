@@ -139,6 +139,33 @@ api.register_search_endpoint("/search", "content")
 api.register_index_endpoint("/documents", schema)
 ```
 
+## 6b. Facets and aggregations in the search body
+
+`POST /search` accepts four optional keys. Without any of `facets`, `filters`
+or `aggs`, the answer is the plain one, with `facets` and `aggregations` set
+to `null`.
+
+| Key | Behaviour |
+|---|---|
+| `facets` | List of facet names to count: schema fields, or the facet auto-discovered from the field type (numeric fields give ranges of 100 from 0 to 1000) |
+| `filters` | Facet name -> selected value or list of values (ORed). A range bucket is named by its key in the response, such as `"0..100"` |
+| `disjunctive` | Default `true`: a filtered facet is counted without its own filter |
+| `aggs` | Aggregations as JSON, see [Aggregations](../modern/aggregations.md#from-json). Computed over the query and all filters |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "laptop", "limit": 2, "facets": ["brand"],
+       "filters": {"brand": "acme"},
+       "aggs": {"price": {"stats": {"field": "price"}}}}'
+```
+
+The response adds `facets` (name -> value -> count) and `aggregations`.
+`offset` applies to the hits only. An unknown facet or filter name, a filter
+that is not a bucket, or an invalid aggregation answers
+`400 {"error": {"code": "invalid_facets", "message": ...}}`. See the
+[e-commerce example](ecommerce-search.md) for a complete case.
+
 ## Key points
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.

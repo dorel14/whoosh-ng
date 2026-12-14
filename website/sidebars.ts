@@ -149,6 +149,7 @@ const sidebars: SidebarsConfig = {
       'examples/data-sources',
       'examples/schema-discovery',
       'examples/facets',
+      'examples/ecommerce-search',
       'examples/validation',
       'examples/search-view',
       'examples/autocomplete',

@@ -160,6 +160,7 @@ with ix.searcher() as searcher:
 | `facet_manager` | Optional `FacetManager` resolving facet names. |
 | `disjunctive` | Default `True`, see below. |
 | `limit` | Maximum number of hits, default `10`; `None` for all. Counts always cover every match. |
+| `aggs` | Optional aggregations (name -> object, see [Aggregations](aggregations.md)), computed over the documents matching the query **and every filter**. Default `None`. |
 | `**kwargs` | Passed on to `Searcher.search` (`sortedby`, `terms`...). |
 
 With `SearchApplication` (after `build()`), `app.faceted_search(query, ...)`
@@ -176,7 +177,9 @@ res.facets  # {"brand": {"acme": 2, "zeta": 2}}
 ### Filters
 
 A filter value is a field term for a field facet, or a bucket key for a range
-facet. A list of values for one filter is ORed; different filters are ANDed.
+facet. A range bucket can be given as the tuple `(0, 100)` or as its JSON key
+`"0..100"` (the form `to_dict()` and the HTTP API return). A list of values for
+one filter is ORed; different filters are ANDed.
 A filter on a name that is not in `facets` filters on that field without
 counting it.
 
@@ -233,10 +236,12 @@ faceted_search(
 - `facets`: facet name -> value -> count. Values are ordered by count
   descending, then by value; range facets are keyed by `(start, end)`.
 - `filters`: the applied filters, as name -> list of values.
+- `aggregations`: results of `aggs`, name -> result (`{}` when none were asked).
 
 `to_dict()` returns JSON-ready data with `total`, `hits` (`docnum`, `score`,
-`fields`), `facets` and `filters`. Range keys `(start, end)` become
-`"start..end"` and dates use ISO format.
+`fields`), `facets`, `filters` and `aggregations`. Range keys `(start, end)` become
+`"start..end"` and dates use ISO format (aggregation results go through
+`to_json`, see [Aggregations](aggregations.md#from-json)).
 
 ```python
 import json
@@ -244,6 +249,24 @@ import json
 data = res.to_dict()
 json.dumps(data)
 ```
+
+### Aggregations next to the facets
+
+```python
+from whoosh_modern.searching.aggregations import aggregations_from_dict
+
+aggs = aggregations_from_dict({"price": {"stats": {"field": "price"}}})
+with ix.searcher() as searcher:
+    res = faceted_search(
+        searcher, "laptop", facets=["brand"], filters={"brand": "zeta"}, aggs=aggs
+    )
+    res.facets["brand"]            # {"acme": 2, "zeta": 2} (disjunctive)
+    res.aggregations["price"]      # stats of the 2 zeta laptops
+```
+
+Aggregations always follow the query and **all** filters, whatever
+`disjunctive` is. A full walk-through is in the
+[e-commerce example](../examples/ecommerce-search.md).
 
 ### Errors
 

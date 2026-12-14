@@ -79,6 +79,49 @@ out["brands"]["buckets"][0]
 # {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
 ```
 
+## Depuis JSON
+
+`aggregations_from_dict(spec)` construit les specs à partir de données simples,
+dans une forme proche d'Elasticsearch : chaque nom désigne un type et ses
+paramètres, plus un `aggs` optionnel pour les sous-agrégations d'une agrégation
+de buckets.
+
+```python
+from whoosh_modern.searching.aggregations import (
+    aggregate, aggregations_from_dict, to_json,
+)
+
+aggs = aggregations_from_dict({
+    "avg_price": {"avg": {"field": "price"}},
+    "brands": {"terms": {"field": "brand", "size": 5},
+               "aggs": {"top": {"max": {"field": "price"}}}},
+    "bands": {"range": {"field": "price", "ranges": [[None, 100], {"from": 100}]}},
+    "steps": {"histogram": {"field": "price", "interval": 500}},
+    "months": {"date_histogram": {"field": "added", "interval": "month"}},
+})
+with ix.searcher() as s:
+    out = to_json(aggregate(s, "laptop", aggs))
+```
+
+| Type | Paramètres |
+|---|---|
+| `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `field` |
+| `terms` | `field`, `size` (défaut `10`, `null` garde tout) |
+| `range` | `field`, `ranges` : liste de `[from, to]` ou `{"from", "to"}` ; `null` laisse un côté ouvert |
+| `histogram` | `field`, `interval` (nombre) |
+| `date_histogram` | `field`, `interval` : unité calendaire (`day`, `week`, `month`, `quarter`, `year`) ou nombre de secondes |
+
+- Les bornes de plage données en chaînes de date ISO deviennent des datetimes.
+- Seuls `terms`, `range`, `histogram` et `date_histogram` acceptent `aggs`.
+- Une entrée mal formée (pas un objet, zéro ou plusieurs types, `field`
+  manquant, type inconnu, `size`, `interval` ou `ranges` invalide) lève
+  `ValueError` en nommant l'agrégation.
+
+`to_json(value)` convertit un résultat en données prêtes pour JSON : les
+datetimes et dates deviennent des chaînes ISO, les tuples des listes, les clés
+du texte, et les flottants non finis `None`. `FacetedResults.to_dict()`
+l'applique pour vous.
+
 ## Résultats des buckets
 
 Chaque bucket est `{"key": ..., "doc_count": n, <nom>: <sous-résultat>, ...}` :

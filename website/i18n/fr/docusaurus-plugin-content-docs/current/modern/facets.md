@@ -164,6 +164,7 @@ with ix.searcher() as searcher:
 | `facet_manager` | `FacetManager` optionnel qui résout les noms de facettes. |
 | `disjunctive` | Défaut `True`, voir ci-dessous. |
 | `limit` | Nombre maximal de résultats, défaut `10` ; `None` pour tous. Les décomptes couvrent toujours tous les documents correspondants. |
+| `aggs` | Agrégations optionnelles (nom -> objet, voir [Agrégations](aggregations.md)), calculées sur les documents correspondant à la requête **et à tous les filtres**. Défaut `None`. |
 | `**kwargs` | Transmis à `Searcher.search` (`sortedby`, `terms`...). |
 
 Avec `SearchApplication` (après `build()`), `app.faceted_search(query, ...)`
@@ -181,7 +182,9 @@ res.facets  # {"brand": {"acme": 2, "zeta": 2}}
 ### Filtres
 
 Une valeur de filtre est un terme du champ pour une facette de champ, ou une
-clé de tranche pour une facette de plage. Une liste de valeurs pour un même
+clé de tranche pour une facette de plage, donnée sous forme de tuple `(0, 100)`
+ou de clé JSON `"0..100"` (la forme que renvoient `to_dict()` et l'API HTTP).
+Une liste de valeurs pour un même
 filtre est combinée par OU ; des filtres différents sont combinés par ET. Un
 filtre sur un nom absent de `facets` filtre sur ce champ sans le compter.
 
@@ -240,10 +243,13 @@ faceted_search(
   compte décroissant, puis par valeur ; les facettes de plage sont indexées par
   `(début, fin)`.
 - `filters` : les filtres appliqués, sous la forme nom -> liste de valeurs.
+- `aggregations` : résultats de `aggs`, nom -> résultat (`{}` si aucune demandée).
 
 `to_dict()` retourne des données prêtes pour JSON avec `total`, `hits`
-(`docnum`, `score`, `fields`), `facets` et `filters`. Les clés de plage
-`(début, fin)` deviennent `"début..fin"` et les dates utilisent le format ISO.
+(`docnum`, `score`, `fields`), `facets`, `filters` et `aggregations`. Les clés de plage
+`(début, fin)` deviennent `"début..fin"` et les dates utilisent le format ISO
+(les résultats d'agrégation passent par `to_json`, voir
+[Agrégations](aggregations.md#depuis-json)).
 
 ```python
 import json
@@ -251,6 +257,24 @@ import json
 data = res.to_dict()
 json.dumps(data)
 ```
+
+### Agrégations à côté des facettes
+
+```python
+from whoosh_modern.searching.aggregations import aggregations_from_dict
+
+aggs = aggregations_from_dict({"price": {"stats": {"field": "price"}}})
+with ix.searcher() as searcher:
+    res = faceted_search(
+        searcher, "laptop", facets=["brand"], filters={"brand": "zeta"}, aggs=aggs
+    )
+    res.facets["brand"]            # {"acme": 2, "zeta": 2} (disjonctif)
+    res.aggregations["price"]      # stats des 2 laptops zeta
+```
+
+Les agrégations suivent toujours la requête et **tous** les filtres, quelle que
+soit la valeur de `disjunctive`. Un exemple complet est dans
+l'[exemple e-commerce](../examples/ecommerce-search.md).
 
 ### Erreurs
 
