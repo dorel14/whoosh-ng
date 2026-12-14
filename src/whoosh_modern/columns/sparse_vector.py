@@ -115,11 +115,17 @@ def _encode(value: Any, dimension: int, dtype: str) -> bytes:
         _decode_record(value, dimension, dtype, SparseVectorError)
         return value
     if isinstance(value, Mapping):
+        for key in value:
+            if isinstance(key, bool) or not isinstance(key, int):
+                raise SparseVectorError(f"index must be an int, got {key!r}")
         items = sorted(value.items(), key=lambda kv: kv[0])
         indices = [k for k, _ in items]
         weights = [v for _, v in items]
     elif isinstance(value, tuple) and len(value) == 2:
-        indices, weights = list(value[0]), list(value[1])
+        try:
+            indices, weights = list(value[0]), list(value[1])
+        except TypeError:
+            raise SparseVectorError("indices and weights must be sequences") from None
     else:
         raise SparseVectorError(
             "value must be None, bytes, a mapping or an (indices, weights) tuple, "
@@ -143,7 +149,10 @@ def _encode(value: Any, dimension: int, dtype: str) -> bytes:
     for w in weights:
         if isinstance(w, bool) or not isinstance(w, (int, float)):
             raise SparseVectorError(f"weight must be a real number, got {w!r}")
-        f = float(w)
+        try:
+            f = float(w)
+        except OverflowError:
+            raise SparseVectorError(f"weight {w!r} is too large") from None
         if not math.isfinite(f):
             raise SparseVectorError("weights must be finite (no NaN or Inf)")
         clean.append(f)
@@ -386,6 +395,8 @@ class SparseVectorReader(ColumnReader):
         _, fmt, itemsize = _DTYPES[self._dtype]
         nnz = struct.unpack_from("<I", data, 0)[0]
         if nnz == MISSING_NNZ:
+            if len(data) != 4:
+                raise CorruptSparseColumnError(f"record {docnum} size mismatch")
             return None
         if len(data) != 4 + nnz * (4 + itemsize):
             raise CorruptSparseColumnError(f"record {docnum} size mismatch")

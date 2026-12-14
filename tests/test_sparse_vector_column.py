@@ -123,6 +123,13 @@ class TestFormat:
         with pytest.raises(CorruptSparseColumnError):
             r.decode(0, validate=False)
 
+    def test_decode_no_validate_missing_with_trailing_bytes(self) -> None:
+        data = bytearray(build([{1: 1.0}]))
+        data[0:4] = b"\xff\xff\xff\xff"
+        corrupt = open_reader(bytes(data), 1)
+        with pytest.raises(CorruptSparseColumnError):
+            corrupt.decode(0, validate=False)
+
     def test_default_value(self) -> None:
         assert SparseVectorColumn(10).default_value() is None
 
@@ -205,6 +212,9 @@ class TestValidation:
             [1, 2],
             "text",
             ([1], [1.0], [2]),
+            {1: 1.0, "a": 2.0},
+            (5, [1.0]),
+            {1: 10**400},
         ],
     )
     def test_invalid_values(self, value: Any) -> None:
