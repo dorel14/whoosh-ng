@@ -49,6 +49,18 @@ Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (glo
 - By default (`on_error="collect"`), an index that fails does not stop the search. Its exception is stored in `results.errors[name]`, and the other indexes are still returned. `on_error="raise"` re-raises the exception.
 - `parallel=True` searches the indexes at the same time, one thread each. The results are the same as a sequential run.
 
+## Explanations and facets
+
+```python
+results = multi.search("iphone", explain=True, facets=["brand"])
+print(results[0].explanation)   # how its index computed raw_score
+print(results.facets)           # {"brand": {"acme": 3, "zeta": 1}}
+```
+
+- `explain=True` attaches to each hit the [score explanation](../core/searching.md#explaining-a-score) of its raw score, computed in its own index. The explanation explains `raw_score`, not the fused score. It costs one extra matcher walk per hit, so leave it off in production queries.
+- `facets` counts the values of each field over **every** matching document, not only the hits returned. The counts of all indexes are summed. An index without the field is left out of that field's counts. Values are sorted by count, then by value.
+- `to_dict()` includes the facets and, when present, each hit's explanation.
+
 ## Default fields of a query string
 
 `SearchApplication.search()` and `HybridSearcher.search()` now search a query string in every `TEXT` field of the schema, as `MultiIndexSearcher` does. Before, they searched only the first field in alphabetical order. The helpers live in `whoosh_modern.searching.parsing`:
@@ -76,5 +88,5 @@ hub.search("iphone")                    # every registered index
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
 - `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped. Index files use pickle: only point it at directories you control.
-- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) are passed on to `MultiIndexSearcher.search`.
+- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) are passed on to `MultiIndexSearcher.search`.
 - Unknown names raise `KeyError`.

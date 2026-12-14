@@ -15,6 +15,11 @@ hit's rank inside its index::
 
 A target is a Whoosh ``Index`` or a
 :class:`~whoosh_modern.application.SearchApplication`.
+
+``explain=True`` attaches to each hit the
+:class:`~whoosh.searching.explain.Explanation` of its score in its own index,
+and ``facets=["brand"]`` counts the values of a field over every matching
+document of the indexes that have that field.
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
+from whoosh.searching.explain import Explanation
 from whoosh_modern.searching.parsing import parse_query
 
 __all__ = ["FUSION_METHODS", "MultiHit", "MultiIndexSearcher", "MultiResults"]
@@ -44,6 +50,8 @@ class MultiHit:
         rank: Position in the fused list, from 0.
         index_rank: Position in its index's results, from 0.
         fields: Stored fields of the document (a copy).
+        explanation: How the index computed :attr:`raw_score`, when the
+            search ran with ``explain=True``; None otherwise.
     """
 
     index: str
@@ -53,14 +61,16 @@ class MultiHit:
     rank: int
     index_rank: int
     fields: dict[str, Any]
+    explanation: Explanation | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return the hit as plain data.
 
         Returns:
-            A dict with the same keys as the attributes.
+            A dict with the same keys as the attributes; ``explanation`` is
+            present only when the hit has one.
         """
-        return {
+        data: dict[str, Any] = {
             "index": self.index,
             "docnum": self.docnum,
             "score": self.score,
@@ -69,6 +79,9 @@ class MultiHit:
             "index_rank": self.index_rank,
             "fields": dict(self.fields),
         }
+        if self.explanation is not None:
+            data["explanation"] = self.explanation.to_dict()
+        return data
 
 
 @dataclass
@@ -82,12 +95,16 @@ class MultiResults:
         errors: Exception raised by each index that failed (with
             ``on_error="collect"``).
         fusion: The fusion method used.
+        facets: Field -> value -> number of matching documents, summed over
+            the indexes that have the field (values sorted by count, then
+            value). Empty unless the search asked for ``facets``.
     """
 
     hits: list[MultiHit] = field(default_factory=list)
     counts: dict[str, int] = field(default_factory=dict)
     errors: dict[str, BaseException] = field(default_factory=dict)
     fusion: str = "rrf"
+    facets: dict[str, dict[Any, int]] = field(default_factory=dict)
 
     def __iter__(self) -> Any:
         """Iterate over the hits, best first."""
@@ -117,17 +134,22 @@ class MultiResults:
             "total": self.total,
             "counts": dict(self.counts),
             "errors": {name: repr(exc) for name, exc in self.errors.items()},
+            "facets": {
+                name: {_json_key(value): count for value, count in values.items()}
+                for name, values in self.facets.items()
+            },
             "hits": [hit.to_dict() for hit in self.hits],
         }
 
 
 @dataclass
 class _IndexHits:
-    """Hits of one index before fusion: ``(docnum, raw score, fields)``."""
+    """Hits of one index before fusion: ``(docnum, raw score, fields, explanation)``."""
 
     name: str
-    hits: list[tuple[int, float, dict[str, Any]]]
+    hits: list[tuple[int, float, dict[str, Any], Explanation | None]]
     count: int
+    facets: dict[str, dict[Any, int]] = field(default_factory=dict)
 
 
 class MultiIndexSearcher:
@@ -173,6 +195,8 @@ class MultiIndexSearcher:
         indexes: Sequence[str] | None = None,
         parallel: bool = False,
         on_error: str = "collect",
+        explain: bool = False,
+        facets: Sequence[str] | None = None,
     ) -> MultiResults:
         """Search the indexes and return the fused results.
 
@@ -192,6 +216,12 @@ class MultiIndexSearcher:
             on_error: ``"collect"`` keeps going when an index fails and
                 reports the error in :attr:`MultiResults.errors`;
                 ``"raise"`` re-raises it.
+            explain: Attach to each hit the explanation of its raw score
+                (see :attr:`MultiHit.explanation`). This costs one matcher
+                walk per hit returned by each index.
+            facets: Fields whose values are counted over every matching
+                document (see :attr:`MultiResults.facets`). An index without
+                one of these fields is left out of that field's counts.
 
         Returns:
             The fused results.
@@ -216,9 +246,12 @@ class MultiIndexSearcher:
         if any(weight < 0 for weight in weights.values()):
             raise ValueError("weights must not be negative")
         take = per_index_limit if per_index_limit is not None else limit
+        facet_names = list(dict.fromkeys(facets or ()))
 
         def run(name: str) -> _IndexHits:
-            return _search_one(name, self.targets[name], query, take, fields.get(name))
+            return _search_one(
+                name, self.targets[name], query, take, fields.get(name), explain, facet_names
+            )
 
         results = MultiResults(fusion=fusion)
         collected: list[_IndexHits] = []
@@ -244,6 +277,7 @@ class MultiIndexSearcher:
 
         for part in collected:
             results.counts[part.name] = part.count
+        results.facets = _merge_facets(facet_names, collected)
         results.hits = self._fuse(collected, fusion, weights, limit)
         return results
 
@@ -269,9 +303,9 @@ class MultiIndexSearcher:
         scored: list[MultiHit] = []
         for part in parts:
             weight = float(weights.get(part.name, 1.0))
-            raw = [score for _, score, _ in part.hits]
+            raw = [hit[1] for hit in part.hits]
             low, high = (min(raw), max(raw)) if raw else (0.0, 0.0)
-            for index_rank, (docnum, raw_score, stored) in enumerate(part.hits):
+            for index_rank, (docnum, raw_score, stored, why) in enumerate(part.hits):
                 if fusion == "rrf":
                     score = weight / (self.rrf_k + index_rank + 1)
                 elif fusion == "minmax":
@@ -279,7 +313,9 @@ class MultiIndexSearcher:
                     score = weight * scaled
                 else:
                     score = weight * raw_score
-                scored.append(MultiHit(part.name, docnum, score, raw_score, 0, index_rank, stored))
+                scored.append(
+                    MultiHit(part.name, docnum, score, raw_score, 0, index_rank, stored, why)
+                )
         scored.sort(key=lambda hit: (-hit.score, hit.index, hit.index_rank))
         kept = scored if limit is None else scored[:limit]
         for rank, hit in enumerate(kept):
@@ -288,7 +324,13 @@ class MultiIndexSearcher:
 
 
 def _search_one(
-    name: str, target: Any, query: Any, limit: int | None, fields: Sequence[str] | None
+    name: str,
+    target: Any,
+    query: Any,
+    limit: int | None,
+    fields: Sequence[str] | None,
+    explain: bool = False,
+    facets: Sequence[str] = (),
 ) -> _IndexHits:
     """Search one target and copy its hits.
 
@@ -298,21 +340,27 @@ def _search_one(
         query: Query string or ``Query``.
         limit: Maximum number of hits; None for all.
         fields: Fields for a query string; None for the default.
+        explain: Explain each hit's score.
+        facets: Fields to count values of; those missing from the schema
+            are skipped.
 
     Returns:
-        The index's hits and match count.
+        The index's hits, match count and facet counts.
 
     Raises:
         TypeError: If the target is neither an ``Index`` nor a ``SearchApplication``.
     """
     if _is_application(target):
-        q = parse_query(query, target.index.schema, fields) if fields else query
-        results = target.search(q, limit=limit)
-        return _copy_hits(name, results)
+        schema = target.index.schema
+        q = parse_query(query, schema, fields)
+        kwargs = _facet_kwargs(schema, facets)
+        return _copy_hits(name, target.search(q, limit=limit, **kwargs), q, explain, kwargs)
     if hasattr(target, "searcher") and hasattr(target, "schema"):
+        q = parse_query(query, target.schema, fields)
+        kwargs = _facet_kwargs(target.schema, facets)
         with target.searcher() as searcher:
-            results = searcher.search(parse_query(query, target.schema, fields), limit=limit)
-            return _copy_hits(name, results)
+            results = searcher.search(q, limit=limit, **kwargs)
+            return _copy_hits(name, results, q, explain, kwargs)
     raise TypeError(f"index {name!r}: expected an Index or a SearchApplication, got {target!r}")
 
 
@@ -322,15 +370,63 @@ def _is_application(target: Any) -> bool:
     return isinstance(target, SearchApplication)
 
 
-def _copy_hits(name: str, results: Any) -> _IndexHits:
+def _facet_kwargs(schema: Any, facets: Sequence[str]) -> dict[str, Any]:
+    """Build the ``groupedby`` argument counting the facets the schema has."""
+    from whoosh import sorting
+
+    present = [name for name in facets if name in schema]
+    if not present:
+        return {}
+    return {
+        "groupedby": {name: sorting.FieldFacet(name, maptype=sorting.Count) for name in present}
+    }
+
+
+def _copy_hits(
+    name: str, results: Any, q: Any, explain: bool, kwargs: Mapping[str, Any]
+) -> _IndexHits:
     """Copy hits out of a ``Results`` so its searcher can close.
 
     Args:
         name: The index name.
         results: Whoosh ``Results``.
+        q: The parsed query, for explanations.
+        explain: Explain each hit's score.
+        kwargs: The extra search arguments (``groupedby`` for facets).
 
     Returns:
-        The copied hits and the total match count.
+        The copied hits, the total match count and the facet counts.
     """
-    hits = [(hit.docnum, float(hit.score or 0.0), dict(hit.fields())) for hit in results]
-    return _IndexHits(name, hits, len(results))
+    hits = [
+        (
+            hit.docnum,
+            float(hit.score or 0.0),
+            dict(hit.fields()),
+            results.searcher.explain(q, hit.docnum) if explain else None,
+        )
+        for hit in results
+    ]
+    facets = {facet: dict(results.groups(facet)) for facet in kwargs.get("groupedby", {})}
+    return _IndexHits(name, hits, len(results), facets)
+
+
+def _merge_facets(names: Sequence[str], parts: Sequence[_IndexHits]) -> dict[str, dict[Any, int]]:
+    """Sum the facet counts of every index, most frequent value first."""
+    merged: dict[str, dict[Any, int]] = {}
+    for facet in names:
+        totals: dict[Any, int] = {}
+        for part in parts:
+            for value, count in part.facets.get(facet, {}).items():
+                totals[value] = totals.get(value, 0) + count
+        ordered = sorted(totals.items(), key=lambda item: (-item[1], str(item[0])))
+        merged[facet] = dict(ordered)
+    return merged
+
+
+def _json_key(value: Any) -> Any:
+    """Return a facet value usable as a JSON object key."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
