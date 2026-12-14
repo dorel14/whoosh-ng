@@ -314,6 +314,36 @@ class SearchApplication:
 
         return self._current_searcher().search(query, **kwargs)
 
+    def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
+        """Explain how a document scores and ranks for a query.
+
+        Args:
+            query: Query string (searched in every TEXT field) or pre-parsed
+                Query object, as for :meth:`search`.
+            docnum: Number of the document to explain (``hit.docnum``).
+            limit: Number of results the search returns, used to find the
+                document's rank. None ranks over all matches.
+
+        Returns:
+            A :class:`~whoosh_modern.searching.explanation.SearchExplanation`
+            with the analyzed query terms and the BM25F score tree.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called yet.
+            ValueError: If ``docnum`` is not in the index.
+        """
+        if self._index is None:
+            raise RuntimeError("Call build() before searching")
+        from whoosh_modern.searching.explanation import explain_lexical
+        from whoosh_modern.searching.parsing import parse_query
+
+        text = query if isinstance(query, str) else None
+        parsed = parse_query(query, self._schema or self._index.schema)
+        explanation = explain_lexical(self._current_searcher(), parsed, docnum, limit=limit)
+        if text is not None:
+            explanation.query = text
+        return explanation
+
     def _current_searcher(self) -> Any:
         """Return this thread's searcher, opening or refreshing it as needed."""
         assert self._index is not None
