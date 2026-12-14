@@ -205,9 +205,7 @@ def test_toc_superseded_while_reading_is_re_read(
     assert calls["n"] == 2
 
 
-def test_toc_missing_for_good_still_raises(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_toc_missing_for_good_still_raises(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A TOC that stays missing is reported after the retries."""
     ix = create_in(str(tmp_path), _SCHEMA)
     with ix.writer() as w:
