@@ -94,14 +94,17 @@ def explain(searcher: Any, q: Any, docnum: int) -> Explanation:
     """
     subsearcher, local = _leaf_for(searcher, docnum)
     q = q.normalize()
-    matcher = q.matcher(subsearcher, subsearcher.context(weighting=searcher.weighting))
+    # needs_current keeps union matchers positionable: the array union used
+    # otherwise consumes its children while it reads ahead.
+    context = subsearcher.context(weighting=searcher.weighting, needs_current=True)
+    matcher = q.matcher(subsearcher, context)
     positioned = _position(matcher, local)
     if positioned is None:
         return Explanation(0.0, f"no match for {q}", matched=False)
     node = _explain_matcher(positioned, local)
     weighting = searcher.weighting
     if getattr(weighting, "use_final", False):
-        final = weighting.final(subsearcher, local, node.score)
+        final = weighting.final(searcher, docnum, node.score)
         return Explanation(final, "final score adjustment", children=[node])
     return node
 

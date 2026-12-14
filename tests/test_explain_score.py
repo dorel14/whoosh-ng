@@ -101,6 +101,43 @@ def test_or_reports_unmatched_children(index) -> None:
         assert [child.matched for child in root.children].count(False) == 1
 
 
+def test_three_clause_or_reports_matched_children(index) -> None:
+    q = Or([Term("body", "blue"), Term("body", "sea"), Term("body", "night")])
+    with index.searcher() as searcher:
+        for hit in searcher.search(q, limit=None):
+            root = searcher.explain(q, hit.docnum)
+            matched = [c for c in root.children if c.matched]
+            assert matched
+            assert sum(c.score for c in matched) == pytest.approx(hit.score)
+
+
+def test_three_clause_or_on_document_before_first_match(index) -> None:
+    q = Or([Term("body", "night"), Term("body", "dark"), Term("body", "stars")])
+    with index.searcher() as searcher:
+        result = searcher.explain(q, searcher.document_number(id="1"))
+        assert not result.matched
+
+
+def test_scaled_or(index) -> None:
+    q = Or([Term("body", "blue"), Term("body", "sea"), Term("body", "boat")], scale=0.9)
+    with index.searcher() as searcher:
+        for hit in searcher.search(q, limit=None):
+            assert searcher.explain(q, hit.docnum).score == pytest.approx(hit.score)
+
+
+def test_final_receives_top_level_docnum(index) -> None:
+    class ByDocnum(scoring.BM25F):
+        use_final = True
+
+        def final(self, searcher, docnum, score):
+            return score + searcher.stored_fields(docnum)["id"].__len__() + docnum
+
+    q = Term("body", "blue")
+    with index.searcher(weighting=ByDocnum()) as searcher:
+        for hit in searcher.search(q, limit=None):
+            assert searcher.explain(q, hit.docnum).score == pytest.approx(hit.score)
+
+
 def test_boost_node(index) -> None:
     q = Term("body", "blue", boost=3.0)
     with index.searcher() as searcher:
