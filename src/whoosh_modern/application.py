@@ -116,7 +116,7 @@ class SearchApplication:
         # threads (posting reads seek a shared file position).
         self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
-        self._facet_manager: Any | None = None
+        self._facet_manager: tuple[Any, Any] | None = None
 
     def close(self) -> None:
         """Release resources owned by the application.
@@ -262,9 +262,11 @@ class SearchApplication:
             stale, self._open_searchers = list(self._open_searchers.values()), {}
         for searcher in stale:
             searcher.close()
-        self._index = view.build(index_path)
+        index = view.build(index_path)
+        with self._searcher_lock:
+            self._index = index
+            self._facet_manager = None
         self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
-        self._facet_manager = None
         self._view = view
 
         return self
@@ -326,19 +328,28 @@ class SearchApplication:
         Raises:
             RuntimeError: If ``build()`` has not been called yet.
         """
-        if self._index is None:
+        index = self._index
+        if index is None:
             raise RuntimeError("Call build() before using facets")
-        if self._facet_manager is None:
-            from whoosh_modern.facets import FacetManager
+        cached = self._facet_manager
+        if cached is not None and cached[0] is index:
+            return cached[1]
+        from whoosh_modern.facets import FacetManager
 
-            schema = self._schema or self._index.schema
-            if self._config is not None and getattr(self._config, "fields", None):
-                from whoosh_modern.config.engines.facet import FacetEngine
+        # The index schema includes the field overrides applied at build time.
+        schema = index.schema
+        if self._config is not None and getattr(self._config, "fields", None):
+            from whoosh_modern.config.engines.facet import FacetEngine
 
-                self._facet_manager = FacetEngine(self._config, schema).build()
-            else:
-                self._facet_manager = FacetManager(schema)
-        return self._facet_manager
+            manager = FacetEngine(self._config, schema).build()
+        else:
+            manager = FacetManager(schema)
+        with self._searcher_lock:
+            # A concurrent build() may have replaced the index meanwhile: never
+            # cache a manager made for the old one.
+            if self._index is index:
+                self._facet_manager = (index, manager)
+        return manager
 
     def faceted_search(
         self,

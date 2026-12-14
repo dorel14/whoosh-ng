@@ -154,7 +154,8 @@ def faceted_search(
         filters: Facet name -> selected value, or list of values (any of
             them matches). A value is a field term for a field facet, or a
             bucket key such as ``(0, 100)`` for a range facet. A filter on a
-            name not in ``facets`` filters on that field.
+            name not in ``facets`` is resolved the same way (configured
+            facet, else field).
         facet_manager: Optional ``FacetManager`` resolving facet names.
         disjunctive: Count a filtered facet without its own filter, so its
             other values stay selectable. False counts every facet within
@@ -174,10 +175,13 @@ def faceted_search(
     q = parse_query(query, schema)
     resolved = resolve_facets(schema, facets, facet_manager)
     selected = {name: _as_list(value) for name, value in (filters or {}).items()}
-    extra = {name: sorting.FieldFacet(name) for name in selected if name not in resolved}
-    for name in extra:
-        if name not in schema:
-            raise ValueError(f"unknown filter {name!r}: not a facet nor a field")
+    filter_only = [name for name in selected if name not in resolved]
+    try:
+        # Filter-only names resolve like facets, so a range facet of the
+        # manager filters on its buckets.
+        extra = resolve_facets(schema, filter_only, facet_manager)
+    except ValueError as exc:
+        raise ValueError(str(exc).replace("unknown facet", "unknown filter")) from None
     filter_queries = {
         name: _filter_query(resolved.get(name) or extra[name], values)
         for name, values in selected.items()
@@ -199,7 +203,12 @@ def faceted_search(
     for name in own_filter:
         others = [fq for other, fq in filter_queries.items() if other != name]
         partial = searcher.search(
-            _and(q, others), limit=1, groupedby={name: resolved[name]}, maptype=sorting.Count
+            _and(q, others),
+            limit=1,
+            groupedby={name: resolved[name]},
+            maptype=sorting.Count,
+            # Keep the caller's restrictions so counts cover the same documents.
+            **{key: kwargs[key] for key in ("filter", "mask") if key in kwargs},
         )
         counts[name] = _sorted(partial.groups(name))
     ordered = {name: counts[name] for name in resolved}

@@ -225,3 +225,63 @@ def test_application_facet_manager_from_config(tmp_path: Any) -> None:
         assert res.facets["brand"] == {"acme": 2, "zeta": 2}
     finally:
         app.close()
+
+
+def test_filter_only_name_uses_the_managers_range_facet(ix: Index) -> None:
+    manager = FacetManager(
+        ix.schema, config={"price": {"type": "range", "start": 0, "end": 2000, "gap": 500}}
+    )
+    with ix.searcher() as s:
+        res = faceted_search(
+            s, "laptop", facets=["brand"], filters={"price": (0, 500)}, facet_manager=manager
+        )
+        assert _skus(res) == ["p2", "p4"]
+        with pytest.raises(ValueError, match="unknown filter 'nope'"):
+            faceted_search(s, "laptop", facets=["brand"], filters={"nope": "x"})
+
+
+def test_disjunctive_counts_keep_caller_filter(ix: Index) -> None:
+    with ix.searcher() as s:
+        res = faceted_search(
+            s,
+            "laptop",
+            facets=["brand", "kind"],
+            filters={"brand": "acme"},
+            filter=Term("kind", "pc"),
+        )
+        # The brand recount runs without its own filter but within filter=.
+        assert res.facets["brand"] == {"acme": 2, "zeta": 1}
+        masked = faceted_search(
+            s, "laptop", facets=["brand"], filters={"brand": "zeta"}, mask=Term("kind", "bag")
+        )
+        assert masked.facets["brand"] == {"acme": 2, "zeta": 1}
+
+
+def test_application_facets_use_overridden_fields(tmp_path: Any) -> None:
+    from whoosh_modern import SearchApplication
+    from whoosh_modern.storage import FileStorage
+
+    class PricedSource(_Source):
+        @staticmethod
+        def _docs() -> list[dict[str, Any]]:
+            return [
+                {"sku": sku, "name": name, "brand": brand, "kind": kind}
+                for sku, name, brand, kind, *_ in PRODUCTS
+            ]
+
+    app = SearchApplication(
+        source=PricedSource(),
+        storage=FileStorage(str(tmp_path)),
+        fields={"kind": ID(stored=True)},
+    )
+    app.build()
+    try:
+        # "kind" exists only through the override, not in the discovered schema.
+        res = app.faceted_search("laptop", facets=["kind"])
+        assert res.facets["kind"] == {"pc": 3, "bag": 1}
+        first = app.facet_manager
+        assert app.facet_manager is first
+        app.build()
+        assert app.facet_manager is not first
+    finally:
+        app.close()
