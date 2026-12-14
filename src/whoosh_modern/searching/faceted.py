@@ -174,9 +174,7 @@ def faceted_search(
     q = parse_query(query, schema)
     resolved = resolve_facets(schema, facets, facet_manager)
     selected = {name: _as_list(value) for name, value in (filters or {}).items()}
-    extra = {
-        name: sorting.FieldFacet(name) for name in selected if name not in resolved
-    }
+    extra = {name: sorting.FieldFacet(name) for name in selected if name not in resolved}
     for name in extra:
         if name not in schema:
             raise ValueError(f"unknown filter {name!r}: not a facet nor a field")
