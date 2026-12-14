@@ -202,11 +202,13 @@ class SearchView:
             exclude: Discovered fields left out of the schema
                 (``"merge"``/``"discover"``).
             on_quality_issue: Called as ``callback(field, raw_value, error)``
-                for each value a ``FieldSpec`` rejects.
+                for each value a ``FieldSpec`` rejects. In async builds and
+                refreshes it runs on the writer thread, so it must be
+                thread-safe.
 
         Raises:
-            ValueError: If ``schema_mode`` is unknown, or ``"discover"`` is
-                combined with ``fields``.
+            ValueError: If ``schema_mode`` is unknown, ``"discover"`` is
+                combined with ``fields``, or ``"contract"`` with ``exclude``.
         """
         self.name = name
         self.source = source
@@ -227,6 +229,8 @@ class SearchView:
             raise ValueError("schema_mode='discover' uses the discovered schema: drop fields=")
         if schema_mode == "contract" and not self.fields:
             raise ValueError("schema_mode='contract' needs the contract in fields=")
+        if schema_mode == "contract" and exclude:
+            raise ValueError("schema_mode='contract' indexes fields= only: drop exclude=")
         self.schema_mode = schema_mode
         self.exclude = frozenset(exclude or ())
         self.on_quality_issue = on_quality_issue
@@ -698,7 +702,8 @@ class SearchView:
 
         Fields declared with a :class:`FieldSpec` follow its ``coerce`` and
         ``on_error`` policy; other fields raise ``ValidationError`` on a value
-        they cannot hold, as before.
+        they cannot hold, as before. A ``None`` value of a ``FieldSpec`` field
+        is left out without coercion and is not reported as an issue.
 
         Args:
             doc: Source document as a dict.
@@ -740,7 +745,7 @@ class SearchView:
                     self._quality.record_skip()
                     return None
                 if spec.on_error == "default" and spec.default is not None:
-                    prepared[field_name] = spec.default
+                    prepared[field_name] = coerce_for_field(spec.default, field_type, field_name)
                 continue
             if value is not None:
                 prepared[field_name] = value

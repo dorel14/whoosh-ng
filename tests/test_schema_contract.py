@@ -160,6 +160,13 @@ def test_contract_mode_needs_fields() -> None:
         SearchView("v", _source(_db()), schema_mode="contract")
 
 
+def test_contract_mode_refuses_exclude() -> None:
+    with pytest.raises(ValueError, match="exclude"):
+        SearchView(
+            "v", _source(_db()), fields={"id": ID}, schema_mode="contract", exclude=["title"]
+        )
+
+
 # -- on_error policies ---------------------------------------------------------
 
 

@@ -179,6 +179,10 @@ class QualityReport:
         rejected: Number of rejected values per field.
         samples: Up to ``sample_limit`` distinct rejected values per field.
         skipped_documents: Documents dropped by ``on_error="skip_document"``.
+
+    The methods are thread-safe. While an async run is in progress, read the
+    report through :meth:`to_dict`, which takes a consistent snapshot, rather
+    than through the attributes.
     """
 
     sample_limit: int = 20
