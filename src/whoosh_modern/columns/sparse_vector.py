@@ -147,7 +147,7 @@ def _encode(value: Any, dimension: int, dtype: str) -> bytes:
     fmt = _DTYPES[dtype][1]
     clean: list[float] = []
     for w in weights:
-        if isinstance(w, bool) or not isinstance(w, (int, float)):
+        if isinstance(w, bool) or not isinstance(w, int | float):
             raise SparseVectorError(f"weight must be a real number, got {w!r}")
         try:
             f = float(w)
