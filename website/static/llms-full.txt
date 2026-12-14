@@ -8218,6 +8218,89 @@ with ix.writer() as w:
   field's default column type.
 
 
+## DOCUMENT: Sparse Vector Column
+
+# SparseVectorColumn
+
+`whoosh_modern.columns.SparseVectorColumn` stores one variable-length sparse
+vector per document (for example SPLADE embeddings over a 30,522-term
+vocabulary). It is **storage only**: there is no sparse search or sparse
+inverted index. It does not import numpy.
+
+A dense `float32` vector over 30,522 dimensions costs 122,088 bytes per
+document; a typical sparse vector with 50 active dimensions costs 412 bytes
+plus 8 bytes of offset.
+
+## Usage
+
+```python
+from whoosh import fields
+from whoosh_modern.columns import SparseVectorColumn
+
+
+class SparseField(fields.STORED):
+    def __init__(self):
+        super().__init__()
+        self.column_type = SparseVectorColumn(dimension=30522, dtype="float16")
+
+    def to_column_value(self, value):
+        return value  # dict, (indices, weights) tuple, None or bytes
+```
+
+Accepted values: a mapping `{index: weight}`, a tuple `(indices, weights)`,
+`None` (missing) or an already encoded record (`bytes`, validated).
+`default_value()` is `None`. Indices must be integers, strictly increasing
+(unique) and in `[0, dimension)`; weights must be finite and fit the dtype.
+Supported dtypes are `float32` and `float16`. Violations raise
+`SparseVectorError` (a `ValueError`).
+
+## Reading
+
+The index reader returns a `SparseVectorReader`:
+
+- `reader[docnum]`: raw record bytes (what segment merging feeds back to the
+  writer).
+- `decode(docnum, validate=True)`: `(indices, weights)`, `((), ())` for an
+  empty vector, `None` for a missing value.
+- `has_value(docnum)`, `nnz(docnum)`, `verify()`.
+
+A truncated or corrupt column raises `CorruptSparseColumnError` (a subclass of
+`SparseVectorError`); the reader never returns garbage silently.
+
+## Binary format (version 1)
+
+All integers are little-endian.
+
+```text
+[records][offset table][footer: 32 bytes]
+```
+
+- Record: `nnz:u32`, `indices:u32[nnz]`, `weights:(f32|f16)[nnz]`. Records are
+  not aligned.
+- Offset table: `doccount + 1` `u64` entries relative to the records region;
+  the last one is a sentinel equal to `data_len`.
+- Footer: magic `WSPVCOL1`, `version:u16` (1), `dtype_code:u8` (1 = float32,
+  2 = float16), `flags:u8` (0), `dimension:u32`, `doccount:u64`,
+  `data_len:u64`.
+
+Example (float32, indices `[184, 921]`, weights `[0.83, 1.27]`):
+
+```text
+02000000  b8000000 99030000  e17a543f 5c8fa23f
+```
+
+### Empty versus missing
+
+`nnz = 0` is an explicit empty vector. `nnz = 0xFFFFFFFF` (a record of four
+bytes) marks a missing value: documents without a value, gaps and `None`.
+
+### Writer lifecycle
+
+The codec calls `finish(doccount)` once when the segment closes. `finish` pads
+missing documents, writes the offset table and the footer, and is idempotent
+for the same `doccount`.
+
+
 ## DOCUMENT: Spelling
 
 # Spelling API
@@ -14314,6 +14397,7 @@ With four short documents (the top hit is "the blue sky over the blue sea"), thi
   1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
 ```
 
+- For a report that also covers query analysis, hybrid fusion and reranking, see `SearchApplication.explain()` and `HybridSearcher.explain()` in [Search Application](../modern/search-application.md).
 - BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
 - Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
 - A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
@@ -16255,6 +16339,16 @@ curl -X POST http://localhost:8000/api/v1/search \
 
 # Get document by ID
 curl http://localhost:8000/api/v1/documents/doc1
+```
+
+### Paging and score explanation
+
+`POST /search` also accepts `offset` (hits to skip, `0` to `10000`, HTTP 422 otherwise; default `0`) and `explain` (default `false`). With `explain: true`, each hit gets an `explanation` key holding `SearchExplanation.to_dict()`: query terms after analysis, the BM25F score tree and the rank. Deep pages cost `offset + limit` hits.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
 ```
 
 ## 6. Bulk Indexing Endpoint
@@ -23374,6 +23468,21 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explain how a document scores and ranks for a query. `query` is parsed as in `search()`. The result holds the analyzed query terms, the BM25F score tree and the rank of `docnum` among the first `limit` results (`None` ranks over all matches; `rank` is `None` when the document is not returned). Raises `RuntimeError` if `build()` has not been called, `ValueError` if `docnum` is not in the index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+
 ### With Searcher Config
 
 ```python
@@ -23547,11 +23656,13 @@ with app.index.searcher() as searcher:
         "Python programming",
         query_vector=query_vector,
         method="weighted",   # or "rrf" for Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 only, 1.0 = vector only
+        alpha=0.5,           # 1.0 = BM25 only, 0.0 = vector only
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` takes the same arguments as `search()` and explains one document: lexical and vector scores, fusion and reranking. See [Vector Search](./vector.md).
 
 ## Parallel Embedding with ProviderPool
 
@@ -25091,6 +25202,18 @@ with ix.searcher() as searcher:
 ```
 
 To re-score the top hybrid results with a cross-encoder, see [Reranking](./reranking.md).
+
+### Explaining a Hybrid Result
+
+`HybridSearcher.explain(query, doc_id, ...)` takes the same search arguments as `search()` and returns a `SearchExplanation` (`whoosh_modern.searching.explanation`) for one document. It reruns the search and reports each stage that was used: the query terms after analysis, the lexical score with its BM25F tree, the vector similarity, the fusion (`weighted` or `rrf`, with the share of each list in the fused score) and the reranker. `score` and `rank` are those `search()` returns, and are `None` when the document is not in the results. An unknown `doc_id` raises `ValueError`.
+
+```python
+with ix.searcher() as searcher:
+    hs = HybridSearcher(searcher, vector_provider, id_field="id")
+    explanation = hs.explain("Python programming", "doc-7", query_vector=query_embedding)
+    print(explanation)              # readable text, one block per stage
+    payload = explanation.to_dict() # JSON-ready; absent stages are None
+```
 
 ## Performance
 
@@ -32210,6 +32333,91 @@ with ix.writer() as w:
   field's default column type.
 
 
+## DOCUMENT (FR): Sparse Vector Column
+
+# SparseVectorColumn
+
+`whoosh_modern.columns.SparseVectorColumn` stocke un vecteur creux de longueur
+variable par document (par exemple des embeddings SPLADE sur un vocabulaire de
+30 522 termes). C'est du **stockage uniquement** : il n'y a ni recherche creuse
+ni index inversé creux. Numpy n'est pas importé.
+
+Un vecteur dense `float32` sur 30 522 dimensions coûte 122 088 octets par
+document ; un vecteur creux typique de 50 dimensions actives coûte 412 octets
+plus 8 octets d'offset.
+
+## Utilisation
+
+```python
+from whoosh import fields
+from whoosh_modern.columns import SparseVectorColumn
+
+
+class SparseField(fields.STORED):
+    def __init__(self):
+        super().__init__()
+        self.column_type = SparseVectorColumn(dimension=30522, dtype="float16")
+
+    def to_column_value(self, value):
+        return value  # dict, tuple (indices, weights), None ou bytes
+```
+
+Valeurs acceptées : un dictionnaire `{index: poids}`, un tuple
+`(indices, poids)`, `None` (manquant) ou un enregistrement déjà encodé
+(`bytes`, validé). `default_value()` vaut `None`. Les indices sont des entiers
+strictement croissants (sans doublon) dans `[0, dimension)` ; les poids sont
+finis et représentables dans le dtype. Les dtypes supportés sont `float32` et
+`float16`. Toute violation lève `SparseVectorError` (une `ValueError`).
+
+## Lecture
+
+Le lecteur d'index renvoie un `SparseVectorReader` :
+
+- `reader[docnum]` : octets bruts de l'enregistrement (ce que la fusion de
+  segments renvoie au writer).
+- `decode(docnum, validate=True)` : `(indices, poids)`, `((), ())` pour un
+  vecteur vide, `None` pour une valeur manquante.
+- `has_value(docnum)`, `nnz(docnum)`, `verify()`.
+
+Une colonne tronquée ou corrompue lève `CorruptSparseColumnError` (sous-classe
+de `SparseVectorError`) ; le lecteur ne renvoie jamais de données invalides en
+silence.
+
+## Format binaire (version 1)
+
+Tous les entiers sont en little-endian.
+
+```text
+[enregistrements][table d'offsets][pied de page : 32 octets]
+```
+
+- Enregistrement : `nnz:u32`, `indices:u32[nnz]`, `poids:(f32|f16)[nnz]`. Pas
+  d'alignement.
+- Table d'offsets : `doccount + 1` entrées `u64` relatives à la région des
+  enregistrements ; la dernière est une sentinelle égale à `data_len`.
+- Pied de page : magic `WSPVCOL1`, `version:u16` (1), `dtype_code:u8`
+  (1 = float32, 2 = float16), `flags:u8` (0), `dimension:u32`, `doccount:u64`,
+  `data_len:u64`.
+
+Exemple (float32, indices `[184, 921]`, poids `[0.83, 1.27]`) :
+
+```text
+02000000  b8000000 99030000  e17a543f 5c8fa23f
+```
+
+### Vide ou manquant
+
+`nnz = 0` est un vecteur vide explicite. `nnz = 0xFFFFFFFF` (enregistrement de
+quatre octets) marque une valeur manquante : document sans valeur, trou ou
+`None`.
+
+### Cycle de vie du writer
+
+Le codec appelle `finish(doccount)` une fois à la fermeture du segment.
+`finish` complète les documents manquants, écrit la table d'offsets et le pied
+de page, et est idempotent pour un même `doccount`.
+
+
 ## DOCUMENT (FR): Spelling
 
 > **Note de traduction** : Cette page n'est pas encore traduite en français.
@@ -37891,6 +38099,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
   1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
 ```
 
+- Pour un rapport qui couvre aussi l'analyse de la requête, la fusion hybride et le reranking, voir `SearchApplication.explain()` et `HybridSearcher.explain()` dans [Search Application](../modern/search-application.md).
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
@@ -39459,6 +39668,16 @@ curl http://localhost:8000/api/v1/documents/doc1
 
 # Autocomplétion
 curl "http://localhost:8000/api/v1/autocomplete?q=py"
+```
+
+### Pagination et explication du score
+
+`POST /search` accepte aussi `offset` (résultats à ignorer, de `0` à `10000`, sinon HTTP 422 ; `0` par défaut) et `explain` (`false` par défaut). Avec `explain: true`, chaque résultat reçoit une clé `explanation` qui contient `SearchExplanation.to_dict()` : termes de la requête après analyse, arbre de score BM25F et rang. Une page profonde coûte `offset + limit` résultats.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
 ```
 
 ## 6. Indexation en lot
@@ -47254,6 +47473,21 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explique comment un document obtient son score et son rang pour une requête. `query` est analysée comme dans `search()`. Le résultat contient les termes de la requête après analyse, l'arbre de score BM25F et le rang de `docnum` parmi les `limit` premiers résultats (`None` classe sur tous les résultats ; `rank` vaut `None` si le document n'est pas renvoyé). Lève `RuntimeError` si `build()` n'a pas été appelé, `ValueError` si `docnum` n'est pas dans l'index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
+
 ### Avec configuration du searcher
 
 ```python
@@ -47427,11 +47661,13 @@ with app.index.searcher() as searcher:
         "programmation Python",
         query_vector=query_vector,
         method="weighted",   # ou "rrf" pour Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 uniquement, 1.0 = vector uniquement
+        alpha=0.5,           # 1.0 = BM25 uniquement, 0.0 = vecteur uniquement
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` prend les mêmes arguments que `search()` et explique un document : scores lexical et vectoriel, fusion et reranking. Voir [Recherche vectorielle](./vector.md).
 
 ## Embedding parallèle avec ProviderPool
 
@@ -48952,6 +49188,18 @@ with ix.searcher() as searcher:
 ```
 
 Pour re-scorer les meilleurs résultats hybrides avec un cross-encoder, voir [Reranking](./reranking.md).
+
+### Expliquer un résultat hybride
+
+`HybridSearcher.explain(query, doc_id, ...)` prend les mêmes arguments de recherche que `search()` et renvoie un `SearchExplanation` (`whoosh_modern.searching.explanation`) pour un document. La méthode relance la recherche et décrit chaque étape utilisée : les termes de la requête après analyse, le score lexical avec son arbre BM25F, la similarité vectorielle, la fusion (`weighted` ou `rrf`, avec la part de chaque liste dans le score fusionné) et le reranker. `score` et `rank` sont ceux que renvoie `search()`, et valent `None` si le document n'est pas dans les résultats. Un `doc_id` inconnu lève `ValueError`.
+
+```python
+with ix.searcher() as searcher:
+    hs = HybridSearcher(searcher, vector_provider, id_field="id")
+    explanation = hs.explain("Python programming", "doc-7", query_vector=query_embedding)
+    print(explanation)              # texte lisible, un bloc par étape
+    payload = explanation.to_dict() # prêt pour JSON ; les étapes absentes valent None
+```
 
 ## Performance
 
