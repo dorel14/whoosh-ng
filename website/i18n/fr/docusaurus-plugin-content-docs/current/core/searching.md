@@ -155,6 +155,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
   1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
 ```
 
+- Pour un rapport qui couvre aussi l'analyse de la requête, la fusion hybride et le reranking, voir `SearchApplication.explain()` et `HybridSearcher.explain()` dans [Search Application](../modern/search-application.md).
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.

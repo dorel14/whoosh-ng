@@ -97,6 +97,16 @@ curl http://localhost:8000/api/v1/documents/doc1
 curl "http://localhost:8000/api/v1/autocomplete?q=py"
 ```
 
+### Pagination et explication du score
+
+`POST /search` accepte aussi `offset` (résultats à ignorer, de `0` à `10000`, sinon HTTP 422 ; `0` par défaut) et `explain` (`false` par défaut). Avec `explain: true`, chaque résultat reçoit une clé `explanation` qui contient `SearchExplanation.to_dict()` : termes de la requête après analyse, arbre de score BM25F et rang. Une page profonde coûte `offset + limit` résultats.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
+```
+
 ## 6. Indexation en lot
 
 ```python

@@ -156,6 +156,21 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explain how a document scores and ranks for a query. `query` is parsed as in `search()`. The result holds the analyzed query terms, the BM25F score tree and the rank of `docnum` among the first `limit` results (`None` ranks over all matches; `rank` is `None` when the document is not returned). Raises `RuntimeError` if `build()` has not been called, `ValueError` if `docnum` is not in the index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+
 ### With Searcher Config
 
 ```python
@@ -329,11 +344,13 @@ with app.index.searcher() as searcher:
         "Python programming",
         query_vector=query_vector,
         method="weighted",   # or "rrf" for Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 only, 1.0 = vector only
+        alpha=0.5,           # 1.0 = BM25 only, 0.0 = vector only
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` takes the same arguments as `search()` and explains one document: lexical and vector scores, fusion and reranking. See [Vector Search](./vector.md).
 
 ## Parallel Embedding with ProviderPool
 

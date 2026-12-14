@@ -103,6 +103,16 @@ curl -X POST http://localhost:8000/api/v1/search \
 curl http://localhost:8000/api/v1/documents/doc1
 ```
 
+### Paging and score explanation
+
+`POST /search` also accepts `offset` (hits to skip, `0` to `10000`, HTTP 422 otherwise; default `0`) and `explain` (default `false`). With `explain: true`, each hit gets an `explanation` key holding `SearchExplanation.to_dict()`: query terms after analysis, the BM25F score tree and the rank. Deep pages cost `offset + limit` hits.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
+```
+
 ## 6. Bulk Indexing Endpoint
 
 ```python

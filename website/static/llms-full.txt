@@ -8218,6 +8218,89 @@ with ix.writer() as w:
   field's default column type.
 
 
+## DOCUMENT: Sparse Vector Column
+
+# SparseVectorColumn
+
+`whoosh_modern.columns.SparseVectorColumn` stores one variable-length sparse
+vector per document (for example SPLADE embeddings over a 30,522-term
+vocabulary). It is **storage only**: there is no sparse search or sparse
+inverted index. It does not import numpy.
+
+A dense `float32` vector over 30,522 dimensions costs 122,088 bytes per
+document; a typical sparse vector with 50 active dimensions costs 412 bytes
+plus 8 bytes of offset.
+
+## Usage
+
+```python
+from whoosh import fields
+from whoosh_modern.columns import SparseVectorColumn
+
+
+class SparseField(fields.STORED):
+    def __init__(self):
+        super().__init__()
+        self.column_type = SparseVectorColumn(dimension=30522, dtype="float16")
+
+    def to_column_value(self, value):
+        return value  # dict, (indices, weights) tuple, None or bytes
+```
+
+Accepted values: a mapping `{index: weight}`, a tuple `(indices, weights)`,
+`None` (missing) or an already encoded record (`bytes`, validated).
+`default_value()` is `None`. Indices must be integers, strictly increasing
+(unique) and in `[0, dimension)`; weights must be finite and fit the dtype.
+Supported dtypes are `float32` and `float16`. Violations raise
+`SparseVectorError` (a `ValueError`).
+
+## Reading
+
+The index reader returns a `SparseVectorReader`:
+
+- `reader[docnum]`: raw record bytes (what segment merging feeds back to the
+  writer).
+- `decode(docnum, validate=True)`: `(indices, weights)`, `((), ())` for an
+  empty vector, `None` for a missing value.
+- `has_value(docnum)`, `nnz(docnum)`, `verify()`.
+
+A truncated or corrupt column raises `CorruptSparseColumnError` (a subclass of
+`SparseVectorError`); the reader never returns garbage silently.
+
+## Binary format (version 1)
+
+All integers are little-endian.
+
+```text
+[records][offset table][footer: 32 bytes]
+```
+
+- Record: `nnz:u32`, `indices:u32[nnz]`, `weights:(f32|f16)[nnz]`. Records are
+  not aligned.
+- Offset table: `doccount + 1` `u64` entries relative to the records region;
+  the last one is a sentinel equal to `data_len`.
+- Footer: magic `WSPVCOL1`, `version:u16` (1), `dtype_code:u8` (1 = float32,
+  2 = float16), `flags:u8` (0), `dimension:u32`, `doccount:u64`,
+  `data_len:u64`.
+
+Example (float32, indices `[184, 921]`, weights `[0.83, 1.27]`):
+
+```text
+02000000  b8000000 99030000  e17a543f 5c8fa23f
+```
+
+### Empty versus missing
+
+`nnz = 0` is an explicit empty vector. `nnz = 0xFFFFFFFF` (a record of four
+bytes) marks a missing value: documents without a value, gaps and `None`.
+
+### Writer lifecycle
+
+The codec calls `finish(doccount)` once when the segment closes. `finish` pads
+missing documents, writes the offset table and the footer, and is idempotent
+for the same `doccount`.
+
+
 ## DOCUMENT: Spelling
 
 # Spelling API
@@ -14314,6 +14397,7 @@ With four short documents (the top hit is "the blue sky over the blue sea"), thi
   1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
 ```
 
+- For a report that also covers query analysis, hybrid fusion and reranking, see `SearchApplication.explain()` and `HybridSearcher.explain()` in [Search Application](../modern/search-application.md).
 - BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
 - Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
 - A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
@@ -14786,8 +14870,64 @@ A query word longer than two characters also becomes several bigrams. With
 precision; the default joins them with the parser's default operator (AND).
 
 Bigrams find words reliably but can match across word boundaries. Dictionary
-segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
-they are planned as optional extras.
+segmenters (below) are more precise.
+
+#### Dictionary segmenters
+
+> **Module:** `whoosh.analysis.segmenters`
+
+These tokenizers cut text into real words with an optional library. The library
+is imported on first use, never when the module loads. Spaces and punctuation
+are dropped.
+
+| Extra | Class | Library | Options (default) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True`: also yield the shorter words inside long ones; `hmm=True`: guess words missing from the dictionary |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (pure Python) | `base_form=False`: index the dictionary form of conjugated words |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True`: keep nouns, verbs, adjectives, adverbs, foreign words and numbers; drop particles and endings |
+
+```bash
+pip install "whoosh-ng[chinese]"   # or [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` and `KoreanAnalyzer(content_only=True, stoplist=None)` chain the
+tokenizer with a lowercase filter, and a stop filter when `stoplist` is given.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+If the library is missing, the first use raises `ImportError` with the
+`pip install whoosh-ng[<extra>]` hint.
+
+#### Fallback in `MultiLanguageAnalyzer`
+
+For the languages `zh`, `ja` and `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) uses the matching analyzer above when
+jieba, janome or kiwipiepy is installed. Otherwise it falls back to
+`CJKAnalyzer` (bigrams), so it works without any extra. The choice is made on
+first use.
+
+#### Version warning when reopening an index
+
+Each tokenizer records the version of its library (for Korean, also of
+`kiwipiepy_model`) when it is created, and that version is saved with the
+schema. When the index is opened again with a different version installed, a
+`SegmenterVersionWarning` (a `UserWarning`) is issued: a new dictionary may cut
+words differently than the indexed terms, so queries can miss documents. After
+upgrading a dictionary library, re-index your documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# make a version mismatch an error instead of a warning
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Metaphone for Phonetic Matching
 
@@ -16199,6 +16339,16 @@ curl -X POST http://localhost:8000/api/v1/search \
 
 # Get document by ID
 curl http://localhost:8000/api/v1/documents/doc1
+```
+
+### Paging and score explanation
+
+`POST /search` also accepts `offset` (hits to skip, `0` to `10000`, HTTP 422 otherwise; default `0`) and `explain` (default `false`). With `explain: true`, each hit gets an `explanation` key holding `SearchExplanation.to_dict()`: query terms after analysis, the BM25F score tree and the rank. Deep pages cost `offset + limit` hits.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
 ```
 
 ## 6. Bulk Indexing Endpoint
@@ -17855,6 +18005,150 @@ print(restored == tuple(values))  # True
 - Use `filter_ids` in `provider.search()` to restrict to a subset of documents.
 
 
+## DOCUMENT: Aggregations
+
+# Aggregations
+
+`aggregate()` computes metrics (min, max, average, sum, count, stats,
+distinct count) and buckets (terms, ranges, histograms, date histograms) over
+every document matching a query. Buckets can nest sub-aggregations. Use it for
+dashboards and analytics on top of a search; for plain counts with drill-down
+filters see [Facets](facets.md).
+
+> **Module:** `whoosh_modern.searching.aggregations`
+
+## `aggregate(searcher, query, aggs)`
+
+| Argument | Behaviour |
+|---|---|
+| `searcher` | A Whoosh `Searcher` |
+| `query` | A query string (parsed against every `TEXT` field) or a `Query` |
+| `aggs` | Mapping name -> aggregation spec |
+
+It returns a dict name -> result. Every spec is a frozen dataclass.
+
+| Spec | Parameters | Result |
+|---|---|---|
+| `Metric(field, op)` | `op` in `METRICS`: `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `{"value": ...}` (`None` when no document has a value) |
+| `Metric(field, "stats")` | | `{"count", "min", "max", "avg", "sum"}` (`count` is 0 and the rest `None` when empty) |
+| `Terms(field, size=10, aggs={})` | `size=None` keeps all buckets | `{"buckets": [...]}`, most frequent first (ties by key as text) |
+| `Range(field, ranges, aggs={})` | `ranges`: tuple of `(from, to)`, `from <= value < to`, `None` leaves a side open | `{"buckets": [...]}` in the order given |
+| `Histogram(field, interval, aggs={})` | `interval` > 0 | `{"buckets": [...]}` keyed by lower bound, ascending |
+| `DateHistogram(field, interval, aggs={})` | see below | `{"buckets": [...]}` keyed by start datetime, ascending |
+
+`count` counts the documents that have a value; `cardinality` counts distinct
+values.
+
+```python
+import datetime as dt
+
+from whoosh.fields import DATETIME, ID, KEYWORD, NUMERIC, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.searching.aggregations import (
+    DateHistogram, Histogram, Metric, Range, Terms, aggregate,
+)
+
+schema = Schema(
+    sku=ID(stored=True, unique=True),
+    name=TEXT(stored=True),
+    brand=KEYWORD(stored=True),
+    price=NUMERIC(int, sortable=True),
+    rating=NUMERIC(float, sortable=True),
+    added=DATETIME(sortable=True),
+)
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(sku="p1", name="laptop pro", brand="acme", price=900,
+                   rating=4.5, added=dt.datetime(2024, 1, 5))
+    w.add_document(sku="p2", name="laptop air", brand="acme", price=450,
+                   rating=4.0, added=dt.datetime(2024, 1, 20))
+    w.add_document(sku="p3", name="laptop gamer", brand="zeta", price=1500,
+                   added=dt.datetime(2024, 3, 1))
+    w.add_document(sku="p4", name="laptop bag", brand="zeta", price=40,
+                   rating=3.0, added=dt.datetime(2025, 6, 1))
+
+with ix.searcher() as s:
+    out = aggregate(s, "laptop", {
+        "price": Metric("price", "stats"),
+        "brands": Terms("brand", aggs={"avg": Metric("price", "avg")}),
+        "bands": Range("price", ((None, 100), (100, 1000), (1000, None))),
+        "h": Histogram("price", 500),
+        "per_year": DateHistogram("added", "year"),
+    })
+
+out["price"]   # {"count": 4, "min": 40, "max": 1500, "avg": 722.5, "sum": 2890}
+out["brands"]["buckets"][0]
+# {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
+```
+
+## Bucket results
+
+Each bucket is `{"key": ..., "doc_count": n, <name>: <sub-result>, ...}`: the
+sub-aggregations given in `aggs` appear under their own names, computed over
+the documents of that bucket only. Sub-aggregations can be buckets too:
+
+```python
+aggregate(s, "laptop", {
+    "brands": Terms("brand", aggs={"years": DateHistogram("added", "year")}),
+})
+```
+
+`Range` buckets also carry `"from"` and `"to"` (the bounds as given, `None` if
+open). Their key is `"start..end"` with `*` for an open side, for example
+`"*..100"`, `"100..1000"`, `"1000..*"`. Date bounds are written in ISO format.
+
+With `Histogram("price", 500)` a value of 900 falls in the bucket keyed `500`
+(`floor(value / interval) * interval`).
+
+## Date intervals
+
+`DateHistogram.interval` is one of:
+
+| Value | Bucket start |
+|---|---|
+| `"day"` | Midnight of the day |
+| `"week"` | Midnight of the Monday of the week |
+| `"month"` | First day of the month |
+| `"quarter"` | First day of January, April, July or October |
+| `"year"` | 1 January |
+| `timedelta` | Fixed-width buckets counted from 1970-01-01 (must be positive) |
+
+## Field requirements
+
+- Numbers and dates are read from the field's column: declare the field with
+  `sortable=True`. `stored=True` also works as a slower fallback (read from
+  the stored fields).
+- `Terms` on a text, keyword or ID field reads the postings, so any indexed
+  field works. A multi-valued keyword (`tags="new sale"`) puts the document in
+  one bucket per term. `Terms` on a numeric field reads its column.
+- Documents without a value are skipped, not counted as 0: they are absent
+  from `count`, `avg`, `min`, `max`, the buckets and the stats.
+- `min`, `max`, `count` and `cardinality` also work on dates. `sum` and `avg`
+  on dates raise `ValueError`.
+
+## Errors
+
+| Error | Cause |
+|---|---|
+| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval` <= 0, unknown calendar interval, non-positive `timedelta`) |
+| `TypeError` | An aggregation that is not a `Metric`, `Terms`, `Range`, `Histogram` or `DateHistogram` (for example the string `"min"`) |
+
+## Performance
+
+On 100,000 documents, five aggregations (stats, avg, terms with a nested avg,
+histogram, month date histogram) took about 750 ms over all documents and
+350 ms over a query matching about 33,000 of them (single machine,
+indicative). Columns are loaded once per field and shared by all aggregations
+of a call.
+
+## Core fix: sortable numeric fields
+
+Aggregations rely on sortable numeric columns, and two defects there are
+fixed: `NUMERIC(float, sortable=True)` used to raise `struct.error` on the
+first document, and an explicit `default` on a sortable integer field (for
+example `default=-1`) was not converted. Both now work.
+
+
 ## DOCUMENT: Auto Indexing
 
 # Auto-Indexing
@@ -19494,6 +19788,163 @@ stats = manager.get_facet_stats()
 #   "facet_fields": ["category", "price", ...]
 # }
 ```
+
+## Constructor config and configured fields
+
+The `config` mapping passed to `FacetManager(schema, config=...)` is applied
+as manual overrides (it used to be ignored):
+
+```python
+import datetime as dt
+
+manager = FacetManager(
+    schema,
+    config={
+        "published": {
+            "type": "date_range",
+            "start": dt.datetime(2024, 1, 1),
+            "end": dt.datetime(2026, 1, 1),
+            "gap": dt.timedelta(days=366),
+        }
+    },
+)
+```
+
+When facets are built from a `WhooshNGConfig` (`FacetEngine`), the configured
+field type decides the facet type: numeric fields give `range`, datetime
+fields give `date_range`, and every other type gives `terms`.
+
+## Faceted search
+
+`faceted_search` runs a query, narrows it with the selected facet values
+(drill-down) and counts the values of each requested facet over **every**
+matching document, not only the hits returned.
+
+> **Module:** `whoosh_modern.searching.faceted`
+
+The examples use these documents (`sku`, `name`, `brand`, `kind`, `price`):
+
+| sku | name | brand | kind | price |
+|-----|------|-------|------|-------|
+| p1 | laptop pro | acme | pc | 900 |
+| p2 | laptop air | acme | pc | 450 |
+| p3 | laptop gamer | zeta | pc | 1500 |
+| p4 | laptop bag | zeta | bag | 40 |
+| p5 | phone case | acme | case | 15 |
+
+```python
+from whoosh_modern.searching.faceted import faceted_search
+
+with ix.searcher() as searcher:
+    res = faceted_search(
+        searcher, "laptop", facets=["brand", "kind"], limit=1
+    )
+    len(res.hits)   # 1: only the top `limit` hits
+    res.total       # 4: documents matching the query and every filter
+    res.facets
+    # {"brand": {"acme": 2, "zeta": 2}, "kind": {"pc": 3, "bag": 1}}
+```
+
+| Parameter | Behaviour |
+|-----------|-----------|
+| `searcher` | A Whoosh `Searcher`. |
+| `query` | A query string (parsed against every `TEXT` field) or a `Query`. |
+| `facets` | Facet names (schema fields, or facets configured in `facet_manager`) or a mapping name -> core facet object. Default `()`. |
+| `filters` | Facet name -> selected value, or list of values. Default `None`. |
+| `facet_manager` | Optional `FacetManager` resolving facet names. |
+| `disjunctive` | Default `True`, see below. |
+| `limit` | Maximum number of hits, default `10`; `None` for all. Counts always cover every match. |
+| `**kwargs` | Passed on to `Searcher.search` (`sortedby`, `terms`...). |
+
+With `SearchApplication` (after `build()`), `app.faceted_search(query, ...)`
+takes the same arguments except `searcher` and `facet_manager`. Names are
+resolved with `app.facet_manager`, built on first use: fields marked
+`faceted` in the configuration use their configured facet, the others use the
+facet auto-discovered from their type.
+
+```python
+res = app.faceted_search("laptop", facets=["brand"], filters={"brand": "zeta"})
+res.facets  # {"brand": {"acme": 2, "zeta": 2}}
+```
+
+### Filters
+
+A filter value is a field term for a field facet, or a bucket key for a range
+facet. A list of values for one filter is ORed; different filters are ANDed.
+A filter on a name that is not in `facets` filters on that field without
+counting it.
+
+```python
+from whoosh import sorting
+
+with ix.searcher() as searcher:
+    # Single value
+    res = faceted_search(searcher, "laptop", facets=["brand"], filters={"kind": "pc"})
+    res.facets["brand"]   # {"acme": 2, "zeta": 1}
+    res.filters           # {"kind": ["pc"]}
+
+    # Several values: pc OR bag
+    res = faceted_search(searcher, "laptop", facets=["brand"], filters={"kind": ["pc", "bag"]})
+    res.total             # 4
+
+    # Range bucket: the key is the (start, end) tuple
+    price = sorting.RangeFacet("price", 0, 2000, 500)
+    res = faceted_search(searcher, "laptop", facets={"price": price})
+    res.facets["price"]   # {(0, 500): 2, (500, 1000): 1, (1500, 2000): 1}
+    res = faceted_search(
+        searcher,
+        "laptop",
+        facets={"price": price, "brand": sorting.FieldFacet("brand")},
+        filters={"price": (0, 500)},
+    )
+    res.facets["brand"]   # {"acme": 1, "zeta": 1}
+```
+
+### Disjunctive counting
+
+By default (`disjunctive=True`) a filtered facet is counted without its own
+filter, so its other values stay selectable (like a shop's "brand" list).
+The other facets are counted within all the filters. With
+`disjunctive=False`, every facet is counted within all the filters.
+
+```python
+faceted_search(searcher, "laptop", facets=["kind"], filters={"kind": "pc"})
+# facets["kind"] == {"pc": 3, "bag": 1}
+
+faceted_search(
+    searcher, "laptop", facets=["kind"], filters={"kind": "pc"}, disjunctive=False
+)
+# facets["kind"] == {"pc": 3}
+```
+
+### Results
+
+`FacetedResults` holds:
+
+- `hits`: the top `limit` hits, best first.
+- `total`: documents matching the query and every filter.
+- `results`: the Whoosh `Results` of the filtered query.
+- `facets`: facet name -> value -> count. Values are ordered by count
+  descending, then by value; range facets are keyed by `(start, end)`.
+- `filters`: the applied filters, as name -> list of values.
+
+`to_dict()` returns JSON-ready data with `total`, `hits` (`docnum`, `score`,
+`fields`), `facets` and `filters`. Range keys `(start, end)` become
+`"start..end"` and dates use ISO format.
+
+```python
+import json
+
+data = res.to_dict()
+json.dumps(data)
+```
+
+### Errors
+
+- `ValueError`: a facet or filter name is neither a configured facet nor a
+  schema field, or a range filter value is not a bucket of its facet.
+- `TypeError`: `groupedby` is passed (`faceted_search` counts its facets
+  itself).
 
 ## See Also
 
@@ -23017,6 +23468,21 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explain how a document scores and ranks for a query. `query` is parsed as in `search()`. The result holds the analyzed query terms, the BM25F score tree and the rank of `docnum` among the first `limit` results (`None` ranks over all matches; `rank` is `None` when the document is not returned). Raises `RuntimeError` if `build()` has not been called, `ValueError` if `docnum` is not in the index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+
 ### With Searcher Config
 
 ```python
@@ -23190,11 +23656,13 @@ with app.index.searcher() as searcher:
         "Python programming",
         query_vector=query_vector,
         method="weighted",   # or "rrf" for Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 only, 1.0 = vector only
+        alpha=0.5,           # 1.0 = BM25 only, 0.0 = vector only
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` takes the same arguments as `search()` and explains one document: lexical and vector scores, fusion and reranking. See [Vector Search](./vector.md).
 
 ## Parallel Embedding with ProviderPool
 
@@ -24734,6 +25202,18 @@ with ix.searcher() as searcher:
 ```
 
 To re-score the top hybrid results with a cross-encoder, see [Reranking](./reranking.md).
+
+### Explaining a Hybrid Result
+
+`HybridSearcher.explain(query, doc_id, ...)` takes the same search arguments as `search()` and returns a `SearchExplanation` (`whoosh_modern.searching.explanation`) for one document. It reruns the search and reports each stage that was used: the query terms after analysis, the lexical score with its BM25F tree, the vector similarity, the fusion (`weighted` or `rrf`, with the share of each list in the fused score) and the reranker. `score` and `rank` are those `search()` returns, and are `None` when the document is not in the results. An unknown `doc_id` raises `ValueError`.
+
+```python
+with ix.searcher() as searcher:
+    hs = HybridSearcher(searcher, vector_provider, id_field="id")
+    explanation = hs.explain("Python programming", "doc-7", query_vector=query_embedding)
+    print(explanation)              # readable text, one block per stage
+    payload = explanation.to_dict() # JSON-ready; absent stages are None
+```
 
 ## Performance
 
@@ -31853,6 +32333,91 @@ with ix.writer() as w:
   field's default column type.
 
 
+## DOCUMENT (FR): Sparse Vector Column
+
+# SparseVectorColumn
+
+`whoosh_modern.columns.SparseVectorColumn` stocke un vecteur creux de longueur
+variable par document (par exemple des embeddings SPLADE sur un vocabulaire de
+30 522 termes). C'est du **stockage uniquement** : il n'y a ni recherche creuse
+ni index inversé creux. Numpy n'est pas importé.
+
+Un vecteur dense `float32` sur 30 522 dimensions coûte 122 088 octets par
+document ; un vecteur creux typique de 50 dimensions actives coûte 412 octets
+plus 8 octets d'offset.
+
+## Utilisation
+
+```python
+from whoosh import fields
+from whoosh_modern.columns import SparseVectorColumn
+
+
+class SparseField(fields.STORED):
+    def __init__(self):
+        super().__init__()
+        self.column_type = SparseVectorColumn(dimension=30522, dtype="float16")
+
+    def to_column_value(self, value):
+        return value  # dict, tuple (indices, weights), None ou bytes
+```
+
+Valeurs acceptées : un dictionnaire `{index: poids}`, un tuple
+`(indices, poids)`, `None` (manquant) ou un enregistrement déjà encodé
+(`bytes`, validé). `default_value()` vaut `None`. Les indices sont des entiers
+strictement croissants (sans doublon) dans `[0, dimension)` ; les poids sont
+finis et représentables dans le dtype. Les dtypes supportés sont `float32` et
+`float16`. Toute violation lève `SparseVectorError` (une `ValueError`).
+
+## Lecture
+
+Le lecteur d'index renvoie un `SparseVectorReader` :
+
+- `reader[docnum]` : octets bruts de l'enregistrement (ce que la fusion de
+  segments renvoie au writer).
+- `decode(docnum, validate=True)` : `(indices, poids)`, `((), ())` pour un
+  vecteur vide, `None` pour une valeur manquante.
+- `has_value(docnum)`, `nnz(docnum)`, `verify()`.
+
+Une colonne tronquée ou corrompue lève `CorruptSparseColumnError` (sous-classe
+de `SparseVectorError`) ; le lecteur ne renvoie jamais de données invalides en
+silence.
+
+## Format binaire (version 1)
+
+Tous les entiers sont en little-endian.
+
+```text
+[enregistrements][table d'offsets][pied de page : 32 octets]
+```
+
+- Enregistrement : `nnz:u32`, `indices:u32[nnz]`, `poids:(f32|f16)[nnz]`. Pas
+  d'alignement.
+- Table d'offsets : `doccount + 1` entrées `u64` relatives à la région des
+  enregistrements ; la dernière est une sentinelle égale à `data_len`.
+- Pied de page : magic `WSPVCOL1`, `version:u16` (1), `dtype_code:u8`
+  (1 = float32, 2 = float16), `flags:u8` (0), `dimension:u32`, `doccount:u64`,
+  `data_len:u64`.
+
+Exemple (float32, indices `[184, 921]`, poids `[0.83, 1.27]`) :
+
+```text
+02000000  b8000000 99030000  e17a543f 5c8fa23f
+```
+
+### Vide ou manquant
+
+`nnz = 0` est un vecteur vide explicite. `nnz = 0xFFFFFFFF` (enregistrement de
+quatre octets) marque une valeur manquante : document sans valeur, trou ou
+`None`.
+
+### Cycle de vie du writer
+
+Le codec appelle `finish(doccount)` une fois à la fermeture du segment.
+`finish` complète les documents manquants, écrit la table d'offsets et le pied
+de page, et est idempotent pour un même `doccount`.
+
+
 ## DOCUMENT (FR): Spelling
 
 > **Note de traduction** : Cette page n'est pas encore traduite en français.
@@ -37534,6 +38099,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
   1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
 ```
 
+- Pour un rapport qui couvre aussi l'analyse de la requête, la fusion hybride et le reranking, voir `SearchApplication.explain()` et `HybridSearcher.explain()` dans [Search Application](../modern/search-application.md).
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
@@ -37981,8 +38547,66 @@ Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleu
 précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
 
 Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
-mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
-pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
+mots. Les segmenteurs à dictionnaire (ci-dessous) sont plus précis.
+
+#### Segmenteurs à dictionnaire
+
+> **Module :** `whoosh.analysis.segmenters`
+
+Ces tokenizers découpent le texte en vrais mots grâce à une bibliothèque
+optionnelle. Elle est importée à la première utilisation, jamais au chargement du
+module. Les espaces et la ponctuation sont supprimés.
+
+| Extra | Classe | Bibliothèque | Options (défaut) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True` : produit aussi les mots plus courts à l'intérieur des mots longs ; `hmm=True` : devine les mots absents du dictionnaire |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (Python pur) | `base_form=False` : indexe la forme du dictionnaire des mots conjugués |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True` : garde noms, verbes, adjectifs, adverbes, mots étrangers et nombres ; supprime particules et terminaisons |
+
+```bash
+pip install "whoosh-ng[chinese]"   # ou [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` et `KoreanAnalyzer(content_only=True, stoplist=None)` enchaînent
+le tokenizer avec un filtre de minuscules, et un filtre de mots vides si
+`stoplist` est fourni.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+Si la bibliothèque est absente, la première utilisation lève `ImportError` avec
+l'indication `pip install whoosh-ng[<extra>]`.
+
+#### Repli dans `MultiLanguageAnalyzer`
+
+Pour les langues `zh`, `ja` et `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) utilise l'analyseur correspondant
+ci-dessus quand jieba, janome ou kiwipiepy est installé. Sinon, il se replie sur
+`CJKAnalyzer` (bigrammes) : il fonctionne donc sans aucun extra. Le choix est fait
+à la première utilisation.
+
+#### Avertissement de version à la réouverture d'un index
+
+Chaque tokenizer enregistre la version de sa bibliothèque (pour le coréen, aussi
+celle de `kiwipiepy_model`) à sa création, et cette version est sauvegardée avec
+le schéma. Quand l'index est rouvert avec une autre version installée, un
+`SegmenterVersionWarning` (un `UserWarning`) est émis : un nouveau dictionnaire
+peut découper certains mots autrement que les termes indexés, et les requêtes
+peuvent alors manquer des documents. Après la mise à jour d'une bibliothèque de
+dictionnaire, ré-indexez vos documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# transformer une différence de version en erreur plutôt qu'en avertissement
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Métaphone pour la correspondance phonétique
 
@@ -39044,6 +39668,16 @@ curl http://localhost:8000/api/v1/documents/doc1
 
 # Autocomplétion
 curl "http://localhost:8000/api/v1/autocomplete?q=py"
+```
+
+### Pagination et explication du score
+
+`POST /search` accepte aussi `offset` (résultats à ignorer, de `0` à `10000`, sinon HTTP 422 ; `0` par défaut) et `explain` (`false` par défaut). Avec `explain: true`, chaque résultat reçoit une clé `explanation` qui contient `SearchExplanation.to_dict()` : termes de la requête après analyse, arbre de score BM25F et rang. Une page profonde coûte `offset + limit` résultats.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
 ```
 
 ## 6. Indexation en lot
@@ -40331,6 +40965,155 @@ print(restored == tuple(values))  # True
 - `NumpyProvider` implémente la similarité cosinus.
 - Enregistrez le plugin via `VectorPlugin().register(manager)`.
 - Utilisez `filter_ids` dans `provider.search()` pour restreindre les documents.
+
+
+## DOCUMENT (FR): Aggregations
+
+# Agrégations
+
+`aggregate()` calcule des métriques (min, max, moyenne, somme, comptage,
+statistiques, nombre de valeurs distinctes) et des buckets (termes, plages,
+histogrammes, histogrammes de dates) sur tous les documents qui correspondent
+à une requête. Les buckets peuvent contenir des sous-agrégations. Utilisez-les
+pour des tableaux de bord et de l'analyse au-dessus d'une recherche ; pour de
+simples comptages avec filtres de navigation, voir [Facettes](facets.md).
+
+> **Module :** `whoosh_modern.searching.aggregations`
+
+## `aggregate(searcher, query, aggs)`
+
+| Argument | Comportement |
+|---|---|
+| `searcher` | Un `Searcher` Whoosh |
+| `query` | Une chaîne de requête (analysée sur tous les champs `TEXT`) ou une `Query` |
+| `aggs` | Dictionnaire nom -> spécification d'agrégation |
+
+La fonction renvoie un dict nom -> résultat. Chaque spécification est une
+dataclass figée.
+
+| Spécification | Paramètres | Résultat |
+|---|---|---|
+| `Metric(field, op)` | `op` dans `METRICS` : `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `{"value": ...}` (`None` si aucun document n'a de valeur) |
+| `Metric(field, "stats")` | | `{"count", "min", "max", "avg", "sum"}` (`count` vaut 0 et le reste `None` si vide) |
+| `Terms(field, size=10, aggs={})` | `size=None` garde tous les buckets | `{"buckets": [...]}`, du plus fréquent au moins fréquent (égalités départagées par la clé en texte) |
+| `Range(field, ranges, aggs={})` | `ranges` : tuple de `(from, to)`, `from <= valeur < to`, `None` laisse un côté ouvert | `{"buckets": [...]}` dans l'ordre donné |
+| `Histogram(field, interval, aggs={})` | `interval` > 0 | `{"buckets": [...]}` clés = borne inférieure, ordre croissant |
+| `DateHistogram(field, interval, aggs={})` | voir ci-dessous | `{"buckets": [...]}` clés = date de début, ordre croissant |
+
+`count` compte les documents qui ont une valeur ; `cardinality` compte les
+valeurs distinctes.
+
+```python
+import datetime as dt
+
+from whoosh.fields import DATETIME, ID, KEYWORD, NUMERIC, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.searching.aggregations import (
+    DateHistogram, Histogram, Metric, Range, Terms, aggregate,
+)
+
+schema = Schema(
+    sku=ID(stored=True, unique=True),
+    name=TEXT(stored=True),
+    brand=KEYWORD(stored=True),
+    price=NUMERIC(int, sortable=True),
+    rating=NUMERIC(float, sortable=True),
+    added=DATETIME(sortable=True),
+)
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(sku="p1", name="laptop pro", brand="acme", price=900,
+                   rating=4.5, added=dt.datetime(2024, 1, 5))
+    w.add_document(sku="p2", name="laptop air", brand="acme", price=450,
+                   rating=4.0, added=dt.datetime(2024, 1, 20))
+    w.add_document(sku="p3", name="laptop gamer", brand="zeta", price=1500,
+                   added=dt.datetime(2024, 3, 1))
+    w.add_document(sku="p4", name="laptop bag", brand="zeta", price=40,
+                   rating=3.0, added=dt.datetime(2025, 6, 1))
+
+with ix.searcher() as s:
+    out = aggregate(s, "laptop", {
+        "price": Metric("price", "stats"),
+        "brands": Terms("brand", aggs={"avg": Metric("price", "avg")}),
+        "bands": Range("price", ((None, 100), (100, 1000), (1000, None))),
+        "h": Histogram("price", 500),
+        "per_year": DateHistogram("added", "year"),
+    })
+
+out["price"]   # {"count": 4, "min": 40, "max": 1500, "avg": 722.5, "sum": 2890}
+out["brands"]["buckets"][0]
+# {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
+```
+
+## Résultats des buckets
+
+Chaque bucket est `{"key": ..., "doc_count": n, <nom>: <sous-résultat>, ...}` :
+les sous-agrégations données dans `aggs` apparaissent sous leur propre nom, et
+sont calculées uniquement sur les documents du bucket. Les sous-agrégations
+peuvent elles aussi être des buckets :
+
+```python
+aggregate(s, "laptop", {
+    "brands": Terms("brand", aggs={"years": DateHistogram("added", "year")}),
+})
+```
+
+Les buckets de `Range` portent aussi `"from"` et `"to"` (les bornes telles que
+données, `None` si ouvertes). Leur clé est `"début..fin"` avec `*` pour un côté
+ouvert, par exemple `"*..100"`, `"100..1000"`, `"1000..*"`. Les bornes de dates
+sont écrites au format ISO.
+
+Avec `Histogram("price", 500)`, la valeur 900 tombe dans le bucket de clé `500`
+(`floor(valeur / interval) * interval`).
+
+## Intervalles de dates
+
+`DateHistogram.interval` vaut l'une de ces valeurs :
+
+| Valeur | Début du bucket |
+|---|---|
+| `"day"` | Minuit du jour |
+| `"week"` | Minuit du lundi de la semaine |
+| `"month"` | Premier jour du mois |
+| `"quarter"` | Premier jour de janvier, avril, juillet ou octobre |
+| `"year"` | 1er janvier |
+| `timedelta` | Buckets de largeur fixe comptés depuis le 1970-01-01 (doit être positif) |
+
+## Prérequis sur les champs
+
+- Les nombres et les dates sont lus dans la colonne du champ : déclarez le
+  champ avec `sortable=True`. `stored=True` fonctionne aussi, en solution de
+  repli plus lente (lecture des champs stockés).
+- `Terms` sur un champ texte, mot-clé ou ID lit les postings : tout champ
+  indexé convient. Un mot-clé multivalué (`tags="new sale"`) place le document
+  dans un bucket par terme. `Terms` sur un champ numérique lit sa colonne.
+- Les documents sans valeur sont ignorés, pas comptés comme 0 : ils sont
+  absents de `count`, `avg`, `min`, `max`, des buckets et des statistiques.
+- `min`, `max`, `count` et `cardinality` fonctionnent aussi sur les dates.
+  `sum` et `avg` sur des dates lèvent `ValueError`.
+
+## Erreurs
+
+| Erreur | Cause |
+|---|---|
+| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval` <= 0, intervalle calendaire inconnu, `timedelta` non positif) |
+| `TypeError` | Une agrégation qui n'est ni `Metric`, `Terms`, `Range`, `Histogram` ni `DateHistogram` (par exemple la chaîne `"min"`) |
+
+## Performances
+
+Sur 100 000 documents, cinq agrégations (stats, avg, terms avec un avg imbriqué,
+histogramme, histogramme de dates par mois) ont pris environ 750 ms sur tous
+les documents et 350 ms sur une requête correspondant à environ 33 000
+documents (une seule machine, valeurs indicatives). Les colonnes sont chargées
+une fois par champ et partagées par toutes les agrégations d'un appel.
+
+## Correctif du cœur : champs numériques triables
+
+Les agrégations s'appuient sur les colonnes numériques triables, et deux
+défauts y sont corrigés : `NUMERIC(float, sortable=True)` levait
+`struct.error` dès le premier document, et une valeur `default` explicite sur
+un champ entier triable (par exemple `default=-1`) n'était pas convertie. Les
+deux cas fonctionnent désormais.
 
 
 ## DOCUMENT (FR): Autocomplete Fournisseurs
@@ -43100,6 +43883,271 @@ class MonProvider:
 - [Recherche vectorielle](/modern/vector) — Utiliser les embeddings pour la recherche sémantique
 - [Fournisseurs de stockage](/modern/storage-providers) — Persister les index vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Surface de configuration typée
+
+
+## DOCUMENT (FR): Facets
+
+# Facettes
+
+Whoosh-NG fournit un `FacetManager` moderne qui découvre automatiquement les
+champs facettables d'un `Schema` Whoosh et accepte des surcharges manuelles.
+Toutes les facettes produites sont de véritables instances `FacetType` du
+coeur, utilisables directement comme argument `groupedby=` de
+`searcher.search()`.
+
+> **Module :** `whoosh_modern.facets`
+> **Version :** 3.0.0
+
+## Démarrage rapide
+
+```python
+from whoosh.fields import Schema, TEXT, NUMERIC, DATETIME
+from whoosh_modern.facets import FacetManager
+
+schema = Schema(
+    title=TEXT(stored=True),
+    category=TEXT(sortable=True),
+    price=NUMERIC(),
+    published=DATETIME(),
+)
+
+manager = FacetManager(schema)
+facets = manager.get_facets()
+
+# Utilisation directe dans une recherche
+with ix.searcher() as searcher:
+    results = searcher.search("query", groupedby=facets)
+```
+
+## Règles de découverte automatique
+
+`FacetManager` inspecte le type de chaque champ et propose une facette par
+défaut :
+
+| Type de champ Whoosh | Facette produite |
+|----------------------|------------------|
+| `TEXT`, `KEYWORD`, `BOOLEAN`, `ID` | `TermsFacet` |
+| `NUMERIC` | `RangeFacet` |
+| `DATETIME` | `DateRangeFacet` |
+
+Valeurs par défaut :
+- `TermsFacet` utilise `limit=100`
+- `RangeFacet` va de `0` à `1000` avec `gap=100`
+- `DateRangeFacet` va du `1970-01-01` au `2100-01-01` avec `gap=365 days`
+
+## TermsFacet
+
+`TermsFacet` est une fine sous-classe de `whoosh.sorting.FieldFacet` du coeur
+qui accepte les arguments nommés historiques `limit` et `name` par
+compatibilité ascendante.
+
+```python
+from whoosh_modern.facets import TermsFacet
+
+facet = TermsFacet("category", limit=50, name="Category")
+```
+
+## Surcharges manuelles
+
+```python
+manager.set_manual_override("price", {
+    "type": "range",
+    "start": 0,
+    "end": 1000,
+    "gap": 100,
+})
+
+manager.set_manual_override("category", {
+    "type": "terms",
+    "limit": 50,
+})
+```
+
+Les surcharges manuelles priment sur les facettes découvertes automatiquement.
+
+## Inspection
+
+```python
+manager.is_facetable("category")          # True
+config = manager.get_facet_config("category")  # {"type": "terms", "limit": 50}
+all_configs = manager.get_all_facet_configs()
+stats = manager.get_facet_stats()
+# {
+#   "total_fields": 4,
+#   "auto_discovered_facets": 2,
+#   "manual_overrides": 1,
+#   "total_facets_configured": 3,
+#   "facet_fields": ["category", "price", ...]
+# }
+```
+
+## Config du constructeur et champs configurés
+
+Le mapping `config` passé à `FacetManager(schema, config=...)` est appliqué
+comme surcharges manuelles (il était auparavant ignoré) :
+
+```python
+import datetime as dt
+
+manager = FacetManager(
+    schema,
+    config={
+        "published": {
+            "type": "date_range",
+            "start": dt.datetime(2024, 1, 1),
+            "end": dt.datetime(2026, 1, 1),
+            "gap": dt.timedelta(days=366),
+        }
+    },
+)
+```
+
+Quand les facettes sont construites depuis une `WhooshNGConfig`
+(`FacetEngine`), le type de champ configuré détermine le type de facette : les
+champs numériques donnent `range`, les champs datetime donnent `date_range`, et
+tout autre type donne `terms`.
+
+## Recherche à facettes
+
+`faceted_search` exécute une requête, la restreint avec les valeurs de facettes
+sélectionnées (drill-down) et compte les valeurs de chaque facette demandée sur
+**tous** les documents correspondants, pas seulement sur les résultats
+retournés.
+
+> **Module :** `whoosh_modern.searching.faceted`
+
+Les exemples utilisent ces documents (`sku`, `name`, `brand`, `kind`, `price`) :
+
+| sku | name | brand | kind | price |
+|-----|------|-------|------|-------|
+| p1 | laptop pro | acme | pc | 900 |
+| p2 | laptop air | acme | pc | 450 |
+| p3 | laptop gamer | zeta | pc | 1500 |
+| p4 | laptop bag | zeta | bag | 40 |
+| p5 | phone case | acme | case | 15 |
+
+```python
+from whoosh_modern.searching.faceted import faceted_search
+
+with ix.searcher() as searcher:
+    res = faceted_search(
+        searcher, "laptop", facets=["brand", "kind"], limit=1
+    )
+    len(res.hits)   # 1 : seulement les `limit` meilleurs résultats
+    res.total       # 4 : documents correspondant à la requête et à tous les filtres
+    res.facets
+    # {"brand": {"acme": 2, "zeta": 2}, "kind": {"pc": 3, "bag": 1}}
+```
+
+| Paramètre | Comportement |
+|-----------|--------------|
+| `searcher` | Un `Searcher` Whoosh. |
+| `query` | Une chaîne de requête (analysée sur chaque champ `TEXT`) ou une `Query`. |
+| `facets` | Noms de facettes (champs du schéma, ou facettes configurées dans `facet_manager`) ou mapping nom -> objet facette du coeur. Défaut `()`. |
+| `filters` | Nom de facette -> valeur sélectionnée, ou liste de valeurs. Défaut `None`. |
+| `facet_manager` | `FacetManager` optionnel qui résout les noms de facettes. |
+| `disjunctive` | Défaut `True`, voir ci-dessous. |
+| `limit` | Nombre maximal de résultats, défaut `10` ; `None` pour tous. Les décomptes couvrent toujours tous les documents correspondants. |
+| `**kwargs` | Transmis à `Searcher.search` (`sortedby`, `terms`...). |
+
+Avec `SearchApplication` (après `build()`), `app.faceted_search(query, ...)`
+prend les mêmes arguments, sauf `searcher` et `facet_manager`. Les noms sont
+résolus avec `app.facet_manager`, construit à la première utilisation : les
+champs marqués `faceted` dans la configuration utilisent leur facette
+configurée, les autres utilisent la facette découverte automatiquement selon
+leur type.
+
+```python
+res = app.faceted_search("laptop", facets=["brand"], filters={"brand": "zeta"})
+res.facets  # {"brand": {"acme": 2, "zeta": 2}}
+```
+
+### Filtres
+
+Une valeur de filtre est un terme du champ pour une facette de champ, ou une
+clé de tranche pour une facette de plage. Une liste de valeurs pour un même
+filtre est combinée par OU ; des filtres différents sont combinés par ET. Un
+filtre sur un nom absent de `facets` filtre sur ce champ sans le compter.
+
+```python
+from whoosh import sorting
+
+with ix.searcher() as searcher:
+    # Valeur unique
+    res = faceted_search(searcher, "laptop", facets=["brand"], filters={"kind": "pc"})
+    res.facets["brand"]   # {"acme": 2, "zeta": 1}
+    res.filters           # {"kind": ["pc"]}
+
+    # Plusieurs valeurs : pc OU bag
+    res = faceted_search(searcher, "laptop", facets=["brand"], filters={"kind": ["pc", "bag"]})
+    res.total             # 4
+
+    # Tranche de plage : la clé est le tuple (début, fin)
+    price = sorting.RangeFacet("price", 0, 2000, 500)
+    res = faceted_search(searcher, "laptop", facets={"price": price})
+    res.facets["price"]   # {(0, 500): 2, (500, 1000): 1, (1500, 2000): 1}
+    res = faceted_search(
+        searcher,
+        "laptop",
+        facets={"price": price, "brand": sorting.FieldFacet("brand")},
+        filters={"price": (0, 500)},
+    )
+    res.facets["brand"]   # {"acme": 1, "zeta": 1}
+```
+
+### Décompte disjonctif
+
+Par défaut (`disjunctive=True`), une facette filtrée est comptée sans son
+propre filtre, ce qui laisse ses autres valeurs sélectionnables (comme la liste
+« marque » d'une boutique). Les autres facettes sont comptées avec tous les
+filtres. Avec `disjunctive=False`, toutes les facettes sont comptées avec tous
+les filtres.
+
+```python
+faceted_search(searcher, "laptop", facets=["kind"], filters={"kind": "pc"})
+# facets["kind"] == {"pc": 3, "bag": 1}
+
+faceted_search(
+    searcher, "laptop", facets=["kind"], filters={"kind": "pc"}, disjunctive=False
+)
+# facets["kind"] == {"pc": 3}
+```
+
+### Résultats
+
+`FacetedResults` contient :
+
+- `hits` : les `limit` meilleurs résultats, du meilleur au moins bon.
+- `total` : documents correspondant à la requête et à tous les filtres.
+- `results` : les `Results` Whoosh de la requête filtrée.
+- `facets` : nom de facette -> valeur -> compte. Les valeurs sont triées par
+  compte décroissant, puis par valeur ; les facettes de plage sont indexées par
+  `(début, fin)`.
+- `filters` : les filtres appliqués, sous la forme nom -> liste de valeurs.
+
+`to_dict()` retourne des données prêtes pour JSON avec `total`, `hits`
+(`docnum`, `score`, `fields`), `facets` et `filters`. Les clés de plage
+`(début, fin)` deviennent `"début..fin"` et les dates utilisent le format ISO.
+
+```python
+import json
+
+data = res.to_dict()
+json.dumps(data)
+```
+
+### Erreurs
+
+- `ValueError` : un nom de facette ou de filtre n'est ni une facette
+  configurée ni un champ du schéma, ou une valeur de filtre de plage n'est pas
+  une tranche de sa facette.
+- `TypeError` : `groupedby` est passé (`faceted_search` compte ses facettes
+  lui-même).
+
+## Voir aussi
+
+- [Storage Providers](/modern/storage-providers) — Persistance des index à facettes
+- [Provider Integration](/modern/provider-integration) — Guide du pipeline complet
 
 
 ## DOCUMENT (FR): Linguistics
@@ -46425,6 +47473,21 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explique comment un document obtient son score et son rang pour une requête. `query` est analysée comme dans `search()`. Le résultat contient les termes de la requête après analyse, l'arbre de score BM25F et le rang de `docnum` parmi les `limit` premiers résultats (`None` classe sur tous les résultats ; `rank` vaut `None` si le document n'est pas renvoyé). Lève `RuntimeError` si `build()` n'a pas été appelé, `ValueError` si `docnum` n'est pas dans l'index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
+
 ### Avec configuration du searcher
 
 ```python
@@ -46598,11 +47661,13 @@ with app.index.searcher() as searcher:
         "programmation Python",
         query_vector=query_vector,
         method="weighted",   # ou "rrf" pour Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 uniquement, 1.0 = vector uniquement
+        alpha=0.5,           # 1.0 = BM25 uniquement, 0.0 = vecteur uniquement
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` prend les mêmes arguments que `search()` et explique un document : scores lexical et vectoriel, fusion et reranking. Voir [Recherche vectorielle](./vector.md).
 
 ## Embedding parallèle avec ProviderPool
 
@@ -48123,6 +49188,18 @@ with ix.searcher() as searcher:
 ```
 
 Pour re-scorer les meilleurs résultats hybrides avec un cross-encoder, voir [Reranking](./reranking.md).
+
+### Expliquer un résultat hybride
+
+`HybridSearcher.explain(query, doc_id, ...)` prend les mêmes arguments de recherche que `search()` et renvoie un `SearchExplanation` (`whoosh_modern.searching.explanation`) pour un document. La méthode relance la recherche et décrit chaque étape utilisée : les termes de la requête après analyse, le score lexical avec son arbre BM25F, la similarité vectorielle, la fusion (`weighted` ou `rrf`, avec la part de chaque liste dans le score fusionné) et le reranker. `score` et `rank` sont ceux que renvoie `search()`, et valent `None` si le document n'est pas dans les résultats. Un `doc_id` inconnu lève `ValueError`.
+
+```python
+with ix.searcher() as searcher:
+    hs = HybridSearcher(searcher, vector_provider, id_field="id")
+    explanation = hs.explain("Python programming", "doc-7", query_vector=query_embedding)
+    print(explanation)              # texte lisible, un bloc par étape
+    payload = explanation.to_dict() # prêt pour JSON ; les étapes absentes valent None
+```
 
 ## Performance
 
