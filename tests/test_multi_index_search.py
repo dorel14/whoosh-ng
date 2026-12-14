@@ -344,3 +344,12 @@ def test_facets_on_application_target(tickets: SearchApplication) -> None:
 
 def test_no_facets_by_default(shops: dict[str, Index]) -> None:
     assert MultiIndexSearcher(shops).search("iphone").facets == {}
+
+
+def test_facets_keep_the_per_index_limit(shops: dict[str, Index]) -> None:
+    results = MultiIndexSearcher(shops).search(
+        "iphone", limit=None, per_index_limit=1, facets=["brand"]
+    )
+    assert results.counts == {"a": 3, "b": 1}
+    assert [hit.index for hit in results] == ["a", "b"]
+    assert results.facets["brand"] == {"acme": 3, "zeta": 1}

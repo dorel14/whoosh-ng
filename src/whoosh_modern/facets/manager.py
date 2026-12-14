@@ -54,6 +54,10 @@ class FacetManager:
         self._auto_discovered: dict[str, Facet] = {}
         self._facets: dict[str, Facet] = {}
         self._auto_discover_facets()
+        for field_name, field_config in self._config.items():
+            facet = self._create_facet_from_config(field_config, field_name)
+            if facet is not None:
+                self._facets[field_name] = facet
 
     def _auto_discover_facets(self) -> None:
         """Auto-discover facets from schema fields."""

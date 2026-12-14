@@ -72,6 +72,8 @@ const sidebars: SidebarsConfig = {
       'modern/auto-indexing',
       'modern/search-application',
       'modern/multi-index-search',
+      'modern/facets',
+      'modern/aggregations',
       'modern/storage-providers',
       'modern/embeddings',
       'modern/cache',

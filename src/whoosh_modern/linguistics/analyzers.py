@@ -16,12 +16,53 @@ from whoosh_modern.linguistics.stemmers import (
     SpanishAnalyzer,
 )
 
+
+class _CJKLanguageAnalyzer:
+    """Analyzer for ``zh``, ``ja`` or ``ko``, built on first use.
+
+    Uses the dictionary segmenter of the language when its library is
+    installed (``whoosh-ng[chinese]``, ``[japanese]``, ``[korean]``), and the
+    dictionary-free :func:`~whoosh.analysis.cjk.CJKAnalyzer` otherwise.
+    """
+
+    _SEGMENTERS: dict[str, tuple[str, str]] = {
+        "zh": ("jieba", "ChineseAnalyzer"),
+        "ja": ("janome", "JapaneseAnalyzer"),
+        "ko": ("kiwipiepy", "KoreanAnalyzer"),
+    }
+
+    def __init__(self, lang: str) -> None:
+        self.lang = lang
+        self._analyzer: Any = None
+
+    def build(self) -> Any:
+        """Return the analyzer, building it on the first call."""
+        if self._analyzer is None:
+            import importlib.util
+
+            from whoosh.analysis import segmenters
+            from whoosh.analysis.cjk import CJKAnalyzer
+
+            module, factory = self._SEGMENTERS[self.lang]
+            if importlib.util.find_spec(module) is not None:
+                self._analyzer = getattr(segmenters, factory)()
+            else:
+                self._analyzer = CJKAnalyzer()
+        return self._analyzer
+
+    def __call__(self, text: str, **kwargs: Any) -> Any:
+        return self.build()(text, **kwargs)
+
+
 _LANG_ALIASES: dict[str, Any] = {
     "fr": FrenchAnalyzer,
     "en": EnglishAnalyzer,
     "de": GermanAnalyzer,
     "es": SpanishAnalyzer,
     "it": ItalianAnalyzer,
+    "zh": _CJKLanguageAnalyzer("zh"),
+    "ja": _CJKLanguageAnalyzer("ja"),
+    "ko": _CJKLanguageAnalyzer("ko"),
 }
 
 
