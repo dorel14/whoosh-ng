@@ -9124,6 +9124,989 @@ otherwise the number of segments will tend to increase forever!
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v7.0.0 (2026-12-14)
+**Tag**: `v7.0.0`
+
+## v7.0.0 (2026-12-14)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **analysis**: Accept Whoosh kwargs in modern analyzers used as schema analyzers ([`5c48392`](https://github.com/dorel14/whoosh-ng/commit/5c483925f6419b54e40c7324605efa9e3a841ec8))
+
+- **analysis**: Keep every token in cached and multilingual analyzers ([`ecbfec9`](https://github.com/dorel14/whoosh-ng/commit/ecbfec9ddbd505bb9a3441671aef52da7d1e8ae1))
+
+- **api**: Read hub weights from one snapshot and key facets by JSON text ([`f9562f3`](https://github.com/dorel14/whoosh-ng/commit/f9562f336038df3d79050d5767ff65bd0fa2f7bd))
+
+- **application**: Keep search results readable after search() ([`a6915e4`](https://github.com/dorel14/whoosh-ng/commit/a6915e42f7378bc5b49048e44c2c9d69eea461cc))
+
+- **application**: One searcher per thread in SearchApplication ([`7e2d3ad`](https://github.com/dorel14/whoosh-ng/commit/7e2d3ad5b7ea4748de964e67577b4371a0f9a04b))
+
+- **automata**: FSA operations on NFAs, dead ends, union and minimize ([`a2cb6d3`](https://github.com/dorel14/whoosh-ng/commit/a2cb6d3de757899b29ad0843e70b759f8fce335f))
+
+- **automata**: FST cursor skip_to, stale accept values, add_spelling on W3 ([`f5936ec`](https://github.com/dorel14/whoosh-ng/commit/f5936ec0a8970559b682d91d89de2cdea8660ce2))
+
+- **automata**: Fst Cursor.skip_to returns a bool like BaseCursor.skip_to ([`00b2aaf`](https://github.com/dorel14/whoosh-ng/commit/00b2aaf7bfadce3ba0c0203e0834a3fed290b949))
+
+- **automata**: Generic skip_to, insert validation, falsy FST values ([`48f542a`](https://github.com/dorel14/whoosh-ng/commit/48f542a1ed71f18dfe3e908b352f0a518589437f))
+
+- **automata**: Pass an int to bytes() in FSA path building ([`44345e9`](https://github.com/dorel14/whoosh-ng/commit/44345e991615707db4fe5d491544a7d70f301f7c))
+
+- **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
+
+- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+
+- **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
+
+- **codec**: Repair legacy W2 codec paths found by new tests ([`5a27da9`](https://github.com/dorel14/whoosh-ng/commit/5a27da9d124ccfd8faf4459d22446d4b3af61dd2))
+
+- **columns**: CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn ([`c0b8693`](https://github.com/dorel14/whoosh-ng/commit/c0b86936f0375635fcd91c2240af00306a999d46))
+
+- **data-sources**: Incremental SQL queries keep working with ORDER BY ([`bb1531d`](https://github.com/dorel14/whoosh-ng/commit/bb1531d5c373b9d2a7a901c926d846caa289ad65))
+
+- **data-sources**: Parquet fallback works with polars and empty files ([`478ad96`](https://github.com/dorel14/whoosh-ng/commit/478ad966848832502163f7ba6a649ff19b858ab1))
+
+- **filedb**: SubFile seek-from-end and subset, CompoundStorage repr, OverlayStorage index ([`462b2ce`](https://github.com/dorel14/whoosh-ng/commit/462b2ce70efda667990312e1be498dca9836c2e2))
+
+- **filetables**: Cdb_hash on bytes, fielded ranges and closest_term ([`863ae25`](https://github.com/dorel14/whoosh-ng/commit/863ae2516ebd7b362095f1801e50271102ac5e38))
+
+- **formats**: Fix inverted subscript when combining overlapping Characters postings ([`6ccfd4a`](https://github.com/dorel14/whoosh-ng/commit/6ccfd4a78d3b521d74acbed02c6ef88cf5ca0ef7))
+
+- **idsets**: RoaringIdSet add/find/iter, MultiIdSet membership, ReverseIdSet.last ([`16c9547`](https://github.com/dorel14/whoosh-ng/commit/16c95474ea5ed2950c9dfa9cf309e93ec1d5d954))
+
+- **lang**: Stemmer instances pickled without legacy keep their old stems ([`e321d3c`](https://github.com/dorel14/whoosh-ng/commit/e321d3c039b724891b1267d17d111bf3408244bc))
+
+- **matching**: AndNotMatcher excluded its first document only on equal start ids ([`9000b52`](https://github.com/dorel14/whoosh-ng/commit/9000b52d2b55f94c52bebc52d4d6a5a888644cf6))
+
+- **matching**: DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases ([`1f6f216`](https://github.com/dorel14/whoosh-ng/commit/1f6f216e405d904d427936ba2a5f3c79ff84ce1b))
+
+- **profiling**: Keep profiled documents, copy reused tokens, DATETIME branch ([`4d34028`](https://github.com/dorel14/whoosh-ng/commit/4d34028f6995d4b389493e61ba084d4773222d86))
+
+- **profiling**: Process memory fallbacks; share copy_token ([`de6f43a`](https://github.com/dorel14/whoosh-ng/commit/de6f43a9d273dbd7fed453f82fcb9d4a2cc5651a))
+
+- **qparser**: Repair GroupNode.apply, node_after off-by-one and ErrorNode without node ([`1462a88`](https://github.com/dorel14/whoosh-ng/commit/1462a88d3823650ae519eeeaf53f765a026596ae))
+
+- **reading**: Spelling suggestions on W2 segments fall back to a term scan ([`ba87aab`](https://github.com/dorel14/whoosh-ng/commit/ba87aab7b1661219e6b40e8a0463f0ae0b937e8e))
+
+- **search**: Asearch opens, searches and registers cleanup in one worker call ([`0d9571e`](https://github.com/dorel14/whoosh-ng/commit/0d9571ea48e94c43909613ef4a38363883f8a68d))
+
+- **search**: DFree, PositionBoostWeighting and Index.asearch ([`144dba4`](https://github.com/dorel14/whoosh-ng/commit/144dba4c17174166790c87180ab715b2e7d5a052))
+
+- **search**: Explain three-clause and scaled Or queries correctly ([`5ddc1a3`](https://github.com/dorel14/whoosh-ng/commit/5ddc1a362ac184b328ff5b459c13f426b396a580))
+
+- **search**: Keep auto_discover going when one index fails to open ([`7ba2ffb`](https://github.com/dorel14/whoosh-ng/commit/7ba2ffba39bfe713f4e2b2e19aa58ef87119ef0a))
+
+- **search**: Search a repeated index name only once ([`38640e1`](https://github.com/dorel14/whoosh-ng/commit/38640e196886875e5e0ccbc7d8cac8b337b1f8da))
+
+- **searching**: Close-safe ThreadLocalSearchers, keep kwargs on reopen ([`1e33967`](https://github.com/dorel14/whoosh-ng/commit/1e339674e1ffd8c30001818deca9128cb4de2ca1))
+
+- **sorting**: Use 'other' key for unmatched docs in overlapping QueryFacet and handle missing vectors ([`fd5a32b`](https://github.com/dorel14/whoosh-ng/commit/fd5a32b9295bb1c933a13d4c392aa5ab618f755f))
+
+- **sources**: Close inner generators when sync batches or changes stop early ([`d4b76cb`](https://github.com/dorel14/whoosh-ng/commit/d4b76cba563e552eb0c4e509cc0a8504ce8b8b07))
+
+- **sources**: List iterable types in the unsupported-type error ([`db4485c`](https://github.com/dorel14/whoosh-ng/commit/db4485c0406a677cc821dece60558d7b656b936a))
+
+- **views**: Drop stale copies of rejected updates and lock QualityReport ([`9ce3c22`](https://github.com/dorel14/whoosh-ng/commit/9ce3c224394124ed9c7594de8f5969eca83b016d))
+
+- **views**: Refuse exclude in contract mode and convert FieldSpec defaults ([`d51ed3c`](https://github.com/dorel14/whoosh-ng/commit/d51ed3c7df43b1c1b3ab58fb5143bc39d5cdc22e))
+
+### Documentation
+
+- Add the 7.0 migration guide ([`b87cc71`](https://github.com/dorel14/whoosh-ng/commit/b87cc716d0352dc443c4a3bcc2dbf89ecd8d99d1))
+
+- Auto-update llms context files [skip ci] ([`b6a67ef`](https://github.com/dorel14/whoosh-ng/commit/b6a67ef9c5cbb89f5bfecb6117d8d332d8dfedf9))
+
+- Auto-update llms context files [skip ci] ([`cbe9b94`](https://github.com/dorel14/whoosh-ng/commit/cbe9b9470c28487e7fc5613c5b33a36eece03859))
+
+- Auto-update llms context files [skip ci] ([`cfd5c51`](https://github.com/dorel14/whoosh-ng/commit/cfd5c5181c322185936f2d62176689b6f74f56f8))
+
+- Auto-update llms context files [skip ci] ([`63cd59f`](https://github.com/dorel14/whoosh-ng/commit/63cd59f2452139b817e41ef24fb398345d3c885c))
+
+- Auto-update llms context files [skip ci] ([`51709d3`](https://github.com/dorel14/whoosh-ng/commit/51709d3828c7639136a48186ebd7c1fc6fc30b5c))
+
+- Auto-update llms context files [skip ci] ([`5bb77b3`](https://github.com/dorel14/whoosh-ng/commit/5bb77b3b159738ea2cce0f59f519fb48c16a0bef))
+
+- Auto-update llms context files [skip ci] ([`a6f2404`](https://github.com/dorel14/whoosh-ng/commit/a6f2404b16bd0f58c4466f73a177f3d98c874aa9))
+
+- Auto-update llms context files [skip ci] ([`b8ff6a9`](https://github.com/dorel14/whoosh-ng/commit/b8ff6a94997e644f7589d01343012b6858855b0f))
+
+- Auto-update llms context files [skip ci] ([`a690e75`](https://github.com/dorel14/whoosh-ng/commit/a690e75b972b863b79ab0b3fcc651b01737e68d7))
+
+- Auto-update llms context files [skip ci] ([`75f9abe`](https://github.com/dorel14/whoosh-ng/commit/75f9abed12494d1f25259bdcad9bd6d3d8384b5b))
+
+- Auto-update llms context files [skip ci] ([`848de32`](https://github.com/dorel14/whoosh-ng/commit/848de32720f34757a482c008a5ee06f37933af6d))
+
+- Auto-update llms context files [skip ci] ([`0a1b420`](https://github.com/dorel14/whoosh-ng/commit/0a1b42039ca44cc6f33fd564310349fda685d756))
+
+- Auto-update llms context files [skip ci] ([`bfce02c`](https://github.com/dorel14/whoosh-ng/commit/bfce02cf405ee34e30e72e42b0a843b218f35f66))
+
+- Auto-update llms context files [skip ci] ([`6be318c`](https://github.com/dorel14/whoosh-ng/commit/6be318cf0b89c2f0f0e959c7ab38af4b0c52fdd8))
+
+- Auto-update llms context files [skip ci] ([`694f584`](https://github.com/dorel14/whoosh-ng/commit/694f5844704fe1728b25e7be853d7abc119b1ccf))
+
+- Auto-update llms context files [skip ci] ([`56cf0c2`](https://github.com/dorel14/whoosh-ng/commit/56cf0c2d6c4e81f8d31853fe4f6cf9cef18f560a))
+
+- **backends**: Mark whoosh.backends as experimental ([`9734f41`](https://github.com/dorel14/whoosh-ng/commit/9734f41cedb2dd01564de6b6c834196782163765))
+
+- **searching**: Explain the filter cache locking and the legacy _filter_cache ([`1542ea6`](https://github.com/dorel14/whoosh-ng/commit/1542ea6f0df80a5107f6702891c4466b9961364a))
+
+### Features
+
+- **analysis**: Add a CJK bigram tokenizer and analyzer ([`28865f4`](https://github.com/dorel14/whoosh-ng/commit/28865f48f633a247839f894372fb7267cf917042))
+
+- **analysis**: Track stemming-library versions, add snowballstemmer backend ([`d77bcc1`](https://github.com/dorel14/whoosh-ng/commit/d77bcc18975a7a25bcbf8828f656d680348ad170))
+
+- **api**: Serve a SearchHub over HTTP with create_hub_app ([`fc1ecf6`](https://github.com/dorel14/whoosh-ng/commit/fc1ecf64363f9bc34ea77fb2973de5deab786e88))
+
+- **cache**: CacheBackend, MemoryCacheBackend, CacheRegistry and embedding cache ([`177ee5d`](https://github.com/dorel14/whoosh-ng/commit/177ee5d9a51423c156538305156ece94b3cbd2f6))
+
+- **cache**: Optional RedisCacheBackend ([`9378b3d`](https://github.com/dorel14/whoosh-ng/commit/9378b3d6a9ac12dcd2cb3207ca809cf284e15985))
+
+- **data-sources**: IterableSource and AsyncIterableSource for application-fed rows ([`d9263b1`](https://github.com/dorel14/whoosh-ng/commit/d9263b1608fc20fb839e1c0e2e611b36ac350e29))
+
+- **embeddings**: Default LibEmbeddingProvider to quantization="auto" ([`3125fcf`](https://github.com/dorel14/whoosh-ng/commit/3125fcf2e4f392db2ee1a5c8c91114af123a6189))
+
+- **indexing**: Add commit() and async single-document writer methods ([`a767c54`](https://github.com/dorel14/whoosh-ng/commit/a767c54eceffe18c5d60f24c48ff75fc7d1689b5))
+
+- **indexing**: Add_document, update_document and delete_document on BatchIndexWriter ([`2fb073d`](https://github.com/dorel14/whoosh-ng/commit/2fb073d9f7bbf3946164c83724136d3123fb5e2d))
+
+- **lang**: Align Finnish, Hungarian and Spanish Snowball ports (version 3) ([`7479b8a`](https://github.com/dorel14/whoosh-ng/commit/7479b8a64814dede3555a3e91e111ba506d208b1))
+
+- **lang**: Version the Snowball ports so existing indexes keep their stems ([`77da664`](https://github.com/dorel14/whoosh-ng/commit/77da664f9e9f8cf25b9a7df4ccfe2fac82b0ac23))
+
+- **query**: Rank prefix, wildcard, regex and fuzzy queries by default ([`e0def23`](https://github.com/dorel14/whoosh-ng/commit/e0def23236de4927727f65267ee25ad63a090758))
+
+- **search**: Explain hits and count facets across indexes ([`0270491`](https://github.com/dorel14/whoosh-ng/commit/0270491b90b367da4a9e31a9ec9c3c4d7c44f39b))
+
+- **searching**: Add MultiIndexSearcher with rank fusion across indexes ([`ca6b257`](https://github.com/dorel14/whoosh-ng/commit/ca6b257ee36b24de137481d0f03ef76d703674a1))
+
+- **searching**: Add SearchHub registry with collections and discovery ([`736c130`](https://github.com/dorel14/whoosh-ng/commit/736c13091f6064725764e372bd7863f4a2554d4b))
+
+- **searching**: Explain how a document's score is built ([`149f48f`](https://github.com/dorel14/whoosh-ng/commit/149f48f2915b4d40d052b7726e9329aefeee1362))
+
+- **views**: Add FieldSpec contracts, schema modes and a quality report ([`5bde75d`](https://github.com/dorel14/whoosh-ng/commit/5bde75ded665d5d2a0e3ea51ec44a8d551d298d0))
+
+- **views**: Detect schema drift before an incremental refresh ([`71f8dc2`](https://github.com/dorel14/whoosh-ng/commit/71f8dc2b1524aff11655fbac45b749712fbccbb3))
+
+### Performance Improvements
+
+- Faster conjunctions, indexing and vector adds ([`4dde62f`](https://github.com/dorel14/whoosh-ng/commit/4dde62f098ef234fb4134960d68d900031283cc8))
+
+- Preload wide scored ORs, lighter hybrid fusion, benchmark suite ([`ebbdc9f`](https://github.com/dorel14/whoosh-ng/commit/ebbdc9f401683432df541c2e1a82b1ff69df54a4))
+
+- **analysis**: Precompile the is_cjk pattern ([`a43034f`](https://github.com/dorel14/whoosh-ng/commit/a43034ffbe469d81bf13fe4488c442bc0c919b29))
+
+- **api**: Reuse one searcher per thread in the FastAPI and admin apps ([`e5d3a2c`](https://github.com/dorel14/whoosh-ng/commit/e5d3a2c0b7192169331bb0f63e313779950d65ad))
+
+- **cache**: Batched get_many/set_many; cache benchmark workload ([`1ae192f`](https://github.com/dorel14/whoosh-ng/commit/1ae192f9361862430a1eece5cad6e94a56faa7d6))
+
+- **filedb**: Copy-free readinto, idempotent close for _ViewReader ([`8fb9b0a`](https://github.com/dorel14/whoosh-ng/commit/8fb9b0a55bbc1f686f0692c6253974975896721e))
+
+- **filedb**: Read compound segment files in place instead of copying them ([`18f0d46`](https://github.com/dorel14/whoosh-ng/commit/18f0d467e6ac58a8fb49cecfd5e5e225f9c070d7))
+
+- **formats**: Single-byte fast path when decoding positions ([`1621e8f`](https://github.com/dorel14/whoosh-ng/commit/1621e8f1364a53b00780e5d75f3302146131c5d3))
+
+- **matching**: Cache block-quality support, fast exact phrases ([`9c135e2`](https://github.com/dorel14/whoosh-ng/commit/9c135e2fde8543d0741521ea4cb85f9812cb1330))
+
+- **search**: AND NOT via AndNotMatcher, direct field length lookup in scorers ([`dd72627`](https://github.com/dorel14/whoosh-ng/commit/dd7262751622638d876c0eec0e030fcb067f0c34))
+
+- **searching**: Cache filter doc sets per searcher ([`251706c`](https://github.com/dorel14/whoosh-ng/commit/251706c597d5b3f772fb9cd81791a326fee76b24))
+
+- **writing**: Stream merged segments instead of re-sorting their postings ([`208b1f7`](https://github.com/dorel14/whoosh-ng/commit/208b1f788eeaeb07968a1502d359431ffc7d1b3b))
+
+### Breaking Changes
+
+- **query**: Prefix, Wildcard, Regex and FuzzyTerm now default to constantscore=False. On indexes of up to 5000 documents (and for expansions over 1024 terms) their hits used to all score 1.0; they are now ranked by the searcher's weighting. Matched documents are unchanged. Pass constantscore=True to get a constant score (the query boost).
+
+---
+
+**Detailed Changes**: [v6.0.0...v7.0.0](https://github.com/dorel14/whoosh-ng/compare/v6.0.0...v7.0.0)
+
+### Commits
+
+### Documentation
+
+- mark whoosh.backends as experimental
+- auto-update llms context files [skip ci]
+- explain the filter cache locking and the legacy _filter_cache
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- add the 7.0 migration guide
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Performance Improvements
+
+- faster conjunctions, indexing and vector adds
+- single-byte fast path when decoding positions
+- cache block-quality support, fast exact phrases
+- preload wide scored ORs, lighter hybrid fusion, benchmark suite
+- stream merged segments instead of re-sorting their postings
+- read compound segment files in place instead of copying them
+- cache filter doc sets per searcher
+- copy-free readinto, idempotent close for _ViewReader
+- reuse one searcher per thread in the FastAPI and admin apps
+- AND NOT via AndNotMatcher, direct field length lookup in scorers
+- batched get_many/set_many; cache benchmark workload
+- precompile the is_cjk pattern
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge dev into perf/search-indexing
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- v7.0.0 [skip ci]
+
+### CI/CD
+
+- add manual PyPI publish workflow for an existing tag
+- push release commit and tag with GH_TOKEN when set
+
+### Other
+
+- Merge pull request #500 from dorel14/ci/publish-pypi
+- Merge pull request #501 from dorel14/ci/release-gh-token
+- Merge pull request #503 from dorel14/fix/upgrade-test-release
+- Merge pull request #502 from dorel14/dev
+- feat(query)!: rank prefix, wildcard, regex and fuzzy queries by default
+- Merge pull request #498 from dorel14/perf/search-indexing
+- Merge pull request #496 from dorel14/docs/backends-experimental
+- Merge pull request #505 from dorel14/perf/merge-streaming
+- Merge pull request #507 from dorel14/fix/app-search-closed-searcher
+- Merge pull request #506 from dorel14/perf/zero-copy-buffer
+- Merge pull request #508 from dorel14/perf/filter-cache
+- Merge pull request #509 from dorel14/build/release-uv-lock
+- Merge pull request #510 from dorel14/fix/app-thread-local-searcher
+- Merge pull request #511 from dorel14/perf/api-thread-searchers
+- Merge pull request #512 from dorel14/feat/embeddings-auto-quantization
+- Merge pull request #513 from dorel14/perf/field-length-lookup
+- Merge pull request #515 from dorel14/test/coverage-round3
+- Merge pull request #514 from dorel14/test/coverage-round2
+- Merge pull request #516 from dorel14/feat/cache-backend
+- Merge pull request #517 from dorel14/feat/cache-redis
+- Merge 462b2ce70efda667990312e1be498dca9836c2e2 into 848de32720f34757a482c008a5ee06f37933af6d
+- Merge pull request #518 from dorel14/test/coverage-round4
+- Merge remote-tracking branch 'origin/dev' into test/coverage-round5
+- Merge remote-tracking branch 'origin/dev' into fix/legacy-bugs
+- Merge remote-tracking branch 'origin/fix/legacy-bugs' into fix/legacy-bugs
+- Merge pull request #519 from dorel14/perf/bench-cache
+- Merge pull request #522 from dorel14/test/coverage-sqlalchemy
+- Merge origin/dev into test/coverage-round6
+- Merge pull request #520 from dorel14/fix/legacy-bugs
+- Merge pull request #521 from dorel14/test/coverage-round5
+- Merge pull request #523 from dorel14/test/coverage-round6
+- Merge pull request #524 from dorel14/test/unskip-embedding-opts
+- Merge origin/dev into fix/snowball-v3
+- Merge pull request #525 from dorel14/test/coverage-snowball
+- Merge pull request #528 from dorel14/fix/modern-analyzer-kwargs
+- Merge origin/dev into fix/snowball-v3
+- Merge pull request #526 from dorel14/fix/snowball-v3
+- Merge pull request #529 from dorel14/feat/cjk-bigram-tokenizer
+- Merge pull request #531 from dorel14/feat/batch-writer-add-document
+- Merge origin/dev
+- Merge origin/dev into feat/stemmer-lib-versions
+- Merge pull request #527 from dorel14/feat/stemmer-lib-versions
+- Merge pull request #530 from dorel14/test/coverage-core-search
+- Merge pull request #535 from dorel14/feat/async-writer-single-docs
+- Merge origin/dev
+- Merge origin/dev
+- Merge origin/dev
+- Merge origin/dev
+- Merge feat/multi-index-search
+- Merge pull request #532 from dorel14/feat/iterable-sources
+- Merge pull request #533 from dorel14/feat/schema-contract
+- Merge pull request #536 from dorel14/feat/explain-score
+- Merge pull request #537 from dorel14/feat/multi-index-search
+- Merge origin/dev
+- Merge origin/dev
+- Merge pull request #534 from dorel14/feat/schema-drift
+- Merge pull request #538 from dorel14/feat/search-hub
+- Merge 0270491b90b367da4a9e31a9ec9c3c4d7c44f39b into 63cd59f2452139b817e41ef24fb398345d3c885c
+- Merge fc1ecf64363f9bc34ea77fb2973de5deab786e88 into 63cd59f2452139b817e41ef24fb398345d3c885c
+- Merge origin/dev
+- Merge pull request #539 from dorel14/feat/multi-index-explain-facets
+- Merge origin/dev
+- Merge remote branch
+- Merge f9562f336038df3d79050d5767ff65bd0fa2f7bd into cfd5c5181c322185936f2d62176689b6f74f56f8
+- Merge pull request #540 from dorel14/feat/multi-index-fastapi
+- Merge pull request #504 from dorel14/feat/multiterm-scoring
+- Merge pull request #541 from dorel14/dev
+
+### Tests
+
+- compare the upgraded index release with whoosh.__version__
+- pick the merge path per writer, not on the class
+- cover quantization=None deferring to libembedding
+- cover whoosh.automata.fst; omit packaged benchmark scripts
+- cover the whoosh_modern.profiling package
+- raise coverage gate to 75 % (total 77 %)
+- cover matching, idsets, columns and filetables
+- cover scoring, fsa, codec base, filedb and index
+- raise coverage of SQL, SQLAlchemy and async SQLAlchemy sources
+- coverage round 6 (base85, externalsort, models.auto, schema optimization, Snowball) and bug fixes
+- run the NumpyProvider lazy consolidation test, drop an empty placeholder
+- characterize French, Finnish, Hungarian, Italian, Spanish Snowball stemmers
+- load the stemmer through one helper
+- check old pickled stemmers without relying on bound-method internals
+- cover all posting formats
+- cover SegmentReader and EmptyReader
+- cover facets, categorizers and facet maps
+- cover syntax tree nodes and operators
+- reopen an index with a custom provider after register_safe_module
+- assert real paths and exact buckets in facet and syntax tests
+
+### Bug Fixes
+
+- keep search results readable after search()
+- one searcher per thread in SearchApplication
+- close-safe ThreadLocalSearchers, keep kwargs on reopen
+- AndNotMatcher excluded its first document only on equal start ids
+- FST cursor skip_to, stale accept values, add_spelling on W3
+- keep profiled documents, copy reused tokens, DATETIME branch
+- DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
+- process memory fallbacks; share copy_token
+- build registry backends outside the lock; document shared values
+- stream Redis clear/stats, type the client, pin redis<9
+- DFree, PositionBoostWeighting and Index.asearch
+- asearch opens, searches and registers cleanup in one worker call
+- CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
+- RoaringIdSet add/find/iter, MultiIdSet membership, ReverseIdSet.last
+- cdb_hash on bytes, fielded ranges and closest_term
+- generic skip_to, insert validation, falsy FST values
+- FSA operations on NFAs, dead ends, union and minimize
+- SubFile seek-from-end and subset, CompoundStorage repr, OverlayStorage index
+- repair legacy W2 codec paths found by new tests
+- parquet fallback works with polars and empty files
+- fst Cursor.skip_to returns a bool like BaseCursor.skip_to
+- spelling suggestions on W2 segments fall back to a term scan
+- incremental SQL queries keep working with ORDER BY
+- drop unreachable int branch in W2 OLD_NUMERIC
+- pass an int to bytes() in FSA path building
+- stemmer instances pickled without legacy keep their old stems
+- accept Whoosh kwargs in modern analyzers used as schema analyzers
+- keep every token in cached and multilingual analyzers
+- fix inverted subscript when combining overlapping Characters postings
+- use 'other' key for unmatched docs in overlapping QueryFacet and handle missing vectors
+- repair GroupNode.apply, node_after off-by-one and ErrorNode without node
+- drop stale copies of rejected updates and lock QualityReport
+- close inner generators when sync batches or changes stop early
+- refuse exclude in contract mode and convert FieldSpec defaults
+- list iterable types in the unsupported-type error
+- explain three-clause and scaled Or queries correctly
+- search a repeated index name only once
+- keep auto_discover going when one index fails to open
+- read hub weights from one snapshot and key facets by JSON text
+
+### Build System
+
+- refresh uv.lock in the release commit
+
+### Features
+
+- default LibEmbeddingProvider to quantization="auto"
+- CacheBackend, MemoryCacheBackend, CacheRegistry and embedding cache
+- optional RedisCacheBackend
+- version the Snowball ports so existing indexes keep their stems
+- align Finnish, Hungarian and Spanish Snowball ports (version 3)
+- track stemming-library versions, add snowballstemmer backend
+- add a CJK bigram tokenizer and analyzer
+- add_document, update_document and delete_document on BatchIndexWriter
+- IterableSource and AsyncIterableSource for application-fed rows
+- add FieldSpec contracts, schema modes and a quality report
+- detect schema drift before an incremental refresh
+- add commit() and async single-document writer methods
+- explain how a document's score is built
+- add MultiIndexSearcher with rank fusion across indexes
+- add SearchHub registry with collections and discovery
+- explain hits and count facets across indexes
+- serve a SearchHub over HTTP with create_hub_app
+
+### Code Refactoring
+
+- share Redis TTL conversion between set and set_many
+- use super() for the terms_within fallback
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.0.0)
+
+## v6.0.0 (2026-12-10)
+**Tag**: `v6.0.0`
+
+### Bug Fixes
+
+- 11 bugs révélés par les tests de couverture
+  ([`dd33438`](https://github.com/dorel14/whoosh-ng/commit/dd33438c167e5d2040c9a3afbd533feec39d5a57))
+
+- Ajout ignores pyright sur imports privés dans modern_builder
+  ([`856b6df`](https://github.com/dorel14/whoosh-ng/commit/856b6df0c0d53a3deffbfee61b7267fcecbf5229))
+
+- Corriger les erreurs pyright restantes dans whoosh_modern et les tests d'analyse
+  ([`5fa9109`](https://github.com/dorel14/whoosh-ng/commit/5fa910971531c37918639ccc09646e75d70d3c43))
+
+- Fix remove() zip length bug; restore download=true to satisfy tests
+  ([`d1773bf`](https://github.com/dorel14/whoosh-ng/commit/d1773bfe77c7efb6fc6e31cd119df80ca93b5d86))
+
+- Remove download=true query param in model URLs; use SchemaDiscovery.from_result_set
+  ([`cdf9e64`](https://github.com/dorel14/whoosh-ng/commit/cdf9e64e3aafb21701ca0dc5b881d2aa10abe1dd))
+
+- Remove unused sample_rows to satisfy pyright reportUnusedVariable
+  ([`937457a`](https://github.com/dorel14/whoosh-ng/commit/937457a1a051c08401a9958725b503d4af5d6da6))
+
+- 🐛 Corriger les références de classe et les chemins d'accès dans les stemmers
+  ([`cdfe2b9`](https://github.com/dorel14/whoosh-ng/commit/cdfe2b98735214c2e0fc2e5db6440cbb7835d7af))
+
+- **admin**: Conserver les synonymes entre les requêtes
+  ([`862211b`](https://github.com/dorel14/whoosh-ng/commit/862211b1e2b8a75ff30f917decb30206dbd89e99))
+
+- **async**: AsyncWriter ne perd plus les écritures pendant le commit
+  ([`f15d931`](https://github.com/dorel14/whoosh-ng/commit/f15d931b42a3d4c764111bc17e89b5cb1c253122))
+
+- **ci**: Ajouter `embeddings` aux dépendances d'installation
+  ([`4619712`](https://github.com/dorel14/whoosh-ng/commit/4619712bbcdd824a31147a7b8932543141555351))
+
+- **ci**: Récupérer le diff de PR via l'API GitHub avec l'en-tête diff
+  ([`60b0dfc`](https://github.com/dorel14/whoosh-ng/commit/60b0dfcebfdb9159511415433e2fb04b19d0d2d1))
+
+- **concurrency**: Rendre verrous, hooks et registres thread-safe
+  ([`be1923e`](https://github.com/dorel14/whoosh-ng/commit/be1923e3522a74e10bffafa891e31359dff0e087))
+
+- **core**: Fiabiliser refresh, lecture du TOC et libération des segments
+  ([`fdd3033`](https://github.com/dorel14/whoosh-ng/commit/fdd3033a5f8d36248accbd5d282aef214bed5f8b))
+
+- **core**: Ne plus avaler silencieusement les exceptions
+  ([`364af42`](https://github.com/dorel14/whoosh-ng/commit/364af4234fe4c231576af2cd8eea69aba0850ebd))
+
+- **data-sources**: Close async iterators only when they support aclose
+  ([`0da5949`](https://github.com/dorel14/whoosh-ng/commit/0da5949cf55bd2b317d6450349c8e8d2e552c99e))
+
+- **data-sources**: Harden AsyncSQLAlchemySource inputs and watermark
+  ([`d7620ef`](https://github.com/dorel14/whoosh-ng/commit/d7620ef5d713b46f6bb8d5e2fd6c58b85c275474))
+
+- **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
+  ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
+
+- **deps**: Pin opentelemetry-api<1.46 in api extra
+  ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
+
+- **embedding**: Flush partial batch on commit and defer indexing until embedded
+  ([`bdd1369`](https://github.com/dorel14/whoosh-ng/commit/bdd1369df0b0d87485b0b3f5bd4919727feaa658))
+
+- **embeddings**: Prevent single chunk failure aborting entire batch
+  ([`12407ea`](https://github.com/dorel14/whoosh-ng/commit/12407ea1954507a72c9c0ab20c45608f46967774))
+
+- **embeddings**: Reject non-int workers and cache_size with ValueError
+  ([`8aa4f09`](https://github.com/dorel14/whoosh-ng/commit/8aa4f09c0101f0ad29d832a331dc87b8640f28ca))
+
+- **embeddings**: Remove ?download=true suffix from HuggingFace URLs
+  ([`1173811`](https://github.com/dorel14/whoosh-ng/commit/1173811ed5b656020dda938b741a84552a0b73a3))
+
+- **formats**: Decode varint positions whose last byte is "."
+  ([`9fcb1d0`](https://github.com/dorel14/whoosh-ng/commit/9fcb1d06945db77900a535fa7521fc85dda298da))
+
+- **index**: Reader relit le TOC si un commit concurrent a supprimé un segment
+  ([`214279e`](https://github.com/dorel14/whoosh-ng/commit/214279e72728d724b266efe826faf3cbe7ae9fd8))
+
+- **indexing**: Drop colliding document cache in BatchAnalyzer
+  ([`2abb016`](https://github.com/dorel14/whoosh-ng/commit/2abb016dff16a338aefc8f2eb37e6cf33fba1ccd))
+
+- **indexing**: Keep BatchIndexWriter commit-on-exit behaviour
+  ([`a39e54d`](https://github.com/dorel14/whoosh-ng/commit/a39e54d99145acfe509507c3e8a7434d00cd6c01))
+
+- **lang**: Silent B after UMB in Double Metaphone and ISRI suffix order
+  ([`082fb63`](https://github.com/dorel14/whoosh-ng/commit/082fb633b6bc10198171195c30299fda4812ff95))
+
+- **middleware**: Delegate MiddlewareWriter exit to the inner writer
+  ([`a0ba3fe`](https://github.com/dorel14/whoosh-ng/commit/a0ba3fe050baf2d8f6eb1bf4f21867f05d248c1c))
+
+- **middleware**: Drop leftovers after commit and report untracked documents
+  ([`c2dad0f`](https://github.com/dorel14/whoosh-ng/commit/c2dad0f9ed8650bd8b381bd1a2c9345298596ff2))
+
+- **middleware**: Harden CacheMiddleware keys, eviction and threading
+  ([`047e530`](https://github.com/dorel14/whoosh-ng/commit/047e5307036cf995e38ac66c4f05f592974eeac0))
+
+- **middleware**: Keep deferred documents' operation and flush on exit
+  ([`5f8b5e2`](https://github.com/dorel14/whoosh-ng/commit/5f8b5e284356dc91c6d80e2c9c8cf396d0a093c0))
+
+- **observability**: LangDetectProvider et PrometheusMiddleware
+  ([`ed8563a`](https://github.com/dorel14/whoosh-ng/commit/ed8563a006af1182e6ff8164f09c7b82f3aa5ef7))
+
+- **packaging**: Importer whoosh_modern sans extras et tester la wheel
+  ([`ab97f82`](https://github.com/dorel14/whoosh-ng/commit/ab97f82de6e22de9276a81c362aa4d660415ffe1))
+
+- **plugins**: Réparer la découverte des plugins par entry points
+  ([`e40b1af`](https://github.com/dorel14/whoosh-ng/commit/e40b1af694329ceae7fdfdc8e4751f311687b4bf))
+
+- **query-expansion**: Reject non-bool expand kwarg and log skipped contexts
+  ([`b894fce`](https://github.com/dorel14/whoosh-ng/commit/b894fce25d66a16bf052232cfe3a7ac8e2c37754))
+
+- **reranking**: Guard model indexes and lazy model creation
+  ([`275984a`](https://github.com/dorel14/whoosh-ng/commit/275984a39798e589cc07d9e5e9ee3413a11c7f88))
+
+- **reranking**: Type BaseReranker.__enter__ as Self
+  ([`161c1ae`](https://github.com/dorel14/whoosh-ng/commit/161c1aeec32b98f6c6ccad7326def8b71bd018d4))
+
+- **schema**: Colonne sans nom refusée dans from_result_set
+  ([`27f3b41`](https://github.com/dorel14/whoosh-ng/commit/27f3b4125f8c7155a7a949a99becbf6cdf019391))
+
+- **schema_discovery**: Float numtype for mixed int/float samples
+  ([`f0e6ad3`](https://github.com/dorel14/whoosh-ng/commit/f0e6ad39fc1dab63f16e42915efe984edc95064d))
+
+- **security**: Désérialiser schéma et TOC avec un unpickler restreint
+  ([`8d2912c`](https://github.com/dorel14/whoosh-ng/commit/8d2912cef0e21b194e9a97f784ffbc005c7692bf))
+
+- **security**: Formats.py et filedb/misc.py via safe_loads
+  ([`e8a9c20`](https://github.com/dorel14/whoosh-ng/commit/e8a9c20fe60e1ff154416b379b67661002754a54))
+
+- **security**: Postings et champs stockés lus via l'unpickler restreint
+  ([`c9fffab`](https://github.com/dorel14/whoosh-ng/commit/c9fffab0d4cfaea052be8f0b4d2481c70133efd2))
+
+- **security**: Relire les index Whoosh 2.x et bannir pickle de la persistance vectorielle
+  ([`21b0880`](https://github.com/dorel14/whoosh-ng/commit/21b088076281507ab71959f0b779c31eb0585324))
+
+- **security**: Use restricted unpickler in StructFile.read_pickle
+  ([`6def543`](https://github.com/dorel14/whoosh-ng/commit/6def543da23155be15625e57c8a71eede77e319e))
+
+- **sparse**: Thread-safe encoder loading and clearer input errors
+  ([`0f61f73`](https://github.com/dorel14/whoosh-ng/commit/0f61f733b935733ee21be3a9d59e955618666669))
+
+- **test**: Correct default language assertion in test_set_default
+  ([`e9f79c1`](https://github.com/dorel14/whoosh-ng/commit/e9f79c1313e3dac3f8a8eb8c38a92f1a94a0d623))
+
+- **tests**: Baseline de pertinence écrite en LF
+  ([`e92821e`](https://github.com/dorel14/whoosh-ng/commit/e92821e21c96d627c2f675ffe1c9022a3b956cd3))
+
+- **tests**: Import relatif dans le harnais de pertinence
+  ([`b96f435`](https://github.com/dorel14/whoosh-ng/commit/b96f435af1bccdbed9339965b510796878c85b82))
+
+- **types**: Pyright à 0 warning
+  ([`378419d`](https://github.com/dorel14/whoosh-ng/commit/378419dd5ea74032eb520cd97bbbd190464c750a))
+
+- **vector**: Borner k et ef dans HnswlibProvider.search
+  ([`1196de9`](https://github.com/dorel14/whoosh-ng/commit/1196de9f2a0a32d9026181c726c0c1bb6a23fb77))
+
+- **vector**: Remove duplicated module-level code block causing ruff F821/F706 in numpy_provider
+  ([`1b43f11`](https://github.com/dorel14/whoosh-ng/commit/1b43f110769abc11140ebab7f129fa37bc704b10))
+
+### Build System
+
+- **deps**: Exiger libembedding-ng>=1.17.3,<2
+  ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
+
+- **deps**: Require libembedding-ng >=2.0,<3
+  ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
+
+### Documentation
+
+- Add API stability and deprecation policy
+  ([`2e1090d`](https://github.com/dorel14/whoosh-ng/commit/2e1090de7305db1562d308fd9cef9539b06356b3))
+
+- Add security guide and refresh migration guide
+  ([`827395b`](https://github.com/dorel14/whoosh-ng/commit/827395b7560f2940364b7ef2afff764cb9609306))
+
+- Ajouter CLAUDE.md, corriger AGENTS.md et retirer precommit.log
+  ([`96355f4`](https://github.com/dorel14/whoosh-ng/commit/96355f49f5c8444554e45495da52d5a78b4498f8))
+
+- Auto-update llms context files [skip ci]
+  ([`ef43b89`](https://github.com/dorel14/whoosh-ng/commit/ef43b89733409e6465b400b73c46417f00b8c5c4))
+
+- Auto-update llms context files [skip ci]
+  ([`0c8a766`](https://github.com/dorel14/whoosh-ng/commit/0c8a766390408f7c2e3af5c83aa219aa0d3fce02))
+
+- Auto-update llms context files [skip ci]
+  ([`21eaa92`](https://github.com/dorel14/whoosh-ng/commit/21eaa92e4ef0b13c4067f6eecd59a454deec2dbd))
+
+- Auto-update llms context files [skip ci]
+  ([`d11ee72`](https://github.com/dorel14/whoosh-ng/commit/d11ee7295f6ed01a2df368ecf6e5ce55ad472736))
+
+- Auto-update llms context files [skip ci]
+  ([`5edaee1`](https://github.com/dorel14/whoosh-ng/commit/5edaee16c5c1eafe33adb2c3ac3cc13b56242d71))
+
+- Auto-update llms context files [skip ci]
+  ([`f028a11`](https://github.com/dorel14/whoosh-ng/commit/f028a1111a83f3750f37ae03c6e53a5531b74013))
+
+- Auto-update llms context files [skip ci]
+  ([`e5469e0`](https://github.com/dorel14/whoosh-ng/commit/e5469e05d6b1e30e55e27705280ecf4fb0e513a5))
+
+- Auto-update llms context files [skip ci]
+  ([`1dde452`](https://github.com/dorel14/whoosh-ng/commit/1dde45281aae6b81a8376d897c463d62237df7e0))
+
+- Auto-update llms context files [skip ci]
+  ([`6059d89`](https://github.com/dorel14/whoosh-ng/commit/6059d896b7bedf7bbafa8f88493798b33ed114ff))
+
+- Auto-update llms context files [skip ci]
+  ([`d7c6989`](https://github.com/dorel14/whoosh-ng/commit/d7c698931a8f1bbaac78d74aa2643f8950dec6b2))
+
+- Auto-update llms context files [skip ci]
+  ([`6817f11`](https://github.com/dorel14/whoosh-ng/commit/6817f11d39025968cbb7a13a9c21a0a6349061b0))
+
+- Auto-update llms context files [skip ci]
+  ([`d39e313`](https://github.com/dorel14/whoosh-ng/commit/d39e3138825c7cdc9585949de5847c9dcad9fc7e))
+
+- Auto-update llms context files [skip ci]
+  ([`b212562`](https://github.com/dorel14/whoosh-ng/commit/b2125622e39752c77dc5a83d6eb9eeea2764291f))
+
+- Auto-update llms context files [skip ci]
+  ([`3e84d26`](https://github.com/dorel14/whoosh-ng/commit/3e84d2667141f5c25daa5b0a0a360ad342794b91))
+
+- CHANGELOG de la vague compatibilité, schéma et observabilité
+  ([`0d63303`](https://github.com/dorel14/whoosh-ng/commit/0d6330306836d23ec80f98b9bee6beb473fe6fd3))
+
+- CHANGELOG des lots robustesse, packaging et embeddings
+  ([`88340d9`](https://github.com/dorel14/whoosh-ng/commit/88340d994919b8f924857bf181cbe7ce70bdf984))
+
+- CHANGELOG et pièges CI/EOL dans CLAUDE.md
+  ([`593bbe0`](https://github.com/dorel14/whoosh-ng/commit/593bbe0716d13ee8ce3e29ac4239fd200edfbf7f))
+
+- Update changelog and API docs [skip ci]
+  ([`d2be205`](https://github.com/dorel14/whoosh-ng/commit/d2be205ac0506de3c288bedd993eb9214cc0f662))
+
+- Update French changelog translation [skip ci]
+  ([`2df9baf`](https://github.com/dorel14/whoosh-ng/commit/2df9bafea98e2fc92f98709dffe6ea21cf7ba432))
+
+- Update French changelog translation [skip ci]
+  ([`98f16a8`](https://github.com/dorel14/whoosh-ng/commit/98f16a84d62564aa4197cd3aad875d5581160977))
+
+- **claude**: Pièges et gates à jour
+  ([`15848fb`](https://github.com/dorel14/whoosh-ng/commit/15848fb59dd57f5812da69ae5e4b3071baf4dd80))
+
+- **install**: Extras réels, postgres documenté
+  ([`c332cfd`](https://github.com/dorel14/whoosh-ng/commit/c332cfdf1005f9a9037e47356e560e789989c40f))
+
+- **query-expansion**: Note that added terms bypass the analyzer
+  ([`b10ff50`](https://github.com/dorel14/whoosh-ng/commit/b10ff50a94b68f4e08a90bed4b3657c8486527e8))
+
+- **reranking**: Add EN/FR reranking guide
+  ([`60345d6`](https://github.com/dorel14/whoosh-ng/commit/60345d654d6c619cc61391c1eb01419fdad8ea18))
+
+- **reranking**: Refer to libembedding-ng in messages and docstrings
+  ([`1ce6a60`](https://github.com/dorel14/whoosh-ng/commit/1ce6a60567645ae3cb8ce7c3baf9e6f3dc23f9f9))
+
+### Features
+
+- **api**: Authentification et garde-fous pour FastAPI et l admin
+  ([`6bfca10`](https://github.com/dorel14/whoosh-ng/commit/6bfca10fe47ef362385ec36a0d68c793941bb95f))
+
+- **api**: Declare explicit public API with __all__
+  ([`7e3707d`](https://github.com/dorel14/whoosh-ng/commit/7e3707dba339b598111cb7fed1880f5ee48bf2f2))
+
+- **config**: Make embeddings opt-in in WhooshNGConfig
+  ([`7d2e855`](https://github.com/dorel14/whoosh-ng/commit/7d2e855976e55f6653350f2b624bb66505591586))
+
+- **data-sources**: Async bridge, aindex and SearchView async API
+  ([`cdd154a`](https://github.com/dorel14/whoosh-ng/commit/cdd154a0e7102bebd56fe11b529c044fbf036ba2))
+
+- **data-sources**: CDC change events with soft-delete propagation
+  ([`f4d2b05`](https://github.com/dorel14/whoosh-ng/commit/f4d2b05420de126faca2afb0f381376e06f2564d))
+
+- **data-sources**: Native async SQLAlchemy source (AsyncSQLAlchemySource)
+  ([`07e2362`](https://github.com/dorel14/whoosh-ng/commit/07e236217011c7180d93b04745f3de08175d9e0d))
+
+- **embeddings**: Exposer les options de libembedding-ng 1.17
+  ([`a4808ed`](https://github.com/dorel14/whoosh-ng/commit/a4808edb22bddaffe095350d12918f01a6a4582a))
+
+- **embeddings**: Libembedding worker pool, native cache and auto model
+  ([`b97321e`](https://github.com/dorel14/whoosh-ng/commit/b97321ef684a4868320f5db94282f88b12506d07))
+
+- **embeddings**: Use libembedding-ng 2.1 pool options and cached auto selection
+  ([`6275533`](https://github.com/dorel14/whoosh-ng/commit/6275533ae9762a3ccb98a4903ebc4395077baa62))
+
+- **fastapi**: Timeout de recherche et erreurs JSON stables
+  ([`214c516`](https://github.com/dorel14/whoosh-ng/commit/214c5160a9037391187aaff5c5614e375c2ad052))
+
+- **index**: Option recover pour un TOC corrompu
+  ([`a101881`](https://github.com/dorel14/whoosh-ng/commit/a1018819785141cdba3081d5cc30b31865f50dfc))
+
+- **indexing**: Upsert et suppression dans BatchIndexWriter
+  ([`ebf0840`](https://github.com/dorel14/whoosh-ng/commit/ebf0840bf613279d509ca045599c88380e29a0fb))
+
+- **profiling**: ExpansionProfiler for query expansion (QE-4)
+  ([`d6eb988`](https://github.com/dorel14/whoosh-ng/commit/d6eb988c4fb5a47f9b9049e424242740209f4cdb))
+
+- **query-expansion**: Dictionary, PRF and multi-source query expansion
+  ([`93cc1d4`](https://github.com/dorel14/whoosh-ng/commit/93cc1d4d7a53a835bf18a5fb5c5d2e77cb4da972))
+
+- **query-expansion**: Expansion middleware and presets (QE-1)
+  ([`32ca314`](https://github.com/dorel14/whoosh-ng/commit/32ca314d03a0f1ecc75306a76a2a978588bcd009))
+
+- **reranking**: Add BaseReranker and LibEmbeddingReranker with HybridSearcher hook
+  ([`4d08e13`](https://github.com/dorel14/whoosh-ng/commit/4d08e13029ae36031c5fb6c109402147ac485aa0))
+
+- **schema**: Contrat de schéma, conversion des valeurs et détection de dérive
+  ([`bb5cc65`](https://github.com/dorel14/whoosh-ng/commit/bb5cc65faf556156b647db89499de9dc029ecd53))
+
+- **schema_discovery**: Field options for from_sample
+  ([`d1a5091`](https://github.com/dorel14/whoosh-ng/commit/d1a5091040589766e2b4b519a57f31ab584c62dc))
+
+- **sparse**: SPLADE-style sparse retrieval on the inverted index (VEC-4)
+  ([`502e591`](https://github.com/dorel14/whoosh-ng/commit/502e591ff69ec0ee7348df4c7693af054071dd7a))
+
+- **upgrade**: Outil de mise à niveau d'index (UPG-1)
+  ([`2c56155`](https://github.com/dorel14/whoosh-ng/commit/2c56155ff7f8fc885400ad324da7ec6ce46af47c))
+
+### Refactoring
+
+- Remove dead Whoosh 1.x storage island and vendored pyparsing
+  ([`2f16b46`](https://github.com/dorel14/whoosh-ng/commit/2f16b469983fe98ba8a00ba92d5ea3c14646021f))
+
+### Breaking Changes
+
+- Whoosh.support.pyparsing, whoosh.support.bitvector, whoosh.automata.reg and the Whoosh 1.x filedb
+  modules (fileindex, filereading, filewriting, filepostings, pools, gae) are removed. They were
+  unused internal modules.
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply ruff format to sqlite.py
+- normaliser les fins de ligne en LF via .gitattributes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge master into dev [skip ci]
+- declare Apache-2.0 for vendored Snowball stemmers
+- ignorer le cache local Serena
+- reconcile roadmap statuses and pre-release hygiene
+- v6.0.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- clarify batch_size is metadata only (not auto-split)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- ajouter CLAUDE.md, corriger AGENTS.md et retirer precommit.log
+- auto-update llms context files [skip ci]
+- CHANGELOG et pièges CI/EOL dans CLAUDE.md
+- auto-update llms context files [skip ci]
+- CHANGELOG des lots robustesse, packaging et embeddings
+- auto-update llms context files [skip ci]
+- CHANGELOG de la vague compatibilité, schéma et observabilité
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- extras réels, postgres documenté
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- update French changelog translation [skip ci]
+- update French changelog translation [skip ci]
+- auto-update llms context files [skip ci]
+- add API stability and deprecation policy
+- add security guide and refresh migration guide
+- pièges et gates à jour
+- refer to libembedding-ng in messages and docstrings
+- add EN/FR reranking guide
+- note that added terms bypass the analyzer
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- resolve ruff and pyright errors across tests, benchmark, scripts and stress
+- use batch_size to auto-split large batches; count sub-batches correctly
+- correct default language assertion in test_set_default
+- remove duplicated module-level code block causing ruff F821/F706 in numpy_provider
+- remove download=true query param in model URLs; use SchemaDiscovery.from_result_set
+- prevent single chunk failure aborting entire batch
+- fix remove() zip length bug; restore download=true to satisfy tests
+- flush partial batch on commit and defer indexing until embedded
+- remove ?download=true suffix from HuggingFace URLs
+- remove unused sample_rows to satisfy pyright reportUnusedVariable
+- récupérer le diff de PR via l'API GitHub avec l'en-tête diff
+- ajouter `embeddings` aux dépendances d'installation
+- 🐛 Corriger les références de classe et les chemins d'accès dans les stemmers
+- corriger les erreurs pyright restantes dans whoosh_modern et les tests d'analyse
+- ajout ignores pyright sur imports privés dans modern_builder
+- borner k et ef dans HnswlibProvider.search
+- ne plus avaler silencieusement les exceptions
+- désérialiser schéma et TOC avec un unpickler restreint
+- réparer la découverte des plugins par entry points
+- rendre verrous, hooks et registres thread-safe
+- conserver les synonymes entre les requêtes
+- fiabiliser refresh, lecture du TOC et libération des segments
+- importer whoosh_modern sans extras et tester la wheel
+- relire les index Whoosh 2.x et bannir pickle de la persistance vectorielle
+- LangDetectProvider et PrometheusMiddleware
+- baseline de pertinence écrite en LF
+- import relatif dans le harnais de pertinence
+- reader relit le TOC si un commit concurrent a supprimé un segment
+- AsyncWriter ne perd plus les écritures pendant le commit
+- float numtype for mixed int/float samples
+- pin opentelemetry-api<1.46 in api extra
+- drop colliding document cache in BatchAnalyzer
+- keep deferred documents' operation and flush on exit
+- use restricted unpickler in StructFile.read_pickle
+- drop leftovers after commit and report untracked documents
+- delegate MiddlewareWriter exit to the inner writer
+- harden CacheMiddleware keys, eviction and threading
+- silent B after UMB in Double Metaphone and ISRI suffix order
+- formats.py et filedb/misc.py via safe_loads
+- pyright à 0 warning
+- 11 bugs révélés par les tests de couverture
+- colonne sans nom refusée dans from_result_set
+- type BaseReranker.__enter__ as Self
+- guard model indexes and lazy model creation
+- reject non-int workers and cache_size with ValueError
+- thread-safe encoder loading and clearer input errors
+- harden AsyncSQLAlchemySource inputs and watermark
+- keep BatchIndexWriter commit-on-exit behaviour
+- reject non-bool expand kwarg and log skipped contexts
+- sample astream_batches-only sources and cancel writer on failed commit
+- decode varint positions whose last byte is "."
+- close async iterators only when they support aclose
+
+### Features
+
+- Implement native `VectorSearcher` for cosine similarity search
+- improve schema discovery using result-set sampling (robust for JOINs/subqueries); honor sample_size
+- authentification et garde-fous pour FastAPI et l admin
+- upsert et suppression dans BatchIndexWriter
+- exposer les options de libembedding-ng 1.17
+- contrat de schéma, conversion des valeurs et détection de dérive
+- timeout de recherche et erreurs JSON stables
+- option recover pour un TOC corrompu
+- field options for from_sample
+- make embeddings opt-in in WhooshNGConfig
+- declare explicit public API with __all__
+- outil de mise à niveau d'index (UPG-1)
+- add BaseReranker and LibEmbeddingReranker with HybridSearcher hook
+- libembedding worker pool, native cache and auto model
+- dictionary, PRF and multi-source query expansion
+- CDC change events with soft-delete propagation
+- native async SQLAlchemy source (AsyncSQLAlchemySource)
+- SPLADE-style sparse retrieval on the inverted index (VEC-4)
+- expansion middleware and presets (QE-1)
+- ExpansionProfiler for query expansion (QE-4)
+- async bridge, aindex and SearchView async API
+- use libembedding-ng 2.1 pool options and cached auto selection
+
+### Other
+
+- Revert "docs(batch-writer): clarify batch_size is metadata only (not auto-split)"
+- Merge branch 'master' into dev
+- style: fix E501 line length violations in benchmark files
+- Update src/whoosh_modern/vector/numpy_provider.py
+- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
+- Merge branch 'chore/production-readiness-p0' into dev
+- Merge branch 'fix/p0-plugins-admin-pickle' into dev
+- Merge branch 'chore/normalize-line-endings' into dev
+- Merge remote-tracking branch 'origin/dev' into dev
+- Merge branch 'fix/p0-7-concurrency-and-upsert' into dev
+- Merge branch 'feat/phase3-5-robustness-build-vec' into dev
+- Merge branch 'feat/wave4-compat-schema-tests' into dev
+- Merge branch 'feat/wave5-quality-gates' into dev
+- Merge origin/dev into dev
+- Merge branch 'feat/wave6-robustness' into dev
+- Merge ea476b55350e97089d5c088b7ec82de24b91954d into 1dde45281aae6b81a8376d897c463d62237df7e0
+- Merge pull request #464 from dorel14/feat/schema-discovery-field-options
+- Merge pull request #463 from dorel14/fix/wave6-followups
+- Merge pull request #462 from dorel14/dev
+- Merge pull request #465 from dorel14/fix/release-commit-step
+- Merge pull request #466 from dorel14/fix/pin-otel-api
+- Merge remote-tracking branch 'origin/dev' into fix/batch-analyzer-cache
+- Merge remote-tracking branch 'origin/dev' into fix/middleware-writer-buffer
+- Merge remote-tracking branch 'origin/dev' into chore/license-apache
+- Merge branch 'fix/middleware-writer-buffer' into refactor/middleware-unify
+- Merge pull request #467 from dorel14/fix/batch-analyzer-cache
+- Merge pull request #470 from dorel14/fix/structfile-restricted-pickle
+- Merge pull request #469 from dorel14/chore/license-apache
+- Merge branch 'fix/middleware-writer-buffer' into refactor/middleware-unify
+- Merge pull request #468 from dorel14/fix/middleware-writer-buffer
+- Merge pull request #471 from dorel14/refactor/middleware-unify
+- Merge pull request #472 from dorel14/test/offline-config-build
+- Merge pull request #473 from dorel14/fix/config-embedding-opt-in
+- refactor!: remove dead Whoosh 1.x storage island and vendored pyparsing
+- Merge pull request #474 from dorel14/chore/libembedding-2-ci-actions
+- Merge pull request #475 from dorel14/docs/api-stability-security
+- Merge pull request #476 from dorel14/refactor/remove-dead-code
+- Merge pull request #477 from dorel14/test/lang-coverage
+- fix(security)!: postings et champs stockés lus via l'unpickler restreint
+- Merge pull request #481 from dorel14/ci/macos-matrix
+- Merge pull request #478 from dorel14/fix/safe-pickle-codecs
+- Merge pull request #480 from dorel14/chore/pyright-claude-md
+- Merge pull request #483 from dorel14/fix/bugs-from-coverage
+- Merge pull request #479 from dorel14/feat/upgrade-index
+- Merge pull request #484 from dorel14/feat/vec5-reranker
+- Merge pull request #485 from dorel14/feat/vec236-libembedding-pool
+- Merge pull request #486 from dorel14/feat/query-expansion
+- Merge pull request #487 from dorel14/feat/cdc-deletions
+- Merge remote-tracking branch 'origin/dev' into feat/splade-sparse
+- Merge pull request #482 from dorel14/test/coverage-zero-modules
+- Merge pull request #488 from dorel14/feat/async-sqlalchemy
+- Merge pull request #489 from dorel14/feat/splade-sparse
+- Merge pull request #491 from dorel14/feat/qe4-expansion-profiler
+- Merge pull request #490 from dorel14/feat/qe1-expansion-middleware
+- Merge pull request #492 from dorel14/feat/async-p3p4
+- Merge pull request #493 from dorel14/feat/libembedding-2.1
+- Merge origin/dev
+- Merge pull request #494 from dorel14/chore/roadmap-issues-triage
+- Merge pull request #497 from dorel14/fix/positions-decoding
+- Merge pull request #499 from dorel14/fix/async-aclose
+- Merge pull request #495 from dorel14/dev
+
+### CI/CD
+
+- fetch PR diff via .diff URL to avoid 406
+- supprimer ci.yml redondant et durcir le job qualité
+- ne publier que depuis un push CI réussi sur master
+- gate de régression des micro-benchmarks
+- revue par fichiers au lieu du diff complet
+- traduction FR déclenchée aussi sur master
+- commit version stamps and skip empty docs commit
+- move GitHub actions off deprecated Node 20 runtimes
+- macOS sur 3.11 et 3.14, annulation des runs de PR obsolètes
+- retries avec backoff sur 429/5xx
+- backoff plafonné à 60 s avec jitter
+
+### Build System
+
+- exiger libembedding-ng>=1.17.3,<2
+- déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
+- couverture réelle et gate fail_under=57
+- CHANGELOG.md généré uniquement par semantic-release
+- require libembedding-ng >=2.0,<3
+
+### Tests
+
+- tests de fumée pour lovins, paicehusk, isri, phonetic, wordnet
+- fixtures d index whoosh-ng 5.3.1, Whoosh 2.7.4 et courant
+- harnais de non-régression NDCG/MRR/Recall
+- tests par propriétés Hypothesis
+- import QueryParser at module level
+- keep the SearchApplication build test offline
+- raise the coverage gate to 62 %
+- cover snowball, isri, dmetaphone and lovins stemmer branches
+- modules peu couverts, couverture 65 % -> 69 %
+
+### Code Refactoring
+
+- one cache, one pipeline, honest error handling
+- mark BatchAnalyzer cache_size as deprecated
+- whoosh.utils déprécié, AsyncWriter documentés
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v6.0.0)
+
 ## v5.4.0 (2026-08-15)
 **Tag**: `v5.4.0`
 
@@ -31471,6 +32454,989 @@ otherwise the number of segments will tend to increase forever!
 # Historique des modifications
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
+
+## v7.0.0 (2026-12-14)
+**Tag**: `v7.0.0`
+
+## v7.0.0 (2026-12-14)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **analysis**: Accept Whoosh kwargs in modern analyzers used as schema analyzers ([`5c48392`](https://github.com/dorel14/whoosh-ng/commit/5c483925f6419b54e40c7324605efa9e3a841ec8))
+
+- **analysis**: Keep every token in cached and multilingual analyzers ([`ecbfec9`](https://github.com/dorel14/whoosh-ng/commit/ecbfec9ddbd505bb9a3441671aef52da7d1e8ae1))
+
+- **api**: Read hub weights from one snapshot and key facets by JSON text ([`f9562f3`](https://github.com/dorel14/whoosh-ng/commit/f9562f336038df3d79050d5767ff65bd0fa2f7bd))
+
+- **application**: Keep search results readable after search() ([`a6915e4`](https://github.com/dorel14/whoosh-ng/commit/a6915e42f7378bc5b49048e44c2c9d69eea461cc))
+
+- **application**: One searcher per thread in SearchApplication ([`7e2d3ad`](https://github.com/dorel14/whoosh-ng/commit/7e2d3ad5b7ea4748de964e67577b4371a0f9a04b))
+
+- **automata**: FSA operations on NFAs, dead ends, union and minimize ([`a2cb6d3`](https://github.com/dorel14/whoosh-ng/commit/a2cb6d3de757899b29ad0843e70b759f8fce335f))
+
+- **automata**: FST cursor skip_to, stale accept values, add_spelling on W3 ([`f5936ec`](https://github.com/dorel14/whoosh-ng/commit/f5936ec0a8970559b682d91d89de2cdea8660ce2))
+
+- **automata**: Fst Cursor.skip_to returns a bool like BaseCursor.skip_to ([`00b2aaf`](https://github.com/dorel14/whoosh-ng/commit/00b2aaf7bfadce3ba0c0203e0834a3fed290b949))
+
+- **automata**: Generic skip_to, insert validation, falsy FST values ([`48f542a`](https://github.com/dorel14/whoosh-ng/commit/48f542a1ed71f18dfe3e908b352f0a518589437f))
+
+- **automata**: Pass an int to bytes() in FSA path building ([`44345e9`](https://github.com/dorel14/whoosh-ng/commit/44345e991615707db4fe5d491544a7d70f301f7c))
+
+- **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
+
+- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+
+- **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
+
+- **codec**: Repair legacy W2 codec paths found by new tests ([`5a27da9`](https://github.com/dorel14/whoosh-ng/commit/5a27da9d124ccfd8faf4459d22446d4b3af61dd2))
+
+- **columns**: CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn ([`c0b8693`](https://github.com/dorel14/whoosh-ng/commit/c0b86936f0375635fcd91c2240af00306a999d46))
+
+- **data-sources**: Incremental SQL queries keep working with ORDER BY ([`bb1531d`](https://github.com/dorel14/whoosh-ng/commit/bb1531d5c373b9d2a7a901c926d846caa289ad65))
+
+- **data-sources**: Parquet fallback works with polars and empty files ([`478ad96`](https://github.com/dorel14/whoosh-ng/commit/478ad966848832502163f7ba6a649ff19b858ab1))
+
+- **filedb**: SubFile seek-from-end and subset, CompoundStorage repr, OverlayStorage index ([`462b2ce`](https://github.com/dorel14/whoosh-ng/commit/462b2ce70efda667990312e1be498dca9836c2e2))
+
+- **filetables**: Cdb_hash on bytes, fielded ranges and closest_term ([`863ae25`](https://github.com/dorel14/whoosh-ng/commit/863ae2516ebd7b362095f1801e50271102ac5e38))
+
+- **formats**: Fix inverted subscript when combining overlapping Characters postings ([`6ccfd4a`](https://github.com/dorel14/whoosh-ng/commit/6ccfd4a78d3b521d74acbed02c6ef88cf5ca0ef7))
+
+- **idsets**: RoaringIdSet add/find/iter, MultiIdSet membership, ReverseIdSet.last ([`16c9547`](https://github.com/dorel14/whoosh-ng/commit/16c95474ea5ed2950c9dfa9cf309e93ec1d5d954))
+
+- **lang**: Stemmer instances pickled without legacy keep their old stems ([`e321d3c`](https://github.com/dorel14/whoosh-ng/commit/e321d3c039b724891b1267d17d111bf3408244bc))
+
+- **matching**: AndNotMatcher excluded its first document only on equal start ids ([`9000b52`](https://github.com/dorel14/whoosh-ng/commit/9000b52d2b55f94c52bebc52d4d6a5a888644cf6))
+
+- **matching**: DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases ([`1f6f216`](https://github.com/dorel14/whoosh-ng/commit/1f6f216e405d904d427936ba2a5f3c79ff84ce1b))
+
+- **profiling**: Keep profiled documents, copy reused tokens, DATETIME branch ([`4d34028`](https://github.com/dorel14/whoosh-ng/commit/4d34028f6995d4b389493e61ba084d4773222d86))
+
+- **profiling**: Process memory fallbacks; share copy_token ([`de6f43a`](https://github.com/dorel14/whoosh-ng/commit/de6f43a9d273dbd7fed453f82fcb9d4a2cc5651a))
+
+- **qparser**: Repair GroupNode.apply, node_after off-by-one and ErrorNode without node ([`1462a88`](https://github.com/dorel14/whoosh-ng/commit/1462a88d3823650ae519eeeaf53f765a026596ae))
+
+- **reading**: Spelling suggestions on W2 segments fall back to a term scan ([`ba87aab`](https://github.com/dorel14/whoosh-ng/commit/ba87aab7b1661219e6b40e8a0463f0ae0b937e8e))
+
+- **search**: Asearch opens, searches and registers cleanup in one worker call ([`0d9571e`](https://github.com/dorel14/whoosh-ng/commit/0d9571ea48e94c43909613ef4a38363883f8a68d))
+
+- **search**: DFree, PositionBoostWeighting and Index.asearch ([`144dba4`](https://github.com/dorel14/whoosh-ng/commit/144dba4c17174166790c87180ab715b2e7d5a052))
+
+- **search**: Explain three-clause and scaled Or queries correctly ([`5ddc1a3`](https://github.com/dorel14/whoosh-ng/commit/5ddc1a362ac184b328ff5b459c13f426b396a580))
+
+- **search**: Keep auto_discover going when one index fails to open ([`7ba2ffb`](https://github.com/dorel14/whoosh-ng/commit/7ba2ffba39bfe713f4e2b2e19aa58ef87119ef0a))
+
+- **search**: Search a repeated index name only once ([`38640e1`](https://github.com/dorel14/whoosh-ng/commit/38640e196886875e5e0ccbc7d8cac8b337b1f8da))
+
+- **searching**: Close-safe ThreadLocalSearchers, keep kwargs on reopen ([`1e33967`](https://github.com/dorel14/whoosh-ng/commit/1e339674e1ffd8c30001818deca9128cb4de2ca1))
+
+- **sorting**: Use 'other' key for unmatched docs in overlapping QueryFacet and handle missing vectors ([`fd5a32b`](https://github.com/dorel14/whoosh-ng/commit/fd5a32b9295bb1c933a13d4c392aa5ab618f755f))
+
+- **sources**: Close inner generators when sync batches or changes stop early ([`d4b76cb`](https://github.com/dorel14/whoosh-ng/commit/d4b76cba563e552eb0c4e509cc0a8504ce8b8b07))
+
+- **sources**: List iterable types in the unsupported-type error ([`db4485c`](https://github.com/dorel14/whoosh-ng/commit/db4485c0406a677cc821dece60558d7b656b936a))
+
+- **views**: Drop stale copies of rejected updates and lock QualityReport ([`9ce3c22`](https://github.com/dorel14/whoosh-ng/commit/9ce3c224394124ed9c7594de8f5969eca83b016d))
+
+- **views**: Refuse exclude in contract mode and convert FieldSpec defaults ([`d51ed3c`](https://github.com/dorel14/whoosh-ng/commit/d51ed3c7df43b1c1b3ab58fb5143bc39d5cdc22e))
+
+### Documentation
+
+- Add the 7.0 migration guide ([`b87cc71`](https://github.com/dorel14/whoosh-ng/commit/b87cc716d0352dc443c4a3bcc2dbf89ecd8d99d1))
+
+- Auto-update llms context files [skip ci] ([`b6a67ef`](https://github.com/dorel14/whoosh-ng/commit/b6a67ef9c5cbb89f5bfecb6117d8d332d8dfedf9))
+
+- Auto-update llms context files [skip ci] ([`cbe9b94`](https://github.com/dorel14/whoosh-ng/commit/cbe9b9470c28487e7fc5613c5b33a36eece03859))
+
+- Auto-update llms context files [skip ci] ([`cfd5c51`](https://github.com/dorel14/whoosh-ng/commit/cfd5c5181c322185936f2d62176689b6f74f56f8))
+
+- Auto-update llms context files [skip ci] ([`63cd59f`](https://github.com/dorel14/whoosh-ng/commit/63cd59f2452139b817e41ef24fb398345d3c885c))
+
+- Auto-update llms context files [skip ci] ([`51709d3`](https://github.com/dorel14/whoosh-ng/commit/51709d3828c7639136a48186ebd7c1fc6fc30b5c))
+
+- Auto-update llms context files [skip ci] ([`5bb77b3`](https://github.com/dorel14/whoosh-ng/commit/5bb77b3b159738ea2cce0f59f519fb48c16a0bef))
+
+- Auto-update llms context files [skip ci] ([`a6f2404`](https://github.com/dorel14/whoosh-ng/commit/a6f2404b16bd0f58c4466f73a177f3d98c874aa9))
+
+- Auto-update llms context files [skip ci] ([`b8ff6a9`](https://github.com/dorel14/whoosh-ng/commit/b8ff6a94997e644f7589d01343012b6858855b0f))
+
+- Auto-update llms context files [skip ci] ([`a690e75`](https://github.com/dorel14/whoosh-ng/commit/a690e75b972b863b79ab0b3fcc651b01737e68d7))
+
+- Auto-update llms context files [skip ci] ([`75f9abe`](https://github.com/dorel14/whoosh-ng/commit/75f9abed12494d1f25259bdcad9bd6d3d8384b5b))
+
+- Auto-update llms context files [skip ci] ([`848de32`](https://github.com/dorel14/whoosh-ng/commit/848de32720f34757a482c008a5ee06f37933af6d))
+
+- Auto-update llms context files [skip ci] ([`0a1b420`](https://github.com/dorel14/whoosh-ng/commit/0a1b42039ca44cc6f33fd564310349fda685d756))
+
+- Auto-update llms context files [skip ci] ([`bfce02c`](https://github.com/dorel14/whoosh-ng/commit/bfce02cf405ee34e30e72e42b0a843b218f35f66))
+
+- Auto-update llms context files [skip ci] ([`6be318c`](https://github.com/dorel14/whoosh-ng/commit/6be318cf0b89c2f0f0e959c7ab38af4b0c52fdd8))
+
+- Auto-update llms context files [skip ci] ([`694f584`](https://github.com/dorel14/whoosh-ng/commit/694f5844704fe1728b25e7be853d7abc119b1ccf))
+
+- Auto-update llms context files [skip ci] ([`56cf0c2`](https://github.com/dorel14/whoosh-ng/commit/56cf0c2d6c4e81f8d31853fe4f6cf9cef18f560a))
+
+- **backends**: Mark whoosh.backends as experimental ([`9734f41`](https://github.com/dorel14/whoosh-ng/commit/9734f41cedb2dd01564de6b6c834196782163765))
+
+- **searching**: Explain the filter cache locking and the legacy _filter_cache ([`1542ea6`](https://github.com/dorel14/whoosh-ng/commit/1542ea6f0df80a5107f6702891c4466b9961364a))
+
+### Features
+
+- **analysis**: Add a CJK bigram tokenizer and analyzer ([`28865f4`](https://github.com/dorel14/whoosh-ng/commit/28865f48f633a247839f894372fb7267cf917042))
+
+- **analysis**: Track stemming-library versions, add snowballstemmer backend ([`d77bcc1`](https://github.com/dorel14/whoosh-ng/commit/d77bcc18975a7a25bcbf8828f656d680348ad170))
+
+- **api**: Serve a SearchHub over HTTP with create_hub_app ([`fc1ecf6`](https://github.com/dorel14/whoosh-ng/commit/fc1ecf64363f9bc34ea77fb2973de5deab786e88))
+
+- **cache**: CacheBackend, MemoryCacheBackend, CacheRegistry and embedding cache ([`177ee5d`](https://github.com/dorel14/whoosh-ng/commit/177ee5d9a51423c156538305156ece94b3cbd2f6))
+
+- **cache**: Optional RedisCacheBackend ([`9378b3d`](https://github.com/dorel14/whoosh-ng/commit/9378b3d6a9ac12dcd2cb3207ca809cf284e15985))
+
+- **data-sources**: IterableSource and AsyncIterableSource for application-fed rows ([`d9263b1`](https://github.com/dorel14/whoosh-ng/commit/d9263b1608fc20fb839e1c0e2e611b36ac350e29))
+
+- **embeddings**: Default LibEmbeddingProvider to quantization="auto" ([`3125fcf`](https://github.com/dorel14/whoosh-ng/commit/3125fcf2e4f392db2ee1a5c8c91114af123a6189))
+
+- **indexing**: Add commit() and async single-document writer methods ([`a767c54`](https://github.com/dorel14/whoosh-ng/commit/a767c54eceffe18c5d60f24c48ff75fc7d1689b5))
+
+- **indexing**: Add_document, update_document and delete_document on BatchIndexWriter ([`2fb073d`](https://github.com/dorel14/whoosh-ng/commit/2fb073d9f7bbf3946164c83724136d3123fb5e2d))
+
+- **lang**: Align Finnish, Hungarian and Spanish Snowball ports (version 3) ([`7479b8a`](https://github.com/dorel14/whoosh-ng/commit/7479b8a64814dede3555a3e91e111ba506d208b1))
+
+- **lang**: Version the Snowball ports so existing indexes keep their stems ([`77da664`](https://github.com/dorel14/whoosh-ng/commit/77da664f9e9f8cf25b9a7df4ccfe2fac82b0ac23))
+
+- **query**: Rank prefix, wildcard, regex and fuzzy queries by default ([`e0def23`](https://github.com/dorel14/whoosh-ng/commit/e0def23236de4927727f65267ee25ad63a090758))
+
+- **search**: Explain hits and count facets across indexes ([`0270491`](https://github.com/dorel14/whoosh-ng/commit/0270491b90b367da4a9e31a9ec9c3c4d7c44f39b))
+
+- **searching**: Add MultiIndexSearcher with rank fusion across indexes ([`ca6b257`](https://github.com/dorel14/whoosh-ng/commit/ca6b257ee36b24de137481d0f03ef76d703674a1))
+
+- **searching**: Add SearchHub registry with collections and discovery ([`736c130`](https://github.com/dorel14/whoosh-ng/commit/736c13091f6064725764e372bd7863f4a2554d4b))
+
+- **searching**: Explain how a document's score is built ([`149f48f`](https://github.com/dorel14/whoosh-ng/commit/149f48f2915b4d40d052b7726e9329aefeee1362))
+
+- **views**: Add FieldSpec contracts, schema modes and a quality report ([`5bde75d`](https://github.com/dorel14/whoosh-ng/commit/5bde75ded665d5d2a0e3ea51ec44a8d551d298d0))
+
+- **views**: Detect schema drift before an incremental refresh ([`71f8dc2`](https://github.com/dorel14/whoosh-ng/commit/71f8dc2b1524aff11655fbac45b749712fbccbb3))
+
+### Performance Improvements
+
+- Faster conjunctions, indexing and vector adds ([`4dde62f`](https://github.com/dorel14/whoosh-ng/commit/4dde62f098ef234fb4134960d68d900031283cc8))
+
+- Preload wide scored ORs, lighter hybrid fusion, benchmark suite ([`ebbdc9f`](https://github.com/dorel14/whoosh-ng/commit/ebbdc9f401683432df541c2e1a82b1ff69df54a4))
+
+- **analysis**: Precompile the is_cjk pattern ([`a43034f`](https://github.com/dorel14/whoosh-ng/commit/a43034ffbe469d81bf13fe4488c442bc0c919b29))
+
+- **api**: Reuse one searcher per thread in the FastAPI and admin apps ([`e5d3a2c`](https://github.com/dorel14/whoosh-ng/commit/e5d3a2c0b7192169331bb0f63e313779950d65ad))
+
+- **cache**: Batched get_many/set_many; cache benchmark workload ([`1ae192f`](https://github.com/dorel14/whoosh-ng/commit/1ae192f9361862430a1eece5cad6e94a56faa7d6))
+
+- **filedb**: Copy-free readinto, idempotent close for _ViewReader ([`8fb9b0a`](https://github.com/dorel14/whoosh-ng/commit/8fb9b0a55bbc1f686f0692c6253974975896721e))
+
+- **filedb**: Read compound segment files in place instead of copying them ([`18f0d46`](https://github.com/dorel14/whoosh-ng/commit/18f0d467e6ac58a8fb49cecfd5e5e225f9c070d7))
+
+- **formats**: Single-byte fast path when decoding positions ([`1621e8f`](https://github.com/dorel14/whoosh-ng/commit/1621e8f1364a53b00780e5d75f3302146131c5d3))
+
+- **matching**: Cache block-quality support, fast exact phrases ([`9c135e2`](https://github.com/dorel14/whoosh-ng/commit/9c135e2fde8543d0741521ea4cb85f9812cb1330))
+
+- **search**: AND NOT via AndNotMatcher, direct field length lookup in scorers ([`dd72627`](https://github.com/dorel14/whoosh-ng/commit/dd7262751622638d876c0eec0e030fcb067f0c34))
+
+- **searching**: Cache filter doc sets per searcher ([`251706c`](https://github.com/dorel14/whoosh-ng/commit/251706c597d5b3f772fb9cd81791a326fee76b24))
+
+- **writing**: Stream merged segments instead of re-sorting their postings ([`208b1f7`](https://github.com/dorel14/whoosh-ng/commit/208b1f788eeaeb07968a1502d359431ffc7d1b3b))
+
+### Breaking Changes
+
+- **query**: Prefix, Wildcard, Regex and FuzzyTerm now default to constantscore=False. On indexes of up to 5000 documents (and for expansions over 1024 terms) their hits used to all score 1.0; they are now ranked by the searcher's weighting. Matched documents are unchanged. Pass constantscore=True to get a constant score (the query boost).
+
+---
+
+**Detailed Changes**: [v6.0.0...v7.0.0](https://github.com/dorel14/whoosh-ng/compare/v6.0.0...v7.0.0)
+
+### Commits
+
+### Documentation
+
+- mark whoosh.backends as experimental
+- auto-update llms context files [skip ci]
+- explain the filter cache locking and the legacy _filter_cache
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- add the 7.0 migration guide
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Performance Improvements
+
+- faster conjunctions, indexing and vector adds
+- single-byte fast path when decoding positions
+- cache block-quality support, fast exact phrases
+- preload wide scored ORs, lighter hybrid fusion, benchmark suite
+- stream merged segments instead of re-sorting their postings
+- read compound segment files in place instead of copying them
+- cache filter doc sets per searcher
+- copy-free readinto, idempotent close for _ViewReader
+- reuse one searcher per thread in the FastAPI and admin apps
+- AND NOT via AndNotMatcher, direct field length lookup in scorers
+- batched get_many/set_many; cache benchmark workload
+- precompile the is_cjk pattern
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge dev into perf/search-indexing
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- v7.0.0 [skip ci]
+
+### CI/CD
+
+- add manual PyPI publish workflow for an existing tag
+- push release commit and tag with GH_TOKEN when set
+
+### Other
+
+- Merge pull request #500 from dorel14/ci/publish-pypi
+- Merge pull request #501 from dorel14/ci/release-gh-token
+- Merge pull request #503 from dorel14/fix/upgrade-test-release
+- Merge pull request #502 from dorel14/dev
+- feat(query)!: rank prefix, wildcard, regex and fuzzy queries by default
+- Merge pull request #498 from dorel14/perf/search-indexing
+- Merge pull request #496 from dorel14/docs/backends-experimental
+- Merge pull request #505 from dorel14/perf/merge-streaming
+- Merge pull request #507 from dorel14/fix/app-search-closed-searcher
+- Merge pull request #506 from dorel14/perf/zero-copy-buffer
+- Merge pull request #508 from dorel14/perf/filter-cache
+- Merge pull request #509 from dorel14/build/release-uv-lock
+- Merge pull request #510 from dorel14/fix/app-thread-local-searcher
+- Merge pull request #511 from dorel14/perf/api-thread-searchers
+- Merge pull request #512 from dorel14/feat/embeddings-auto-quantization
+- Merge pull request #513 from dorel14/perf/field-length-lookup
+- Merge pull request #515 from dorel14/test/coverage-round3
+- Merge pull request #514 from dorel14/test/coverage-round2
+- Merge pull request #516 from dorel14/feat/cache-backend
+- Merge pull request #517 from dorel14/feat/cache-redis
+- Merge 462b2ce70efda667990312e1be498dca9836c2e2 into 848de32720f34757a482c008a5ee06f37933af6d
+- Merge pull request #518 from dorel14/test/coverage-round4
+- Merge remote-tracking branch 'origin/dev' into test/coverage-round5
+- Merge remote-tracking branch 'origin/dev' into fix/legacy-bugs
+- Merge remote-tracking branch 'origin/fix/legacy-bugs' into fix/legacy-bugs
+- Merge pull request #519 from dorel14/perf/bench-cache
+- Merge pull request #522 from dorel14/test/coverage-sqlalchemy
+- Merge origin/dev into test/coverage-round6
+- Merge pull request #520 from dorel14/fix/legacy-bugs
+- Merge pull request #521 from dorel14/test/coverage-round5
+- Merge pull request #523 from dorel14/test/coverage-round6
+- Merge pull request #524 from dorel14/test/unskip-embedding-opts
+- Merge origin/dev into fix/snowball-v3
+- Merge pull request #525 from dorel14/test/coverage-snowball
+- Merge pull request #528 from dorel14/fix/modern-analyzer-kwargs
+- Merge origin/dev into fix/snowball-v3
+- Merge pull request #526 from dorel14/fix/snowball-v3
+- Merge pull request #529 from dorel14/feat/cjk-bigram-tokenizer
+- Merge pull request #531 from dorel14/feat/batch-writer-add-document
+- Merge origin/dev
+- Merge origin/dev into feat/stemmer-lib-versions
+- Merge pull request #527 from dorel14/feat/stemmer-lib-versions
+- Merge pull request #530 from dorel14/test/coverage-core-search
+- Merge pull request #535 from dorel14/feat/async-writer-single-docs
+- Merge origin/dev
+- Merge origin/dev
+- Merge origin/dev
+- Merge origin/dev
+- Merge feat/multi-index-search
+- Merge pull request #532 from dorel14/feat/iterable-sources
+- Merge pull request #533 from dorel14/feat/schema-contract
+- Merge pull request #536 from dorel14/feat/explain-score
+- Merge pull request #537 from dorel14/feat/multi-index-search
+- Merge origin/dev
+- Merge origin/dev
+- Merge pull request #534 from dorel14/feat/schema-drift
+- Merge pull request #538 from dorel14/feat/search-hub
+- Merge 0270491b90b367da4a9e31a9ec9c3c4d7c44f39b into 63cd59f2452139b817e41ef24fb398345d3c885c
+- Merge fc1ecf64363f9bc34ea77fb2973de5deab786e88 into 63cd59f2452139b817e41ef24fb398345d3c885c
+- Merge origin/dev
+- Merge pull request #539 from dorel14/feat/multi-index-explain-facets
+- Merge origin/dev
+- Merge remote branch
+- Merge f9562f336038df3d79050d5767ff65bd0fa2f7bd into cfd5c5181c322185936f2d62176689b6f74f56f8
+- Merge pull request #540 from dorel14/feat/multi-index-fastapi
+- Merge pull request #504 from dorel14/feat/multiterm-scoring
+- Merge pull request #541 from dorel14/dev
+
+### Tests
+
+- compare the upgraded index release with whoosh.__version__
+- pick the merge path per writer, not on the class
+- cover quantization=None deferring to libembedding
+- cover whoosh.automata.fst; omit packaged benchmark scripts
+- cover the whoosh_modern.profiling package
+- raise coverage gate to 75 % (total 77 %)
+- cover matching, idsets, columns and filetables
+- cover scoring, fsa, codec base, filedb and index
+- raise coverage of SQL, SQLAlchemy and async SQLAlchemy sources
+- coverage round 6 (base85, externalsort, models.auto, schema optimization, Snowball) and bug fixes
+- run the NumpyProvider lazy consolidation test, drop an empty placeholder
+- characterize French, Finnish, Hungarian, Italian, Spanish Snowball stemmers
+- load the stemmer through one helper
+- check old pickled stemmers without relying on bound-method internals
+- cover all posting formats
+- cover SegmentReader and EmptyReader
+- cover facets, categorizers and facet maps
+- cover syntax tree nodes and operators
+- reopen an index with a custom provider after register_safe_module
+- assert real paths and exact buckets in facet and syntax tests
+
+### Bug Fixes
+
+- keep search results readable after search()
+- one searcher per thread in SearchApplication
+- close-safe ThreadLocalSearchers, keep kwargs on reopen
+- AndNotMatcher excluded its first document only on equal start ids
+- FST cursor skip_to, stale accept values, add_spelling on W3
+- keep profiled documents, copy reused tokens, DATETIME branch
+- DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
+- process memory fallbacks; share copy_token
+- build registry backends outside the lock; document shared values
+- stream Redis clear/stats, type the client, pin redis<9
+- DFree, PositionBoostWeighting and Index.asearch
+- asearch opens, searches and registers cleanup in one worker call
+- CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
+- RoaringIdSet add/find/iter, MultiIdSet membership, ReverseIdSet.last
+- cdb_hash on bytes, fielded ranges and closest_term
+- generic skip_to, insert validation, falsy FST values
+- FSA operations on NFAs, dead ends, union and minimize
+- SubFile seek-from-end and subset, CompoundStorage repr, OverlayStorage index
+- repair legacy W2 codec paths found by new tests
+- parquet fallback works with polars and empty files
+- fst Cursor.skip_to returns a bool like BaseCursor.skip_to
+- spelling suggestions on W2 segments fall back to a term scan
+- incremental SQL queries keep working with ORDER BY
+- drop unreachable int branch in W2 OLD_NUMERIC
+- pass an int to bytes() in FSA path building
+- stemmer instances pickled without legacy keep their old stems
+- accept Whoosh kwargs in modern analyzers used as schema analyzers
+- keep every token in cached and multilingual analyzers
+- fix inverted subscript when combining overlapping Characters postings
+- use 'other' key for unmatched docs in overlapping QueryFacet and handle missing vectors
+- repair GroupNode.apply, node_after off-by-one and ErrorNode without node
+- drop stale copies of rejected updates and lock QualityReport
+- close inner generators when sync batches or changes stop early
+- refuse exclude in contract mode and convert FieldSpec defaults
+- list iterable types in the unsupported-type error
+- explain three-clause and scaled Or queries correctly
+- search a repeated index name only once
+- keep auto_discover going when one index fails to open
+- read hub weights from one snapshot and key facets by JSON text
+
+### Build System
+
+- refresh uv.lock in the release commit
+
+### Features
+
+- default LibEmbeddingProvider to quantization="auto"
+- CacheBackend, MemoryCacheBackend, CacheRegistry and embedding cache
+- optional RedisCacheBackend
+- version the Snowball ports so existing indexes keep their stems
+- align Finnish, Hungarian and Spanish Snowball ports (version 3)
+- track stemming-library versions, add snowballstemmer backend
+- add a CJK bigram tokenizer and analyzer
+- add_document, update_document and delete_document on BatchIndexWriter
+- IterableSource and AsyncIterableSource for application-fed rows
+- add FieldSpec contracts, schema modes and a quality report
+- detect schema drift before an incremental refresh
+- add commit() and async single-document writer methods
+- explain how a document's score is built
+- add MultiIndexSearcher with rank fusion across indexes
+- add SearchHub registry with collections and discovery
+- explain hits and count facets across indexes
+- serve a SearchHub over HTTP with create_hub_app
+
+### Code Refactoring
+
+- share Redis TTL conversion between set and set_many
+- use super() for the terms_within fallback
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.0.0)
+
+## v6.0.0 (2026-12-10)
+**Tag**: `v6.0.0`
+
+### Bug Fixes
+
+- 11 bugs révélés par les tests de couverture
+  ([`dd33438`](https://github.com/dorel14/whoosh-ng/commit/dd33438c167e5d2040c9a3afbd533feec39d5a57))
+
+- Ajout ignores pyright sur imports privés dans modern_builder
+  ([`856b6df`](https://github.com/dorel14/whoosh-ng/commit/856b6df0c0d53a3deffbfee61b7267fcecbf5229))
+
+- Corriger les erreurs pyright restantes dans whoosh_modern et les tests d'analyse
+  ([`5fa9109`](https://github.com/dorel14/whoosh-ng/commit/5fa910971531c37918639ccc09646e75d70d3c43))
+
+- Fix remove() zip length bug; restore download=true to satisfy tests
+  ([`d1773bf`](https://github.com/dorel14/whoosh-ng/commit/d1773bfe77c7efb6fc6e31cd119df80ca93b5d86))
+
+- Remove download=true query param in model URLs; use SchemaDiscovery.from_result_set
+  ([`cdf9e64`](https://github.com/dorel14/whoosh-ng/commit/cdf9e64e3aafb21701ca0dc5b881d2aa10abe1dd))
+
+- Remove unused sample_rows to satisfy pyright reportUnusedVariable
+  ([`937457a`](https://github.com/dorel14/whoosh-ng/commit/937457a1a051c08401a9958725b503d4af5d6da6))
+
+- 🐛 Corriger les références de classe et les chemins d'accès dans les stemmers
+  ([`cdfe2b9`](https://github.com/dorel14/whoosh-ng/commit/cdfe2b98735214c2e0fc2e5db6440cbb7835d7af))
+
+- **admin**: Conserver les synonymes entre les requêtes
+  ([`862211b`](https://github.com/dorel14/whoosh-ng/commit/862211b1e2b8a75ff30f917decb30206dbd89e99))
+
+- **async**: AsyncWriter ne perd plus les écritures pendant le commit
+  ([`f15d931`](https://github.com/dorel14/whoosh-ng/commit/f15d931b42a3d4c764111bc17e89b5cb1c253122))
+
+- **ci**: Ajouter `embeddings` aux dépendances d'installation
+  ([`4619712`](https://github.com/dorel14/whoosh-ng/commit/4619712bbcdd824a31147a7b8932543141555351))
+
+- **ci**: Récupérer le diff de PR via l'API GitHub avec l'en-tête diff
+  ([`60b0dfc`](https://github.com/dorel14/whoosh-ng/commit/60b0dfcebfdb9159511415433e2fb04b19d0d2d1))
+
+- **concurrency**: Rendre verrous, hooks et registres thread-safe
+  ([`be1923e`](https://github.com/dorel14/whoosh-ng/commit/be1923e3522a74e10bffafa891e31359dff0e087))
+
+- **core**: Fiabiliser refresh, lecture du TOC et libération des segments
+  ([`fdd3033`](https://github.com/dorel14/whoosh-ng/commit/fdd3033a5f8d36248accbd5d282aef214bed5f8b))
+
+- **core**: Ne plus avaler silencieusement les exceptions
+  ([`364af42`](https://github.com/dorel14/whoosh-ng/commit/364af4234fe4c231576af2cd8eea69aba0850ebd))
+
+- **data-sources**: Close async iterators only when they support aclose
+  ([`0da5949`](https://github.com/dorel14/whoosh-ng/commit/0da5949cf55bd2b317d6450349c8e8d2e552c99e))
+
+- **data-sources**: Harden AsyncSQLAlchemySource inputs and watermark
+  ([`d7620ef`](https://github.com/dorel14/whoosh-ng/commit/d7620ef5d713b46f6bb8d5e2fd6c58b85c275474))
+
+- **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
+  ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
+
+- **deps**: Pin opentelemetry-api<1.46 in api extra
+  ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
+
+- **embedding**: Flush partial batch on commit and defer indexing until embedded
+  ([`bdd1369`](https://github.com/dorel14/whoosh-ng/commit/bdd1369df0b0d87485b0b3f5bd4919727feaa658))
+
+- **embeddings**: Prevent single chunk failure aborting entire batch
+  ([`12407ea`](https://github.com/dorel14/whoosh-ng/commit/12407ea1954507a72c9c0ab20c45608f46967774))
+
+- **embeddings**: Reject non-int workers and cache_size with ValueError
+  ([`8aa4f09`](https://github.com/dorel14/whoosh-ng/commit/8aa4f09c0101f0ad29d832a331dc87b8640f28ca))
+
+- **embeddings**: Remove ?download=true suffix from HuggingFace URLs
+  ([`1173811`](https://github.com/dorel14/whoosh-ng/commit/1173811ed5b656020dda938b741a84552a0b73a3))
+
+- **formats**: Decode varint positions whose last byte is "."
+  ([`9fcb1d0`](https://github.com/dorel14/whoosh-ng/commit/9fcb1d06945db77900a535fa7521fc85dda298da))
+
+- **index**: Reader relit le TOC si un commit concurrent a supprimé un segment
+  ([`214279e`](https://github.com/dorel14/whoosh-ng/commit/214279e72728d724b266efe826faf3cbe7ae9fd8))
+
+- **indexing**: Drop colliding document cache in BatchAnalyzer
+  ([`2abb016`](https://github.com/dorel14/whoosh-ng/commit/2abb016dff16a338aefc8f2eb37e6cf33fba1ccd))
+
+- **indexing**: Keep BatchIndexWriter commit-on-exit behaviour
+  ([`a39e54d`](https://github.com/dorel14/whoosh-ng/commit/a39e54d99145acfe509507c3e8a7434d00cd6c01))
+
+- **lang**: Silent B after UMB in Double Metaphone and ISRI suffix order
+  ([`082fb63`](https://github.com/dorel14/whoosh-ng/commit/082fb633b6bc10198171195c30299fda4812ff95))
+
+- **middleware**: Delegate MiddlewareWriter exit to the inner writer
+  ([`a0ba3fe`](https://github.com/dorel14/whoosh-ng/commit/a0ba3fe050baf2d8f6eb1bf4f21867f05d248c1c))
+
+- **middleware**: Drop leftovers after commit and report untracked documents
+  ([`c2dad0f`](https://github.com/dorel14/whoosh-ng/commit/c2dad0f9ed8650bd8b381bd1a2c9345298596ff2))
+
+- **middleware**: Harden CacheMiddleware keys, eviction and threading
+  ([`047e530`](https://github.com/dorel14/whoosh-ng/commit/047e5307036cf995e38ac66c4f05f592974eeac0))
+
+- **middleware**: Keep deferred documents' operation and flush on exit
+  ([`5f8b5e2`](https://github.com/dorel14/whoosh-ng/commit/5f8b5e284356dc91c6d80e2c9c8cf396d0a093c0))
+
+- **observability**: LangDetectProvider et PrometheusMiddleware
+  ([`ed8563a`](https://github.com/dorel14/whoosh-ng/commit/ed8563a006af1182e6ff8164f09c7b82f3aa5ef7))
+
+- **packaging**: Importer whoosh_modern sans extras et tester la wheel
+  ([`ab97f82`](https://github.com/dorel14/whoosh-ng/commit/ab97f82de6e22de9276a81c362aa4d660415ffe1))
+
+- **plugins**: Réparer la découverte des plugins par entry points
+  ([`e40b1af`](https://github.com/dorel14/whoosh-ng/commit/e40b1af694329ceae7fdfdc8e4751f311687b4bf))
+
+- **query-expansion**: Reject non-bool expand kwarg and log skipped contexts
+  ([`b894fce`](https://github.com/dorel14/whoosh-ng/commit/b894fce25d66a16bf052232cfe3a7ac8e2c37754))
+
+- **reranking**: Guard model indexes and lazy model creation
+  ([`275984a`](https://github.com/dorel14/whoosh-ng/commit/275984a39798e589cc07d9e5e9ee3413a11c7f88))
+
+- **reranking**: Type BaseReranker.__enter__ as Self
+  ([`161c1ae`](https://github.com/dorel14/whoosh-ng/commit/161c1aeec32b98f6c6ccad7326def8b71bd018d4))
+
+- **schema**: Colonne sans nom refusée dans from_result_set
+  ([`27f3b41`](https://github.com/dorel14/whoosh-ng/commit/27f3b4125f8c7155a7a949a99becbf6cdf019391))
+
+- **schema_discovery**: Float numtype for mixed int/float samples
+  ([`f0e6ad3`](https://github.com/dorel14/whoosh-ng/commit/f0e6ad39fc1dab63f16e42915efe984edc95064d))
+
+- **security**: Désérialiser schéma et TOC avec un unpickler restreint
+  ([`8d2912c`](https://github.com/dorel14/whoosh-ng/commit/8d2912cef0e21b194e9a97f784ffbc005c7692bf))
+
+- **security**: Formats.py et filedb/misc.py via safe_loads
+  ([`e8a9c20`](https://github.com/dorel14/whoosh-ng/commit/e8a9c20fe60e1ff154416b379b67661002754a54))
+
+- **security**: Postings et champs stockés lus via l'unpickler restreint
+  ([`c9fffab`](https://github.com/dorel14/whoosh-ng/commit/c9fffab0d4cfaea052be8f0b4d2481c70133efd2))
+
+- **security**: Relire les index Whoosh 2.x et bannir pickle de la persistance vectorielle
+  ([`21b0880`](https://github.com/dorel14/whoosh-ng/commit/21b088076281507ab71959f0b779c31eb0585324))
+
+- **security**: Use restricted unpickler in StructFile.read_pickle
+  ([`6def543`](https://github.com/dorel14/whoosh-ng/commit/6def543da23155be15625e57c8a71eede77e319e))
+
+- **sparse**: Thread-safe encoder loading and clearer input errors
+  ([`0f61f73`](https://github.com/dorel14/whoosh-ng/commit/0f61f733b935733ee21be3a9d59e955618666669))
+
+- **test**: Correct default language assertion in test_set_default
+  ([`e9f79c1`](https://github.com/dorel14/whoosh-ng/commit/e9f79c1313e3dac3f8a8eb8c38a92f1a94a0d623))
+
+- **tests**: Baseline de pertinence écrite en LF
+  ([`e92821e`](https://github.com/dorel14/whoosh-ng/commit/e92821e21c96d627c2f675ffe1c9022a3b956cd3))
+
+- **tests**: Import relatif dans le harnais de pertinence
+  ([`b96f435`](https://github.com/dorel14/whoosh-ng/commit/b96f435af1bccdbed9339965b510796878c85b82))
+
+- **types**: Pyright à 0 warning
+  ([`378419d`](https://github.com/dorel14/whoosh-ng/commit/378419dd5ea74032eb520cd97bbbd190464c750a))
+
+- **vector**: Borner k et ef dans HnswlibProvider.search
+  ([`1196de9`](https://github.com/dorel14/whoosh-ng/commit/1196de9f2a0a32d9026181c726c0c1bb6a23fb77))
+
+- **vector**: Remove duplicated module-level code block causing ruff F821/F706 in numpy_provider
+  ([`1b43f11`](https://github.com/dorel14/whoosh-ng/commit/1b43f110769abc11140ebab7f129fa37bc704b10))
+
+### Build System
+
+- **deps**: Exiger libembedding-ng>=1.17.3,<2
+  ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
+
+- **deps**: Require libembedding-ng >=2.0,<3
+  ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
+
+### Documentation
+
+- Add API stability and deprecation policy
+  ([`2e1090d`](https://github.com/dorel14/whoosh-ng/commit/2e1090de7305db1562d308fd9cef9539b06356b3))
+
+- Add security guide and refresh migration guide
+  ([`827395b`](https://github.com/dorel14/whoosh-ng/commit/827395b7560f2940364b7ef2afff764cb9609306))
+
+- Ajouter CLAUDE.md, corriger AGENTS.md et retirer precommit.log
+  ([`96355f4`](https://github.com/dorel14/whoosh-ng/commit/96355f49f5c8444554e45495da52d5a78b4498f8))
+
+- Auto-update llms context files [skip ci]
+  ([`ef43b89`](https://github.com/dorel14/whoosh-ng/commit/ef43b89733409e6465b400b73c46417f00b8c5c4))
+
+- Auto-update llms context files [skip ci]
+  ([`0c8a766`](https://github.com/dorel14/whoosh-ng/commit/0c8a766390408f7c2e3af5c83aa219aa0d3fce02))
+
+- Auto-update llms context files [skip ci]
+  ([`21eaa92`](https://github.com/dorel14/whoosh-ng/commit/21eaa92e4ef0b13c4067f6eecd59a454deec2dbd))
+
+- Auto-update llms context files [skip ci]
+  ([`d11ee72`](https://github.com/dorel14/whoosh-ng/commit/d11ee7295f6ed01a2df368ecf6e5ce55ad472736))
+
+- Auto-update llms context files [skip ci]
+  ([`5edaee1`](https://github.com/dorel14/whoosh-ng/commit/5edaee16c5c1eafe33adb2c3ac3cc13b56242d71))
+
+- Auto-update llms context files [skip ci]
+  ([`f028a11`](https://github.com/dorel14/whoosh-ng/commit/f028a1111a83f3750f37ae03c6e53a5531b74013))
+
+- Auto-update llms context files [skip ci]
+  ([`e5469e0`](https://github.com/dorel14/whoosh-ng/commit/e5469e05d6b1e30e55e27705280ecf4fb0e513a5))
+
+- Auto-update llms context files [skip ci]
+  ([`1dde452`](https://github.com/dorel14/whoosh-ng/commit/1dde45281aae6b81a8376d897c463d62237df7e0))
+
+- Auto-update llms context files [skip ci]
+  ([`6059d89`](https://github.com/dorel14/whoosh-ng/commit/6059d896b7bedf7bbafa8f88493798b33ed114ff))
+
+- Auto-update llms context files [skip ci]
+  ([`d7c6989`](https://github.com/dorel14/whoosh-ng/commit/d7c698931a8f1bbaac78d74aa2643f8950dec6b2))
+
+- Auto-update llms context files [skip ci]
+  ([`6817f11`](https://github.com/dorel14/whoosh-ng/commit/6817f11d39025968cbb7a13a9c21a0a6349061b0))
+
+- Auto-update llms context files [skip ci]
+  ([`d39e313`](https://github.com/dorel14/whoosh-ng/commit/d39e3138825c7cdc9585949de5847c9dcad9fc7e))
+
+- Auto-update llms context files [skip ci]
+  ([`b212562`](https://github.com/dorel14/whoosh-ng/commit/b2125622e39752c77dc5a83d6eb9eeea2764291f))
+
+- Auto-update llms context files [skip ci]
+  ([`3e84d26`](https://github.com/dorel14/whoosh-ng/commit/3e84d2667141f5c25daa5b0a0a360ad342794b91))
+
+- CHANGELOG de la vague compatibilité, schéma et observabilité
+  ([`0d63303`](https://github.com/dorel14/whoosh-ng/commit/0d6330306836d23ec80f98b9bee6beb473fe6fd3))
+
+- CHANGELOG des lots robustesse, packaging et embeddings
+  ([`88340d9`](https://github.com/dorel14/whoosh-ng/commit/88340d994919b8f924857bf181cbe7ce70bdf984))
+
+- CHANGELOG et pièges CI/EOL dans CLAUDE.md
+  ([`593bbe0`](https://github.com/dorel14/whoosh-ng/commit/593bbe0716d13ee8ce3e29ac4239fd200edfbf7f))
+
+- Update changelog and API docs [skip ci]
+  ([`d2be205`](https://github.com/dorel14/whoosh-ng/commit/d2be205ac0506de3c288bedd993eb9214cc0f662))
+
+- Update French changelog translation [skip ci]
+  ([`2df9baf`](https://github.com/dorel14/whoosh-ng/commit/2df9bafea98e2fc92f98709dffe6ea21cf7ba432))
+
+- Update French changelog translation [skip ci]
+  ([`98f16a8`](https://github.com/dorel14/whoosh-ng/commit/98f16a84d62564aa4197cd3aad875d5581160977))
+
+- **claude**: Pièges et gates à jour
+  ([`15848fb`](https://github.com/dorel14/whoosh-ng/commit/15848fb59dd57f5812da69ae5e4b3071baf4dd80))
+
+- **install**: Extras réels, postgres documenté
+  ([`c332cfd`](https://github.com/dorel14/whoosh-ng/commit/c332cfdf1005f9a9037e47356e560e789989c40f))
+
+- **query-expansion**: Note that added terms bypass the analyzer
+  ([`b10ff50`](https://github.com/dorel14/whoosh-ng/commit/b10ff50a94b68f4e08a90bed4b3657c8486527e8))
+
+- **reranking**: Add EN/FR reranking guide
+  ([`60345d6`](https://github.com/dorel14/whoosh-ng/commit/60345d654d6c619cc61391c1eb01419fdad8ea18))
+
+- **reranking**: Refer to libembedding-ng in messages and docstrings
+  ([`1ce6a60`](https://github.com/dorel14/whoosh-ng/commit/1ce6a60567645ae3cb8ce7c3baf9e6f3dc23f9f9))
+
+### Features
+
+- **api**: Authentification et garde-fous pour FastAPI et l admin
+  ([`6bfca10`](https://github.com/dorel14/whoosh-ng/commit/6bfca10fe47ef362385ec36a0d68c793941bb95f))
+
+- **api**: Declare explicit public API with __all__
+  ([`7e3707d`](https://github.com/dorel14/whoosh-ng/commit/7e3707dba339b598111cb7fed1880f5ee48bf2f2))
+
+- **config**: Make embeddings opt-in in WhooshNGConfig
+  ([`7d2e855`](https://github.com/dorel14/whoosh-ng/commit/7d2e855976e55f6653350f2b624bb66505591586))
+
+- **data-sources**: Async bridge, aindex and SearchView async API
+  ([`cdd154a`](https://github.com/dorel14/whoosh-ng/commit/cdd154a0e7102bebd56fe11b529c044fbf036ba2))
+
+- **data-sources**: CDC change events with soft-delete propagation
+  ([`f4d2b05`](https://github.com/dorel14/whoosh-ng/commit/f4d2b05420de126faca2afb0f381376e06f2564d))
+
+- **data-sources**: Native async SQLAlchemy source (AsyncSQLAlchemySource)
+  ([`07e2362`](https://github.com/dorel14/whoosh-ng/commit/07e236217011c7180d93b04745f3de08175d9e0d))
+
+- **embeddings**: Exposer les options de libembedding-ng 1.17
+  ([`a4808ed`](https://github.com/dorel14/whoosh-ng/commit/a4808edb22bddaffe095350d12918f01a6a4582a))
+
+- **embeddings**: Libembedding worker pool, native cache and auto model
+  ([`b97321e`](https://github.com/dorel14/whoosh-ng/commit/b97321ef684a4868320f5db94282f88b12506d07))
+
+- **embeddings**: Use libembedding-ng 2.1 pool options and cached auto selection
+  ([`6275533`](https://github.com/dorel14/whoosh-ng/commit/6275533ae9762a3ccb98a4903ebc4395077baa62))
+
+- **fastapi**: Timeout de recherche et erreurs JSON stables
+  ([`214c516`](https://github.com/dorel14/whoosh-ng/commit/214c5160a9037391187aaff5c5614e375c2ad052))
+
+- **index**: Option recover pour un TOC corrompu
+  ([`a101881`](https://github.com/dorel14/whoosh-ng/commit/a1018819785141cdba3081d5cc30b31865f50dfc))
+
+- **indexing**: Upsert et suppression dans BatchIndexWriter
+  ([`ebf0840`](https://github.com/dorel14/whoosh-ng/commit/ebf0840bf613279d509ca045599c88380e29a0fb))
+
+- **profiling**: ExpansionProfiler for query expansion (QE-4)
+  ([`d6eb988`](https://github.com/dorel14/whoosh-ng/commit/d6eb988c4fb5a47f9b9049e424242740209f4cdb))
+
+- **query-expansion**: Dictionary, PRF and multi-source query expansion
+  ([`93cc1d4`](https://github.com/dorel14/whoosh-ng/commit/93cc1d4d7a53a835bf18a5fb5c5d2e77cb4da972))
+
+- **query-expansion**: Expansion middleware and presets (QE-1)
+  ([`32ca314`](https://github.com/dorel14/whoosh-ng/commit/32ca314d03a0f1ecc75306a76a2a978588bcd009))
+
+- **reranking**: Add BaseReranker and LibEmbeddingReranker with HybridSearcher hook
+  ([`4d08e13`](https://github.com/dorel14/whoosh-ng/commit/4d08e13029ae36031c5fb6c109402147ac485aa0))
+
+- **schema**: Contrat de schéma, conversion des valeurs et détection de dérive
+  ([`bb5cc65`](https://github.com/dorel14/whoosh-ng/commit/bb5cc65faf556156b647db89499de9dc029ecd53))
+
+- **schema_discovery**: Field options for from_sample
+  ([`d1a5091`](https://github.com/dorel14/whoosh-ng/commit/d1a5091040589766e2b4b519a57f31ab584c62dc))
+
+- **sparse**: SPLADE-style sparse retrieval on the inverted index (VEC-4)
+  ([`502e591`](https://github.com/dorel14/whoosh-ng/commit/502e591ff69ec0ee7348df4c7693af054071dd7a))
+
+- **upgrade**: Outil de mise à niveau d'index (UPG-1)
+  ([`2c56155`](https://github.com/dorel14/whoosh-ng/commit/2c56155ff7f8fc885400ad324da7ec6ce46af47c))
+
+### Refactoring
+
+- Remove dead Whoosh 1.x storage island and vendored pyparsing
+  ([`2f16b46`](https://github.com/dorel14/whoosh-ng/commit/2f16b469983fe98ba8a00ba92d5ea3c14646021f))
+
+### Breaking Changes
+
+- Whoosh.support.pyparsing, whoosh.support.bitvector, whoosh.automata.reg and the Whoosh 1.x filedb
+  modules (fileindex, filereading, filewriting, filepostings, pools, gae) are removed. They were
+  unused internal modules.
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply ruff format to sqlite.py
+- normaliser les fins de ligne en LF via .gitattributes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge master into dev [skip ci]
+- declare Apache-2.0 for vendored Snowball stemmers
+- ignorer le cache local Serena
+- reconcile roadmap statuses and pre-release hygiene
+- v6.0.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- clarify batch_size is metadata only (not auto-split)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- ajouter CLAUDE.md, corriger AGENTS.md et retirer precommit.log
+- auto-update llms context files [skip ci]
+- CHANGELOG et pièges CI/EOL dans CLAUDE.md
+- auto-update llms context files [skip ci]
+- CHANGELOG des lots robustesse, packaging et embeddings
+- auto-update llms context files [skip ci]
+- CHANGELOG de la vague compatibilité, schéma et observabilité
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- extras réels, postgres documenté
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- update French changelog translation [skip ci]
+- update French changelog translation [skip ci]
+- auto-update llms context files [skip ci]
+- add API stability and deprecation policy
+- add security guide and refresh migration guide
+- pièges et gates à jour
+- refer to libembedding-ng in messages and docstrings
+- add EN/FR reranking guide
+- note that added terms bypass the analyzer
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- resolve ruff and pyright errors across tests, benchmark, scripts and stress
+- use batch_size to auto-split large batches; count sub-batches correctly
+- correct default language assertion in test_set_default
+- remove duplicated module-level code block causing ruff F821/F706 in numpy_provider
+- remove download=true query param in model URLs; use SchemaDiscovery.from_result_set
+- prevent single chunk failure aborting entire batch
+- fix remove() zip length bug; restore download=true to satisfy tests
+- flush partial batch on commit and defer indexing until embedded
+- remove ?download=true suffix from HuggingFace URLs
+- remove unused sample_rows to satisfy pyright reportUnusedVariable
+- récupérer le diff de PR via l'API GitHub avec l'en-tête diff
+- ajouter `embeddings` aux dépendances d'installation
+- 🐛 Corriger les références de classe et les chemins d'accès dans les stemmers
+- corriger les erreurs pyright restantes dans whoosh_modern et les tests d'analyse
+- ajout ignores pyright sur imports privés dans modern_builder
+- borner k et ef dans HnswlibProvider.search
+- ne plus avaler silencieusement les exceptions
+- désérialiser schéma et TOC avec un unpickler restreint
+- réparer la découverte des plugins par entry points
+- rendre verrous, hooks et registres thread-safe
+- conserver les synonymes entre les requêtes
+- fiabiliser refresh, lecture du TOC et libération des segments
+- importer whoosh_modern sans extras et tester la wheel
+- relire les index Whoosh 2.x et bannir pickle de la persistance vectorielle
+- LangDetectProvider et PrometheusMiddleware
+- baseline de pertinence écrite en LF
+- import relatif dans le harnais de pertinence
+- reader relit le TOC si un commit concurrent a supprimé un segment
+- AsyncWriter ne perd plus les écritures pendant le commit
+- float numtype for mixed int/float samples
+- pin opentelemetry-api<1.46 in api extra
+- drop colliding document cache in BatchAnalyzer
+- keep deferred documents' operation and flush on exit
+- use restricted unpickler in StructFile.read_pickle
+- drop leftovers after commit and report untracked documents
+- delegate MiddlewareWriter exit to the inner writer
+- harden CacheMiddleware keys, eviction and threading
+- silent B after UMB in Double Metaphone and ISRI suffix order
+- formats.py et filedb/misc.py via safe_loads
+- pyright à 0 warning
+- 11 bugs révélés par les tests de couverture
+- colonne sans nom refusée dans from_result_set
+- type BaseReranker.__enter__ as Self
+- guard model indexes and lazy model creation
+- reject non-int workers and cache_size with ValueError
+- thread-safe encoder loading and clearer input errors
+- harden AsyncSQLAlchemySource inputs and watermark
+- keep BatchIndexWriter commit-on-exit behaviour
+- reject non-bool expand kwarg and log skipped contexts
+- sample astream_batches-only sources and cancel writer on failed commit
+- decode varint positions whose last byte is "."
+- close async iterators only when they support aclose
+
+### Features
+
+- Implement native `VectorSearcher` for cosine similarity search
+- improve schema discovery using result-set sampling (robust for JOINs/subqueries); honor sample_size
+- authentification et garde-fous pour FastAPI et l admin
+- upsert et suppression dans BatchIndexWriter
+- exposer les options de libembedding-ng 1.17
+- contrat de schéma, conversion des valeurs et détection de dérive
+- timeout de recherche et erreurs JSON stables
+- option recover pour un TOC corrompu
+- field options for from_sample
+- make embeddings opt-in in WhooshNGConfig
+- declare explicit public API with __all__
+- outil de mise à niveau d'index (UPG-1)
+- add BaseReranker and LibEmbeddingReranker with HybridSearcher hook
+- libembedding worker pool, native cache and auto model
+- dictionary, PRF and multi-source query expansion
+- CDC change events with soft-delete propagation
+- native async SQLAlchemy source (AsyncSQLAlchemySource)
+- SPLADE-style sparse retrieval on the inverted index (VEC-4)
+- expansion middleware and presets (QE-1)
+- ExpansionProfiler for query expansion (QE-4)
+- async bridge, aindex and SearchView async API
+- use libembedding-ng 2.1 pool options and cached auto selection
+
+### Other
+
+- Revert "docs(batch-writer): clarify batch_size is metadata only (not auto-split)"
+- Merge branch 'master' into dev
+- style: fix E501 line length violations in benchmark files
+- Update src/whoosh_modern/vector/numpy_provider.py
+- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
+- Merge branch 'chore/production-readiness-p0' into dev
+- Merge branch 'fix/p0-plugins-admin-pickle' into dev
+- Merge branch 'chore/normalize-line-endings' into dev
+- Merge remote-tracking branch 'origin/dev' into dev
+- Merge branch 'fix/p0-7-concurrency-and-upsert' into dev
+- Merge branch 'feat/phase3-5-robustness-build-vec' into dev
+- Merge branch 'feat/wave4-compat-schema-tests' into dev
+- Merge branch 'feat/wave5-quality-gates' into dev
+- Merge origin/dev into dev
+- Merge branch 'feat/wave6-robustness' into dev
+- Merge ea476b55350e97089d5c088b7ec82de24b91954d into 1dde45281aae6b81a8376d897c463d62237df7e0
+- Merge pull request #464 from dorel14/feat/schema-discovery-field-options
+- Merge pull request #463 from dorel14/fix/wave6-followups
+- Merge pull request #462 from dorel14/dev
+- Merge pull request #465 from dorel14/fix/release-commit-step
+- Merge pull request #466 from dorel14/fix/pin-otel-api
+- Merge remote-tracking branch 'origin/dev' into fix/batch-analyzer-cache
+- Merge remote-tracking branch 'origin/dev' into fix/middleware-writer-buffer
+- Merge remote-tracking branch 'origin/dev' into chore/license-apache
+- Merge branch 'fix/middleware-writer-buffer' into refactor/middleware-unify
+- Merge pull request #467 from dorel14/fix/batch-analyzer-cache
+- Merge pull request #470 from dorel14/fix/structfile-restricted-pickle
+- Merge pull request #469 from dorel14/chore/license-apache
+- Merge branch 'fix/middleware-writer-buffer' into refactor/middleware-unify
+- Merge pull request #468 from dorel14/fix/middleware-writer-buffer
+- Merge pull request #471 from dorel14/refactor/middleware-unify
+- Merge pull request #472 from dorel14/test/offline-config-build
+- Merge pull request #473 from dorel14/fix/config-embedding-opt-in
+- refactor!: remove dead Whoosh 1.x storage island and vendored pyparsing
+- Merge pull request #474 from dorel14/chore/libembedding-2-ci-actions
+- Merge pull request #475 from dorel14/docs/api-stability-security
+- Merge pull request #476 from dorel14/refactor/remove-dead-code
+- Merge pull request #477 from dorel14/test/lang-coverage
+- fix(security)!: postings et champs stockés lus via l'unpickler restreint
+- Merge pull request #481 from dorel14/ci/macos-matrix
+- Merge pull request #478 from dorel14/fix/safe-pickle-codecs
+- Merge pull request #480 from dorel14/chore/pyright-claude-md
+- Merge pull request #483 from dorel14/fix/bugs-from-coverage
+- Merge pull request #479 from dorel14/feat/upgrade-index
+- Merge pull request #484 from dorel14/feat/vec5-reranker
+- Merge pull request #485 from dorel14/feat/vec236-libembedding-pool
+- Merge pull request #486 from dorel14/feat/query-expansion
+- Merge pull request #487 from dorel14/feat/cdc-deletions
+- Merge remote-tracking branch 'origin/dev' into feat/splade-sparse
+- Merge pull request #482 from dorel14/test/coverage-zero-modules
+- Merge pull request #488 from dorel14/feat/async-sqlalchemy
+- Merge pull request #489 from dorel14/feat/splade-sparse
+- Merge pull request #491 from dorel14/feat/qe4-expansion-profiler
+- Merge pull request #490 from dorel14/feat/qe1-expansion-middleware
+- Merge pull request #492 from dorel14/feat/async-p3p4
+- Merge pull request #493 from dorel14/feat/libembedding-2.1
+- Merge origin/dev
+- Merge pull request #494 from dorel14/chore/roadmap-issues-triage
+- Merge pull request #497 from dorel14/fix/positions-decoding
+- Merge pull request #499 from dorel14/fix/async-aclose
+- Merge pull request #495 from dorel14/dev
+
+### CI/CD
+
+- fetch PR diff via .diff URL to avoid 406
+- supprimer ci.yml redondant et durcir le job qualité
+- ne publier que depuis un push CI réussi sur master
+- gate de régression des micro-benchmarks
+- revue par fichiers au lieu du diff complet
+- traduction FR déclenchée aussi sur master
+- commit version stamps and skip empty docs commit
+- move GitHub actions off deprecated Node 20 runtimes
+- macOS sur 3.11 et 3.14, annulation des runs de PR obsolètes
+- retries avec backoff sur 429/5xx
+- backoff plafonné à 60 s avec jitter
+
+### Build System
+
+- exiger libembedding-ng>=1.17.3,<2
+- déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
+- couverture réelle et gate fail_under=57
+- CHANGELOG.md généré uniquement par semantic-release
+- require libembedding-ng >=2.0,<3
+
+### Tests
+
+- tests de fumée pour lovins, paicehusk, isri, phonetic, wordnet
+- fixtures d index whoosh-ng 5.3.1, Whoosh 2.7.4 et courant
+- harnais de non-régression NDCG/MRR/Recall
+- tests par propriétés Hypothesis
+- import QueryParser at module level
+- keep the SearchApplication build test offline
+- raise the coverage gate to 62 %
+- cover snowball, isri, dmetaphone and lovins stemmer branches
+- modules peu couverts, couverture 65 % -> 69 %
+
+### Code Refactoring
+
+- one cache, one pipeline, honest error handling
+- mark BatchAnalyzer cache_size as deprecated
+- whoosh.utils déprécié, AsyncWriter documentés
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v6.0.0)
 
 ## v5.4.0 (2026-08-15)
 **Tag**: `v5.4.0`
