@@ -98,6 +98,15 @@ from whoosh.analysis.intraword import (
 )
 from whoosh.analysis.morph import DoubleMetaphoneFilter, PyStemmerFilter, StemFilter
 from whoosh.analysis.ngrams import NgramAnalyzer, NgramFilter, NgramTokenizer, NgramWordAnalyzer
+from whoosh.analysis.segmenters import (
+    ChineseAnalyzer,
+    JanomeTokenizer,
+    JapaneseAnalyzer,
+    JiebaTokenizer,
+    KiwiTokenizer,
+    KoreanAnalyzer,
+    SegmenterVersionWarning,
+)
 from whoosh.analysis.tokenizers import (
     CachedRegexTokenizer,
     CharsetTokenizer,
