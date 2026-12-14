@@ -5,9 +5,34 @@ sidebar_position: 70
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 6.0.
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 7.0.
 
-> **Version cible** : 6.0.0. Voir [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+> **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 7.0
+
+### Changement cassant : requêtes multi-termes classées
+
+`Prefix`, `Wildcard`, `Regex` et `FuzzyTerm` utilisent désormais `constantscore=False` par défaut : les résultats sont classés comme un `OR` des termes développés, sur tous les index. Avant la 7.0, le défaut était `constantscore=True`, mais le score constant ne s'appliquait que sur les petits index (jusqu'à 5000 documents) ou au-delà de 1024 termes développés ; sinon, les résultats étaient quand même classés avec BM25, si bien qu'une même requête se classait différemment selon la taille de l'index.
+
+Pour garder un score constant, passez `constantscore=True`. Il donne maintenant à chaque résultat le boost de la requête, sur tous les index :
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # défaut 7.0 : classé
+flat = Prefix("tags", "lang-", constantscore=True)     # chaque résultat vaut le boost
+```
+
+Les chaînes analysées par `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) suivent le nouveau défaut. Voir [Langage de requête](query.md).
+
+### Autres changements de comportement à vérifier
+
+Ce sont des corrections de bugs, mais les résultats peuvent changer après la mise à jour :
+
+- **Les chaînes de requête cherchent dans tous les champs `TEXT`.** `SearchApplication.search`, `HybridSearcher.search` et l'endpoint `/search` de `whoosh_fastapi` analysaient une chaîne de requête sur le premier champ du schéma par ordre alphabétique seulement. Ils cherchent maintenant dans tous les champs `TEXT` (tous les champs indexés s'il n'y en a aucun). Passez une `Query` déjà analysée pour limiter les champs.
+- **Stemmers Snowball, version 3.** Les nouveaux index utilisent des stemmers alignés sur Snowball 3 (danois, anglais, portugais, hongrois, finnois, espagnol). Les index existants gardent les racines avec lesquelles ils ont été construits : leur schéma enregistre la version du stemmer. Reconstruisez un index pour utiliser les nouvelles racines. Voir [Racinement](stemming.md).
+- **Les versions des bibliothèques de stemmers sont enregistrées.** Ouvrir un index construit avec une autre version de PyStemmer ou snowballstemmer émet `StemmerVersionWarning`, car certains mots peuvent avoir une autre racine. Voir [Fournisseurs de racinisation](../modern/stemming-providers.md).
 
 ## Passer à la 6.0
 
