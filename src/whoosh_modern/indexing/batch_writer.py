@@ -95,6 +95,8 @@ class BatchIndexWriter:
         self._track_resolved = False
         # Unique ids written since the last commit (only when a unique field is known).
         self._pending_ids: set[Any] = set()
+        # Documents passed to add_document() and not yet written as a batch.
+        self._buffer: list[dict[str, Any]] = []
 
     def _get_schema_fields(self) -> set[str]:
         """Return the set of field names in the index schema.
@@ -131,6 +133,63 @@ class BatchIndexWriter:
                 **self._writer_kwargs,
             )
 
+    def add_document(self, doc: dict[str, Any] | None = None, **fields: Any) -> None:
+        """Add one document, written with the next full batch.
+
+        Documents are buffered and written ``batch_size`` at a time. The
+        buffer is written before any other operation (so operations keep
+        their order) and by :meth:`close`; :meth:`cancel` drops it.
+
+        Args:
+            doc: The document as a dict. Mutually exclusive with ``fields``.
+            **fields: The document as keyword arguments, like the core
+                ``IndexWriter.add_document``.
+
+        Raises:
+            TypeError: If both ``doc`` and keyword fields are given, or neither.
+        """
+        if doc is not None and fields:
+            raise TypeError("pass the document as a dict or as keyword arguments, not both")
+        if doc is None and not fields:
+            raise TypeError("add_document() needs a document")
+        self._buffer.append(dict(doc) if doc is not None else fields)
+        if len(self._buffer) >= max(1, self._batch_size):
+            self._flush_buffer()
+
+    def update_document(self, doc: dict[str, Any] | None = None, **fields: Any) -> None:
+        """Upsert one document (see :meth:`update_batch`).
+
+        Args:
+            doc: The document as a dict. Mutually exclusive with ``fields``.
+            **fields: The document as keyword arguments.
+
+        Raises:
+            TypeError: If both ``doc`` and keyword fields are given, or neither.
+            ValueError: If no valid unique field is available.
+        """
+        if doc is not None and fields:
+            raise TypeError("pass the document as a dict or as keyword arguments, not both")
+        if doc is None and not fields:
+            raise TypeError("update_document() needs a document")
+        self.update_batch([dict(doc) if doc is not None else fields])
+
+    def delete_document(self, doc_id: str) -> None:
+        """Delete one document by unique field value (see :meth:`delete_batch`).
+
+        Args:
+            doc_id: Value of the unique field.
+
+        Raises:
+            ValueError: If no valid unique field is available.
+        """
+        self.delete_batch([doc_id])
+
+    def _flush_buffer(self) -> None:
+        """Write the documents buffered by :meth:`add_document`."""
+        buffered, self._buffer = self._buffer, []
+        if buffered:
+            self._add_docs(buffered)
+
     def add_batch(self, docs: list[dict[str, Any]]) -> int:
         """Add a batch of documents.
 
@@ -149,6 +208,18 @@ class BatchIndexWriter:
         Raises:
             RuntimeError: If the internal writer is not open when attempting
                 to add documents.
+        """
+        self._flush_buffer()
+        return self._add_docs(docs)
+
+    def _add_docs(self, docs: list[dict[str, Any]]) -> int:
+        """Write ``docs`` in sub-batches (the body of :meth:`add_batch`).
+
+        Args:
+            docs: List of document dicts to index.
+
+        Returns:
+            The number of documents added.
         """
         if not docs:
             return 0
@@ -271,6 +342,7 @@ class BatchIndexWriter:
         Raises:
             ValueError: If no valid unique field is available.
         """
+        self._flush_buffer()
         if not docs:
             return 0
         field = self._resolve_unique_field()
@@ -304,6 +376,7 @@ class BatchIndexWriter:
         Raises:
             ValueError: If no valid unique field is available.
         """
+        self._flush_buffer()
         id_list = list(ids)
         if not id_list:
             return 0
@@ -394,6 +467,15 @@ class BatchIndexWriter:
             total += self.add_batch(batch)
         return total
 
+    def commit(self) -> None:
+        """Commit everything written so far and keep the writer usable.
+
+        Buffered documents are written first. Unlike :meth:`close`, the
+        counters are kept; the next operation opens a new core writer.
+        """
+        self._flush_buffer()
+        self._flush_pending()
+
     def close(self) -> int:
         """Close the writer and commit any pending documents.
 
@@ -401,6 +483,7 @@ class BatchIndexWriter:
             Total number of documents added across all batches since the
             last call to ``close`` (or since initialization if never closed).
         """
+        self._flush_buffer()
         if self._writer is not None:
             if self._commit_profiler is not None:
                 self._commit_profiler.profile(self._writer)
@@ -447,6 +530,7 @@ class BatchIndexWriter:
         pending state are reset. Safe to call more than once.
         """
         writer, self._writer = self._writer, None
+        self._buffer = []
         self._schema_fields = None
         self._pending_ids.clear()
         self._doc_count = 0
@@ -456,7 +540,11 @@ class BatchIndexWriter:
 
     @property
     def doc_count(self) -> int:
-        """int: The total number of documents added so far."""
+        """int: The number of documents written so far.
+
+        Documents still buffered by :meth:`add_document` are not counted
+        until their batch is written.
+        """
         return self._doc_count
 
     @property

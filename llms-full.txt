@@ -13582,17 +13582,25 @@ stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 
 ### Snowball port versions
 
-The Danish, English and Portuguese Snowball ports were aligned with the reference
-Snowball algorithm (version 2 of the port). Some words now get a different stem,
-for example `realization` gives `realiz` instead of `realize`.
+Some Snowball ports were aligned with the reference Snowball algorithm, so some
+words now get a different stem:
+
+| Version | Languages aligned | Example |
+|---|---|---|
+| 2 | Danish, English, Portuguese | `realization` gives `realiz` instead of `realize` |
+| 3 | Finnish, Hungarian, Spanish | Hungarian `kertről` gives `kert` instead of `kertről` |
+
+The Hungarian port used to spell "ő" and "ű" as "õ" and "û", so endings such as
+`-ről` or `-től` were never removed from real Hungarian text.
 
 Existing indexes are not affected. `StemFilter` stores a `snowball_version` in the
 schema of the index: a filter saved before this change loads as version 1 and keeps
-the old stems, so queries still match the documents already indexed. New indexes
-use version 2.
+the old stems, and a filter saved in version 2 keeps the version 2 stems, so queries
+still match the documents already indexed. New indexes use the current version (3).
 
-To move an existing index to version 2, rebuild it from your data with the current
-schema. The old stemmer stays available with `stemmer_for_language(lang, legacy=True)`.
+To move an existing index to the current version, rebuild it from your data with the current
+schema. Older ports stay available with `stemmer_for_language(lang, snowball_version=N)`,
+or `legacy=True` for version 1.
 
 ### Language-Aware Stemmer Selection
 
@@ -13697,6 +13705,34 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinese, Japanese and Korean (CJK)
+
+Stemming does not apply to these languages: the problem is that words are not
+separated by spaces. A regular analyzer turns `東京は日本の首都です` into a single
+token, so a search for `日本` finds nothing.
+
+`CJKAnalyzer` splits each run of Han, kana or Hangul characters into overlapping
+bigrams, like Lucene's `CJKAnalyzer` and Elasticsearch's `cjk` analyzer. Text in
+other scripts is split into lowercase words as usual. It needs no dictionary.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+A query word longer than two characters also becomes several bigrams. With
+`multitoken_query="phrase"` they must appear in sequence, which gives the best
+precision; the default joins them with the parser's default operator (AND).
+
+Bigrams find words reliably but can match across word boundaries. Dictionary
+segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
+they are planned as optional extras.
 
 ### Double Metaphone for Phonetic Matching
 
@@ -19799,6 +19835,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` takes a dict or keyword fields (`writer.add_document(id="1", body="...")`).
+Documents are buffered and written `batch_size` at a time; the buffer is written
+before any other operation and when the writer closes, and `cancel()` drops it.
+`doc_count` counts documents once their batch is written. `update_document()` and
+`delete_document(doc_id)` are the one-document forms of `update_batch()` and
+`delete_batch()` (they need a unique field, see below).
+
 ### Parameters
 
 | Parameter | Default | Description |
@@ -19847,6 +19890,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 ```
 
 A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
+
+## Committing without closing
+
+`writer.commit()` writes the buffered documents and commits them: new searchers see them, and a later `cancel()` keeps them. The writer stays open and keeps its counters.
+
+## Async writer
+
+`AsyncBatchIndexWriter` (in `whoosh_modern.indexing.async_writer`) runs a `BatchIndexWriter` on one dedicated thread, so the event loop never blocks. It takes the same keyword arguments and has an async version of each operation: `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible now, writer still open
+```
+
+The `async with` block commits on exit, or cancels uncommitted work if the block raises.
 
 ## AnalyzerCache
 
@@ -22045,6 +22108,7 @@ print(backends)
 |---------------|------------------|-----------------------------------|
 | `internal`    | `"available"`    | None (always bundled)             |
 | `pystemmer`   | `"available"` / `"not installed"` | `pip install whoosh-ng[fast-stemming]` |
+| `snowballstemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[snowball]` |
 | Custom        | `"registered"`   | Registered via `@register_stemmer` |
 
 ## Built-in Stemmer Providers
@@ -22074,6 +22138,36 @@ print(stemmer.stem("cats"))    # "cat"
 ```
 
 **Note**: This provider calls `self._stemmer.stemWord(word)` to stem words. Ensure PyStemmer is installed or auto-detection will fall back to the internal stemmer.
+
+### SnowballStemmerProvider
+
+`snowballstemmer` is the official pure-Python build of Snowball: it follows the
+current reference algorithms for 36 languages, without a C extension. It is never
+picked by `"auto"`, so installing it does not change the stems of existing analyzers.
+
+```python
+# Requires: pip install whoosh-ng[snowball]
+from whoosh_modern.analysis import StemmingAnalyzer, get_stemmer
+
+provider = get_stemmer("snowballstemmer", "french")
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer", language="french")
+```
+
+### Library versions and existing indexes
+
+The index schema stores the analyzer, including the stemmer it uses:
+
+- The `internal` backend stores its language and the Snowball port version, so an
+  index keeps its stems when whoosh-NG updates a port (see
+  [Stemming](../core/stemming.md#snowball-port-versions)).
+- The `pystemmer` and `snowballstemmer` backends store the version of their library.
+  If an index is opened with another installed version, a
+  `whoosh.analysis.morph.StemmerVersionWarning` warns that some words may now get
+  different stems. Rebuild the index with a new schema to use the new stems everywhere.
+
+Analyzers built from a provider pickle it through `ProviderStemFunction`, which the
+index's safe unpickler accepts. A custom provider must live in a module registered
+with `whoosh.util.safe_pickle.register_safe_module()` for the index to reopen.
 
 ### IdentityStemmerProvider
 
@@ -22278,6 +22372,9 @@ pip install whoosh-ng
 
 # With PyStemmer (recommended, faster)
 pip install whoosh-ng[fast-stemming]
+
+# With the official pure-Python Snowball stemmers
+pip install whoosh-ng[snowball]
 
 # Full modern analysis
 pip install whoosh-ng[modern]
@@ -35347,18 +35444,26 @@ stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=EnglishStemmer().stem)
 
 ### Versions des ports Snowball
 
-Les ports Snowball danois, anglais et portugais ont été alignés sur l'algorithme
-Snowball de référence (version 2 du port). Certains mots ont maintenant une autre
-racine : par exemple `realization` donne `realiz` au lieu de `realize`.
+Certains ports Snowball ont été alignés sur l'algorithme Snowball de référence, donc
+certains mots ont maintenant une autre racine :
+
+| Version | Langues alignées | Exemple |
+|---|---|---|
+| 2 | danois, anglais, portugais | `realization` donne `realiz` au lieu de `realize` |
+| 3 | finnois, hongrois, espagnol | le hongrois `kertről` donne `kert` au lieu de `kertről` |
+
+Le port hongrois écrivait « ő » et « ű » sous la forme « õ » et « û » : les
+terminaisons comme `-ről` ou `-től` n'étaient jamais retirées d'un vrai texte hongrois.
 
 Les index existants ne changent pas. `StemFilter` enregistre un `snowball_version`
 dans le schéma de l'index : un filtre enregistré avant ce changement se charge en
-version 1 et garde les anciennes racines, donc les requêtes trouvent toujours les
-documents déjà indexés. Les nouveaux index utilisent la version 2.
+version 1 et garde les anciennes racines, et un filtre enregistré en version 2 garde
+les racines de la version 2 : les requêtes trouvent donc toujours les documents déjà
+indexés. Les nouveaux index utilisent la version actuelle (3).
 
-Pour passer un index existant en version 2, reconstruisez-le depuis vos données avec
-le schéma actuel. L'ancien stemmer reste disponible avec
-`stemmer_for_language(lang, legacy=True)`.
+Pour passer un index existant à la version actuelle, reconstruisez-le depuis vos données avec
+le schéma actuel. Les anciens ports restent disponibles avec
+`stemmer_for_language(lang, snowball_version=N)`, ou `legacy=True` pour la version 1.
 
 ### Sélection de racine selon la langue
 
@@ -35464,6 +35569,35 @@ from whoosh.lang.isri import ISRIStemmer
 
 stem_analyzer = RegexTokenizer() | StemmerFilter(stemfn=ISRIStemmer().stem)
 ```
+
+### Chinois, japonais et coréen (CJK)
+
+Le racinement ne s'applique pas à ces langues : le problème est que les mots ne
+sont pas séparés par des espaces. Un analyseur classique fait de
+`東京は日本の首都です` un seul token, donc une recherche sur `日本` ne trouve rien.
+
+`CJKAnalyzer` découpe chaque suite de caractères Han, kana ou Hangul en bigrammes
+qui se chevauchent, comme le `CJKAnalyzer` de Lucene et l'analyseur `cjk`
+d'Elasticsearch. Le texte dans les autres écritures est découpé en mots en
+minuscules, comme d'habitude. Aucun dictionnaire n'est nécessaire.
+
+```python
+from whoosh.analysis import CJKAnalyzer
+from whoosh.fields import TEXT, Schema
+
+[t.text for t in CJKAnalyzer()("東京タワー and Tokyo")]
+# ['東京', '京タ', 'タワ', 'ワー', 'and', 'tokyo']
+
+schema = Schema(body=TEXT(analyzer=CJKAnalyzer(), multitoken_query="phrase"))
+```
+
+Un mot de requête de plus de deux caractères devient lui aussi plusieurs bigrammes.
+Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleure
+précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
+
+Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
+mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
+pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
 
 ### Double Métaphone pour la correspondance phonétique
 
@@ -41805,6 +41939,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` accepte un dict ou des champs nommés (`writer.add_document(id="1", body="...")`).
+Les documents sont mis en tampon et écrits par lots de `batch_size` ; le tampon est
+écrit avant toute autre opération et à la fermeture du writer, et `cancel()`
+l'abandonne. `doc_count` compte les documents une fois leur lot écrit.
+`update_document()` et `delete_document(doc_id)` sont les formes à un document de
+`update_batch()` et `delete_batch()` (elles demandent un champ unique, voir plus bas).
+
 ### Paramètres
 
 | Paramètre | Par défaut | Description |
@@ -41853,6 +41994,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 ```
 
 Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
+
+## Valider sans fermer
+
+`writer.commit()` écrit les documents en tampon et les valide : les nouveaux searchers les voient, et un `cancel()` ultérieur les conserve. Le writer reste ouvert et garde ses compteurs.
+
+## Writer asynchrone
+
+`AsyncBatchIndexWriter` (dans `whoosh_modern.indexing.async_writer`) exécute un `BatchIndexWriter` sur un thread dédié, sans jamais bloquer la boucle d'événements. Il prend les mêmes arguments nommés et propose une version asynchrone de chaque opération : `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible tout de suite, writer toujours ouvert
+```
+
+Le bloc `async with` valide à la sortie, ou annule le travail non validé si le bloc lève une exception.
 
 ## AnalyzerCache
 
@@ -44005,6 +44166,7 @@ print(backends)
 |-------------|---------------------|------------------------------------|
 | `internal`  | `"available"`       | Aucun (toujours fourni)            |
 | `pystemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[fast-stemming]` |
+| `snowballstemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[snowball]` |
 | Custom      | `"registered"`      | Enregistré via `@register_stemmer` |
 
 ## Providers de stemmers intégrés
@@ -44038,6 +44200,38 @@ print(stemmer.stem("cats"))    # "cat"
 **Note** : ce provider appelle `self._stemmer.stemWord(word)` pour stemmer les
 mots. Assurez-vous que PyStemmer est installé, sinon l'auto-détection repliera
 sur le stemmer interne.
+
+### SnowballStemmerProvider
+
+`snowballstemmer` est la version officielle de Snowball en Python pur : elle suit les
+algorithmes de référence actuels pour 36 langues, sans extension C. Le mode `"auto"`
+ne la choisit jamais : l'installer ne change donc pas les racines des analyseurs existants.
+
+```python
+# Nécessite : pip install whoosh-ng[snowball]
+from whoosh_modern.analysis import StemmingAnalyzer, get_stemmer
+
+provider = get_stemmer("snowballstemmer", "french")
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer", language="french")
+```
+
+### Versions des bibliothèques et index existants
+
+Le schéma de l'index enregistre l'analyseur, y compris son stemmer :
+
+- Le moteur `internal` enregistre sa langue et la version du port Snowball : un index
+  garde ses racines quand whoosh-NG met à jour un port (voir
+  [Racinement](../core/stemming.md#versions-des-ports-snowball)).
+- Les moteurs `pystemmer` et `snowballstemmer` enregistrent la version de leur
+  bibliothèque. Si l'index est ouvert avec une autre version installée, un
+  `whoosh.analysis.morph.StemmerVersionWarning` signale que certains mots peuvent
+  avoir une autre racine. Reconstruisez l'index avec un nouveau schéma pour utiliser
+  partout les nouvelles racines.
+
+Les analyseurs construits à partir d'un fournisseur l'enregistrent via
+`ProviderStemFunction`, que le désérialiseur sécurisé de l'index accepte. Un
+fournisseur personnalisé doit se trouver dans un module enregistré avec
+`whoosh.util.safe_pickle.register_safe_module()` pour que l'index se rouvre.
 
 ### IdentityStemmerProvider
 
@@ -44249,6 +44443,9 @@ pip install whoosh-ng
 
 # Avec PyStemmer (recommandé, plus rapide)
 pip install whoosh-ng[fast-stemming]
+
+# Avec les stemmers Snowball officiels en Python pur
+pip install whoosh-ng[snowball]
 
 # Analyse moderne complète
 pip install whoosh-ng[modern]
