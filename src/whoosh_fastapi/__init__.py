@@ -459,10 +459,28 @@ try:
             logger.warning("Index %r failed in a multi-index search: %r", name, exc)
         body["errors"] = {name: _error_code(exc)[1] for name, exc in results.errors.items()}
         body["facets"] = {
-            facet: {str(value): count for value, count in values.items()}
-            for facet, values in body["facets"].items()
+            facet: _string_keys(values) for facet, values in results.facets.items()
         }
         return body
+
+    def _string_keys(values: dict[Any, int]) -> dict[str, int]:
+        """Key facet counts by their JSON text, summing values that collide.
+
+        ``True`` becomes ``"true"`` and ``None`` ``"null"``, as in JSON; bytes
+        are decoded. Values with the same text (``1`` and ``"1"``) are summed.
+        """
+        merged: dict[str, int] = {}
+        for value, count in values.items():
+            if isinstance(value, bool):
+                key = "true" if value else "false"
+            elif value is None:
+                key = "null"
+            elif isinstance(value, bytes):
+                key = value.decode("utf-8", "replace")
+            else:
+                key = str(value)
+            merged[key] = merged.get(key, 0) + count
+        return dict(sorted(merged.items(), key=lambda item: (-item[1], item[0])))
 
     def create_hub_app(
         hub: Any,
@@ -509,7 +527,7 @@ try:
         async def list_indexes() -> dict[str, Any]:
             """List the hub's indexes with their weights, and its collections."""
             return {
-                "indexes": {name: hub.weight(name) for name in hub.names()},
+                "indexes": hub.weights(),
                 "collections": hub.collections(),
             }
 

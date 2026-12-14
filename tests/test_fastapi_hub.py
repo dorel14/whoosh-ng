@@ -144,3 +144,14 @@ def test_auth_guard(hub: SearchHub) -> None:
     assert client.post(URL, json={"q": "iphone"}).status_code == 401
     assert client.get("/api/v1/indexes").status_code == 401
     assert client.get("/api/v1/health").json() == {"status": "ok"}
+
+
+def test_facet_keys_follow_json_and_sum_collisions() -> None:
+    from whoosh_fastapi import _string_keys
+
+    assert _string_keys({1: 2, "1": 3, None: 4, b"x": 1}) == {"1": 5, "null": 4, "x": 1}
+    assert _string_keys({True: 1, "True": 2}) == {"True": 2, "true": 1}
+
+
+def test_hub_weights_snapshot(hub: SearchHub) -> None:
+    assert hub.weights() == {"shop": 2.0, "outlet": 1.0}
