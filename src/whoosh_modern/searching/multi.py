@@ -427,6 +427,6 @@ def _json_key(value: Any) -> Any:
     """Return a facet value usable as a JSON object key."""
     if isinstance(value, bytes):
         return value.decode("utf-8", "replace")
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if isinstance(value, str | int | float | bool) or value is None:
         return value
     return str(value)
