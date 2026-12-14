@@ -99,6 +99,24 @@ with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
   `search_with_collector()` passent sans changement.
 - Placez-le avant `CacheMiddleware`, pour que le cache utilise la requête étendue.
 
+## Expansion dans la recherche hybride
+
+`HybridSearcher` accepte un `QueryExpander` via `query_expander=`. Seule la
+requête lexicale (BM25) est étendue ; la recherche vectorielle et le
+reranker gardent la requête d'origine. `HybridSearcher.explain()` donne les
+termes ajoutés dans son attribut `expansion`.
+
+```python
+from whoosh_modern.query_expansion import QueryExpansionPresets
+from whoosh_modern.searching.hybrid import HybridSearcher
+
+hybrid = HybridSearcher(
+    searcher, provider, query_expander=QueryExpansionPresets.fast("body")
+)
+results = hybrid.search("car", query_vector=vector)
+print(hybrid.explain("car", results[0].doc_id, query_vector=vector).expansion)
+```
+
 ## Avancé : expandeur personnalisé
 
 Dérivez `BaseExpander` et ne renvoyez que les termes ajoutés, avec des poids dans `(0, 1]` :
