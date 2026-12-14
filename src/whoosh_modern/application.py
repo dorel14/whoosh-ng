@@ -291,7 +291,8 @@ class SearchApplication:
         """Search the index.
 
         Args:
-            query: Query string or pre-parsed Query object.
+            query: Query string (searched in every TEXT field) or pre-parsed
+                Query object.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -307,11 +308,9 @@ class SearchApplication:
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if isinstance(query, str):
-            from whoosh.qparser import QueryParser
+            from whoosh_modern.searching.parsing import parse_query
 
-            default_field = self._schema.names()[0] if self._schema else "content"
-            parser = QueryParser(default_field, self._schema)
-            query = parser.parse(query)
+            query = parse_query(query, self._schema or self._index.schema)
 
         return self._current_searcher().search(query, **kwargs)
 
