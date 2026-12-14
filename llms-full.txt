@@ -11970,9 +11970,34 @@ explicit ledger of debt, and each sprint chips away at it.
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 6.0.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
 
-> **Target release**: 6.0.0. See [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 7.0.0. See [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 7.0
+
+### Breaking change: ranked multi-term queries
+
+`Prefix`, `Wildcard`, `Regex` and `FuzzyTerm` now default to `constantscore=False`: hits are ranked like an `OR` of the expanded terms, on every index. Before 7.0 the default was `constantscore=True`, but the constant score only applied on small indexes (up to 5000 documents) or past 1024 expanded terms; in other cases hits were ranked with BM25 anyway, so the same query ranked differently depending on index size.
+
+To keep a constant score, pass `constantscore=True`. It now gives every hit the query boost, on every index:
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # 7.0 default: ranked
+flat = Prefix("tags", "lang-", constantscore=True)     # every hit scores the boost
+```
+
+Query strings parsed by `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) follow the new default. See [Queries](query.md) for details.
+
+### Other behaviour changes to check
+
+These are bug fixes, but search results can differ after the upgrade:
+
+- **Query strings search every `TEXT` field.** `SearchApplication.search`, `HybridSearcher.search` and the `whoosh_fastapi` `/search` endpoint parsed a query string against the alphabetically first schema field only. They now search every `TEXT` field (every indexed field when there is none). Pass a parsed `Query` to restrict the fields.
+- **Snowball stemmers, version 3.** New indexes use stemmers aligned with Snowball 3 (Danish, English, Portuguese, Hungarian, Finnish, Spanish). Existing indexes keep the stems they were built with: their schema records the stemmer version. Rebuild an index to use the new stems. See [Stemming](stemming.md).
+- **Stemmer library versions are recorded.** Opening an index built with another version of PyStemmer or snowballstemmer emits `StemmerVersionWarning`, since some words may stem differently. See [Stemming providers](../modern/stemming-providers.md).
 
 ## Upgrading to 6.0
 
@@ -12443,6 +12468,27 @@ python AND (whoosh OR lucene)
 pyth*                    # Prefix query
 pyth?n                   # Single character wildcard
 ```
+
+Prefix, wildcard, regex and fuzzy queries expand into the matching index
+terms and rank documents with the searcher's weighting (BM25F by default),
+like an `OR` of those terms. Pass `constantscore=True` when the clause is a
+filter: every match then scores the query `boost`, so the clause does not
+tilt the ranking of the other clauses.
+
+```python
+from whoosh.query import And, Prefix, Term
+
+ranked = Prefix("content", "pyth")                       # ranked (default)
+flt = Prefix("tags", "lang-", constantscore=True)        # every hit scores 1.0
+q = And([Term("content", "search"), flt])
+```
+
+:::note Changed in 7.0
+Before 7.0 these queries defaulted to `constantscore=True`, but the constant
+score only applied on small indexes (up to 5000 documents): larger indexes
+ranked them anyway. They are now ranked by default on every index, and
+`constantscore=True` gives the same score on every index.
+:::
 
 ### Range Queries
 
@@ -34259,9 +34305,34 @@ registre explicite de la dette, et chaque sprint la réduit.
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 6.0.
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 7.0.
 
-> **Version cible** : 6.0.0. Voir [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+> **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 7.0
+
+### Changement cassant : requêtes multi-termes classées
+
+`Prefix`, `Wildcard`, `Regex` et `FuzzyTerm` utilisent désormais `constantscore=False` par défaut : les résultats sont classés comme un `OR` des termes développés, sur tous les index. Avant la 7.0, le défaut était `constantscore=True`, mais le score constant ne s'appliquait que sur les petits index (jusqu'à 5000 documents) ou au-delà de 1024 termes développés ; sinon, les résultats étaient quand même classés avec BM25, si bien qu'une même requête se classait différemment selon la taille de l'index.
+
+Pour garder un score constant, passez `constantscore=True`. Il donne maintenant à chaque résultat le boost de la requête, sur tous les index :
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # défaut 7.0 : classé
+flat = Prefix("tags", "lang-", constantscore=True)     # chaque résultat vaut le boost
+```
+
+Les chaînes analysées par `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) suivent le nouveau défaut. Voir [Langage de requête](query.md).
+
+### Autres changements de comportement à vérifier
+
+Ce sont des corrections de bugs, mais les résultats peuvent changer après la mise à jour :
+
+- **Les chaînes de requête cherchent dans tous les champs `TEXT`.** `SearchApplication.search`, `HybridSearcher.search` et l'endpoint `/search` de `whoosh_fastapi` analysaient une chaîne de requête sur le premier champ du schéma par ordre alphabétique seulement. Ils cherchent maintenant dans tous les champs `TEXT` (tous les champs indexés s'il n'y en a aucun). Passez une `Query` déjà analysée pour limiter les champs.
+- **Stemmers Snowball, version 3.** Les nouveaux index utilisent des stemmers alignés sur Snowball 3 (danois, anglais, portugais, hongrois, finnois, espagnol). Les index existants gardent les racines avec lesquelles ils ont été construits : leur schéma enregistre la version du stemmer. Reconstruisez un index pour utiliser les nouvelles racines. Voir [Racinement](stemming.md).
+- **Les versions des bibliothèques de stemmers sont enregistrées.** Ouvrir un index construit avec une autre version de PyStemmer ou snowballstemmer émet `StemmerVersionWarning`, car certains mots peuvent avoir une autre racine. Voir [Fournisseurs de racinisation](../modern/stemming-providers.md).
 
 ## Passer à la 6.0
 
@@ -34691,6 +34762,28 @@ python AND (whoosh OR lucene)
 pyth*                     # Requête préfixe
 pyth?n                    # Joker caractère unique
 ```
+
+Les requêtes préfixe, joker, regex et floues se développent en termes de
+l'index et classent les documents avec la pondération du searcher (BM25F par
+défaut), comme un `OR` de ces termes. Passez `constantscore=True` quand la
+clause sert de filtre : chaque document trouvé reçoit alors le `boost` de la
+requête, et la clause ne fausse pas le classement des autres clauses.
+
+```python
+from whoosh.query import And, Prefix, Term
+
+classee = Prefix("content", "pyth")                      # classée (défaut)
+filtre = Prefix("tags", "lang-", constantscore=True)     # score 1.0 partout
+q = And([Term("content", "recherche"), filtre])
+```
+
+:::note Changé en 7.0
+Avant la 7.0, ces requêtes avaient `constantscore=True` par défaut, mais le
+score constant ne s'appliquait que sur les petits index (jusqu'à 5000
+documents) : les gros index les classaient quand même. Elles sont désormais
+classées par défaut sur tous les index, et `constantscore=True` donne le même
+score sur tous les index.
+:::
 
 ### Requêtes de plage
 
