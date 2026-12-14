@@ -30,6 +30,7 @@ from whoosh.analysis import STOP_WORDS
 from whoosh.analysis import StemmingAnalyzer as WhooshStemmingAnalyzer
 from whoosh.analysis.tokenizers import default_pattern
 from whoosh_modern.analysis.stemmer_providers import (
+    ProviderStemFunction,
     StemmerProvider,
     get_stemmer,
     list_available_backends,
@@ -60,7 +61,7 @@ def stemming_analyzer(
         minsize: Minimum word size to stem.
         maxsize: Maximum word size to stem.
         gaps: If True, split on expression instead of matching.
-        stemmer: Stemmer backend: "auto", "internal", "pystemmer", or a
+        stemmer: Stemmer backend: "auto", "internal", "pystemmer", "snowballstemmer", or a
             custom StemmerProvider instance.
         language: Language code for the stemmer (default: "english").
         ignore: Set of words to not stem.
@@ -75,9 +76,9 @@ def stemming_analyzer(
     """
     # Resolve stemmer parameter to a callable
     if isinstance(stemmer, str):
-        stemfn = get_stemmer(stemmer, language).stem
+        stemfn = ProviderStemFunction(get_stemmer(stemmer, language))
     elif hasattr(stemmer, "stem"):
-        stemfn = stemmer.stem
+        stemfn = ProviderStemFunction(stemmer)
     else:
         raise ValueError(f"stemmer must be a string or StemmerProvider, got {type(stemmer)}")
 
