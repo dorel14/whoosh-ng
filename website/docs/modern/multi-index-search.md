@@ -54,3 +54,27 @@ Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (glo
 `SearchApplication.search()` and `HybridSearcher.search()` now search a query string in every `TEXT` field of the schema, as `MultiIndexSearcher` does. Before, they searched only the first field in alphabetical order. The helpers live in `whoosh_modern.searching.parsing`:
 - `default_search_fields(schema)` returns the `TEXT` fields, or every indexed field when there is none.
 - `parse_query(query, schema, fields=None)` parses a string over those fields and returns query objects unchanged.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) keeps indexes under names, each with a default weight, and groups them into collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # one index per subdirectory, named after it
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # every registered index
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped. Index files use pickle: only point it at directories you control.
+- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) are passed on to `MultiIndexSearcher.search`.
+- Unknown names raise `KeyError`.

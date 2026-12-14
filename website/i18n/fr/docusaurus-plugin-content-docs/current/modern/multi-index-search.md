@@ -54,3 +54,27 @@ Chaque `MultiHit` a `index`, `docnum`, `score` (fusionné), `raw_score`, `rank` 
 `SearchApplication.search()` et `HybridSearcher.search()` cherchent désormais une chaîne dans tous les champs `TEXT` du schéma, comme `MultiIndexSearcher`. Avant, ils ne cherchaient que dans le premier champ par ordre alphabétique. Les helpers sont dans `whoosh_modern.searching.parsing` :
 - `default_search_fields(schema)` renvoie les champs `TEXT`, ou tous les champs indexés s'il n'y en a aucun.
 - `parse_query(query, schema, fields=None)` analyse une chaîne sur ces champs et renvoie les objets requête tels quels.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) garde des index sous des noms, chacun avec un poids par défaut, et les regroupe en collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # un index par sous-répertoire, nommé d'après lui
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # tous les index enregistrés
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (retire aussi l'index de ses collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés. Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
+- `search()` prend `collection` ou `indexes`, pas les deux ; sans eux, il interroge tous les index. `weights` remplace les poids enregistrés, et les autres arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) sont transmis à `MultiIndexSearcher.search`.
+- Un nom inconnu lève `KeyError`.
