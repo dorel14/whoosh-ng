@@ -145,6 +145,16 @@ fast-stemming = [
 snowball = [
   "snowballstemmer>=3.0",
 ]
+# Dictionary word segmenters (whoosh.analysis.segmenters).
+chinese = [
+  "jieba>=0.42",
+]
+japanese = [
+  "janome>=0.5",
+]
+korean = [
+  "kiwipiepy>=0.18",
+]
 
 [project.entry-points."whoosh_ng.plugins"]
 whoosh_autocomplete = "whoosh_modern.autocomplete.plugin:AutocompletePlugin"

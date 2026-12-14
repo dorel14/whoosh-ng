@@ -196,8 +196,66 @@ Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleu
 précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
 
 Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
-mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
-pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
+mots. Les segmenteurs à dictionnaire (ci-dessous) sont plus précis.
+
+#### Segmenteurs à dictionnaire
+
+> **Module :** `whoosh.analysis.segmenters`
+
+Ces tokenizers découpent le texte en vrais mots grâce à une bibliothèque
+optionnelle. Elle est importée à la première utilisation, jamais au chargement du
+module. Les espaces et la ponctuation sont supprimés.
+
+| Extra | Classe | Bibliothèque | Options (défaut) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True` : produit aussi les mots plus courts à l'intérieur des mots longs ; `hmm=True` : devine les mots absents du dictionnaire |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (Python pur) | `base_form=False` : indexe la forme du dictionnaire des mots conjugués |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True` : garde noms, verbes, adjectifs, adverbes, mots étrangers et nombres ; supprime particules et terminaisons |
+
+```bash
+pip install "whoosh-ng[chinese]"   # ou [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` et `KoreanAnalyzer(content_only=True, stoplist=None)` enchaînent
+le tokenizer avec un filtre de minuscules, et un filtre de mots vides si
+`stoplist` est fourni.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+Si la bibliothèque est absente, la première utilisation lève `ImportError` avec
+l'indication `pip install whoosh-ng[<extra>]`.
+
+#### Repli dans `MultiLanguageAnalyzer`
+
+Pour les langues `zh`, `ja` et `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) utilise l'analyseur correspondant
+ci-dessus quand jieba, janome ou kiwipiepy est installé. Sinon, il se replie sur
+`CJKAnalyzer` (bigrammes) : il fonctionne donc sans aucun extra. Le choix est fait
+à la première utilisation.
+
+#### Avertissement de version à la réouverture d'un index
+
+Chaque tokenizer enregistre la version de sa bibliothèque (pour le coréen, aussi
+celle de `kiwipiepy_model`) à sa création, et cette version est sauvegardée avec
+le schéma. Quand l'index est rouvert avec une autre version installée, un
+`SegmenterVersionWarning` (un `UserWarning`) est émis : un nouveau dictionnaire
+peut découper certains mots autrement que les termes indexés, et les requêtes
+peuvent alors manquer des documents. Après la mise à jour d'une bibliothèque de
+dictionnaire, ré-indexez vos documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# transformer une différence de version en erreur plutôt qu'en avertissement
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Métaphone pour la correspondance phonétique
 

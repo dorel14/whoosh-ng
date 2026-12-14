@@ -194,8 +194,64 @@ A query word longer than two characters also becomes several bigrams. With
 precision; the default joins them with the parser's default operator (AND).
 
 Bigrams find words reliably but can match across word boundaries. Dictionary
-segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
-they are planned as optional extras.
+segmenters (below) are more precise.
+
+#### Dictionary segmenters
+
+> **Module:** `whoosh.analysis.segmenters`
+
+These tokenizers cut text into real words with an optional library. The library
+is imported on first use, never when the module loads. Spaces and punctuation
+are dropped.
+
+| Extra | Class | Library | Options (default) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True`: also yield the shorter words inside long ones; `hmm=True`: guess words missing from the dictionary |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (pure Python) | `base_form=False`: index the dictionary form of conjugated words |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True`: keep nouns, verbs, adjectives, adverbs, foreign words and numbers; drop particles and endings |
+
+```bash
+pip install "whoosh-ng[chinese]"   # or [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` and `KoreanAnalyzer(content_only=True, stoplist=None)` chain the
+tokenizer with a lowercase filter, and a stop filter when `stoplist` is given.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+If the library is missing, the first use raises `ImportError` with the
+`pip install whoosh-ng[<extra>]` hint.
+
+#### Fallback in `MultiLanguageAnalyzer`
+
+For the languages `zh`, `ja` and `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) uses the matching analyzer above when
+jieba, janome or kiwipiepy is installed. Otherwise it falls back to
+`CJKAnalyzer` (bigrams), so it works without any extra. The choice is made on
+first use.
+
+#### Version warning when reopening an index
+
+Each tokenizer records the version of its library (for Korean, also of
+`kiwipiepy_model`) when it is created, and that version is saved with the
+schema. When the index is opened again with a different version installed, a
+`SegmenterVersionWarning` (a `UserWarning`) is issued: a new dictionary may cut
+words differently than the indexed terms, so queries can miss documents. After
+upgrading a dictionary library, re-index your documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# make a version mismatch an error instead of a warning
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Metaphone for Phonetic Matching
 
