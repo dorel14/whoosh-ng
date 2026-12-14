@@ -344,7 +344,7 @@ with app.index.searcher() as searcher:
         "programmation Python",
         query_vector=query_vector,
         method="weighted",   # ou "rrf" pour Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 uniquement, 1.0 = vector uniquement
+        alpha=0.5,           # 1.0 = BM25 uniquement, 0.0 = vecteur uniquement
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
