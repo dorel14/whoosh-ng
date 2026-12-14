@@ -49,6 +49,18 @@ Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (glo
 - By default (`on_error="collect"`), an index that fails does not stop the search. Its exception is stored in `results.errors[name]`, and the other indexes are still returned. `on_error="raise"` re-raises the exception.
 - `parallel=True` searches the indexes at the same time, one thread each. The results are the same as a sequential run.
 
+## Explanations and facets
+
+```python
+results = multi.search("iphone", explain=True, facets=["brand"])
+print(results[0].explanation)   # how its index computed raw_score
+print(results.facets)           # {"brand": {"acme": 3, "zeta": 1}}
+```
+
+- `explain=True` attaches to each hit the [score explanation](../core/searching.md#explaining-a-score) of its raw score, computed in its own index. The explanation explains `raw_score`, not the fused score. It costs one extra matcher walk per hit, so leave it off in production queries.
+- `facets` counts the values of each field over **every** matching document, not only the hits returned. The counts of all indexes are summed. An index without the field is left out of that field's counts. Values are sorted by count, then by value.
+- `to_dict()` includes the facets and, when present, each hit's explanation.
+
 ## Default fields of a query string
 
 `SearchApplication.search()` and `HybridSearcher.search()` now search a query string in every `TEXT` field of the schema, as `MultiIndexSearcher` does. Before, they searched only the first field in alphabetical order. The helpers live in `whoosh_modern.searching.parsing`:
@@ -75,6 +87,36 @@ hub.search("iphone")                    # every registered index
 
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
-- `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped. Index files use pickle: only point it at directories you control.
-- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) are passed on to `MultiIndexSearcher.search`.
+- `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped, and so is an index that fails to open (the error is logged). Index files use pickle: only point it at directories you control.
+- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) are passed on to `MultiIndexSearcher.search`.
 - Unknown names raise `KeyError`.
+
+## HTTP API
+
+`whoosh_fastapi.create_hub_app` serves a hub over HTTP (extra `api`):
+
+```python
+import uvicorn
+from whoosh_fastapi import create_hub_app
+
+app = create_hub_app(hub, auth=require_api_key, max_limit=100, search_timeout=10.0)
+uvicorn.run(app)
+```
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/health` | `{"status": "ok"}`, no auth. |
+| `GET /api/v1/indexes` | `{"indexes": {name: weight}, "collections": {name: [members]}}`. |
+| `POST /api/v1/multi-search` | Body: `q`, `limit`, `fusion`, `indexes` or `collection`, `weights`, `per_index_limit`, `explain`, `facets`. Response: `hits`, `total`, `counts`, `errors`, `facets`, `fusion`. |
+
+```bash
+curl -X POST localhost:8000/api/v1/multi-search \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "iphone", "collection": "catalog", "facets": ["brand"], "limit": 20}'
+```
+
+- `auth` is a FastAPI dependency applied to every route except `/health`, as in `create_app`.
+- `limit` and `per_index_limit` must be between 1 and `max_limit`; a query longer than 1000 characters, or an unknown `fusion`, gives HTTP 422.
+- Errors use the shape `{"error": {"code", "message"}}`: 404 `unknown_index` (unknown index or collection), 400 `invalid_request` (`collection` with `indexes`, negative weight), 504 `search_timeout`.
+- An index that fails does not fail the request. `errors` gives its error code (`invalid_query`, `index_unavailable`, `index_locked`, `internal_error`); details go to the server log only.
+- On timeout, the search thread is not interrupted: it finishes in the background.

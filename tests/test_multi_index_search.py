@@ -281,3 +281,66 @@ def test_repeated_index_names_are_searched_once(docs: Index) -> None:
     results = MultiIndexSearcher({"docs": docs}).search("iphone", indexes=["docs", "docs"])
     assert _keys(results) == [("docs", "d1")]
     assert list(results.counts) == ["docs"]
+
+
+# -- explain and facets --------------------------------------------------------
+
+
+@pytest.fixture
+def shops() -> dict[str, Index]:
+    schema = Schema(sku=ID(stored=True), name=TEXT(stored=True), brand=KEYWORD)
+    a = _index(
+        schema,
+        [
+            {"sku": "a1", "name": "iphone case", "brand": "acme"},
+            {"sku": "a2", "name": "iphone cable", "brand": "zeta"},
+            {"sku": "a3", "name": "iphone stand", "brand": "acme"},
+        ],
+    )
+    b = _index(
+        schema,
+        [
+            {"sku": "b1", "name": "iphone case", "brand": "acme"},
+            {"sku": "b2", "name": "laptop", "brand": "zeta"},
+        ],
+    )
+    return {"a": a, "b": b}
+
+
+def test_explain_matches_raw_scores(shops: dict[str, Index], docs: Index) -> None:
+    results = MultiIndexSearcher({**shops, "docs": docs}).search("iphone", explain=True)
+    assert len(results) == 5
+    for hit in results:
+        assert hit.explanation is not None
+        assert hit.explanation.score == pytest.approx(hit.raw_score)
+    data = json.loads(json.dumps(results.to_dict()))
+    assert data["hits"][0]["explanation"]["score"] == pytest.approx(results[0].raw_score)
+
+
+def test_no_explanation_by_default(shops: dict[str, Index]) -> None:
+    results = MultiIndexSearcher(shops).search("iphone")
+    assert all(hit.explanation is None for hit in results)
+    assert "explanation" not in results.to_dict()["hits"][0]
+
+
+def test_explain_application_target(tickets: SearchApplication) -> None:
+    hit = MultiIndexSearcher({"tickets": tickets}).search("iphone", explain=True)[0]
+    assert hit.explanation is not None
+    assert hit.explanation.score == pytest.approx(hit.raw_score)
+
+
+def test_facets_count_every_match(shops: dict[str, Index], docs: Index) -> None:
+    multi = MultiIndexSearcher({**shops, "docs": docs})
+    results = multi.search("iphone", limit=1, facets=["brand", "brand", "missing"])
+    assert results.facets == {"brand": {"acme": 3, "zeta": 1}, "missing": {}}
+    assert list(results.facets["brand"]) == ["acme", "zeta"]
+    assert json.loads(json.dumps(results.to_dict()))["facets"]["brand"] == {"acme": 3, "zeta": 1}
+
+
+def test_facets_on_application_target(tickets: SearchApplication) -> None:
+    results = MultiIndexSearcher({"tickets": tickets}).search("iphone", facets=["author"])
+    assert results.facets == {"author": {"ann": 1}}
+
+
+def test_no_facets_by_default(shops: dict[str, Index]) -> None:
+    assert MultiIndexSearcher(shops).search("iphone").facets == {}
