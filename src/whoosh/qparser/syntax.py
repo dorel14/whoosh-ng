@@ -226,7 +226,6 @@ class GroupNode(SyntaxNode):
 
     def apply(self, fn):
         return self.__class__(
-            self.type,
             [fn(node) for node in self.nodes],
             boost=self.boost,
             **self.kwargs,
@@ -336,7 +335,7 @@ class GroupNode(SyntaxNode):
             i = self.nodes.index(n)
         except ValueError:
             return
-        if i < len(self.nodes) - 2:
+        if i < len(self.nodes) - 1:
             return self.nodes[i + 1]
 
 
@@ -386,11 +385,11 @@ class ErrorNode(SyntaxNode):
 
     @property
     def startchar(self):
-        return self.node.startchar
+        return self.node.startchar if self.node else None
 
     @property
     def endchar(self):
-        return self.node.endchar
+        return self.node.endchar if self.node else None
 
     def query(self, parser):
         if self.node:

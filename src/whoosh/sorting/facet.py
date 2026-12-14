@@ -298,11 +298,10 @@ class OverlappingCategorizer(Categorizer):
 
     def keys_for(self, matcher, docid):
         if self._use_vectors:
-            try:
-                v = self._segment_searcher.vector(docid, self._fieldname)
-                return list(v.all_ids())
-            except KeyError:
+            if not self._segment_searcher.reader().has_vector(docid, self._fieldname):
                 return []
+            v = self._segment_searcher.vector(docid, self._fieldname)
+            return list(v.all_ids())
         elif self._use_column:
             return self._creader[docid]
         else:
@@ -310,11 +309,10 @@ class OverlappingCategorizer(Categorizer):
 
     def key_for(self, matcher, docid):
         if self._use_vectors:
-            try:
-                v = self._segment_searcher.vector(docid, self._fieldname)
-                return v.id()
-            except KeyError:
+            if not self._segment_searcher.reader().has_vector(docid, self._fieldname):
                 return None
+            v = self._segment_searcher.vector(docid, self._fieldname)
+            return v.id()
         elif self._use_column:
             return self._creader.sort_key(docid)
         else:
@@ -430,7 +428,7 @@ class QueryFacet(FacetType):
                     yield qname
                     found = True
             if not found:
-                yield None
+                yield self.other
 
 
 class RangeFacet(QueryFacet):
