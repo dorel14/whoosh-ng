@@ -284,7 +284,7 @@ try:
             finally:
                 searchers.close()
 
-        app = FastAPI(title="Whoosh-NG API", version="5.1.0", lifespan=lifespan)
+        app = FastAPI(title="Whoosh-NG API", version="7.0.0", lifespan=lifespan)
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
@@ -513,7 +513,7 @@ try:
         Returns:
             The FastAPI application.
         """
-        app = FastAPI(title="Whoosh-NG Multi-Index API", version="5.1.0")
+        app = FastAPI(title="Whoosh-NG Multi-Index API", version="7.0.0")
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)

@@ -106,7 +106,7 @@ const config: Config = {
           ],
         },
       ],
-      copyright: 'Whoosh-NG Documentation v5.1.0 | Last updated: 2026-08-12',
+      copyright: 'Whoosh-NG Documentation v7.0.0 | Last updated: 2026-12-14',
     },
     prism: {
       theme: prismThemes.oneLight,
