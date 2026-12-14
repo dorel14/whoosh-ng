@@ -354,13 +354,14 @@ def _search_one(
         schema = target.index.schema
         q = parse_query(query, schema, fields)
         kwargs = _facet_kwargs(schema, facets)
-        return _copy_hits(name, target.search(q, limit=limit, **kwargs), q, explain, kwargs)
+        results = target.search(q, limit=limit, **kwargs)
+        return _copy_hits(name, results, q, explain, kwargs, limit)
     if hasattr(target, "searcher") and hasattr(target, "schema"):
         q = parse_query(query, target.schema, fields)
         kwargs = _facet_kwargs(target.schema, facets)
         with target.searcher() as searcher:
             results = searcher.search(q, limit=limit, **kwargs)
-            return _copy_hits(name, results, q, explain, kwargs)
+            return _copy_hits(name, results, q, explain, kwargs, limit)
     raise TypeError(f"index {name!r}: expected an Index or a SearchApplication, got {target!r}")
 
 
@@ -383,7 +384,12 @@ def _facet_kwargs(schema: Any, facets: Sequence[str]) -> dict[str, Any]:
 
 
 def _copy_hits(
-    name: str, results: Any, q: Any, explain: bool, kwargs: Mapping[str, Any]
+    name: str,
+    results: Any,
+    q: Any,
+    explain: bool,
+    kwargs: Mapping[str, Any],
+    limit: int | None = None,
 ) -> _IndexHits:
     """Copy hits out of a ``Results`` so its searcher can close.
 
@@ -393,6 +399,7 @@ def _copy_hits(
         q: The parsed query, for explanations.
         explain: Explain each hit's score.
         kwargs: The extra search arguments (``groupedby`` for facets).
+        limit: Maximum number of hits to copy; None for all.
 
     Returns:
         The copied hits, the total match count and the facet counts.
@@ -404,7 +411,8 @@ def _copy_hits(
             dict(hit.fields()),
             results.searcher.explain(q, hit.docnum) if explain else None,
         )
-        for hit in results
+        # Counting facets collects every match: keep only the top ``limit``.
+        for hit in results[:limit]
     ]
     facets = {facet: dict(results.groups(facet)) for facet in kwargs.get("groupedby", {})}
     return _IndexHits(name, hits, len(results), facets)
