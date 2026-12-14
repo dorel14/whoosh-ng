@@ -11,14 +11,14 @@ import json
 import logging
 import os
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TypeVar, cast
 
-from whoosh.fields import Schema
+from whoosh.fields import STORED, Schema
 from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
@@ -27,6 +27,7 @@ from whoosh_modern.data_sources._async_bridge import close_async_iterator, iter_
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaMismatchError, ValidationError
 from whoosh_modern.middleware import Middleware
+from whoosh_modern.schema_contract import FieldSpec, QualityReport
 from whoosh_modern.schema_discovery import coerce_for_field, compare_schemas, resolve_field_type
 from whoosh_modern.validation import ValidationFramework, ValidationResult
 
@@ -172,13 +173,19 @@ class SearchView:
         middleware: list[Middleware] | None = None,
         schema_version: str | None = None,
         on_schema_change: str = "error",
+        schema_mode: str = "merge",
+        exclude: Iterable[str] | None = None,
+        on_quality_issue: Callable[[str, Any, Exception], None] | None = None,
     ) -> None:
         """Initialize a SearchView.
 
         Args:
             name: Human-readable name for this search view.
             source: The DataSource providing documents for indexing.
-            fields: Optional field type overrides applied during schema building.
+            fields: Field types by name: a Whoosh field (instance, class or
+                alias) or a :class:`~whoosh_modern.schema_contract.FieldSpec`
+                that also sets how to convert values and what to do with
+                values that do not fit.
             facets: Facet configuration dict keyed by field name.
             incremental_field: Field name used for incremental refresh tracking.
             strict: If True, raises ValidationError on failed validation.
@@ -186,6 +193,22 @@ class SearchView:
             schema_version: Schema version string; defaults to "1.0".
             on_schema_change: Behaviour when an existing index has a different
                 schema: ``"error"`` (default), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
+            schema_mode: How the index schema is built: ``"merge"`` (default)
+                takes the discovered schema and replaces the types given in
+                ``fields``; ``"discover"`` uses the discovered schema only
+                (``fields`` must be empty); ``"contract"`` uses ``fields``
+                only, and discovery just checks that the source provides
+                every required field before anything is written.
+            exclude: Discovered fields left out of the schema
+                (``"merge"``/``"discover"``).
+            on_quality_issue: Called as ``callback(field, raw_value, error)``
+                for each value a ``FieldSpec`` rejects. In async builds and
+                refreshes it runs on the writer thread, so it must be
+                thread-safe.
+
+        Raises:
+            ValueError: If ``schema_mode`` is unknown, ``"discover"`` is
+                combined with ``fields``, or ``"contract"`` with ``exclude``.
         """
         self.name = name
         self.source = source
@@ -200,6 +223,21 @@ class SearchView:
                 f"on_schema_change must be error|rebuild|warn|ignore, got {on_schema_change!r}"
             )
         self.on_schema_change = on_schema_change
+        if schema_mode not in ("merge", "discover", "contract"):
+            raise ValueError(f"schema_mode must be merge|discover|contract, got {schema_mode!r}")
+        if schema_mode == "discover" and self.fields:
+            raise ValueError("schema_mode='discover' uses the discovered schema: drop fields=")
+        if schema_mode == "contract" and not self.fields:
+            raise ValueError("schema_mode='contract' needs the contract in fields=")
+        if schema_mode == "contract" and exclude:
+            raise ValueError("schema_mode='contract' indexes fields= only: drop exclude=")
+        self.schema_mode = schema_mode
+        self.exclude = frozenset(exclude or ())
+        self.on_quality_issue = on_quality_issue
+        self._specs: dict[str, FieldSpec] = {
+            name: spec for name, spec in self.fields.items() if isinstance(spec, FieldSpec)
+        }
+        self._quality = QualityReport()
         self._validator = ValidationFramework()
         self._validation_results: list[ValidationResult] = []
         self._index: Any | None = None
@@ -227,9 +265,11 @@ class SearchView:
         # Discover schema
         schema = self.source.discover_schema()
         self._schema = schema
+        self._check_contract(schema)
 
         # Apply field overrides
         schema = self._apply_field_overrides(schema)
+        self._quality.reset()
 
         # Run validation
         self._validation_results = self._validator.validate(self.source)
@@ -242,7 +282,9 @@ class SearchView:
         # Populate index
         with self._middleware_writer(self._index.writer()) as writer:
             for doc in self.source.iter_documents():
-                writer.add_document(**self._coerce_doc(doc, schema))
+                prepared = self._coerce_doc(doc, schema)
+                if prepared is not None:
+                    writer.add_document(**prepared)
 
         self._store_schema_metadata()
 
@@ -320,6 +362,8 @@ class SearchView:
         seen = tracker.seen
 
         schema = self._schema if self._schema is not None else self.source.discover_schema()
+        schema = self._apply_field_overrides(schema)
+        self._quality.reset()
         with self._middleware_writer(self._index.writer()) as writer:
             if isinstance(self.source, ChangeEventDataSource):
                 id_field = getattr(self.source, "id_field", None)
@@ -327,19 +371,26 @@ class SearchView:
                     if change.kind == "delete":
                         if not id_field:
                             raise ValueError("source emitted a delete event but has no id_field")
-                        key = self._coerce_doc({id_field: change.doc_id}, schema).get(
-                            id_field, change.doc_id
-                        )
-                        writer.delete_by_term(id_field, key)
+                        key_doc = self._coerce_doc({id_field: change.doc_id}, schema) or {}
+                        writer.delete_by_term(id_field, key_doc.get(id_field, change.doc_id))
                     else:
                         assert change.document is not None
-                        writer.update_document(**self._coerce_doc(change.document, schema))
+                        prepared = self._coerce_doc(change.document, schema)
+                        if prepared is None:
+                            self._drop_stale(writer, change.document, schema)
+                            seen(change.document)
+                            continue
+                        writer.update_document(**prepared)
                     seen(change.document)
                     count += 1
             else:
                 for doc in self.source.iter_changes(since):
-                    writer.update_document(**self._coerce_doc(doc, schema))
                     seen(doc)
+                    prepared = self._coerce_doc(doc, schema)
+                    if prepared is None:
+                        self._drop_stale(writer, doc, schema)
+                        continue
+                    writer.update_document(**prepared)
                     count += 1
 
         self._advance_watermark(count, tracker)
@@ -370,12 +421,15 @@ class SearchView:
 
         schema = self._schema if self._schema is not None else self.source.discover_schema()
         schema = self._apply_field_overrides(schema)
+        self._quality.reset()
 
         count = 0
         with self._middleware_writer(self._index.writer()) as writer:
             for doc in self.source.iter_documents():
-                writer.add_document(**self._coerce_doc(doc, schema))
-                count += 1
+                prepared = self._coerce_doc(doc, schema)
+                if prepared is not None:
+                    writer.add_document(**prepared)
+                    count += 1
         return count
 
     async def abuild(self, index_path: str) -> Any:
@@ -400,7 +454,9 @@ class SearchView:
         self._index_path = index_path
         schema = await self._adiscover()
         self._schema = schema
+        self._check_contract(schema)
         schema = self._apply_field_overrides(schema)
+        self._quality.reset()
 
         snapshot = await self._asnapshot(schema)
         self._validation_results = await asyncio.to_thread(self._validator.validate, snapshot)
@@ -428,6 +484,7 @@ class SearchView:
 
         schema = self._schema if self._schema is not None else await self._adiscover()
         schema = self._apply_field_overrides(schema)
+        self._quality.reset()
         return await self._awrite_all(schema)
 
     async def arefresh(self) -> int:
@@ -450,12 +507,20 @@ class SearchView:
         tracker = _Watermark(self.incremental_field)
         schema = self._schema if self._schema is not None else await self._adiscover()
         schema = self._apply_field_overrides(schema)
+        self._quality.reset()
         index = self._index
         count = 0
 
-        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> None:
+        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> int:
+            written = 0
             for doc in docs:
-                writer.update_document(**self._coerce_doc(doc, schema))
+                prepared = self._coerce_doc(doc, schema)
+                if prepared is None:
+                    self._drop_stale(writer, doc, schema)
+                    continue
+                writer.update_document(**prepared)
+                written += 1
+            return written
 
         async with _WriterThread(lambda: self._middleware_writer(index.writer())) as wt:
             changes = self.source.aiter_changes(since)
@@ -465,12 +530,10 @@ class SearchView:
                     chunk.append(doc)
                     tracker.seen(doc)
                     if len(chunk) >= _ASYNC_BATCH_SIZE:
-                        await wt.call(write, wt.writer, chunk)
-                        count += len(chunk)
+                        count += await wt.call(write, wt.writer, chunk)
                         chunk = []
                 if chunk:
-                    await wt.call(write, wt.writer, chunk)
-                    count += len(chunk)
+                    count += await wt.call(write, wt.writer, chunk)
             finally:
                 await close_async_iterator(changes)
 
@@ -523,17 +586,21 @@ class SearchView:
         index = self._index
         count = 0
 
-        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> None:
+        def write(writer: MiddlewareWriter, docs: list[dict[str, Any]]) -> int:
+            written = 0
             for doc in docs:
-                writer.add_document(**self._coerce_doc(doc, schema))
+                prepared = self._coerce_doc(doc, schema)
+                if prepared is not None:
+                    writer.add_document(**prepared)
+                    written += 1
+            return written
 
         async with (
             _WriterThread(lambda: self._middleware_writer(index.writer())) as wt,
             aclosing(iter_async_batches(self.source, _ASYNC_BATCH_SIZE)) as batches,
         ):
             async for batch in batches:
-                await wt.call(write, wt.writer, batch)
-                count += len(batch)
+                count += await wt.call(write, wt.writer, batch)
         return count
 
     def validate(self) -> list[ValidationResult]:
@@ -551,6 +618,9 @@ class SearchView:
         :class:`EmbeddingMiddleware` so that the generated schema always
         contains the fields required to store computed vectors.
 
+        In ``"contract"`` mode the discovered schema is ignored: only the
+        declared fields (and their ``keep_raw`` fields) are kept.
+
         Args:
             schema: The original discovered Whoosh Schema.
 
@@ -558,11 +628,18 @@ class SearchView:
             A new Schema with overridden field types where specified.
         """
         fields: dict[str, Any] = {}
-        for field_name, field_type in schema.items():
-            fields[field_name] = field_type
+        if self.schema_mode != "contract":
+            for field_name, field_type in schema.items():
+                if field_name not in self.exclude:
+                    fields[field_name] = field_type
 
         for field_name, field_type in self.fields.items():
-            fields[field_name] = resolve_field_type(field_type)
+            if isinstance(field_type, FieldSpec):
+                fields[field_name] = resolve_field_type(field_type.field)
+                if field_type.keep_raw and field_type.keep_raw not in fields:
+                    fields[field_type.keep_raw] = STORED()
+            else:
+                fields[field_name] = resolve_field_type(field_type)
 
         for middleware in self.middleware:
             embedding_fields = getattr(middleware, "_embedding_fields", None)
@@ -582,23 +659,125 @@ class SearchView:
 
         return Schema(**fields)
 
-    def _coerce_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any]:
+    def quality_report(self) -> QualityReport:
+        """Return the values rejected by ``FieldSpec`` fields in the last run.
+
+        The report is reset at the start of each build, refresh and reindex.
+
+        Returns:
+            The :class:`~whoosh_modern.schema_contract.QualityReport`.
+        """
+        return self._quality
+
+    def _check_contract(self, discovered: Schema) -> None:
+        """In contract mode, check the source provides every required field.
+
+        A source with nothing to sample (empty discovered schema) is not
+        checked.
+
+        Args:
+            discovered: The schema discovered from the source.
+
+        Raises:
+            ValidationError: If required contract fields are missing.
+        """
+        if self.schema_mode != "contract":
+            return
+        names = set(discovered.names())
+        if not names:
+            return
+        missing = [
+            name
+            for name, spec in self.fields.items()
+            if name not in names and (not isinstance(spec, FieldSpec) or spec.required)
+        ]
+        if missing:
+            raise ValidationError(
+                f"source {getattr(self.source, 'name', self.source)!r} lacks contract "
+                f"field(s) {missing}; nothing was written"
+            )
+
+    def _coerce_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any] | None:
         """Keep the schema fields of a document, coerced to their declared type.
+
+        Fields declared with a :class:`FieldSpec` follow its ``coerce`` and
+        ``on_error`` policy; other fields raise ``ValidationError`` on a value
+        they cannot hold, as before. A ``None`` value of a ``FieldSpec`` field
+        is left out without coercion and is not reported as an issue.
 
         Args:
             doc: Source document as a dict.
             schema: The Whoosh Schema to use for type checking.
 
         Returns:
-            A new dict holding only the schema fields.
-        """
-        return {
-            field_name: coerce_for_field(doc[field_name], field_type, field_name)
-            for field_name, field_type in schema.items()
-            if field_name in doc
-        }
+            A new dict holding only the schema fields, or None when a
+            ``FieldSpec`` with ``on_error="skip_document"`` rejected a value.
 
-    def _prepare_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any]:
+        Raises:
+            ValidationError: If a value does not fit its field and the policy
+                is to raise.
+        """
+        prepared: dict[str, Any] = {}
+        specs: dict[str, FieldSpec] = getattr(self, "_specs", {})
+        for field_name, field_type in schema.items():
+            if field_name not in doc:
+                continue
+            raw = doc[field_name]
+            spec = specs.get(field_name)
+            if spec is None:
+                prepared[field_name] = coerce_for_field(raw, field_type, field_name)
+                continue
+            if spec.keep_raw and raw is not None:
+                prepared[spec.keep_raw] = raw
+            if raw is None:
+                continue
+            try:
+                value = coerce_for_field(spec.convert(raw), field_type, field_name)
+            except Exception as exc:
+                self._quality.record(field_name, raw)
+                if self.on_quality_issue is not None:
+                    self.on_quality_issue(field_name, raw, exc)
+                if spec.on_error == "raise":
+                    raise ValidationError(
+                        f"field {field_name!r} cannot hold {raw!r}: {exc}"
+                    ) from exc
+                if spec.on_error == "skip_document":
+                    self._quality.record_skip()
+                    return None
+                if spec.on_error == "default" and spec.default is not None:
+                    prepared[field_name] = coerce_for_field(spec.default, field_type, field_name)
+                continue
+            if value is not None:
+                prepared[field_name] = value
+        return prepared
+
+    def _drop_stale(self, writer: Any, doc: dict[str, Any], schema: Schema) -> None:
+        """Delete the indexed copy of a document the contract rejected.
+
+        An update skipped by ``on_error="skip_document"`` must not leave the
+        previous version searchable. The document is found by the unique
+        fields of the schema; without one there is nothing to match on.
+
+        Args:
+            writer: The open index writer.
+            doc: The rejected source document.
+            schema: The Whoosh Schema of the index.
+        """
+        specs: dict[str, FieldSpec] = getattr(self, "_specs", {})
+        for name, field_type in schema.items():
+            if not getattr(field_type, "unique", False) or doc.get(name) is None:
+                continue
+            raw = doc[name]
+            spec = specs.get(name)
+            try:
+                value = coerce_for_field(
+                    spec.convert(raw) if spec is not None else raw, field_type, name
+                )
+            except Exception:
+                value = raw
+            writer.delete_by_term(name, value)
+
+    def _prepare_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any] | None:
         """Prepare a document for indexing.
 
         Coerces the schema fields (see :meth:`_coerce_doc`) and runs the
@@ -611,9 +790,12 @@ class SearchView:
             schema: The Whoosh Schema to use for type checking.
 
         Returns:
-            Prepared document dict ready for indexing.
+            Prepared document dict ready for indexing, or None when the
+            document is skipped.
         """
         prepared = self._coerce_doc(doc, schema)
+        if prepared is None:
+            return None
         if not self.middleware:
             return prepared
         context = MiddlewareContext("index")
