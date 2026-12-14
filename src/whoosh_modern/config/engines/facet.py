@@ -36,8 +36,13 @@ class FacetEngine:
             A FacetManager instance.
         """
         facet_config = {
-            name: {"type": field_config.type, "faceted": field_config.faceted}
+            name: {"type": _FACET_TYPES.get(field_config.type.lower(), "terms")}
             for name, field_config in self._config.fields.items()
-            if field_config.faceted
+            if field_config.faceted and name in self._schema
         }
         return FacetManager(self._schema, config=facet_config)
+
+
+#: Facet type of each field type: numbers and dates count by range, other
+#: fields by term.
+_FACET_TYPES = {"numeric": "range", "datetime": "date_range"}
