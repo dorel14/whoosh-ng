@@ -90,6 +90,11 @@ class SearchHub:
         with self._lock:
             return list(self._targets)
 
+    def weights(self) -> dict[str, float]:
+        """Return index name -> default weight, from one consistent snapshot."""
+        with self._lock:
+            return {name: self._weights[name] for name in self._targets}
+
     def get(self, name: str) -> Any:
         """Return the index registered under ``name``.
 

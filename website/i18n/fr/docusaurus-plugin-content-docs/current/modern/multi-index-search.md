@@ -87,6 +87,36 @@ hub.search("iphone")                    # tous les index enregistrés
 
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (retire aussi l'index de ses collections), `names()`, `get(name)`, `weight(name)`.
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
-- `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés. Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
+- `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés, tout comme un index qui ne s'ouvre pas (l'erreur est journalisée). Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
 - `search()` prend `collection` ou `indexes`, pas les deux ; sans eux, il interroge tous les index. `weights` remplace les poids enregistrés, et les autres arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) sont transmis à `MultiIndexSearcher.search`.
 - Un nom inconnu lève `KeyError`.
+
+## API HTTP
+
+`whoosh_fastapi.create_hub_app` expose un hub en HTTP (extra `api`) :
+
+```python
+import uvicorn
+from whoosh_fastapi import create_hub_app
+
+app = create_hub_app(hub, auth=require_api_key, max_limit=100, search_timeout=10.0)
+uvicorn.run(app)
+```
+
+| Route | Description |
+|---|---|
+| `GET /api/v1/health` | `{"status": "ok"}`, sans authentification. |
+| `GET /api/v1/indexes` | `{"indexes": {nom: poids}, "collections": {nom: [membres]}}`. |
+| `POST /api/v1/multi-search` | Corps : `q`, `limit`, `fusion`, `indexes` ou `collection`, `weights`, `per_index_limit`, `explain`, `facets`. Réponse : `hits`, `total`, `counts`, `errors`, `facets`, `fusion`. |
+
+```bash
+curl -X POST localhost:8000/api/v1/multi-search \
+  -H 'Content-Type: application/json' \
+  -d '{"q": "iphone", "collection": "catalog", "facets": ["brand"], "limit": 20}'
+```
+
+- `auth` est une dépendance FastAPI appliquée à toutes les routes sauf `/health`, comme dans `create_app`.
+- `limit` et `per_index_limit` doivent être entre 1 et `max_limit` ; une requête de plus de 1000 caractères, ou une `fusion` inconnue, donne HTTP 422.
+- Les erreurs ont la forme `{"error": {"code", "message"}}` : 404 `unknown_index` (index ou collection inconnu), 400 `invalid_request` (`collection` avec `indexes`, poids négatif), 504 `search_timeout`.
+- Un index en échec ne fait pas échouer la requête. `errors` donne son code d'erreur (`invalid_query`, `index_unavailable`, `index_locked`, `internal_error`) ; le détail ne va que dans le journal du serveur.
+- En cas de dépassement du délai, le thread de recherche n'est pas interrompu : il se termine en arrière-plan.
