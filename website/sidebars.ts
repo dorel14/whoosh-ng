@@ -110,6 +110,7 @@ const sidebars: SidebarsConfig = {
           'api/codecs',
           'api/formats',
           'api/columns',
+          'api/sparse_vector_column',
           'api/idsets',
           'api/automata',
           'api/classify',
