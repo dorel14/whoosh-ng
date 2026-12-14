@@ -223,6 +223,7 @@ def test_application_facet_manager_from_config(tmp_path: Any) -> None:
     try:
         res = app.faceted_search("laptop", facets=["brand"])
         assert res.facets["brand"] == {"acme": 2, "zeta": 2}
+        assert app.facet_manager.get_facet_config("brand") == {"type": "terms"}
     finally:
         app.close()
 
@@ -285,3 +286,23 @@ def test_application_facets_use_overridden_fields(tmp_path: Any) -> None:
         assert app.facet_manager is not first
     finally:
         app.close()
+
+
+def test_to_dict_with_date_sort_key_is_json(ix: Index) -> None:
+    with ix.searcher() as s:
+        res = faceted_search(s, "laptop", facets=["brand"], sortedby=sorting.FieldFacet("added"))
+        json.dumps(res.to_dict())
+
+
+def test_query_facet_bad_bucket_raises_value_error(ix: Index) -> None:
+    cheap = sorting.QueryFacet({"cheap": Term("kind", "bag")})
+    with ix.searcher() as s, pytest.raises(ValueError, match="'deals'"):
+        faceted_search(s, "laptop", facets={"deals": cheap}, filters={"deals": "nope"})
+
+
+def test_facet_maptype_does_not_break_counts(ix: Index) -> None:
+    listed = sorting.FieldFacet("brand", maptype=sorting.OrderedList)
+    with ix.searcher() as s:
+        res = faceted_search(s, "laptop", facets={"brand": listed})
+        assert res.facets["brand"] == {"acme": 2, "zeta": 2}
+        assert listed.maptype is sorting.OrderedList

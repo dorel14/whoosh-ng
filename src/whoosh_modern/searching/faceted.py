@@ -26,6 +26,7 @@ filters.
 
 from __future__ import annotations
 
+import copy
 import datetime as _dt
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -81,7 +82,8 @@ class FacetedResults:
             "hits": [
                 {
                     "docnum": hit.docnum,
-                    "score": hit.score,
+                    # With sortedby, the score is the sort key (maybe a date).
+                    "score": _json_key(hit.score),
                     "fields": {key: _json_key(value) for key, value in hit.fields().items()},
                 }
                 for hit in self.hits
@@ -173,7 +175,11 @@ def faceted_search(
     """
     schema = searcher.schema
     q = parse_query(query, schema)
-    resolved = resolve_facets(schema, facets, facet_manager)
+    # Counting needs Count maps, whatever maptype a given facet carries.
+    resolved = {
+        name: _counting(facet)
+        for name, facet in resolve_facets(schema, facets, facet_manager).items()
+    }
     selected = {name: _as_list(value) for name, value in (filters or {}).items()}
     filter_only = [name for name in selected if name not in resolved]
     try:
@@ -183,7 +189,7 @@ def faceted_search(
     except ValueError as exc:
         raise ValueError(str(exc).replace("unknown facet", "unknown filter")) from None
     filter_queries = {
-        name: _filter_query(resolved.get(name) or extra[name], values)
+        name: _filter_query(name, resolved.get(name) or extra[name], values)
         for name, values in selected.items()
     }
 
@@ -222,7 +228,16 @@ def _as_list(value: Any) -> list[Any]:
     return [value]
 
 
-def _filter_query(facet: Any, values: list[Any]) -> Any:
+def _counting(facet: Any) -> Any:
+    """Return ``facet`` with no maptype of its own, so ``Count`` applies."""
+    if getattr(facet, "maptype", None) is None:
+        return facet
+    facet = copy.copy(facet)
+    facet.maptype = None
+    return facet
+
+
+def _filter_query(name: str, facet: Any, values: list[Any]) -> Any:
     """Build the query matching any of ``values`` of ``facet``.
 
     Raises:
@@ -234,7 +249,7 @@ def _filter_query(facet: Any, values: list[Any]) -> Any:
         if buckets is not None:
             key = tuple(value) if isinstance(value, list) else value
             if key not in buckets:
-                raise ValueError(f"{value!r} is not a bucket of facet {facet.fieldname!r}")
+                raise ValueError(f"{value!r} is not a bucket of facet {name!r}")
             parts.append(buckets[key])
         else:
             parts.append(wq.Term(facet.fieldname, value))
