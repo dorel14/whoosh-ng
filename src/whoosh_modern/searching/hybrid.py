@@ -16,8 +16,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from whoosh.searching import Searcher
-from whoosh.vector.base import VectorHit, VectorProvider
+from whoosh.vector.base import VectorProvider
 from whoosh_modern.reranking.base import BaseReranker
+from whoosh_modern.searching.explanation import (
+    FusionExplanation,
+    RerankExplanation,
+    SearchExplanation,
+    StageScore,
+    query_terms,
+)
 from whoosh_modern.searching.parsing import parse_query
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
@@ -41,6 +48,21 @@ class HybridResult:
     vector_score: float
     rank: int
     fields: dict[str, object] = field(default_factory=dict)
+
+
+@dataclass
+class _Trace:
+    """Scores kept at each stage of one hybrid search (for explain)."""
+
+    parsed_query: Any
+    by_docnum: bool
+    vector_ran: bool
+    bm25: dict[Any, tuple[float, int]]
+    vector: dict[Any, tuple[float, int]]
+    norms: tuple[tuple[float, float], tuple[float, float]]
+    fused: dict[str, tuple[float, int]]
+    results: list[HybridResult]
+    reranked: set[str] = field(default_factory=set)
 
 
 class HybridSearcher:
@@ -168,6 +190,107 @@ class HybridSearcher:
             ValueError: If ``method`` is not ``"weighted"`` or ``"rrf"``.
             ValueError: If ``alpha`` is not in ``[0, 1]``.
         """
+        return self._run(
+            query, query_vector, limit, alpha, method, rrf_k, vector_k, rerank_top_n, kwargs
+        ).results
+
+    def explain(
+        self,
+        query: str | Any,
+        doc_id: str,
+        query_vector: Sequence[float] | None = None,
+        limit: int = 10,
+        alpha: float = 0.5,
+        method: str = "weighted",
+        rrf_k: int = 60,
+        vector_k: int = 10,
+        rerank_top_n: int | None = None,
+        **kwargs: Any,
+    ) -> SearchExplanation:
+        """Explain how one document scores and ranks in :meth:`search`.
+
+        Runs the same search (same arguments) and reports each stage for
+        ``doc_id``: the analyzed query terms, the lexical score with its
+        BM25F tree, the vector similarity, the fusion and the reranking. The
+        reported final score and rank are those :meth:`search` returns.
+
+        Args:
+            query: Same as :meth:`search`.
+            doc_id: Identifier of the document to explain (value of the
+                ``id_field``; in native column mode, ``str(docnum)`` for
+                documents without one).
+            query_vector: Same as :meth:`search`.
+            limit: Same as :meth:`search`.
+            alpha: Same as :meth:`search`.
+            method: Same as :meth:`search`.
+            rrf_k: Same as :meth:`search`.
+            vector_k: Same as :meth:`search`.
+            rerank_top_n: Same as :meth:`search`.
+            **kwargs: Same as :meth:`search`.
+
+        Returns:
+            A :class:`~whoosh_modern.searching.explanation.SearchExplanation`.
+            Its ``rank`` is None when the document is not in the results.
+
+        Raises:
+            ValueError: If ``doc_id`` is not in the index, or for the same
+                invalid arguments as :meth:`search`.
+        """
+        docnum = self._id_to_docnum.get(doc_id)
+        if docnum is None and self._vector_searcher is not None and doc_id.isdigit():
+            docnum = int(doc_id)
+        if docnum is None or not 0 <= docnum < self._searcher.doc_count_all():
+            raise ValueError(f"Unknown document {doc_id!r}")
+
+        trace = self._run(
+            query, query_vector, limit, alpha, method, rrf_k, vector_k, rerank_top_n, kwargs
+        )
+        key: Any = docnum if trace.by_docnum else doc_id
+        bm25 = trace.bm25.get(key)
+        vector = trace.vector.get(key)
+        final = next((r for r in trace.results if r.doc_id == doc_id), None)
+
+        explanation = SearchExplanation(
+            query=query if isinstance(query, str) else str(query),
+            parsed_query=str(trace.parsed_query),
+            terms=query_terms(trace.parsed_query),
+            doc_id=doc_id,
+            score=final.score if final is not None else None,
+            rank=final.rank if final is not None else None,
+            lexical=StageScore(score=bm25[0] if bm25 else 0.0, rank=bm25[1] if bm25 else None),
+            lexical_tree=self._searcher.explain(trace.parsed_query, docnum),
+        )
+        if trace.vector_ran:
+            explanation.vector = StageScore(
+                score=vector[0] if vector else 0.0, rank=vector[1] if vector else None
+            )
+            score, parts = self._fusion_parts(
+                bm25 or (0.0, -1), vector or (0.0, -1), trace.norms, alpha, method, rrf_k
+            )
+            explanation.fusion = FusionExplanation(method=method, score=score, **parts)
+        if self._reranker is not None:
+            fused = trace.fused.get(doc_id)
+            explanation.rerank = RerankExplanation(
+                reranked=doc_id in trace.reranked,
+                fused_rank=fused[1] if fused else None,
+                fused_score=fused[0] if fused else None,
+                score=final.score if final is not None else None,
+            )
+        return explanation
+
+    def _run(
+        self,
+        query: str | Any,
+        query_vector: Sequence[float] | None,
+        limit: int,
+        alpha: float,
+        method: str,
+        rrf_k: int,
+        vector_k: int,
+        rerank_top_n: int | None,
+        kwargs: dict[str, Any],
+    ) -> _Trace:
+        """Run the search pipeline and keep each stage's scores."""
         if method not in ("weighted", "rrf"):
             raise ValueError(f"Unknown fusion method: {method!r}")
         if not (0.0 <= alpha <= 1.0):
@@ -180,20 +303,46 @@ class HybridSearcher:
             fetch = max(limit, rerank_top_n)
 
         bm25_results = self._searcher.search(parsed_query, limit=fetch, **kwargs)
+        by_docnum = self._vector_searcher is not None
+        vector_ran = query_vector is not None and (by_docnum or self._vector_provider is not None)
 
-        if self._vector_column and self._vector_searcher is not None:
-            fused = self._search_native(
-                bm25_results, query_vector, fetch, alpha, method, rrf_k, vector_k
-            )
-        else:
-            fused = self._search_provider(
-                bm25_results, query_vector, fetch, alpha, method, rrf_k, vector_k
-            )
+        bm25: dict[Any, tuple[float, int]] = {}
+        for rank, hit in enumerate(bm25_results):
+            key = hit.docnum if by_docnum else self._doc_id_for(hit.docnum)
+            if key is not None:
+                bm25[key] = (float(hit.score) if hit.score is not None else 0.0, rank)
 
-        if self._reranker is None:
-            return fused
-        query_text = query if isinstance(query, str) else str(query)
-        return self._apply_rerank(query_text, fused, limit, rerank_top_n)
+        vector: dict[Any, tuple[float, int]] = {}
+        if query_vector is not None and self._vector_searcher is not None:
+            for rank, (docnum, score) in enumerate(
+                self._vector_searcher.search(query_vector, k=vector_k)
+            ):
+                vector[docnum] = (score, rank)
+        elif query_vector is not None and self._vector_provider is not None:
+            for rank, hit in enumerate(self._vector_provider.search(query_vector, k=vector_k)):
+                vector[hit.doc_id] = (hit.score, rank)
+
+        norms = ((0.0, 1.0), (0.0, 1.0))
+        if method == "weighted":
+            norms = (self._normalize(bm25.values()), self._normalize(vector.values()))
+
+        fused_results = self._fuse(bm25, vector, by_docnum, norms, fetch, alpha, method, rrf_k)
+        trace = _Trace(
+            parsed_query=parsed_query,
+            by_docnum=by_docnum,
+            vector_ran=vector_ran,
+            bm25=bm25,
+            vector=vector,
+            norms=norms,
+            fused={r.doc_id: (r.score, r.rank) for r in fused_results},
+            results=fused_results,
+        )
+        if self._reranker is not None:
+            query_text = query if isinstance(query, str) else str(query)
+            trace.results = self._apply_rerank(
+                query_text, fused_results, limit, rerank_top_n, trace.reranked
+            )
+        return trace
 
     def _apply_rerank(
         self,
@@ -201,11 +350,13 @@ class HybridSearcher:
         fused: list[HybridResult],
         limit: int,
         rerank_top_n: int | None,
+        reranked_ids: set[str] | None = None,
     ) -> list[HybridResult]:
         """Reorder the top fused candidates with the reranker.
 
         Candidates without text in ``rerank_field`` (and those beyond
-        ``rerank_top_n``) keep fused order after the reranked ones.
+        ``rerank_top_n``) keep fused order after the reranked ones. The ids
+        of the reranked candidates are added to ``reranked_ids``.
         """
         if self._reranker is None:
             return fused
@@ -220,178 +371,89 @@ class HybridSearcher:
                 item = with_text[index]
                 item.score = float(score)
                 reordered.append(item)
+                if reranked_ids is not None:
+                    reranked_ids.add(item.doc_id)
         final = (reordered + without_text + tail)[:limit]
         for i, result in enumerate(final):
             result.rank = i
         return final
 
-    def _search_provider(
+    def _fusion_parts(
         self,
-        bm25_results: Any,
-        query_vector: Sequence[float] | None,
-        limit: int,
+        bm25: tuple[float, int],
+        vector: tuple[float, int],
+        norms: tuple[tuple[float, float], tuple[float, float]],
         alpha: float,
         method: str,
         rrf_k: int,
-        vector_k: int,
-    ) -> list[HybridResult]:
-        """Provider-based vector search: fuse by doc_id."""
-        vector_hits: list[VectorHit] = []
-        if query_vector is not None and self._vector_provider is not None:
-            vector_hits = self._vector_provider.search(query_vector, k=vector_k)
+    ) -> tuple[float, dict[str, Any]]:
+        """Return a document's fused score and the parts it is made of.
 
-        if not bm25_results and not vector_hits:
-            return []
+        ``bm25`` and ``vector`` are ``(score, rank)``; a rank of -1 means the
+        document is not in that list.
+        """
+        (bm25_score, bm25_rank), (vector_score, vector_rank) = bm25, vector
+        if method == "rrf":
+            lexical = 1.0 / (rrf_k + bm25_rank) if bm25_rank >= 0 else 0.0
+            semantic = 1.0 / (rrf_k + vector_rank) if vector_rank >= 0 else 0.0
+            parts: dict[str, Any] = {"params": {"rrf_k": rrf_k}}
+        else:
+            (bm25_min, bm25_max), (vec_min, vec_max) = norms
+            bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
+            vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
+            lexical = alpha * bm25_norm
+            semantic = (1.0 - alpha) * vector_norm
+            parts = {
+                "params": {
+                    "alpha": alpha,
+                    "lexical_range": (bm25_min, bm25_max),
+                    "vector_range": (vec_min, vec_max),
+                },
+                "lexical_norm": bm25_norm,
+                "vector_norm": vector_norm,
+            }
+        parts["lexical_part"] = lexical
+        parts["vector_part"] = semantic
+        return lexical + semantic, parts
 
-        bm25_map: dict[str, tuple[float, int]] = {}
-        for rank, hit in enumerate(bm25_results):
-            doc_id = self._doc_id_for(hit.docnum)
-            if doc_id is not None:
-                score = float(hit.score) if hit.score is not None else 0.0
-                bm25_map[doc_id] = (score, rank)
-
-        vector_map: dict[str, tuple[float, int]] = {}
-        for rank, hit in enumerate(vector_hits):
-            vector_map[hit.doc_id] = (hit.score, rank)
-
-        return self._fuse_by_doc_id(bm25_map, vector_map, limit, alpha, method, rrf_k)
-
-    def _search_native(
+    def _fuse(
         self,
-        bm25_results: Any,
-        query_vector: Sequence[float] | None,
-        limit: int,
-        alpha: float,
-        method: str,
-        rrf_k: int,
-        vector_k: int,
-    ) -> list[HybridResult]:
-        """Native column-based vector search: fuse by docnum."""
-        if self._vector_searcher is None:
-            return []
-
-        vector_hits: list[tuple[int, float]] = []
-        if query_vector is not None:
-            vector_hits = self._vector_searcher.search(query_vector, k=vector_k)
-
-        if not bm25_results and not vector_hits:
-            return []
-
-        bm25_scores: dict[int, tuple[float, int]] = {}
-        for rank, hit in enumerate(bm25_results):
-            score = float(hit.score) if hit.score is not None else 0.0
-            bm25_scores[hit.docnum] = (score, rank)
-
-        vector_scores: dict[int, tuple[float, int]] = {}
-        for rank, (docnum, score) in enumerate(vector_hits):
-            vector_scores[docnum] = (score, rank)
-
-        return self._fuse_by_docnum(bm25_scores, vector_scores, limit, alpha, method, rrf_k)
-
-    def _fuse_by_doc_id(
-        self,
-        bm25_map: dict[str, tuple[float, int]],
-        vector_map: dict[str, tuple[float, int]],
+        bm25: dict[Any, tuple[float, int]],
+        vector: dict[Any, tuple[float, int]],
+        by_docnum: bool,
+        norms: tuple[tuple[float, float], tuple[float, float]],
         limit: int,
         alpha: float,
         method: str,
         rrf_k: int,
     ) -> list[HybridResult]:
-        """Fuse score maps keyed by doc_id."""
-        all_doc_ids = set(bm25_map) | set(vector_map)
-
-        norm_bm25 = norm_vector = (0.0, 1.0)
-        if method == "weighted":
-            norm_bm25 = self._normalize(bm25_map.values())
-            norm_vector = self._normalize(vector_map.values())
-        bm25_min, bm25_max = norm_bm25
-        vec_min, vec_max = norm_vector
-
+        """Fuse score maps keyed by docnum (native column) or by doc_id."""
         scored: list[tuple[float, Any, float, float]] = []
-        for doc_id in all_doc_ids:
-            bm25_score, bm25_rank = bm25_map.get(doc_id, (0.0, -1))
-            vector_score, vector_rank = vector_map.get(doc_id, (0.0, -1))
+        for key in set(bm25) | set(vector):
+            bm25_entry = bm25.get(key, (0.0, -1))
+            vector_entry = vector.get(key, (0.0, -1))
+            score, _ = self._fusion_parts(bm25_entry, vector_entry, norms, alpha, method, rrf_k)
+            scored.append((score, key, bm25_entry[0], vector_entry[0]))
 
-            if method == "rrf":
-                score = 0.0
-                if bm25_rank >= 0:
-                    score += 1.0 / (rrf_k + bm25_rank)
-                if vector_rank >= 0:
-                    score += 1.0 / (rrf_k + vector_rank)
-            else:
-                bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
-                vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
-                score = alpha * bm25_norm + (1.0 - alpha) * vector_norm
-
-            scored.append((score, doc_id, bm25_score, vector_score))
-
-        # Ties are broken by doc_id so the order does not depend on set order;
+        # Ties are broken by key so the order does not depend on set order;
         # stored fields are only loaded for the results actually returned.
         scored.sort(key=lambda item: (-item[0], item[1]))
-        return [
-            HybridResult(
-                doc_id=doc_id,
-                score=score,
-                bm25_score=bm25_score,
-                vector_score=vector_score,
-                rank=rank,
-                fields=self._fields_for(doc_id),
-            )
-            for rank, (score, doc_id, bm25_score, vector_score) in enumerate(scored[:limit])
-        ]
-
-    def _fuse_by_docnum(
-        self,
-        bm25_scores: dict[int, tuple[float, int]],
-        vector_scores: dict[int, tuple[float, int]],
-        limit: int,
-        alpha: float,
-        method: str,
-        rrf_k: int,
-    ) -> list[HybridResult]:
-        """Fuse score maps keyed by docnum (native column path)."""
-        all_docnums = set(bm25_scores) | set(vector_scores)
-
-        norm_bm25 = norm_vector = (0.0, 1.0)
-        if method == "weighted":
-            norm_bm25 = self._normalize(bm25_scores.values())
-            norm_vector = self._normalize(vector_scores.values())
-        bm25_min, bm25_max = norm_bm25
-        vec_min, vec_max = norm_vector
-
-        scored: list[tuple[float, Any, float, float]] = []
-        searcher = self._searcher
-        for docnum in all_docnums:
-            bm25_score, bm25_rank = bm25_scores.get(docnum, (0.0, -1))
-            vector_score, vector_rank = vector_scores.get(docnum, (0.0, -1))
-
-            if method == "rrf":
-                score = 0.0
-                if bm25_rank >= 0:
-                    score += 1.0 / (rrf_k + bm25_rank)
-                if vector_rank >= 0:
-                    score += 1.0 / (rrf_k + vector_rank)
-            else:
-                bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
-                vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
-                score = alpha * bm25_norm + (1.0 - alpha) * vector_norm
-
-            scored.append((score, docnum, bm25_score, vector_score))
-
-        # Ties are broken by docnum; stored fields are read once, and only for
-        # the results actually returned.
-        scored.sort(key=lambda item: (-item[0], item[1]))
         results: list[HybridResult] = []
-        for rank, (score, docnum, bm25_score, vector_score) in enumerate(scored[:limit]):
-            stored = searcher.stored_fields(docnum)
+        for rank, (score, key, bm25_score, vector_score) in enumerate(scored[:limit]):
+            if by_docnum:
+                stored = self._searcher.stored_fields(key)
+                doc_id = self._doc_id_for(key) or str(key)
+                fields: dict[str, object] = dict(stored) if stored else {}
+            else:
+                doc_id, fields = key, self._fields_for(key)
             results.append(
                 HybridResult(
-                    doc_id=self._doc_id_for(docnum) or str(docnum),
+                    doc_id=doc_id,
                     score=score,
                     bm25_score=bm25_score,
                     vector_score=vector_score,
                     rank=rank,
-                    fields=dict(stored) if stored else {},
+                    fields=fields,
                 )
             )
         return results

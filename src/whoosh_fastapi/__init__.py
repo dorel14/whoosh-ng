@@ -43,11 +43,14 @@ try:
             q: The search query string.
             limit: Maximum number of hits to return.
             offset: Number of initial hits to skip.
+            explain: Attach to each hit the explanation of its score and
+                rank (``SearchExplanation.to_dict()``).
         """
 
         q: str
         limit: int = 10
         offset: int = 0
+        explain: bool = False
 
     class SearchResponse(BaseModel):
         """Response model for search endpoint.
@@ -144,6 +147,9 @@ try:
         query: str,
         timelimit: float | None = None,
         searchers: ThreadLocalSearchers | None = None,
+        *,
+        offset: int = 0,
+        explain: bool = False,
         **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
@@ -155,9 +161,12 @@ try:
                 collector stops the search and ``whoosh.searching.TimeLimit``
                 is raised (partial results are discarded).
             **kwargs: Additional keyword arguments forwarded to the searcher
-                (e.g. ``limit``, ``offset``).
+                (e.g. ``limit``).
             searchers: Optional per-thread searchers to reuse; without it a
                 searcher is opened and closed for this call.
+            offset: Number of top hits to skip.
+            explain: Add an ``explanation`` key to each hit
+                (``SearchExplanation.to_dict()``).
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -169,6 +178,9 @@ try:
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
             parsed_query = parse_query(query, index.schema)
+            if offset:
+                # The searcher has no offset: collect offset + limit and skip.
+                kwargs["limit"] = kwargs.get("limit", 10) + offset
             if timelimit is None:
                 results = searcher.search(parsed_query, **kwargs)
             else:
@@ -181,10 +193,39 @@ try:
                 )
                 searcher.search_with_collector(parsed_query, collector)
                 results = collector.results()
-            hits = [
-                {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)} for hit in results
-            ]
+            hits: list[dict[str, Any]] = []
+            for rank, hit in enumerate(results):
+                if rank < offset:
+                    continue
+                entry: dict[str, Any] = {
+                    "docnum": hit.docnum,
+                    "score": hit.score,
+                    "fields": dict(hit),
+                }
+                if explain:
+                    entry["explanation"] = _explain_hit(searcher, query, parsed_query, hit, rank)
+                hits.append(entry)
             return hits, len(results)
+
+    def _explain_hit(searcher: Any, query: str, parsed: Any, hit: Any, rank: int) -> dict[str, Any]:
+        """Return the JSON explanation of one search hit."""
+        from whoosh_modern.searching.explanation import (
+            SearchExplanation,
+            StageScore,
+            query_terms,
+        )
+
+        tree = searcher.explain(parsed, hit.docnum)
+        return SearchExplanation(
+            query=query,
+            parsed_query=str(parsed),
+            terms=query_terms(parsed),
+            doc_id=str(hit.docnum),
+            score=hit.score,
+            rank=rank,
+            lexical=StageScore(score=tree.score, rank=rank),
+            lexical_tree=tree,
+        ).to_dict()
 
     #: Maximum accepted length of a query string.
     MAX_QUERY_LENGTH = 1000
@@ -194,6 +235,16 @@ try:
         if len(q) > MAX_QUERY_LENGTH:
             raise HTTPException(
                 status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
+            )
+
+    #: Largest accepted ``offset`` (deep pages cost offset + limit hits).
+    MAX_OFFSET = 10_000
+
+    def _check_offset(offset: int) -> None:
+        """Reject an ``offset`` outside ``0..MAX_OFFSET`` with HTTP 422."""
+        if offset < 0 or offset > MAX_OFFSET:
+            raise HTTPException(
+                status_code=422, detail=f"offset must be between 0 and {MAX_OFFSET}"
             )
 
     def _check_limit(limit: int, max_limit: int) -> None:
@@ -307,7 +358,12 @@ try:
             """
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
-            kwargs: dict[str, Any] = {"limit": request.limit}
+            _check_offset(request.offset)
+            kwargs: dict[str, Any] = {
+                "limit": request.limit,
+                "offset": request.offset,
+                "explain": request.explain,
+            }
             try:
                 if search_timeout is None:
                     hits, total = await run_sync(

@@ -134,6 +134,18 @@ with ix.searcher() as searcher:
 
 Pour re-scorer les meilleurs résultats hybrides avec un cross-encoder, voir [Reranking](./reranking.md).
 
+### Expliquer un résultat hybride
+
+`HybridSearcher.explain(query, doc_id, ...)` prend les mêmes arguments de recherche que `search()` et renvoie un `SearchExplanation` (`whoosh_modern.searching.explanation`) pour un document. La méthode relance la recherche et décrit chaque étape utilisée : les termes de la requête après analyse, le score lexical avec son arbre BM25F, la similarité vectorielle, la fusion (`weighted` ou `rrf`, avec la part de chaque liste dans le score fusionné) et le reranker. `score` et `rank` sont ceux que renvoie `search()`, et valent `None` si le document n'est pas dans les résultats. Un `doc_id` inconnu lève `ValueError`.
+
+```python
+with ix.searcher() as searcher:
+    hs = HybridSearcher(searcher, vector_provider, id_field="id")
+    explanation = hs.explain("Python programming", "doc-7", query_vector=query_embedding)
+    print(explanation)              # texte lisible, un bloc par étape
+    payload = explanation.to_dict() # prêt pour JSON ; les étapes absentes valent None
+```
+
 ## Performance
 
 Pour des performances de recherche vectorielle optimales :
