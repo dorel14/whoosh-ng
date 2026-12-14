@@ -302,5 +302,5 @@ class DataSourceConfig:
         raise ValueError(
             f"Unsupported DataSource type: {source_type!r}. "
             "Supported types: sql, sqlalchemy, sqlalchemy_async, rest, csv, json, graphql, "
-            "pydantic, pandas, polars, parquet, peewee, tortoise"
+            "pydantic, pandas, polars, parquet, peewee, tortoise, iterable, async_iterable"
         )
