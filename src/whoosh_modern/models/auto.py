@@ -140,7 +140,7 @@ class AutoIndexer:
             exc: The exception raised during an indexing operation.
         """
         if self.on_error == "raise":
-            raise
+            raise exc
         if self.on_error == "log":
             logger.error("AutoIndexer error: %s", exc)
         if self.on_error == "skip":

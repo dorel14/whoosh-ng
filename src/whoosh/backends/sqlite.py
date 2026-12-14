@@ -1,4 +1,11 @@
 # pyright: ignore
+"""SQLite backend (experimental, incomplete).
+
+Some methods raise ``NotImplementedError``. Not used by
+``whoosh.index.create_in`` or ``open_dir``. The API may change without
+a deprecation period.
+"""
+
 from __future__ import annotations
 
 import json

@@ -35,7 +35,7 @@ class DataSourceConfig:
         type: The data source type (``"sql"``, ``"rest"``, ``"csv"``,
             ``"json"``, ``"graphql"``, ``"pydantic"``, ``"pandas"``,
             ``"polars"``, ``"parquet"``, ``"peewee"``, ``"sqlalchemy"``, ``"sqlalchemy_async"``,
-            or ``"tortoise"``).
+            ``"tortoise"``, ``"iterable"`` or ``"async_iterable"``).
         path: Filesystem path (used by CSV, JSON, Parquet).
         url: Endpoint URL (used by REST, GraphQL).
         query: SQL query string (used by SQL, SQLAlchemy).
@@ -58,6 +58,12 @@ class DataSourceConfig:
         sample_size: Rows to sample during schema discovery.
         engine: Parquet read engine (``"auto"``, ``"fastparquet"``,
             ``"pyarrow"``).
+        factory: Callable returning the rows (used by iterable,
+            async_iterable; set from code, not from a config file).
+        changes_factory: Callable returning the rows changed since a value
+            (used by iterable, async_iterable).
+        row_mapper: Callable turning a row into a document, or None to skip
+            it (used by iterable, async_iterable).
     """
 
     type: str
@@ -81,6 +87,9 @@ class DataSourceConfig:
     timeout: int = 30
     sample_size: int = 5
     engine: Literal["auto", "fastparquet", "pyarrow"] = "auto"
+    factory: Any = None
+    changes_factory: Any = None
+    row_mapper: Any = None
 
     def create(self) -> Any:
         """Create a DataSource instance from this configuration.
@@ -185,6 +194,21 @@ class DataSourceConfig:
                 sample_size=self.sample_size,
             )
 
+        if source_type in ("iterable", "async_iterable"):
+            if self.factory is None:
+                raise ValueError(f"{source_type} source requires a 'factory' callable")
+            from whoosh_modern.data_sources.iterable import AsyncIterableSource, IterableSource
+
+            source_class = IterableSource if source_type == "iterable" else AsyncIterableSource
+            return source_class(
+                self.factory,
+                changes_factory=self.changes_factory,
+                row_mapper=self.row_mapper,
+                id_field=self.id_field,
+                incremental_field=self.incremental_field,
+                sample_size=self.sample_size,
+            )
+
         if source_type == "sqlalchemy_async":
             if self.connection is None:
                 raise ValueError(
@@ -278,5 +302,5 @@ class DataSourceConfig:
         raise ValueError(
             f"Unsupported DataSource type: {source_type!r}. "
             "Supported types: sql, sqlalchemy, sqlalchemy_async, rest, csv, json, graphql, "
-            "pydantic, pandas, polars, parquet, peewee, tortoise"
+            "pydantic, pandas, polars, parquet, peewee, tortoise, iterable, async_iterable"
         )

@@ -85,15 +85,15 @@ class IndexingPipelineProfiler:
             if fieldname not in doc:
                 continue
             value = doc[fieldname]
+            # Only text fields are analyzed; other fields keep their raw value
+            # for _convert_fields(). Analyzers reuse one Token: keep its text.
+            if not isinstance(field, TEXT | KEYWORD):
+                continue
+            analyzer = field.analyzer
             if isinstance(value, str):
-                analyzer = field.analyzer
-                analyzed[fieldname] = list(analyzer(value))
+                analyzed[fieldname] = [t.text for t in analyzer(value)]
             elif isinstance(value, list):
-                analyzer = field.analyzer
-                tokens = []
-                for v in value:
-                    tokens.extend(analyzer(v))
-                analyzed[fieldname] = tokens
+                analyzed[fieldname] = [t.text for v in value for t in analyzer(v)]
         return analyzed
 
     def _process_schema(
@@ -120,12 +120,12 @@ class IndexingPipelineProfiler:
                     converted[fieldname] = str(value)
             elif isinstance(field, ID):
                 converted[fieldname] = str(value)
+            elif isinstance(field, DATETIME):  # before NUMERIC: DATETIME subclasses it
+                converted[fieldname] = value
             elif isinstance(field, NUMERIC):
                 converted[fieldname] = float(value)
             elif isinstance(field, BOOLEAN):
                 converted[fieldname] = bool(value)
-            elif isinstance(field, DATETIME):
-                converted[fieldname] = value
         return converted
 
     def _create_postings(self, converted: dict[str, Any]) -> None:

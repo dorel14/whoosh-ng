@@ -20,6 +20,8 @@ import time
 from collections import defaultdict
 from typing import Any
 
+from whoosh_modern.profiling.field._tokens import copy_token
+
 
 class _TimedStep:
     __slots__ = ("name", "_step", "_timings", "_counts")
@@ -34,7 +36,8 @@ class _TimedStep:
 
     def __call__(self, tokens: Any, **kwargs: Any) -> list[Any]:
         t0 = time.perf_counter()
-        result = list(self._step(tokens, **kwargs))
+        # Whoosh steps reuse one Token object: copy each one.
+        result = [copy_token(t) for t in self._step(tokens, **kwargs)]
         elapsed = time.perf_counter() - t0
         self._timings[self.name] += elapsed
         self._counts[self.name] += len(result)

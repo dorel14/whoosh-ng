@@ -286,9 +286,33 @@ class And(CompoundQuery):
     def _matcher(self, subs, searcher, context):
         r = searcher.reader()
         q_weight_fn = lambda q: 0 - q.estimate_size(r)
-        return self._tree_matcher(
-            subs, matching.IntersectionMatcher, searcher, context, q_weight_fn
-        )
+
+        from whoosh.query.wrappers import Not
+
+        nots = [q for q in subs if isinstance(q, Not)]
+        if not nots or len(nots) == len(subs):
+            return self._tree_matcher(
+                subs, matching.IntersectionMatcher, searcher, context, q_weight_fn
+            )
+
+        # Run the Not clauses as an AndNotMatcher: it skips straight to the
+        # next document of the positive clauses, where an InverseMatcher in
+        # the intersection walks every document number of the segment.
+        pos = [q for q in subs if not isinstance(q, Not)]
+        if len(pos) == 1:
+            m = pos[0].matcher(searcher, context)
+        else:
+            w_subms = [(q_weight_fn(q), q.matcher(searcher, context)) for q in pos]
+            m = make_weighted_tree(matching.IntersectionMatcher, w_subms)
+        bcontext = searcher.boolean_context()
+        notms = [q.query.matcher(searcher, bcontext) for q in nots]
+        notm = notms[0] if len(notms) == 1 else make_binary_tree(matching.UnionMatcher, notms)
+        m = matching.AndNotMatcher(m, notm)
+        # Each Not clause used to score 1.0 (InverseMatcher): keep the scores.
+        m = matching.ScoreOffsetMatcher(m, float(len(nots)))
+        if self.boost != 1.0:
+            m = matching.WrappingMatcher(m, self.boost)
+        return m
 
 
 class Or(CompoundQuery):

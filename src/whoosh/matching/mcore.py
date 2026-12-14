@@ -474,6 +474,8 @@ class ListMatcher(Matcher):
             self._scorer,
             self._i,
             self._all_weights,
+            self._term,
+            self._terminfo,
         )
 
     def replace(self, minquality=0) -> "Matcher":

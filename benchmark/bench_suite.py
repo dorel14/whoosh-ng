@@ -362,6 +362,57 @@ def bench_embeddings(texts: list[str], res: Result) -> Any:
     return prov, vecs
 
 
+def bench_cache(prov: Any, texts: list[str], res: Result) -> None:
+    """Embedding cache: repeated queries and re-embedding unchanged documents.
+
+    Queries follow a Zipf law over 200 distinct strings (search logs repeat
+    popular queries). Redis runs only when ``WHOOSH_NG_REDIS_URL`` is set.
+    """
+    import os
+    import uuid
+
+    import numpy as np
+
+    from whoosh_modern.cache import MemoryCacheBackend, RedisCacheBackend
+    from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+
+    rng = random.Random(5)
+    distinct = [" ".join(t.split()[:6]) for t in texts[:200]]
+    weights = [1.0 / (i + 1) for i in range(len(distinct))]
+    queries = rng.choices(distinct, weights, k=1000)
+
+    def check(vecs: list[Any]) -> str:
+        return _digest([round(float(x), 3) for v in vecs[:5] for x in np.asarray(v)[:4]])
+
+    secs, vecs = _timed(lambda: [prov.embed(q) for q in queries], 1)
+    res["cache.queries_none"] = {"s": secs, "q_per_s": len(queries) / secs, "check": check(vecs)}
+
+    backends: list[tuple[str, Any]] = [("memory", MemoryCacheBackend())]
+    url = os.environ.get("WHOOSH_NG_REDIS_URL")
+    if url:
+        backends.append(("redis", RedisCacheBackend(url, prefix=f"bench-{uuid.uuid4().hex}:")))
+    docs = texts[:1000]
+    for name, backend in backends:
+        try:
+            cached = CachingEmbeddingProvider(prov, backend)
+            secs, vecs = _timed(lambda c=cached: [c.embed(q) for q in queries], 1)
+            res[f"cache.queries_{name}"] = {
+                "s": secs,
+                "q_per_s": len(queries) / secs,
+                "hit_rate": backend.stats()["hit_rate"],
+                "check": check(vecs),
+            }
+            cold, _ = _timed(lambda c=cached: c.embed_batch(docs), 1)
+            warm, vecs = _timed(lambda c=cached: c.embed_batch(docs), 1)
+            res[f"cache.reembed_{name}"] = {
+                "cold_s": cold,
+                "warm_s": warm,
+                "speedup": cold / warm if warm else None,
+            }
+        finally:
+            backend.clear()
+
+
 def bench_hybrid(
     docs: list[dict], prov: Any, vecs: list, tmp: Path, res: Result, repeat: int
 ) -> None:
@@ -555,6 +606,8 @@ def run_all(args: argparse.Namespace) -> Result:
         if not args.skip_models:
             texts = [d["content"][:1000] for d in rdocs[:2000]]
             emb = step("embeddings", lambda: bench_embeddings(texts, res))
+            if emb is not None and want("cache"):
+                step("cache", lambda: bench_cache(emb[0], texts, res))
             if emb is not None and want("hybrid"):
                 prov, vecs = emb
                 step(
@@ -598,7 +651,7 @@ def main() -> None:
     ap.add_argument("--vectors", type=int, default=20000, help="vectors for the vector section")
     ap.add_argument("--repeat", type=int, default=3, help="repeats per timed search workload")
     ap.add_argument(
-        "--only", default="", help="comma list: search,expansion,vectors,sparse,hybrid,rerank"
+        "--only", default="", help="comma list: search,expansion,vectors,sparse,cache,hybrid,rerank"
     )
     ap.add_argument("--skip-models", action="store_true", help="skip embedding, hybrid and rerank")
     ap.add_argument("--json", help="write results to this file")

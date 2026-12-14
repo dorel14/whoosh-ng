@@ -53,7 +53,8 @@ class FileFormatError(Exception):
 def cdb_hash(key):
     h = 5381
     for c in key:
-        h = (h + (h << 5)) & 0xFFFFFFFF ^ ord(c)
+        # bytes iterate as ints on Python 3; str keys still yield characters
+        h = (h + (h << 5)) & 0xFFFFFFFF ^ (c if isinstance(c, int) else ord(c))
     return h
 
 
@@ -635,14 +636,17 @@ class FieldedOrderedHashReader(HashReader):
         return self.fieldmap[fieldname][0]
 
     def fielded_ranges(self, pos=None, eod=None):
-        flist = self.fieldlist
-        fpos = 0
-        fieldname, start, end = flist[fpos]
-        for keypos, keylen, datapos, datalen in self._ranges(pos, eod):
-            if keypos >= end:
-                fpos += 1
-                fieldname, start, end = flist[fpos]
-            yield fieldname, keypos, keylen, datapos, datalen
+        # Each field's records span [start, end) where end is the start of its
+        # position index array; walk fields in file order and skip the arrays.
+        for fieldname, start, end in sorted(self.fieldlist, key=lambda f: f[1]):
+            if pos is not None:
+                start = max(start, pos)
+            if eod is not None:
+                end = min(end, eod)
+            if start >= end:
+                continue
+            for keypos, keylen, datapos, datalen in self._ranges(start, end):
+                yield fieldname, keypos, keylen, datapos, datalen
 
     def iter_terms(self):
         get = self.dbfile.get
@@ -704,12 +708,15 @@ class FieldedOrderedHashReader(HashReader):
         else:
             raise Exception(f"Unknown index type {ixtype!r}")
 
+        # fieldmap's ixsize is the entry count; entries are typecode-sized
+        itemsize = struct.calcsize(ixtype)
+
         # Do a binary search of the positions in the index array
         lo = 0
         hi = ixsize
         while lo < hi:
             mid = (lo + hi) // 2
-            midkey = key_at(startpos + get_pos(ixpos + mid * ixsize))
+            midkey = key_at(startpos + get_pos(ixpos + mid * itemsize))
             if midkey < key:
                 lo = mid + 1
             else:
@@ -719,7 +726,7 @@ class FieldedOrderedHashReader(HashReader):
         if lo == ixsize:
             return None
         # Return the closest key
-        return startpos + get_pos(ixpos + lo * ixsize)
+        return startpos + get_pos(ixpos + lo * itemsize)
 
     def closest_term(self, fieldname, btext):
         pos = self.closest_term_pos(fieldname, btext)

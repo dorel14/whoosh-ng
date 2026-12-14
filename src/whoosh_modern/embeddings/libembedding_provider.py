@@ -54,7 +54,7 @@ class LibEmbeddingProvider:
         batch_size: int | None = None,
         cache_size: int | None = None,
         threads: int | None = None,
-        quantization: str | None = None,
+        quantization: str | None = "auto",
         *,
         truncate_dim: int | None = None,
         cache_dir: str | os.PathLike[str] | None = None,
@@ -88,9 +88,13 @@ class LibEmbeddingProvider:
                 provided, ``OMP_NUM_THREADS`` and ``ORT_NUM_THREADS`` are
                 set before loading the model. ``None`` leaves the default.
                 With ``workers``, it is the thread count of each worker.
-            quantization: Optional quantization mode forwarded to
-                libembedding (``"none"``, ``"static"``, ``"dynamic"``,
-                ``"fp16"``, ``"auto"``).
+            quantization: Quantization mode forwarded to libembedding
+                (``"none"``, ``"static"``, ``"dynamic"``, ``"fp16"``,
+                ``"auto"``). Defaults to ``"auto"``, which picks ``"dynamic"``
+                (int8 weights) on CPU: about 2x faster for vectors with a
+                cosine similarity of 0.99 to the full-precision ones. Pass
+                ``"none"`` for full precision, or ``None`` for libembedding's
+                own default.
             truncate_dim: Optional Matryoshka truncation: keep only the
                 first ``truncate_dim`` components of each vector.
             cache_dir: Optional model cache directory.

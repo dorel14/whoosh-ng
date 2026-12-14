@@ -1,3 +1,10 @@
+"""Encryption key providers and encrypted storage.
+
+Experimental: not used by ``whoosh.index.create_in`` or ``open_dir``,
+which use ``whoosh.filedb.filestore`` storages. The API may change
+without a deprecation period.
+"""
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod

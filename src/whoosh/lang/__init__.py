@@ -136,7 +136,23 @@ def has_stopwords(lang):
         return False
 
 
-def stemmer_for_language(lang):
+# Version of the Snowball ports in which each language was aligned with the
+# reference algorithm. The previous port stays available for indexes built
+# with an older version (see StemFilter.snowball_version).
+_SNOWBALL_CHANGED_IN = {"da": 2, "en": 2, "pt": 2, "es": 3, "fi": 3, "hu": 3}
+
+
+def stemmer_for_language(lang, legacy=False, snowball_version=None):
+    """Return a stemming function for ``lang``.
+
+    :param lang: a language name or code, or ``"en_porter"``.
+    :param legacy: return the version 1 Snowball port (before the Danish,
+        English, Finnish, Hungarian, Portuguese and Spanish ports were aligned
+        with the reference algorithm).
+    :param snowball_version: return the port as it was in this version of
+        ``whoosh.analysis.morph.SNOWBALL_VERSION``. ``None`` means the current
+        one. ``StemFilter`` passes the version stored in the index schema.
+    """
     if lang == "en_porter":
         # Original porter stemming algorithm is several times faster than the
         # more correct porter2 algorithm in snowball package
@@ -154,6 +170,11 @@ def stemmer_for_language(lang):
     from .snowball import classes as snowball_classes
 
     if tlc in snowball_classes:
+        changed_in = _SNOWBALL_CHANGED_IN.get(tlc)
+        if changed_in is not None and (
+            legacy or (snowball_version is not None and snowball_version < changed_in)
+        ):
+            return snowball_classes[tlc](legacy=True).stem
         return snowball_classes[tlc]().stem
 
     raise NoStemmer(f"No stemmer available for {lang!r}")

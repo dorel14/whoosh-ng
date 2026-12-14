@@ -41,18 +41,21 @@ class MultiLanguageAnalyzer:
             raise ValueError(msg)
         self._analyzers = [_LANG_ALIASES[lang] for lang in self._languages]
 
-    def __call__(self, text: str) -> Any:
+    def __call__(self, text: str, **kwargs: Any) -> Any:
         """Analyze text with all configured language analyzers.
 
         Args:
             text: Input text.
+            **kwargs: Whoosh options (``mode``, ``positions``, ``chars``...)
+                forwarded to each analyzer.
 
         Returns:
             Combined token stream from all analyzers.
         """
         tokens: list[Any] = []
         for analyzer in self._analyzers:
-            tokens.extend(analyzer(text))
+            # Whoosh tokenizers reuse one Token object: copy each one.
+            tokens.extend(token.copy() for token in analyzer(text, **kwargs))
         return tokens
 
 

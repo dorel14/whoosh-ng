@@ -13,7 +13,9 @@ from whoosh_modern.analysis.presets import AnalyzerPresets
 from whoosh_modern.analysis.stemmer_providers import (
     IdentityStemmerProvider,
     InternalStemmerProvider,
+    ProviderStemFunction,
     PyStemmerProvider,
+    SnowballStemmerProvider,
     StemmerProvider,
     get_stemmer,
     list_available_backends,
@@ -26,6 +28,8 @@ __all__ = [
     "StemmerProvider",
     "InternalStemmerProvider",
     "PyStemmerProvider",
+    "ProviderStemFunction",
+    "SnowballStemmerProvider",
     "IdentityStemmerProvider",
     "register_stemmer",
     "get_stemmer",

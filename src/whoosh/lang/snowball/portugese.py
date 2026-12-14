@@ -23,7 +23,6 @@ class PortugueseStemmer(StandardStemmer):
     __step1_suffixes = (
         "amentos",
         "imentos",
-        "uciones",
         "amento",
         "imento",
         "adoras",
@@ -40,7 +39,6 @@ class PortugueseStemmer(StandardStemmer):
         "antes",
         "\xe2ncia",
         "log\xeda",
-        "uci\xf3n",
         "\xeancia",
         "mente",
         "idade",
@@ -189,7 +187,27 @@ class PortugueseStemmer(StandardStemmer):
         "iu",
         "ou",
     )
+    # Version 1 of the port carried the Spanish "ución" rule.
+    __legacy_step1_suffixes = __step1_suffixes[:2] + ("uciones",) + __step1_suffixes[2:]
+    __legacy_step1_suffixes = (
+        __legacy_step1_suffixes[: __legacy_step1_suffixes.index("\xeancia")]
+        + ("uci\xf3n",)
+        + __legacy_step1_suffixes[__legacy_step1_suffixes.index("\xeancia") :]
+    )
     __step4_suffixes = ("os", "a", "i", "o", "\xe1", "\xed", "\xf3")
+
+    # Instances pickled before ``legacy`` existed (for example a stemmer stored
+    # in an index schema) have no instance attribute: they fall back to this
+    # one and keep the stems they were built with.
+    legacy = True
+
+    def __init__(self, legacy=False):
+        """
+        :param legacy: reproduce the stems of the Snowball port version 1 (before the
+            reference-alignment fixes), which diverged from the Snowball
+            algorithm. Indexes built with that version keep using it.
+        """
+        self.legacy = legacy
 
     def stem(self, word):
         """
@@ -212,7 +230,8 @@ class PortugueseStemmer(StandardStemmer):
         rv = self._rv_standard(word, self.__vowels)
 
         # STEP 1: Standard suffix removal
-        for suffix in self.__step1_suffixes:
+        step1_suffixes = self.__legacy_step1_suffixes if self.legacy else self.__step1_suffixes
+        for suffix in step1_suffixes:
             if word.endswith(suffix):
                 if suffix == "amente" and r1.endswith(suffix):
                     step1_success = True
@@ -252,6 +271,7 @@ class PortugueseStemmer(StandardStemmer):
                         rv = rv[:-2]
 
                     elif suffix in ("uci\xf3n", "uciones"):
+                        # Only reachable with legacy=True.
                         word = "".join((word[: -len(suffix)], "u"))
                         rv = "".join((rv[: -len(suffix)], "u"))
 

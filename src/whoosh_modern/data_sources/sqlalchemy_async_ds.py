@@ -365,6 +365,15 @@ class AsyncSQLAlchemySource:
     # Metadata
     # ------------------------------------------------------------------
 
+    def reset_schema(self) -> None:
+        """Forget the cached discovered schema.
+
+        The next schema discovery reads the source again, so a
+        :class:`~whoosh_modern.views.search.SearchView` drift check sees
+        columns added or removed since the first discovery.
+        """
+        self._schema = None
+
     async def adiscover_schema(self) -> Schema:
         """Infer the schema from the first ``sample_size`` rows.
 

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+import whoosh
 from whoosh import index, upgrade
 from whoosh.fields import ID, TEXT, Schema
 from whoosh.qparser import QueryParser
@@ -49,7 +50,9 @@ def test_upgrade_fixture(tmp_path: Path, name: str) -> None:
     assert report.elapsed >= 0
 
     six, dix = index.open_dir(src, readonly=True), index.open_dir(dst)
-    assert dix.release == index.open_dir(str(FIXTURES / "current")).release
+    # The upgraded index is written by the running library, whatever version
+    # the committed fixtures were captured with.
+    assert dix.release == whoosh.__version__
     with six.searcher() as ss, dix.searcher() as ds:
         assert ds.doc_count() == ss.doc_count() == 4
         assert ds.doc_count_all() == 4  # deleted docs not copied

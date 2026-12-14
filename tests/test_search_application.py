@@ -285,3 +285,80 @@ def test_application_closes_embedding_provider() -> None:
     provider.close.assert_called_once_with()
     app.close()
     assert provider.close.call_count == 2
+
+
+class TestSearchResultsLifetime:
+    """Results returned by search() must stay readable (regression)."""
+
+    def _app(self, tmp_path: Any, n: int = 50) -> SearchApplication:
+        documents = [{"title": f"hello {i}", "content": "world"} for i in range(n)]
+        app = SearchApplication(
+            source=_FakeDataSource(documents), storage=FileStorage(str(tmp_path))
+        )
+        return app.build()
+
+    def test_results_readable_after_search(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path)
+        results = app.search("title:hello", limit=5, terms=True)
+        assert len(results) == 50  # counts beyond the top 5: reads the index
+        assert [hit["title"] for hit in results] == [f"hello {i}" for i in range(5)]
+        assert "hello" in results[0].highlights("title")
+        app.close()
+
+    def test_search_reuses_searcher_until_index_changes(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path, n=3)
+        first = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
+        assert app._current_searcher() is first  # pyright: ignore[reportPrivateUsage]
+        with app.index.writer() as w:
+            w.add_document(title="hello new", content="world")
+        assert len(app.search("title:new")) == 1
+        assert app._current_searcher() is not first  # pyright: ignore[reportPrivateUsage]
+        app.close()
+
+    def test_close_closes_searcher(self, tmp_path: Any) -> None:
+        app = self._app(tmp_path, n=3)
+        app.search("title:hello")
+        searcher = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
+        app.close()
+        assert searcher.is_closed
+        assert len(app.search("title:hello")) == 3  # reopens on demand
+        app.close()
+
+
+def test_search_from_many_threads_matches_sequential(tmp_path: Any) -> None:
+    import threading
+
+    words = [f"w{i}" for i in range(40)]
+    documents = [
+        {"title": " ".join(words[(i * k) % 40] for k in range(1, 9)), "content": "x"}
+        for i in range(600)
+    ]
+    app = SearchApplication(source=_FakeDataSource(documents), storage=FileStorage(str(tmp_path)))
+    app.build()
+    rng = __import__("random").Random(5)
+    for _ in range(3):  # several segments, many postings blocks
+        with app.index.writer() as w:
+            w.merge = False
+            for _ in range(2000):
+                w.add_document(title=" ".join(rng.choices(words, k=30)), content="x")
+    queries = [f"title:{words[i]} OR title:{words[(i * 7) % 40]}" for i in range(40)]
+    expected = [[h.docnum for h in app.search(q, limit=20)] for q in queries]
+    failures: list[str] = []
+
+    def worker(start: int) -> None:
+        for _ in range(5):
+            for i in range(start, len(queries), 8):
+                try:
+                    got = [h.docnum for h in app.search(queries[i], limit=20)]
+                    if got != expected[i]:
+                        failures.append(f"wrong {i}")
+                except Exception as exc:  # noqa: BLE001 - collect, assert below
+                    failures.append(type(exc).__name__)
+
+    threads = [threading.Thread(target=worker, args=(k,)) for k in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    app.close()
+    assert failures == []

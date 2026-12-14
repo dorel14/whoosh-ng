@@ -201,6 +201,18 @@ class SpanishStemmer(StandardStemmer):
     )
     __step3_suffixes = ("os", "a", "e", "o", "\xe1", "\xe9", "\xed", "\xf3")
 
+    # Instances pickled before ``legacy`` existed (for example a stemmer stored
+    # in an index schema) have no instance attribute: they fall back to this
+    # one and keep the stems they were built with.
+    legacy = True
+
+    def __init__(self, legacy=False):
+        """
+        :param legacy: reproduce the stems of the Snowball port version 1 (before
+            the reference-alignment fixes). Indexes built with it keep using it.
+        """
+        self.legacy = legacy
+
     def stem(self, word):
         """
         Stem a Spanish word and return the stemmed form.
@@ -364,6 +376,9 @@ class SpanishStemmer(StandardStemmer):
 
             # STEP 2b: Other verb suffixes
             for suffix in self.__step2b_suffixes:
+                if suffix == "\xe9amos" and not self.legacy:
+                    # Not a Snowball suffix: "-amos" handles these words.
+                    continue
                 if rv.endswith(suffix):
                     if suffix in ("en", "es", "\xe9is", "emos"):
                         word = word[: -len(suffix)]

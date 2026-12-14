@@ -152,7 +152,7 @@ Search the index.
 - When a `searcher` configuration was provided at construction time or via `config`, the index is opened with the configured `weighting` model. Otherwise the default Whoosh searcher is used.
 - Delegates to `searcher.search()`.
 
-Returns search results from the Whoosh searcher.
+Returns search results from the Whoosh searcher. The application keeps that searcher open and reuses it while the index is unchanged; when the index changes, the next `search()` refreshes it. Results stay readable (hits, stored fields, `len()`, highlights) until that refresh or until `close()`, which also closes the searcher.
 
 Raises `RuntimeError` if `build()` has not been called yet.
 

@@ -43,6 +43,13 @@ with BatchIndexWriter(ix, batch_size=10000) as writer:
         writer.add_document(doc)
 ```
 
+`add_document()` takes a dict or keyword fields (`writer.add_document(id="1", body="...")`).
+Documents are buffered and written `batch_size` at a time; the buffer is written
+before any other operation and when the writer closes, and `cancel()` drops it.
+`doc_count` counts documents once their batch is written. `update_document()` and
+`delete_document(doc_id)` are the one-document forms of `update_batch()` and
+`delete_batch()` (they need a unique field, see below).
+
 ### Parameters
 
 | Parameter | Default | Description |
@@ -91,6 +98,26 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 ```
 
 A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
+
+## Committing without closing
+
+`writer.commit()` writes the buffered documents and commits them: new searchers see them, and a later `cancel()` keeps them. The writer stays open and keeps its counters.
+
+## Async writer
+
+`AsyncBatchIndexWriter` (in `whoosh_modern.indexing.async_writer`) runs a `BatchIndexWriter` on one dedicated thread, so the event loop never blocks. It takes the same keyword arguments and has an async version of each operation: `aadd_batch`, `aupdate_batch` (upsert), `adelete_batch`, `aapply_changes`, `aadd_document`, `aupdate_document`, `adelete_document`, `acommit`, `aclose`, `acancel`.
+
+```python
+from whoosh_modern.indexing.async_writer import AsyncBatchIndexWriter
+
+async with AsyncBatchIndexWriter(ix, batch_size=500) as writer:
+    await writer.aadd_document(id="1", title="Blue")
+    await writer.aupdate_document(id="2", title="Red")
+    await writer.adelete_document("3")
+    await writer.acommit()  # visible now, writer still open
+```
+
+The `async with` block commits on exit, or cancels uncommitted work if the block raises.
 
 ## AnalyzerCache
 

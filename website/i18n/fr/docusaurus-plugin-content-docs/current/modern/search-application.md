@@ -152,7 +152,7 @@ Recherche dans l'index.
 - Lorsqu'une configuration `searcher` a été fournie lors de la construction ou via `config`, l'index est ouvert avec le modèle de pondération configuré. Sinon, le searcher Whoosh par défaut est utilisé.
 - Délègue à `searcher.search()`.
 
-Retourne les résultats de recherche du searcher Whoosh.
+Retourne les résultats de recherche du searcher Whoosh. L'application garde ce searcher ouvert et le réutilise tant que l'index ne change pas ; quand l'index change, le `search()` suivant le rafraîchit. Les résultats restent lisibles (hits, champs stockés, `len()`, surlignage) jusqu'à ce rafraîchissement ou jusqu'à `close()`, qui ferme aussi le searcher.
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
