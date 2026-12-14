@@ -487,6 +487,10 @@ def clean_files(storage, indexname, gen, segments):
             pass
 
 
+#: Times FileIndex re-lists the TOC files when the latest one vanished.
+_TOC_READ_ATTEMPTS = 10
+
+
 class FileIndex(Index):
     def __init__(self, storage, schema=None, indexname=_DEF_INDEX_NAME, recover=False):
         from whoosh.filedb.filestore import Storage
@@ -560,12 +564,20 @@ class FileIndex(Index):
         return self.storage.lock(self.indexname + "_" + name)
 
     def _read_toc(self):
-        try:
-            return TOC.read(self.storage, self.indexname, schema=self._schema)
-        except IndexCorruptedError:
-            if not getattr(self, "_recover", False):
-                raise
-            return self._recover_toc()
+        # A commit deletes the TOC files it supersedes, so the latest
+        # generation listed by TOC.read can vanish before it is opened. The
+        # file is then gone for good and a newer one exists: list again.
+        for attempt in range(_TOC_READ_ATTEMPTS):
+            try:
+                return TOC.read(self.storage, self.indexname, schema=self._schema)
+            except FileNotFoundError:
+                if attempt == _TOC_READ_ATTEMPTS - 1:
+                    raise
+            except IndexCorruptedError:
+                if not getattr(self, "_recover", False):
+                    raise
+                return self._recover_toc()
+        raise AssertionError("unreachable")
 
     def _recover_toc(self):
         """Return the newest readable older generation, or re-raise."""

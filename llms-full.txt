@@ -14786,8 +14786,64 @@ A query word longer than two characters also becomes several bigrams. With
 precision; the default joins them with the parser's default operator (AND).
 
 Bigrams find words reliably but can match across word boundaries. Dictionary
-segmenters (for example jieba for Chinese or Janome for Japanese) are more precise;
-they are planned as optional extras.
+segmenters (below) are more precise.
+
+#### Dictionary segmenters
+
+> **Module:** `whoosh.analysis.segmenters`
+
+These tokenizers cut text into real words with an optional library. The library
+is imported on first use, never when the module loads. Spaces and punctuation
+are dropped.
+
+| Extra | Class | Library | Options (default) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True`: also yield the shorter words inside long ones; `hmm=True`: guess words missing from the dictionary |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (pure Python) | `base_form=False`: index the dictionary form of conjugated words |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True`: keep nouns, verbs, adjectives, adverbs, foreign words and numbers; drop particles and endings |
+
+```bash
+pip install "whoosh-ng[chinese]"   # or [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` and `KoreanAnalyzer(content_only=True, stoplist=None)` chain the
+tokenizer with a lowercase filter, and a stop filter when `stoplist` is given.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+If the library is missing, the first use raises `ImportError` with the
+`pip install whoosh-ng[<extra>]` hint.
+
+#### Fallback in `MultiLanguageAnalyzer`
+
+For the languages `zh`, `ja` and `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) uses the matching analyzer above when
+jieba, janome or kiwipiepy is installed. Otherwise it falls back to
+`CJKAnalyzer` (bigrams), so it works without any extra. The choice is made on
+first use.
+
+#### Version warning when reopening an index
+
+Each tokenizer records the version of its library (for Korean, also of
+`kiwipiepy_model`) when it is created, and that version is saved with the
+schema. When the index is opened again with a different version installed, a
+`SegmenterVersionWarning` (a `UserWarning`) is issued: a new dictionary may cut
+words differently than the indexed terms, so queries can miss documents. After
+upgrading a dictionary library, re-index your documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# make a version mismatch an error instead of a warning
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Metaphone for Phonetic Matching
 
@@ -17853,6 +17909,150 @@ print(restored == tuple(values))  # True
 - `NumpyProvider` implements cosine similarity via dot product.
 - Register the plugin via `VectorPlugin().register(manager)` or use `PluginManager.load_plugins()`.
 - Use `filter_ids` in `provider.search()` to restrict to a subset of documents.
+
+
+## DOCUMENT: Aggregations
+
+# Aggregations
+
+`aggregate()` computes metrics (min, max, average, sum, count, stats,
+distinct count) and buckets (terms, ranges, histograms, date histograms) over
+every document matching a query. Buckets can nest sub-aggregations. Use it for
+dashboards and analytics on top of a search; for plain counts with drill-down
+filters see [Facets](facets.md).
+
+> **Module:** `whoosh_modern.searching.aggregations`
+
+## `aggregate(searcher, query, aggs)`
+
+| Argument | Behaviour |
+|---|---|
+| `searcher` | A Whoosh `Searcher` |
+| `query` | A query string (parsed against every `TEXT` field) or a `Query` |
+| `aggs` | Mapping name -> aggregation spec |
+
+It returns a dict name -> result. Every spec is a frozen dataclass.
+
+| Spec | Parameters | Result |
+|---|---|---|
+| `Metric(field, op)` | `op` in `METRICS`: `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `{"value": ...}` (`None` when no document has a value) |
+| `Metric(field, "stats")` | | `{"count", "min", "max", "avg", "sum"}` (`count` is 0 and the rest `None` when empty) |
+| `Terms(field, size=10, aggs={})` | `size=None` keeps all buckets | `{"buckets": [...]}`, most frequent first (ties by key as text) |
+| `Range(field, ranges, aggs={})` | `ranges`: tuple of `(from, to)`, `from <= value < to`, `None` leaves a side open | `{"buckets": [...]}` in the order given |
+| `Histogram(field, interval, aggs={})` | `interval` > 0 | `{"buckets": [...]}` keyed by lower bound, ascending |
+| `DateHistogram(field, interval, aggs={})` | see below | `{"buckets": [...]}` keyed by start datetime, ascending |
+
+`count` counts the documents that have a value; `cardinality` counts distinct
+values.
+
+```python
+import datetime as dt
+
+from whoosh.fields import DATETIME, ID, KEYWORD, NUMERIC, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.searching.aggregations import (
+    DateHistogram, Histogram, Metric, Range, Terms, aggregate,
+)
+
+schema = Schema(
+    sku=ID(stored=True, unique=True),
+    name=TEXT(stored=True),
+    brand=KEYWORD(stored=True),
+    price=NUMERIC(int, sortable=True),
+    rating=NUMERIC(float, sortable=True),
+    added=DATETIME(sortable=True),
+)
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(sku="p1", name="laptop pro", brand="acme", price=900,
+                   rating=4.5, added=dt.datetime(2024, 1, 5))
+    w.add_document(sku="p2", name="laptop air", brand="acme", price=450,
+                   rating=4.0, added=dt.datetime(2024, 1, 20))
+    w.add_document(sku="p3", name="laptop gamer", brand="zeta", price=1500,
+                   added=dt.datetime(2024, 3, 1))
+    w.add_document(sku="p4", name="laptop bag", brand="zeta", price=40,
+                   rating=3.0, added=dt.datetime(2025, 6, 1))
+
+with ix.searcher() as s:
+    out = aggregate(s, "laptop", {
+        "price": Metric("price", "stats"),
+        "brands": Terms("brand", aggs={"avg": Metric("price", "avg")}),
+        "bands": Range("price", ((None, 100), (100, 1000), (1000, None))),
+        "h": Histogram("price", 500),
+        "per_year": DateHistogram("added", "year"),
+    })
+
+out["price"]   # {"count": 4, "min": 40, "max": 1500, "avg": 722.5, "sum": 2890}
+out["brands"]["buckets"][0]
+# {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
+```
+
+## Bucket results
+
+Each bucket is `{"key": ..., "doc_count": n, <name>: <sub-result>, ...}`: the
+sub-aggregations given in `aggs` appear under their own names, computed over
+the documents of that bucket only. Sub-aggregations can be buckets too:
+
+```python
+aggregate(s, "laptop", {
+    "brands": Terms("brand", aggs={"years": DateHistogram("added", "year")}),
+})
+```
+
+`Range` buckets also carry `"from"` and `"to"` (the bounds as given, `None` if
+open). Their key is `"start..end"` with `*` for an open side, for example
+`"*..100"`, `"100..1000"`, `"1000..*"`. Date bounds are written in ISO format.
+
+With `Histogram("price", 500)` a value of 900 falls in the bucket keyed `500`
+(`floor(value / interval) * interval`).
+
+## Date intervals
+
+`DateHistogram.interval` is one of:
+
+| Value | Bucket start |
+|---|---|
+| `"day"` | Midnight of the day |
+| `"week"` | Midnight of the Monday of the week |
+| `"month"` | First day of the month |
+| `"quarter"` | First day of January, April, July or October |
+| `"year"` | 1 January |
+| `timedelta` | Fixed-width buckets counted from 1970-01-01 (must be positive) |
+
+## Field requirements
+
+- Numbers and dates are read from the field's column: declare the field with
+  `sortable=True`. `stored=True` also works as a slower fallback (read from
+  the stored fields).
+- `Terms` on a text, keyword or ID field reads the postings, so any indexed
+  field works. A multi-valued keyword (`tags="new sale"`) puts the document in
+  one bucket per term. `Terms` on a numeric field reads its column.
+- Documents without a value are skipped, not counted as 0: they are absent
+  from `count`, `avg`, `min`, `max`, the buckets and the stats.
+- `min`, `max`, `count` and `cardinality` also work on dates. `sum` and `avg`
+  on dates raise `ValueError`.
+
+## Errors
+
+| Error | Cause |
+|---|---|
+| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval` <= 0, unknown calendar interval, non-positive `timedelta`) |
+| `TypeError` | An aggregation that is not a `Metric`, `Terms`, `Range`, `Histogram` or `DateHistogram` (for example the string `"min"`) |
+
+## Performance
+
+On 100,000 documents, five aggregations (stats, avg, terms with a nested avg,
+histogram, month date histogram) took about 750 ms over all documents and
+350 ms over a query matching about 33,000 of them (single machine,
+indicative). Columns are loaded once per field and shared by all aggregations
+of a call.
+
+## Core fix: sortable numeric fields
+
+Aggregations rely on sortable numeric columns, and two defects there are
+fixed: `NUMERIC(float, sortable=True)` used to raise `struct.error` on the
+first document, and an explicit `default` on a sortable integer field (for
+example `default=-1`) was not converted. Both now work.
 
 
 ## DOCUMENT: Auto Indexing
@@ -37981,8 +38181,66 @@ Avec `multitoken_query="phrase"`, ils doivent se suivre, ce qui donne la meilleu
 précision ; par défaut, ils sont reliés par l'opérateur par défaut du parseur (AND).
 
 Les bigrammes trouvent bien les mots, mais peuvent correspondre à cheval sur deux
-mots. Les segmenteurs à dictionnaire (par exemple jieba pour le chinois ou Janome
-pour le japonais) sont plus précis ; ils sont prévus en extras optionnels.
+mots. Les segmenteurs à dictionnaire (ci-dessous) sont plus précis.
+
+#### Segmenteurs à dictionnaire
+
+> **Module :** `whoosh.analysis.segmenters`
+
+Ces tokenizers découpent le texte en vrais mots grâce à une bibliothèque
+optionnelle. Elle est importée à la première utilisation, jamais au chargement du
+module. Les espaces et la ponctuation sont supprimés.
+
+| Extra | Classe | Bibliothèque | Options (défaut) |
+|---|---|---|---|
+| `whoosh-ng[chinese]` | `JiebaTokenizer` | jieba | `search=True` : produit aussi les mots plus courts à l'intérieur des mots longs ; `hmm=True` : devine les mots absents du dictionnaire |
+| `whoosh-ng[japanese]` | `JanomeTokenizer` | janome (Python pur) | `base_form=False` : indexe la forme du dictionnaire des mots conjugués |
+| `whoosh-ng[korean]` | `KiwiTokenizer` | kiwipiepy | `content_only=True` : garde noms, verbes, adjectifs, adverbes, mots étrangers et nombres ; supprime particules et terminaisons |
+
+```bash
+pip install "whoosh-ng[chinese]"   # ou [japanese], [korean]
+```
+
+`ChineseAnalyzer(search=True, stoplist=None)`, `JapaneseAnalyzer(base_form=False,
+stoplist=None)` et `KoreanAnalyzer(content_only=True, stoplist=None)` enchaînent
+le tokenizer avec un filtre de minuscules, et un filtre de mots vides si
+`stoplist` est fourni.
+
+```python
+from whoosh.analysis.segmenters import ChineseAnalyzer
+from whoosh.fields import TEXT, Schema
+
+schema = Schema(body=TEXT(analyzer=ChineseAnalyzer(), multitoken_query="phrase"))
+```
+
+Si la bibliothèque est absente, la première utilisation lève `ImportError` avec
+l'indication `pip install whoosh-ng[<extra>]`.
+
+#### Repli dans `MultiLanguageAnalyzer`
+
+Pour les langues `zh`, `ja` et `ko`, `MultiLanguageAnalyzer`
+(`whoosh_modern.linguistics.analyzers`) utilise l'analyseur correspondant
+ci-dessus quand jieba, janome ou kiwipiepy est installé. Sinon, il se replie sur
+`CJKAnalyzer` (bigrammes) : il fonctionne donc sans aucun extra. Le choix est fait
+à la première utilisation.
+
+#### Avertissement de version à la réouverture d'un index
+
+Chaque tokenizer enregistre la version de sa bibliothèque (pour le coréen, aussi
+celle de `kiwipiepy_model`) à sa création, et cette version est sauvegardée avec
+le schéma. Quand l'index est rouvert avec une autre version installée, un
+`SegmenterVersionWarning` (un `UserWarning`) est émis : un nouveau dictionnaire
+peut découper certains mots autrement que les termes indexés, et les requêtes
+peuvent alors manquer des documents. Après la mise à jour d'une bibliothèque de
+dictionnaire, ré-indexez vos documents.
+
+```python
+import warnings
+from whoosh.analysis.segmenters import SegmenterVersionWarning
+
+# transformer une différence de version en erreur plutôt qu'en avertissement
+warnings.simplefilter("error", SegmenterVersionWarning)
+```
 
 ### Double Métaphone pour la correspondance phonétique
 
@@ -40331,6 +40589,155 @@ print(restored == tuple(values))  # True
 - `NumpyProvider` implémente la similarité cosinus.
 - Enregistrez le plugin via `VectorPlugin().register(manager)`.
 - Utilisez `filter_ids` dans `provider.search()` pour restreindre les documents.
+
+
+## DOCUMENT (FR): Aggregations
+
+# Agrégations
+
+`aggregate()` calcule des métriques (min, max, moyenne, somme, comptage,
+statistiques, nombre de valeurs distinctes) et des buckets (termes, plages,
+histogrammes, histogrammes de dates) sur tous les documents qui correspondent
+à une requête. Les buckets peuvent contenir des sous-agrégations. Utilisez-les
+pour des tableaux de bord et de l'analyse au-dessus d'une recherche ; pour de
+simples comptages avec filtres de navigation, voir [Facettes](facets.md).
+
+> **Module :** `whoosh_modern.searching.aggregations`
+
+## `aggregate(searcher, query, aggs)`
+
+| Argument | Comportement |
+|---|---|
+| `searcher` | Un `Searcher` Whoosh |
+| `query` | Une chaîne de requête (analysée sur tous les champs `TEXT`) ou une `Query` |
+| `aggs` | Dictionnaire nom -> spécification d'agrégation |
+
+La fonction renvoie un dict nom -> résultat. Chaque spécification est une
+dataclass figée.
+
+| Spécification | Paramètres | Résultat |
+|---|---|---|
+| `Metric(field, op)` | `op` dans `METRICS` : `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `{"value": ...}` (`None` si aucun document n'a de valeur) |
+| `Metric(field, "stats")` | | `{"count", "min", "max", "avg", "sum"}` (`count` vaut 0 et le reste `None` si vide) |
+| `Terms(field, size=10, aggs={})` | `size=None` garde tous les buckets | `{"buckets": [...]}`, du plus fréquent au moins fréquent (égalités départagées par la clé en texte) |
+| `Range(field, ranges, aggs={})` | `ranges` : tuple de `(from, to)`, `from <= valeur < to`, `None` laisse un côté ouvert | `{"buckets": [...]}` dans l'ordre donné |
+| `Histogram(field, interval, aggs={})` | `interval` > 0 | `{"buckets": [...]}` clés = borne inférieure, ordre croissant |
+| `DateHistogram(field, interval, aggs={})` | voir ci-dessous | `{"buckets": [...]}` clés = date de début, ordre croissant |
+
+`count` compte les documents qui ont une valeur ; `cardinality` compte les
+valeurs distinctes.
+
+```python
+import datetime as dt
+
+from whoosh.fields import DATETIME, ID, KEYWORD, NUMERIC, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.searching.aggregations import (
+    DateHistogram, Histogram, Metric, Range, Terms, aggregate,
+)
+
+schema = Schema(
+    sku=ID(stored=True, unique=True),
+    name=TEXT(stored=True),
+    brand=KEYWORD(stored=True),
+    price=NUMERIC(int, sortable=True),
+    rating=NUMERIC(float, sortable=True),
+    added=DATETIME(sortable=True),
+)
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(sku="p1", name="laptop pro", brand="acme", price=900,
+                   rating=4.5, added=dt.datetime(2024, 1, 5))
+    w.add_document(sku="p2", name="laptop air", brand="acme", price=450,
+                   rating=4.0, added=dt.datetime(2024, 1, 20))
+    w.add_document(sku="p3", name="laptop gamer", brand="zeta", price=1500,
+                   added=dt.datetime(2024, 3, 1))
+    w.add_document(sku="p4", name="laptop bag", brand="zeta", price=40,
+                   rating=3.0, added=dt.datetime(2025, 6, 1))
+
+with ix.searcher() as s:
+    out = aggregate(s, "laptop", {
+        "price": Metric("price", "stats"),
+        "brands": Terms("brand", aggs={"avg": Metric("price", "avg")}),
+        "bands": Range("price", ((None, 100), (100, 1000), (1000, None))),
+        "h": Histogram("price", 500),
+        "per_year": DateHistogram("added", "year"),
+    })
+
+out["price"]   # {"count": 4, "min": 40, "max": 1500, "avg": 722.5, "sum": 2890}
+out["brands"]["buckets"][0]
+# {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
+```
+
+## Résultats des buckets
+
+Chaque bucket est `{"key": ..., "doc_count": n, <nom>: <sous-résultat>, ...}` :
+les sous-agrégations données dans `aggs` apparaissent sous leur propre nom, et
+sont calculées uniquement sur les documents du bucket. Les sous-agrégations
+peuvent elles aussi être des buckets :
+
+```python
+aggregate(s, "laptop", {
+    "brands": Terms("brand", aggs={"years": DateHistogram("added", "year")}),
+})
+```
+
+Les buckets de `Range` portent aussi `"from"` et `"to"` (les bornes telles que
+données, `None` si ouvertes). Leur clé est `"début..fin"` avec `*` pour un côté
+ouvert, par exemple `"*..100"`, `"100..1000"`, `"1000..*"`. Les bornes de dates
+sont écrites au format ISO.
+
+Avec `Histogram("price", 500)`, la valeur 900 tombe dans le bucket de clé `500`
+(`floor(valeur / interval) * interval`).
+
+## Intervalles de dates
+
+`DateHistogram.interval` vaut l'une de ces valeurs :
+
+| Valeur | Début du bucket |
+|---|---|
+| `"day"` | Minuit du jour |
+| `"week"` | Minuit du lundi de la semaine |
+| `"month"` | Premier jour du mois |
+| `"quarter"` | Premier jour de janvier, avril, juillet ou octobre |
+| `"year"` | 1er janvier |
+| `timedelta` | Buckets de largeur fixe comptés depuis le 1970-01-01 (doit être positif) |
+
+## Prérequis sur les champs
+
+- Les nombres et les dates sont lus dans la colonne du champ : déclarez le
+  champ avec `sortable=True`. `stored=True` fonctionne aussi, en solution de
+  repli plus lente (lecture des champs stockés).
+- `Terms` sur un champ texte, mot-clé ou ID lit les postings : tout champ
+  indexé convient. Un mot-clé multivalué (`tags="new sale"`) place le document
+  dans un bucket par terme. `Terms` sur un champ numérique lit sa colonne.
+- Les documents sans valeur sont ignorés, pas comptés comme 0 : ils sont
+  absents de `count`, `avg`, `min`, `max`, des buckets et des statistiques.
+- `min`, `max`, `count` et `cardinality` fonctionnent aussi sur les dates.
+  `sum` et `avg` sur des dates lèvent `ValueError`.
+
+## Erreurs
+
+| Erreur | Cause |
+|---|---|
+| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval` <= 0, intervalle calendaire inconnu, `timedelta` non positif) |
+| `TypeError` | Une agrégation qui n'est ni `Metric`, `Terms`, `Range`, `Histogram` ni `DateHistogram` (par exemple la chaîne `"min"`) |
+
+## Performances
+
+Sur 100 000 documents, cinq agrégations (stats, avg, terms avec un avg imbriqué,
+histogramme, histogramme de dates par mois) ont pris environ 750 ms sur tous
+les documents et 350 ms sur une requête correspondant à environ 33 000
+documents (une seule machine, valeurs indicatives). Les colonnes sont chargées
+une fois par champ et partagées par toutes les agrégations d'un appel.
+
+## Correctif du cœur : champs numériques triables
+
+Les agrégations s'appuient sur les colonnes numériques triables, et deux
+défauts y sont corrigés : `NUMERIC(float, sortable=True)` levait
+`struct.error` dès le premier document, et une valeur `default` explicite sur
+un champ entier triable (par exemple `default=-1`) n'était pas convertie. Les
+deux cas fonctionnent désormais.
 
 
 ## DOCUMENT (FR): Autocomplete Fournisseurs

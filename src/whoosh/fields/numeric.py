@@ -201,7 +201,10 @@ class NUMERIC(FieldType):
         self.format = formats.Existence(field_boost=field_boost)
         self.min_value, self.max_value = self._min_max()
 
-        # Column configuration
+        # Column configuration. The column stores sortable (unsigned) values:
+        # an integer field without a default uses the largest of them as the
+        # "no value" marker; any other default is converted like a value.
+        self._raw_column_default = default is None and numtype is int
         if default is None:
             if numtype is int:
                 default = typecode_max[self.sortable_typecode]
@@ -237,7 +240,12 @@ class NUMERIC(FieldType):
         return min_value, max_value
 
     def default_column(self):
-        return columns.NumericColumn(self.sortable_typecode, default=self.default)
+        # Schemas pickled before the attribute existed used the raw default.
+        if getattr(self, "_raw_column_default", True):
+            default = self.default
+        else:
+            default = self.to_column_value(self.default)
+        return columns.NumericColumn(self.sortable_typecode, default=default)
 
     def is_valid(self, x):
         try:
