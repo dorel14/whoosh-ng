@@ -29,7 +29,7 @@ with ix.searcher() as s:
     print(results[0])
 ```
 
-> **Dernière version publiée**: v7.0.0 | [Voir les releases sur GitHub](https://github.com/dorel14/whoosh-ng/releases) | Dernière mise à jour: 2026-12-14
+> **Dernière version publiée**: v7.0.1 | [Voir les releases sur GitHub](https://github.com/dorel14/whoosh-ng/releases) | Dernière mise à jour: 2026-12-14
 
 ## Documentation
 
