@@ -206,7 +206,8 @@ class MultiIndexSearcher:
             raise ValueError(f"fusion must be one of {FUSION_METHODS}, got {fusion!r}")
         if on_error not in ("collect", "raise"):
             raise ValueError(f"on_error must be collect|raise, got {on_error!r}")
-        names = list(indexes) if indexes is not None else list(self.targets)
+        # dict.fromkeys drops repeated names, keeping the first occurrence.
+        names = list(dict.fromkeys(indexes)) if indexes is not None else list(self.targets)
         weights = dict(weights or {})
         fields = dict(fields or {})
         for name in [*names, *weights, *fields]:

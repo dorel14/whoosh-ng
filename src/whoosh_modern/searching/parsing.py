@@ -24,7 +24,7 @@ def default_search_fields(schema: Schema) -> list[str]:
         schema: The index schema.
 
     Returns:
-        The ``TEXT`` fields, in schema order; when there are none, every
+        The ``TEXT`` fields, in alphabetical order; when there are none, every
         indexed field.
     """
     names = list(schema.names())

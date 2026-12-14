@@ -275,3 +275,9 @@ def test_application_target_with_fields(tickets: SearchApplication) -> None:
 def test_application_search_uses_every_text_field(tickets: SearchApplication) -> None:
     # Used to search only the alphabetically first field ("author").
     assert len(tickets.search("invoice")) == 1
+
+
+def test_repeated_index_names_are_searched_once(docs: Index) -> None:
+    results = MultiIndexSearcher({"docs": docs}).search("iphone", indexes=["docs", "docs"])
+    assert _keys(results) == [("docs", "d1")]
+    assert list(results.counts) == ["docs"]
