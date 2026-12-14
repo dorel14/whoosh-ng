@@ -178,3 +178,40 @@ def test_reader_retries_when_commit_deletes_segment_after_toc_read(
     with ix.reader() as r:
         assert r.doc_count() == 3
     assert fired["done"]
+
+
+def test_toc_superseded_while_reading_is_re_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A TOC deleted by a concurrent commit between listing and opening is re-read.
+
+    Reproduces the race seen on macOS CI: ``ix.schema`` listed generation 0,
+    then a commit wrote generation 1 and deleted the generation 0 TOC.
+    """
+    ix = create_in(str(tmp_path), _SCHEMA)
+    with ix.writer() as w:
+        w.add_document(id="a", body="common")
+    assert TOC._latest_generation(ix.storage, ix.indexname) == 1
+
+    real = TOC._latest_generation.__func__
+    calls = {"n": 0}
+
+    def stale_then_real(cls, storage, indexname):
+        calls["n"] += 1
+        return 0 if calls["n"] == 1 else real(cls, storage, indexname)
+
+    monkeypatch.setattr(TOC, "_latest_generation", classmethod(stale_then_real))
+    assert "body" in ix.schema
+    assert calls["n"] == 2
+
+
+def test_toc_missing_for_good_still_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A TOC that stays missing is reported after the retries."""
+    ix = create_in(str(tmp_path), _SCHEMA)
+    with ix.writer() as w:
+        w.add_document(id="a", body="common")
+    monkeypatch.setattr(TOC, "_latest_generation", classmethod(lambda cls, s, n: 0))
+    with pytest.raises(FileNotFoundError):
+        ix.schema  # noqa: B018
