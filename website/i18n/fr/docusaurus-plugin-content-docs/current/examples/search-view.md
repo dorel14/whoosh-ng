@@ -181,6 +181,28 @@ fonctionnent). La valeur sale est omise de `year` et conservée dans `year_raw`.
 - Un champ simple (hors `FieldSpec`) lève toujours `ValidationError` sur une valeur qu'il ne peut pas contenir.
 - `QualityReport.sample_limit` (défaut 20) plafonne le nombre d'échantillons distincts conservés par champ.
 
+## Dérive de schéma
+
+La source peut changer après la construction de l'index (colonne ajoutée, supprimée ou retypée). `schema_drift()` redécouvre le schéma de la source et renvoie un `SchemaDiff` (`added`, `removed`, `changed` ; faux si les schémas concordent). Les sources qui mettent leur schéma en cache (pandas, polars, SQLAlchemy, Peewee, Tortoise, SQLAlchemy asynchrone) exposent `reset_schema()`, appelé d'abord pour relire la source.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # ex. "added: author"
+```
+
+`on_drift` décide ce que font `refresh()` et `arefresh()`, avant toute écriture :
+
+| `on_drift` | Comportement |
+|---|---|
+| `"warn"` (défaut) | Journalise la dérive et rafraîchit |
+| `"raise"` | Lève `SchemaDriftError` (sous-classe de `SchemaMismatchError`, avec `.diff`) ; rien n'est écrit. Reconstruire pour appliquer le nouveau schéma |
+| `"ignore"` | Aucune vérification |
+
+Toute autre valeur lève `ValueError`. Les règles `fields`, `exclude` et `schema_mode` sont les mêmes que pour `build()`. En mode `contract`, seuls comptent les champs requis du contrat que la source ne fournit plus, signalés dans `removed`.
+
+`schema_metadata.json`, dans le répertoire de l'index, contient `schema_version`, `schema_fingerprint` et `updated_at`.
+
 ## Mode strict
 
 ```python
@@ -189,6 +211,33 @@ view = SearchView(
     source=source,
     strict=True,  # Lever ValidationError en cas d'échec
 )
+```
+
+## Évolution du schéma
+
+Ajouter des champs à un index existant sans réindexation complète :
+
+```python
+view = SearchView(name="articles", source=source)
+view.build("indexdir")
+
+# Ajouter un champ
+view.evolve_schema({
+    "new_field": TEXT(stored=True),
+})
+```
+
+Les champs déjà présents dans l'index ne sont pas touchés. Les champs ajoutés sont enregistrés dans `view.fields` (en `FieldSpec` optionnel en mode `contract`) : les rafraîchissements suivants les remplissent, `schema_drift()` ne les signale pas, et `schema_fingerprint` est mis à jour. Les documents existants restent sans ces champs jusqu'à leur mise à jour ou une réindexation.
+
+### Vérification de la version du schéma
+
+```python
+view = SearchView(name="articles", source=source, schema_version="2.1")
+view.build("indexdir")
+
+# La version stockée correspond-elle ?
+if not view.check_schema_version():
+    print("Version de schéma différente, envisager une réindexation")
 ```
 
 ## Sources asynchrones

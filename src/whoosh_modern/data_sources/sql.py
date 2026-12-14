@@ -215,6 +215,26 @@ class SQLSource:
         self._columns = [desc[0] for desc in cursor.description] if cursor.description else []
         return self._columns
 
+    def _cursor_columns(self, cursor: Any) -> list[str]:
+        """Read the column names of an executed cursor and refresh the cache.
+
+        The rows of a cursor always match its own description, even when the
+        table gained or lost columns since the names were first cached.
+
+        Args:
+            cursor: A cursor whose query has been executed.
+
+        Returns:
+            The column names, in row order.
+        """
+        if not cursor.description:
+            return self._get_columns()
+        columns = [desc[0] for desc in cursor.description]
+        if columns != self._columns:
+            self._columns = columns
+            self._compiled_mapper = None
+        return columns
+
     def compile_mapper(self) -> Any:
         """Return a compiled document mapper for this source.
 
@@ -305,7 +325,7 @@ class SQLSource:
         """
         cursor = self.connection.cursor()
         cursor.execute(self.query)
-        columns = self._get_columns()
+        columns = self._cursor_columns(cursor)
 
         for row in cursor:
             doc = dict(zip(columns, row, strict=True))
@@ -337,7 +357,7 @@ class SQLSource:
         """
         cursor = self.connection.cursor()
         cursor.execute(self.query)
-        columns = self._get_columns()
+        columns = self._cursor_columns(cursor)
 
         while True:
             rows = cursor.fetchmany(batch_size)
@@ -436,7 +456,7 @@ class SQLSource:
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
             since = since.isoformat(" ")  # type: ignore[assignment]
         cursor.execute(query, (since,))
-        columns = self._get_columns()
+        columns = self._cursor_columns(cursor)
 
         for row in cursor:
             yield dict(zip(columns, row, strict=True))

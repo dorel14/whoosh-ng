@@ -50,6 +50,10 @@ class SchemaMismatchError(WhooshError):
         self.diff = diff
 
 
+class SchemaDriftError(SchemaMismatchError):
+    """The source schema no longer matches the index it refreshes."""
+
+
 class DocumentIterationError(DataSourceError):
     """Error during document iteration."""
 
