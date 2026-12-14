@@ -16329,6 +16329,28 @@ is left out of `year` and kept in `year_raw`.
 - A plain field (not a `FieldSpec`) still raises `ValidationError` on a value it cannot hold.
 - `QualityReport.sample_limit` (default 20) caps the distinct samples kept per field.
 
+## Schema drift
+
+The source can change after the index was built (a column added, dropped or retyped). `schema_drift()` discovers the source schema again and returns a `SchemaDiff` (`added`, `removed`, `changed`; falsy when the schemas match). Sources that cache their schema (pandas, polars, SQLAlchemy, Peewee, Tortoise, async SQLAlchemy) expose `reset_schema()`, called first so the source is read again.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # e.g. "added: author"
+```
+
+`on_drift` sets what `refresh()` and `arefresh()` do, before writing anything:
+
+| `on_drift` | Behaviour |
+|---|---|
+| `"warn"` (default) | Logs the drift and refreshes |
+| `"raise"` | Raises `SchemaDriftError` (a subclass of `SchemaMismatchError`, with `.diff`); nothing is written. Rebuild to apply the new schema |
+| `"ignore"` | No check |
+
+Any other value raises `ValueError`. The same `fields`, `exclude` and `schema_mode` rules as `build()` apply. In `contract` mode, only required contract fields the source no longer provides count, reported as `removed`.
+
+`schema_metadata.json` in the index directory holds `schema_version`, `schema_fingerprint` and `updated_at`.
+
 ## Facets
 
 Configure facet settings:
@@ -16385,6 +16407,8 @@ view.evolve_schema({
     "new_field": TEXT(stored=True),
 })
 ```
+
+Fields already in the index are left alone. The added fields are recorded in `view.fields` (as optional `FieldSpec` in `contract` mode), so later refreshes fill them and `schema_drift()` does not report them, and `schema_fingerprint` is updated. Existing documents stay without the new fields until they are updated or reindexed.
 
 ### Schema Version Checking
 
@@ -20292,6 +20316,30 @@ Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (glo
 `SearchApplication.search()` and `HybridSearcher.search()` now search a query string in every `TEXT` field of the schema, as `MultiIndexSearcher` does. Before, they searched only the first field in alphabetical order. The helpers live in `whoosh_modern.searching.parsing`:
 - `default_search_fields(schema)` returns the `TEXT` fields, or every indexed field when there is none.
 - `parse_query(query, schema, fields=None)` parses a string over those fields and returns query objects unchanged.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) keeps indexes under names, each with a default weight, and groups them into collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # one index per subdirectory, named after it
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # every registered index
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped. Index files use pickle: only point it at directories you control.
+- `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) are passed on to `MultiIndexSearcher.search`.
+- Unknown names raise `KeyError`.
 
 
 ## DOCUMENT: Performance
@@ -37765,6 +37813,28 @@ fonctionnent). La valeur sale est omise de `year` et conservée dans `year_raw`.
 - Un champ simple (hors `FieldSpec`) lève toujours `ValidationError` sur une valeur qu'il ne peut pas contenir.
 - `QualityReport.sample_limit` (défaut 20) plafonne le nombre d'échantillons distincts conservés par champ.
 
+## Dérive de schéma
+
+La source peut changer après la construction de l'index (colonne ajoutée, supprimée ou retypée). `schema_drift()` redécouvre le schéma de la source et renvoie un `SchemaDiff` (`added`, `removed`, `changed` ; faux si les schémas concordent). Les sources qui mettent leur schéma en cache (pandas, polars, SQLAlchemy, Peewee, Tortoise, SQLAlchemy asynchrone) exposent `reset_schema()`, appelé d'abord pour relire la source.
+
+```python
+diff = view.schema_drift()
+if diff:
+    print(diff.summary())  # ex. "added: author"
+```
+
+`on_drift` décide ce que font `refresh()` et `arefresh()`, avant toute écriture :
+
+| `on_drift` | Comportement |
+|---|---|
+| `"warn"` (défaut) | Journalise la dérive et rafraîchit |
+| `"raise"` | Lève `SchemaDriftError` (sous-classe de `SchemaMismatchError`, avec `.diff`) ; rien n'est écrit. Reconstruire pour appliquer le nouveau schéma |
+| `"ignore"` | Aucune vérification |
+
+Toute autre valeur lève `ValueError`. Les règles `fields`, `exclude` et `schema_mode` sont les mêmes que pour `build()`. En mode `contract`, seuls comptent les champs requis du contrat que la source ne fournit plus, signalés dans `removed`.
+
+`schema_metadata.json`, dans le répertoire de l'index, contient `schema_version`, `schema_fingerprint` et `updated_at`.
+
 ## Mode strict
 
 ```python
@@ -37773,6 +37843,33 @@ view = SearchView(
     source=source,
     strict=True,  # Lever ValidationError en cas d'échec
 )
+```
+
+## Évolution du schéma
+
+Ajouter des champs à un index existant sans réindexation complète :
+
+```python
+view = SearchView(name="articles", source=source)
+view.build("indexdir")
+
+# Ajouter un champ
+view.evolve_schema({
+    "new_field": TEXT(stored=True),
+})
+```
+
+Les champs déjà présents dans l'index ne sont pas touchés. Les champs ajoutés sont enregistrés dans `view.fields` (en `FieldSpec` optionnel en mode `contract`) : les rafraîchissements suivants les remplissent, `schema_drift()` ne les signale pas, et `schema_fingerprint` est mis à jour. Les documents existants restent sans ces champs jusqu'à leur mise à jour ou une réindexation.
+
+### Vérification de la version du schéma
+
+```python
+view = SearchView(name="articles", source=source, schema_version="2.1")
+view.build("indexdir")
+
+# La version stockée correspond-elle ?
+if not view.check_schema_version():
+    print("Version de schéma différente, envisager une réindexation")
 ```
 
 ## Sources asynchrones
@@ -42617,6 +42714,30 @@ Chaque `MultiHit` a `index`, `docnum`, `score` (fusionné), `raw_score`, `rank` 
 `SearchApplication.search()` et `HybridSearcher.search()` cherchent désormais une chaîne dans tous les champs `TEXT` du schéma, comme `MultiIndexSearcher`. Avant, ils ne cherchaient que dans le premier champ par ordre alphabétique. Les helpers sont dans `whoosh_modern.searching.parsing` :
 - `default_search_fields(schema)` renvoie les champs `TEXT`, ou tous les champs indexés s'il n'y en a aucun.
 - `parse_query(query, schema, fields=None)` analyse une chaîne sur ces champs et renvoie les objets requête tels quels.
+
+## Search Hub
+
+`SearchHub` (`whoosh_modern.searching.hub`) garde des index sous des noms, chacun avec un poids par défaut, et les regroupe en collections.
+
+```python
+from whoosh_modern.searching.hub import SearchHub
+
+hub = SearchHub()
+hub.register("products", products_ix, weight=2.0)
+hub.register("tickets", tickets_app)
+hub.auto_discover("indexes/")          # un index par sous-répertoire, nommé d'après lui
+hub.create_collection("crm", ["customers", "orders", "tickets"])
+
+hub.search("john doe", collection="crm")
+hub.search("iphone", indexes=["products", "docs"], weights={"docs": 3.0})
+hub.search("iphone")                    # tous les index enregistrés
+```
+
+- `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (retire aussi l'index de ses collections), `names()`, `get(name)`, `weight(name)`.
+- `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
+- `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés. Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
+- `search()` prend `collection` ou `indexes`, pas les deux ; sans eux, il interroge tous les index. `weights` remplace les poids enregistrés, et les autres arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`) sont transmis à `MultiIndexSearcher.search`.
+- Un nom inconnu lève `KeyError`.
 
 
 ## DOCUMENT (FR): Performance
