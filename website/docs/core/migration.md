@@ -5,9 +5,34 @@ sidebar_position: 70
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 6.0.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
 
-> **Target release**: 6.0.0. See [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 7.0.0. See [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 7.0
+
+### Breaking change: ranked multi-term queries
+
+`Prefix`, `Wildcard`, `Regex` and `FuzzyTerm` now default to `constantscore=False`: hits are ranked like an `OR` of the expanded terms, on every index. Before 7.0 the default was `constantscore=True`, but the constant score only applied on small indexes (up to 5000 documents) or past 1024 expanded terms; in other cases hits were ranked with BM25 anyway, so the same query ranked differently depending on index size.
+
+To keep a constant score, pass `constantscore=True`. It now gives every hit the query boost, on every index:
+
+```python
+from whoosh.query import Prefix
+
+ranked = Prefix("title", "pyth")                        # 7.0 default: ranked
+flat = Prefix("tags", "lang-", constantscore=True)     # every hit scores the boost
+```
+
+Query strings parsed by `QueryParser` (`pyth*`, `te?t`, `/regex/`, `word~`) follow the new default. See [Queries](query.md) for details.
+
+### Other behaviour changes to check
+
+These are bug fixes, but search results can differ after the upgrade:
+
+- **Query strings search every `TEXT` field.** `SearchApplication.search`, `HybridSearcher.search` and the `whoosh_fastapi` `/search` endpoint parsed a query string against the alphabetically first schema field only. They now search every `TEXT` field (every indexed field when there is none). Pass a parsed `Query` to restrict the fields.
+- **Snowball stemmers, version 3.** New indexes use stemmers aligned with Snowball 3 (Danish, English, Portuguese, Hungarian, Finnish, Spanish). Existing indexes keep the stems they were built with: their schema records the stemmer version. Rebuild an index to use the new stems. See [Stemming](stemming.md).
+- **Stemmer library versions are recorded.** Opening an index built with another version of PyStemmer or snowballstemmer emits `StemmerVersionWarning`, since some words may stem differently. See [Stemming providers](../modern/stemming-providers.md).
 
 ## Upgrading to 6.0
 
