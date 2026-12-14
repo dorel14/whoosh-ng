@@ -115,3 +115,24 @@ def test_auto_discover(tmp_path: Path) -> None:
     assert [hit.fields["key"] for hit in hub.search("shared")] == ["beta"]
     with pytest.raises(NotADirectoryError):
         hub.auto_discover(tmp_path / "file.txt")
+
+
+def test_auto_discover_skips_an_index_that_fails_to_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    import whoosh.index
+
+    schema = Schema(key=ID(stored=True), body=TEXT)
+    for name in ("alpha", "broken"):
+        (tmp_path / name).mkdir()
+        create_in(str(tmp_path / name), schema)
+    real_open_dir = whoosh.index.open_dir
+
+    def open_dir(path: str, *args: object, **kwargs: object) -> Index:
+        if path.endswith("broken"):
+            raise OSError("corrupt index")
+        return real_open_dir(path, *args, **kwargs)
+
+    monkeypatch.setattr(whoosh.index, "open_dir", open_dir)
+    assert SearchHub().auto_discover(tmp_path) == ["alpha"]
+    assert "broken" in caplog.text

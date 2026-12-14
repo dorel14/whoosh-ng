@@ -14,12 +14,15 @@ groups them into collections, and searches any set of them through
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 from whoosh_modern.searching.multi import MultiIndexSearcher, MultiResults
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["SearchHub"]
 
@@ -153,7 +156,8 @@ class SearchHub:
         """Register every index found in the subdirectories of ``directory``.
 
         Each subdirectory holding a Whoosh index is opened and registered
-        under the subdirectory's name. Names already registered are skipped.
+        under the subdirectory's name. Names already registered are skipped,
+        and so is an index that fails to open (the error is logged).
         Index directories are trusted input (index files use pickle): only
         point this at directories you control.
 
@@ -177,9 +181,15 @@ class SearchHub:
             name = path.name
             with self._lock:
                 taken = name in self._targets
-            if taken or not exists_in(str(path)):
+            if taken:
                 continue
-            self.register(name, open_dir(str(path)), weight=weight)
+            try:
+                if not exists_in(str(path)):
+                    continue
+                self.register(name, open_dir(str(path)), weight=weight)
+            except Exception:
+                logger.warning("auto_discover skipped index %r", name, exc_info=True)
+                continue
             found.append(name)
         return found
 
