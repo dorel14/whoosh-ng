@@ -458,9 +458,7 @@ try:
         for name, exc in results.errors.items():
             logger.warning("Index %r failed in a multi-index search: %r", name, exc)
         body["errors"] = {name: _error_code(exc)[1] for name, exc in results.errors.items()}
-        body["facets"] = {
-            facet: _string_keys(values) for facet, values in results.facets.items()
-        }
+        body["facets"] = {facet: _string_keys(values) for facet, values in results.facets.items()}
         return body
 
     def _string_keys(values: dict[Any, int]) -> dict[str, int]:
