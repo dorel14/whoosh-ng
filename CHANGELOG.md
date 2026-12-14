@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v7.0.1 (2026-12-14)
+
+### Bug Fixes
+
+- **search**: Import HybridSearcher and VectorSearcher lazily
+  ([`0a7b0b0`](https://github.com/dorel14/whoosh-ng/commit/0a7b0b084a7dc809dd30993ff6d9e0d4b0cc009f))
+
+### Documentation
+
+- Update changelog and API docs [skip ci]
+  ([`63694ed`](https://github.com/dorel14/whoosh-ng/commit/63694eda7c3465b5c8efbef20c4697789423dded))
+
+
 ## v7.0.0 (2026-12-14)
 
 ### Bug Fixes

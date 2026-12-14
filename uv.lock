@@ -3888,7 +3888,7 @@ wheels = [
 
 [[package]]
 name = "whoosh-ng"
-version = "7.0.0"
+version = "7.0.1"
 source = { editable = "." }
 dependencies = [
     { name = "cached-property" },
