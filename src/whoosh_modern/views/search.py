@@ -209,7 +209,9 @@ class SearchView:
             exclude: Discovered fields left out of the schema
                 (``"merge"``/``"discover"``).
             on_quality_issue: Called as ``callback(field, raw_value, error)``
-                for each value a ``FieldSpec`` rejects.
+                for each value a ``FieldSpec`` rejects. In async builds and
+                refreshes it runs on the writer thread, so it must be
+                thread-safe.
             on_drift: What :meth:`refresh` does when the source schema no
                 longer matches the index (see :meth:`schema_drift`):
                 ``"warn"`` (default) logs and goes on, ``"raise"`` refuses
@@ -217,8 +219,9 @@ class SearchView:
                 (rebuild to apply the new schema), ``"ignore"`` skips the check.
 
         Raises:
-            ValueError: If ``schema_mode`` or ``on_drift`` is unknown, or
-                ``"discover"`` is combined with ``fields``.
+            ValueError: If ``schema_mode`` or ``on_drift`` is unknown,
+                ``"discover"`` is combined with ``fields``, or ``"contract"``
+                with ``exclude``.
         """
         self.name = name
         self.source = source
@@ -239,6 +242,8 @@ class SearchView:
             raise ValueError("schema_mode='discover' uses the discovered schema: drop fields=")
         if schema_mode == "contract" and not self.fields:
             raise ValueError("schema_mode='contract' needs the contract in fields=")
+        if schema_mode == "contract" and exclude:
+            raise ValueError("schema_mode='contract' indexes fields= only: drop exclude=")
         self.schema_mode = schema_mode
         self.exclude = frozenset(exclude or ())
         self.on_quality_issue = on_quality_issue
@@ -393,6 +398,7 @@ class SearchView:
                         assert change.document is not None
                         prepared = self._coerce_doc(change.document, schema)
                         if prepared is None:
+                            self._drop_stale(writer, change.document, schema)
                             seen(change.document)
                             continue
                         writer.update_document(**prepared)
@@ -403,6 +409,7 @@ class SearchView:
                     seen(doc)
                     prepared = self._coerce_doc(doc, schema)
                     if prepared is None:
+                        self._drop_stale(writer, doc, schema)
                         continue
                     writer.update_document(**prepared)
                     count += 1
@@ -534,9 +541,11 @@ class SearchView:
             written = 0
             for doc in docs:
                 prepared = self._coerce_doc(doc, schema)
-                if prepared is not None:
-                    writer.update_document(**prepared)
-                    written += 1
+                if prepared is None:
+                    self._drop_stale(writer, doc, schema)
+                    continue
+                writer.update_document(**prepared)
+                written += 1
             return written
 
         async with _WriterThread(lambda: self._middleware_writer(index.writer())) as wt:
@@ -802,7 +811,8 @@ class SearchView:
 
         Fields declared with a :class:`FieldSpec` follow its ``coerce`` and
         ``on_error`` policy; other fields raise ``ValidationError`` on a value
-        they cannot hold, as before.
+        they cannot hold, as before. A ``None`` value of a ``FieldSpec`` field
+        is left out without coercion and is not reported as an issue.
 
         Args:
             doc: Source document as a dict.
@@ -841,14 +851,40 @@ class SearchView:
                         f"field {field_name!r} cannot hold {raw!r}: {exc}"
                     ) from exc
                 if spec.on_error == "skip_document":
-                    self._quality.skipped_documents += 1
+                    self._quality.record_skip()
                     return None
                 if spec.on_error == "default" and spec.default is not None:
-                    prepared[field_name] = spec.default
+                    prepared[field_name] = coerce_for_field(spec.default, field_type, field_name)
                 continue
             if value is not None:
                 prepared[field_name] = value
         return prepared
+
+    def _drop_stale(self, writer: Any, doc: dict[str, Any], schema: Schema) -> None:
+        """Delete the indexed copy of a document the contract rejected.
+
+        An update skipped by ``on_error="skip_document"`` must not leave the
+        previous version searchable. The document is found by the unique
+        fields of the schema; without one there is nothing to match on.
+
+        Args:
+            writer: The open index writer.
+            doc: The rejected source document.
+            schema: The Whoosh Schema of the index.
+        """
+        specs: dict[str, FieldSpec] = getattr(self, "_specs", {})
+        for name, field_type in schema.items():
+            if not getattr(field_type, "unique", False) or doc.get(name) is None:
+                continue
+            raw = doc[name]
+            spec = specs.get(name)
+            try:
+                value = coerce_for_field(
+                    spec.convert(raw) if spec is not None else raw, field_type, name
+                )
+            except Exception:
+                value = raw
+            writer.delete_by_term(name, value)
 
     def _prepare_doc(self, doc: dict[str, Any], schema: Schema) -> dict[str, Any] | None:
         """Prepare a document for indexing.

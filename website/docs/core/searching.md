@@ -165,6 +165,32 @@ with ix.searcher(weighting=MyScorer()) as s:
     results = s.search(query)
 ```
 
+### Explaining a Score
+
+`searcher.explain(query, docnum)` shows how a document got its score. It returns an `Explanation` tree (`whoosh.searching.explain`) with one node per matcher. Each node has `score`, `description`, `matched`, `details` and `children`. The root score equals the hit's score, including any `final()` adjustment of the weighting model.
+
+```python
+from whoosh.query import And, Term
+
+q = And([Term("body", "blue"), Term("body", "sea")])
+with ix.searcher() as s:
+    hit = s.search(q)[0]
+    print(s.explain(q, hit.docnum))
+```
+
+With four short documents (the top hit is "the blue sky over the blue sea"), this prints:
+
+```text
+2.4988 sum of (all required)
+  0.8800 bm25 term body:'sea' [tf=1.0000, field_length=5, idf=1.0000, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+  1.6188 bm25 term body:'blue' [tf=2.0000, field_length=5, idf=1.2877, avg_field_length=3.7500, B=0.7500, K1=1.2000]
+```
+
+- BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
+- Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
+- A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
+- `to_dict()` returns the tree as JSON-ready data.
+
 ## Sorting
 
 Sort by a field or facet:

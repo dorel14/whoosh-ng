@@ -12,6 +12,7 @@ dirty ones are left out of ``year`` but kept in ``year_raw``, and the
 from __future__ import annotations
 
 import datetime as _dt
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -178,12 +179,19 @@ class QualityReport:
         rejected: Number of rejected values per field.
         samples: Up to ``sample_limit`` distinct rejected values per field.
         skipped_documents: Documents dropped by ``on_error="skip_document"``.
+
+    The methods are thread-safe. While an async run is in progress, read the
+    report through :meth:`to_dict`, which takes a consistent snapshot, rather
+    than through the attributes.
     """
 
     sample_limit: int = 20
     rejected: dict[str, int] = field(default_factory=dict)
     samples: dict[str, list[Any]] = field(default_factory=dict)
     skipped_documents: int = 0
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def record(self, field_name: str, value: Any) -> None:
         """Count a rejected value and keep it as a sample if there is room.
@@ -192,27 +200,39 @@ class QualityReport:
             field_name: The field the value was meant for.
             value: The raw value.
         """
-        self.rejected[field_name] = self.rejected.get(field_name, 0) + 1
-        sample = self.samples.setdefault(field_name, [])
-        if len(sample) < self.sample_limit and value not in sample:
-            sample.append(value)
+        with self._lock:
+            self.rejected[field_name] = self.rejected.get(field_name, 0) + 1
+            sample = self.samples.setdefault(field_name, [])
+            if len(sample) < self.sample_limit and value not in sample:
+                sample.append(value)
+
+    def record_skip(self) -> None:
+        """Count a document dropped by ``on_error="skip_document"``."""
+        with self._lock:
+            self.skipped_documents += 1
 
     @property
     def total_rejected(self) -> int:
         """int: Rejected values over all fields."""
-        return sum(self.rejected.values())
+        with self._lock:
+            return sum(self.rejected.values())
 
     def reset(self) -> None:
         """Forget every recorded value."""
-        self.rejected.clear()
-        self.samples.clear()
-        self.skipped_documents = 0
+        with self._lock:
+            self.rejected.clear()
+            self.samples.clear()
+            self.skipped_documents = 0
 
     def to_dict(self) -> dict[str, Any]:
         """Return the report as plain data (for logs or an API response)."""
+        with self._lock:
+            rejected = dict(self.rejected)
+            samples = {name: list(values) for name, values in self.samples.items()}
+            skipped = self.skipped_documents
         return {
-            "rejected": dict(self.rejected),
-            "samples": {name: list(values) for name, values in self.samples.items()},
-            "skipped_documents": self.skipped_documents,
-            "total_rejected": self.total_rejected,
+            "rejected": rejected,
+            "samples": samples,
+            "skipped_documents": skipped,
+            "total_rejected": sum(rejected.values()),
         }

@@ -93,6 +93,7 @@ print(backends)
 |-------------|---------------------|------------------------------------|
 | `internal`  | `"available"`       | Aucun (toujours fourni)            |
 | `pystemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[fast-stemming]` |
+| `snowballstemmer` | `"available"` / `"not installed"` | `pip install whoosh-ng[snowball]` |
 | Custom      | `"registered"`      | Enregistré via `@register_stemmer` |
 
 ## Providers de stemmers intégrés
@@ -126,6 +127,38 @@ print(stemmer.stem("cats"))    # "cat"
 **Note** : ce provider appelle `self._stemmer.stemWord(word)` pour stemmer les
 mots. Assurez-vous que PyStemmer est installé, sinon l'auto-détection repliera
 sur le stemmer interne.
+
+### SnowballStemmerProvider
+
+`snowballstemmer` est la version officielle de Snowball en Python pur : elle suit les
+algorithmes de référence actuels pour 36 langues, sans extension C. Le mode `"auto"`
+ne la choisit jamais : l'installer ne change donc pas les racines des analyseurs existants.
+
+```python
+# Nécessite : pip install whoosh-ng[snowball]
+from whoosh_modern.analysis import StemmingAnalyzer, get_stemmer
+
+provider = get_stemmer("snowballstemmer", "french")
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer", language="french")
+```
+
+### Versions des bibliothèques et index existants
+
+Le schéma de l'index enregistre l'analyseur, y compris son stemmer :
+
+- Le moteur `internal` enregistre sa langue et la version du port Snowball : un index
+  garde ses racines quand whoosh-NG met à jour un port (voir
+  [Racinement](../core/stemming.md#versions-des-ports-snowball)).
+- Les moteurs `pystemmer` et `snowballstemmer` enregistrent la version de leur
+  bibliothèque. Si l'index est ouvert avec une autre version installée, un
+  `whoosh.analysis.morph.StemmerVersionWarning` signale que certains mots peuvent
+  avoir une autre racine. Reconstruisez l'index avec un nouveau schéma pour utiliser
+  partout les nouvelles racines.
+
+Les analyseurs construits à partir d'un fournisseur l'enregistrent via
+`ProviderStemFunction`, que le désérialiseur sécurisé de l'index accepte. Un
+fournisseur personnalisé doit se trouver dans un module enregistré avec
+`whoosh.util.safe_pickle.register_safe_module()` pour que l'index se rouvre.
 
 ### IdentityStemmerProvider
 
@@ -337,6 +370,9 @@ pip install whoosh-ng
 
 # Avec PyStemmer (recommandé, plus rapide)
 pip install whoosh-ng[fast-stemming]
+
+# Avec les stemmers Snowball officiels en Python pur
+pip install whoosh-ng[snowball]
 
 # Analyse moderne complète
 pip install whoosh-ng[modern]
