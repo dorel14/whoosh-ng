@@ -1,13 +1,19 @@
 """Dictionary stem override for custom stemming rules.
 
 Allows overriding the Snowball stemmer with business dictionaries
-(JSON/Wiktionary).
+(JSON/Wiktionary). :class:`OverrideStemFilter` applies such a dictionary in an
+analyzer chain, before the stemmer.
 
 Author: dorel14
 Version: 3.0.0
 """
 
 from __future__ import annotations
+
+from collections.abc import Generator, Iterable, Mapping
+from typing import Any
+
+from whoosh.analysis import StemFilter
 
 
 class DictionaryStemOverride:
@@ -34,6 +40,11 @@ class DictionaryStemOverride:
         """
         return self._dictionary.get(word, word)
 
+    @property
+    def rules(self) -> dict[str, str]:
+        """dict: A copy of the word -> stem rules."""
+        return dict(self._dictionary)
+
     def add_rule(self, word: str, stem: str) -> None:
         """Add a custom stemming rule.
 
@@ -52,4 +63,48 @@ class DictionaryStemOverride:
         self._dictionary.update(dictionary)
 
 
-__all__ = ["DictionaryStemOverride"]
+class OverrideStemFilter(StemFilter):
+    """A stem filter that looks words up in a dictionary before stemming.
+
+    A word found in ``overrides`` becomes its dictionary form; other words
+    are stemmed as by :class:`whoosh.analysis.StemFilter`. Words are looked
+    up as they reach the filter (after lowercasing in the usual chains).
+
+    The overrides are pickled with the schema, so an index keeps them.
+
+    Args:
+        overrides: Word -> stem mapping.
+        **kwargs: Passed to :class:`whoosh.analysis.StemFilter` (``lang``,
+            ``stemfn``, ``ignore``, ``cachesize``).
+    """
+
+    def __init__(self, overrides: Mapping[str, str] | None = None, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.overrides = dict(overrides or {})
+
+    def __eq__(self, other: object) -> bool:
+        return (
+            isinstance(other, OverrideStemFilter)
+            and self.lang == other.lang
+            and self.stemfn == other.stemfn
+            and self.overrides == other.overrides
+        )
+
+    def __hash__(self) -> int:
+        return hash((type(self), self.lang, tuple(sorted(self.overrides.items()))))
+
+    def __call__(self, tokens: Iterable[Any]) -> Generator[Any, None, None]:
+        stemfn = self._stem
+        ignore = self.ignore
+        overrides = self.overrides
+        for token in tokens:
+            if not token.stopped:
+                text = token.text
+                if text in overrides:
+                    token.text = overrides[text]
+                elif text not in ignore:
+                    token.text = stemfn(text)
+            yield token
+
+
+__all__ = ["DictionaryStemOverride", "OverrideStemFilter"]

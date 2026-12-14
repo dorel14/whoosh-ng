@@ -280,6 +280,12 @@ app = SearchApplication(
 app.build()
 ```
 
+Les `fields` de la configuration façonnent désormais l'index : type, `stored`,
+`sortable` et, pour les champs texte, `language`, `stopwords`, `stemming` et
+`dictionary_stem_overrides` (voir [Linguistique](./linguistics.md)). Les
+champs passés avec `fields=` l'emportent sur ceux de la configuration. Les
+remplacements ne concernent que les champs configurés avec `stemming: true`.
+
 ## SearchApplication vs SearchView
 
 `SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
