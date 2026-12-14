@@ -204,3 +204,78 @@ def test_api_range_facet_ignores_values_outside_buckets(client: Any) -> None:
     out = client.post("/api/v1/search", json={"q": "laptop", "facets": ["price"]})
     assert out.status_code == 200
     assert sum(out.json()["facets"]["price"].values()) == 3
+
+
+def test_aggs_respect_filter_and_mask(ix: Index) -> None:
+    from whoosh.query import Term
+
+    aggs = aggregations_from_dict({"n": {"count": {"field": "price"}}})
+    with ix.searcher() as s:
+        filtered = faceted_search(
+            s, "laptop", facets=["brand"], aggs=aggs, filter=Term("brand", "acme")
+        )
+        assert filtered.total == 2
+        assert filtered.aggregations["n"]["value"] == 2
+        masked = faceted_search(
+            s, "laptop", facets=["brand"], aggs=aggs, mask=Term("brand", "acme")
+        )
+        assert masked.aggregations["n"]["value"] == 2
+        assert masked.facets["brand"] == {"zeta": 2}
+
+
+@pytest.mark.parametrize(
+    ("spec", "message"),
+    [
+        ({"x": {"terms": {"field": "p", "size": True}}}, "size"),
+        ({"x": {"date_histogram": {"field": "p", "interval": 1e20}}}, "'x'"),
+    ],
+)
+def test_from_dict_rejects_bool_size_and_huge_interval(spec: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        aggregations_from_dict(spec)
+
+
+def test_api_negative_offset_is_422(client: Any) -> None:
+    response = client.post(
+        "/api/v1/search", json={"q": "laptop", "facets": ["brand"], "offset": -1}
+    )
+    assert response.status_code == 422
+
+
+def test_api_faceted_search_with_timeout(ix: Index) -> None:
+    pytest.importorskip("fastapi")
+    from fastapi.testclient import TestClient
+
+    from whoosh_fastapi import create_app
+
+    body = {
+        "q": "laptop",
+        "facets": ["brand"],
+        "filters": {"brand": "acme"},
+        "aggs": {"n": {"count": {"field": "price"}}},
+    }
+    with TestClient(create_app(ix, search_timeout=5.0)) as client:
+        out = client.post("/api/v1/search", json=body).json()
+    assert out["total"] == 2
+    assert out["facets"] == {"brand": {"acme": 2, "zeta": 2}}
+    assert out["aggregations"]["n"]["value"] == 2
+
+
+def test_deadline_searcher_raises_once_expired(ix: Index) -> None:
+    pytest.importorskip("fastapi")
+    from whoosh.searching import TimeLimit
+    from whoosh_fastapi import _DeadlineSearcher  # pyright: ignore[reportPrivateUsage]
+
+    with ix.searcher() as s:
+        late = _DeadlineSearcher(s, 0.0, TimeLimit)
+        with pytest.raises(TimeLimit):
+            late.search(parse("laptop"))
+        with pytest.raises(TimeLimit):
+            late.docs_for_query(parse("laptop"))
+        assert late.doc_count() == 5
+
+
+def parse(text: str) -> Any:
+    from whoosh.query import Term
+
+    return Term("name", text)

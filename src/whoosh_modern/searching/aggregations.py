@@ -148,7 +148,14 @@ class DateHistogram:
             raise ValueError(f"interval must be a timedelta or one of {_CALENDAR}")
 
 
-def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, Any]:
+def aggregate(
+    searcher: Any,
+    query: Any,
+    aggs: Mapping[str, Any],
+    *,
+    filter: Any = None,  # noqa: A002 (same name as Searcher.search)
+    mask: Any = None,
+) -> dict[str, Any]:
     """Compute aggregations over every document matching ``query``.
 
     Args:
@@ -157,6 +164,9 @@ def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, A
             ``Query``.
         aggs: Name -> :class:`Metric`, :class:`Terms`, :class:`Range`,
             :class:`Histogram` or :class:`DateHistogram`.
+        filter: Only aggregate these documents (a query, a docnum set or
+            results), as ``Searcher.search(filter=...)``.
+        mask: Leave these documents out, as ``Searcher.search(mask=...)``.
 
     Returns:
         Name -> result. A metric gives ``{"value": ...}`` (``None`` when no
@@ -171,7 +181,14 @@ def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, A
     """
     q = parse_query(query, searcher.schema)
     data = _Data(searcher, q)
-    return _run(data, aggs, data.docs)
+    docs: Iterable[int] = data.docs
+    allow = searcher._filter_to_comb(filter)  # pyright: ignore[reportPrivateUsage]
+    restrict = searcher._filter_to_comb(mask)  # pyright: ignore[reportPrivateUsage]
+    if allow is not None:
+        docs = [d for d in docs if d in allow]
+    if restrict is not None:
+        docs = [d for d in docs if d not in restrict]
+    return _run(data, aggs, docs)
 
 
 class _Data:
@@ -449,7 +466,9 @@ def _from_dict(name: str, body: Any) -> Any:
             return Metric(fieldname, kind)
         if kind == "terms":
             size = params.get("size", 10)
-            if size is not None and (not isinstance(size, int) or size < 1):
+            if size is not None and (
+                isinstance(size, bool) or not isinstance(size, int) or size < 1
+            ):
                 raise ValueError("size must be a positive integer or null")
             return Terms(fieldname, size=size, aggs=children)
         if kind == "range":
@@ -466,7 +485,7 @@ def _from_dict(name: str, body: Any) -> Any:
             if not isinstance(interval, str | _dt.timedelta):
                 raise ValueError("interval must be a calendar unit or a number of seconds")
             return DateHistogram(fieldname, interval, aggs=children)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"aggregation {name!r}: {exc}") from None
     raise ValueError(f"aggregation {name!r}: unknown type {kind!r}")
 

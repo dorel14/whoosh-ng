@@ -238,7 +238,8 @@ def faceted_search(
     if aggs:
         from whoosh_modern.searching.aggregations import aggregate
 
-        aggregations = aggregate(searcher, _and(q, filter_queries.values()), aggs)
+        restrictions = {key: kwargs[key] for key in ("filter", "mask") if key in kwargs}
+        aggregations = aggregate(searcher, _and(q, filter_queries.values()), aggs, **restrictions)
     return FacetedResults(
         results=results,
         limit=limit,

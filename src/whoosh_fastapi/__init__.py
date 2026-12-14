@@ -234,6 +234,7 @@ try:
         filters: dict[str, Any] | None = None,
         disjunctive: bool = True,
         aggs: dict[str, Any] | None = None,
+        timelimit: float | None = None,
     ) -> dict[str, Any]:
         """Run a search with facet counts and aggregations.
 
@@ -246,6 +247,10 @@ try:
             filters: Facet name -> selected values.
             disjunctive: Count a filtered facet without its own filter.
             aggs: Aggregations as plain data.
+            timelimit: Optional time budget in seconds. The main search runs
+                under a ``TimeLimitCollector``; the facet recounts and the
+                aggregations check the deadline before they start, so the
+                worker stops at the next step once it has passed.
 
         Returns:
             ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
@@ -253,7 +258,11 @@ try:
 
         Raises:
             InvalidFacetRequestError: If a facet, filter or aggregation is invalid.
+            whoosh.searching.TimeLimit: If ``timelimit`` runs out.
         """
+        import time
+
+        from whoosh.searching import TimeLimit
         from whoosh_modern.facets import FacetManager
         from whoosh_modern.searching.aggregations import aggregations_from_dict
         from whoosh_modern.searching.faceted import faceted_search
@@ -262,8 +271,11 @@ try:
             built = aggregations_from_dict(aggs or {})
         except ValueError as exc:
             raise InvalidFacetRequestError(str(exc)) from None
+        deadline = None if timelimit is None else time.monotonic() + timelimit
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
+            if deadline is not None:
+                searcher = _DeadlineSearcher(searcher, deadline, TimeLimit)
             try:
                 results = faceted_search(
                     searcher,
@@ -278,6 +290,42 @@ try:
             except (ValueError, TypeError) as exc:
                 raise InvalidFacetRequestError(str(exc)) from None
             return results.to_dict()
+
+    class _DeadlineSearcher:
+        """Searcher proxy that stops each search step once a deadline passed.
+
+        ``search()`` runs under a ``TimeLimitCollector`` for the time left;
+        ``docs_for_query()`` (used by aggregations) checks the deadline first.
+        """
+
+        def __init__(self, searcher: Any, deadline: float, timeout_error: type) -> None:
+            self._searcher = searcher
+            self._deadline = deadline
+            self._timeout_error = timeout_error
+
+        def _left(self) -> float:
+            import time
+
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                raise self._timeout_error()
+            return left
+
+        def search(self, q: Any, **kwargs: Any) -> Any:
+            from whoosh.collectors import TimeLimitCollector
+
+            collector = TimeLimitCollector(
+                self._searcher.collector(**kwargs), self._left(), use_alarm=False
+            )
+            self._searcher.search_with_collector(q, collector)
+            return collector.results()
+
+        def docs_for_query(self, q: Any) -> Any:
+            self._left()
+            return self._searcher.docs_for_query(q)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._searcher, name)
 
     def _error_code(exc: BaseException) -> tuple[int, str, str]:
         """Return the HTTP status, code and public message of a core exception."""
@@ -409,6 +457,8 @@ try:
 
         async def _faceted_endpoint(request: SearchRequest) -> Any:
             """Answer a search request that asks for facets or aggregations."""
+            if request.offset < 0:
+                raise HTTPException(status_code=422, detail="offset must not be negative")
             call = run_sync(
                 _run_faceted,
                 index,
@@ -419,6 +469,7 @@ try:
                 filters=request.filters,
                 disjunctive=request.disjunctive,
                 aggs=request.aggs,
+                timelimit=search_timeout,
             )
             try:
                 if search_timeout is None:
