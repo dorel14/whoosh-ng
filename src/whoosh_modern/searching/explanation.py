@@ -104,7 +104,9 @@ class RerankExplanation:
             fused score.
         fused_rank: 0-based rank before reranking.
         fused_score: Score before reranking.
-        score: Score after reranking (the reranker's score when ``reranked``).
+        score: Score after reranking (the reranker's score when ``reranked``),
+            or None when the document is not in the final results (reranked
+            candidates beyond ``limit`` are cut).
     """
 
     reranked: bool
@@ -210,7 +212,9 @@ class SearchExplanation:
             )
         if self.rerank is not None:
             r = self.rerank
-            if r.reranked:
+            if r.reranked and r.score is None:
+                lines.append(f"  rerank: fused rank {r.fused_rank}, cut after reranking")
+            elif r.reranked:
                 lines.append(f"  rerank: fused rank {r.fused_rank} -> score {r.score:.4f}")
             else:
                 lines.append("  rerank: not reranked")

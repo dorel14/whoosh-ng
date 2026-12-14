@@ -253,9 +253,22 @@ def test_fastapi_explain_and_offset() -> None:
         ).json()
         assert [h["docnum"] for h in page["hits"]] == [h["docnum"] for h in full["hits"][2:4]]
         assert page["offset"] == 2
+        assert page["total"] == 5
         explanation = page["hits"][0]["explanation"]
         assert explanation["rank"] == 2
         assert explanation["lexical_tree"]["score"] == pytest.approx(page["hits"][0]["score"])
         assert "explanation" not in full["hits"][0]
         bad = client.post("/api/v1/search", json={"q": "word", "offset": -1})
         assert bad.status_code == 422
+
+
+def test_reranked_document_cut_by_limit(tmp_path: Any) -> None:
+    hybrid = _provider_searcher(tmp_path, reranker=GoldReranker())
+    vector = [0.0, 1.0]
+    kept = {r.doc_id for r in hybrid.search("gold OR python", vector, limit=1, rerank_top_n=4)}
+    cut = next(d for d, *_ in DOCS if d not in kept and d != "doc4")
+    explanation = hybrid.explain("gold OR python", cut, vector, limit=1, rerank_top_n=4)
+    assert explanation.rerank is not None
+    assert explanation.rerank.reranked
+    assert explanation.rerank.score is None
+    assert "cut after reranking" in str(explanation)
