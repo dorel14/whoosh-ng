@@ -223,3 +223,24 @@ def test_override_keys_match_case_insensitively() -> None:
     )
     analyzer = AnalyzerEngine(config).build()["t"]
     assert _texts(analyzer, "Paris") == ["paris"]
+
+
+def test_schema_compare_sees_other_filter_settings() -> None:
+    from whoosh.analysis import CharsetFilter, IntraWordFilter, RegexTokenizer, StopFilter
+    from whoosh.support.charset import accent_map
+    from whoosh_modern.schema_discovery import compare_schemas
+
+    def schema(analyzer: Any) -> Schema:
+        return Schema(t=TEXT(analyzer=analyzer))
+
+    tok = RegexTokenizer
+    assert compare_schemas(
+        schema(tok() | StopFilter(renumber=True)), schema(tok() | StopFilter(renumber=False))
+    )
+    assert compare_schemas(
+        schema(tok() | IntraWordFilter(mergewords=False)),
+        schema(tok() | IntraWordFilter(mergewords=True)),
+    )
+    assert compare_schemas(
+        schema(tok() | CharsetFilter(accent_map)), schema(tok() | CharsetFilter({}))
+    )

@@ -134,11 +134,27 @@ def _digest(values: Any) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
+#: Scalar analyzer settings that change the indexed terms.
+_SCALAR_SETTINGS = (
+    "min",
+    "max",
+    "lang",
+    "renumber",
+    "delims",
+    "splitting",
+    "mergewords",
+    "mergenums",
+)
+#: Collection settings, compared through an order-independent digest.
+_COLLECTION_SETTINGS = ("stops", "ignore", "overrides", "charmap")
+
+
 def _describe_component(component: Any) -> dict[str, Any]:
     """Describe one analyzer component by the settings that change its output.
 
     Only an allowlist of attributes is read (tokenizer pattern, stop words,
-    stemming language and function, ignored words, stem overrides), so that
+    stemming language and function, ignored words, stem overrides, charset
+    maps, intra-word splitting flags), so that
     bookkeeping attributes (caches, ``snowball_version`` on old pickles) never
     turn an unchanged analyzer into a schema change.
     """
@@ -148,7 +164,7 @@ def _describe_component(component: Any) -> dict[str, Any]:
     if expression is not None:
         desc["expression"] = getattr(expression, "pattern", str(expression))
         desc["gaps"] = bool(attrs.get("gaps", False))
-    for name in ("min", "max", "lang"):
+    for name in _SCALAR_SETTINGS:
         if name in attrs and isinstance(attrs[name], (str, int, float, bool, type(None))):
             desc[name] = attrs[name]
     stemfn = attrs.get("stemfn")
@@ -156,7 +172,7 @@ def _describe_component(component: Any) -> dict[str, Any]:
         desc["stemfn"] = (
             f"{getattr(stemfn, '__module__', '')}.{getattr(stemfn, '__qualname__', '')}"
         )
-    for name in ("stops", "ignore", "overrides"):
+    for name in _COLLECTION_SETTINGS:
         value = attrs.get(name)
         if isinstance(value, (Mapping, set, frozenset, list, tuple)):
             desc[name] = _digest(value)
