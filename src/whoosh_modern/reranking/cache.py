@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
+from typing import Any
 
 from whoosh_modern.cache.backend import CacheBackend
 from whoosh_modern.reranking.base import BaseReranker
@@ -72,7 +73,7 @@ class CachingReranker(BaseReranker):
             return []
         keys = [self._key(query, d) for d in documents]
         get_many = getattr(self._backend, "get_many", None)
-        cached = (
+        cached: list[Any] = (
             list(get_many(keys)) if callable(get_many) else [self._backend.get(k) for k in keys]
         )
         scores: list[float] = [0.0] * len(documents)
