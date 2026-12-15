@@ -15,6 +15,7 @@ Version: 3.1.0
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -57,6 +58,7 @@ class ConfigEngine:
         self._config: WhooshNGConfig = WhooshNGConfig()
         self._layers: list[tuple[str, dict[str, Any]]] = []
         self._app_cache: Any = None
+        self._build_lock = threading.Lock()
 
     def load(self, path: str | Path, priority: str = "application") -> None:
         """Load a configuration file and merge it into the current config.
@@ -124,8 +126,13 @@ class ConfigEngine:
             ValueError: If the configuration cannot be resolved into a valid
                 application (e.g. unsupported data source or storage type).
         """
-        if self._app_cache is not None:
+        with self._build_lock:  # concurrent callers share one application
+            if self._app_cache is None:
+                self._app_cache = self._build_application()
             return self._app_cache
+
+    def _build_application(self) -> Any:
+        """Build the application from the engines (called once, under the lock)."""
         source = DataSourceEngine(self._config).build()
         storage = StorageEngine(self._config).build()
         vector_provider = VectorEngine(self._config).build()
@@ -141,7 +148,7 @@ class ConfigEngine:
                 plugin_manager.register_embedding("default", embedding_provider)
         from whoosh_modern.application import SearchApplication
 
-        self._app_cache = SearchApplication(
+        return SearchApplication(
             source=source,
             storage=storage,
             wiktionary_indexer=None,
@@ -152,7 +159,6 @@ class ConfigEngine:
             searcher=SearcherEngine(self._config).build(),
             config=self._config,
         )
-        return self._app_cache
 
     def build_api(self, **options: Any) -> Any:
         """Build the application, its index, and a FastAPI app serving it.

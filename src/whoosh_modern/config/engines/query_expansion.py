@@ -58,6 +58,8 @@ class QueryExpansionEngine:
             fieldname = text_fields[0]
         elif fieldname not in schema:
             raise ValueError(f"query_expansion.field {fieldname!r} is not in the index schema")
+        elif not isinstance(schema[fieldname], TEXT):
+            raise ValueError(f"query_expansion.field {fieldname!r} must be a TEXT field")
         preset = getattr(QueryExpansionPresets, settings.preset)
         expander = preset(fieldname, settings.synonyms)
         return QueryExpansionMiddleware(expander, default=settings.default)

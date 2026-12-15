@@ -90,6 +90,15 @@ class TestVectorEngineWiring:
         assert "2" in ids
         assert "1" in ids
 
+    def test_rebuild_does_not_duplicate_vectors(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path, vector={"provider": "numpy"}))
+        app.build()  # a second build reloads the vectors
+        hits = app.vector_provider.search([1.0, 0.0, 0.1], k=10)
+        ids = [h.doc_id for h in hits]
+        assert sorted(ids) == ["1", "2", "3"]  # each document once
+
     def test_query_vector_defaults_to_embedding_of_query(
         self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
     ) -> None:
@@ -215,6 +224,10 @@ class TestQueryExpansionBlock:
         with pytest.raises(ValueError, match="not in the index schema"):
             self._app(tmp_path, synonym_csv, field="nope")
 
+    def test_non_text_field_is_rejected_at_build(self, tmp_path: Path, synonym_csv: Path) -> None:
+        with pytest.raises(ValueError, match="must be a TEXT field"):
+            self._app(tmp_path, synonym_csv, field="id")
+
     def test_yaml_block(self, tmp_path: Path, synonym_csv: Path) -> None:
         pytest.importorskip("yaml")
         index = tmp_path / "index"
@@ -281,6 +294,14 @@ class TestCacheBlock:
         app = _build(config)
         assert app._embedding_provider is None  # pyright: ignore[reportPrivateUsage]
 
+    def test_redis_block_without_embedding_needs_no_redis(
+        self, tmp_path: Path, csv_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setitem(__import__("sys").modules, "redis", None)
+        config = _config(tmp_path, csv_path, cache={"backend": "redis"})
+        del config["embedding"]
+        assert _build(config)._embedding_provider is None  # pyright: ignore[reportPrivateUsage]
+
     def test_redis_without_package_names_the_extra(
         self,
         tmp_path: Path,
@@ -327,3 +348,19 @@ class TestCacheBlock:
             assert embedder.calls == calls
         finally:
             provider._backend.clear()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_concurrent_build_returns_one_application(tmp_path: Path, csv_path: Path) -> None:
+    import threading
+
+    config = _config(tmp_path, csv_path)
+    del config["embedding"]
+    engine = ConfigEngine()
+    engine.merge(config)
+    apps: list[Any] = []
+    threads = [threading.Thread(target=lambda: apps.append(engine.build())) for _ in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert len({id(app) for app in apps}) == 1

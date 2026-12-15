@@ -22,6 +22,9 @@ from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
 from whoosh_modern.middleware.storage import FileStorageProvider
 from whoosh_modern.views import SearchView
 
+#: Number of stored vectors added to the vector provider per call.
+_VECTOR_LOAD_BATCH = 1000
+
 
 class SearchApplication:
     """Unified search application entry point.
@@ -119,6 +122,8 @@ class SearchApplication:
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
         self._vector_provider = vector_provider
+        # Ids loaded into the vector provider by the last build(), removed on rebuild.
+        self._loaded_vector_ids: list[str] = []
         self._plugin_manager = plugin_manager
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
@@ -314,19 +319,31 @@ class SearchApplication:
     def _fill_vector_provider(self, index: Index) -> None:
         """Load the stored embedding vectors of ``index`` into the vector provider.
 
-        Documents without a stored id or vector are skipped.
+        Documents without a stored id or vector are skipped. Vectors loaded
+        by a previous ``build()`` are removed first, so a rebuild neither
+        duplicates vectors nor keeps those of deleted documents. Vectors are
+        added in batches, without holding every stored document in memory.
         """
         provider = self._vector_provider
         if provider is None:
             return
+        if self._loaded_vector_ids and hasattr(provider, "remove"):
+            provider.remove(self._loaded_vector_ids)
+        self._loaded_vector_ids = []
         id_field, vector_field = self._id_field(), self._vector_field()
-        pairs: list[tuple[str, Any]] = []
+        batch: list[tuple[str, Any]] = []
         with index.searcher() as searcher:
             for stored in searcher.all_stored_fields():
-                if stored.get(id_field) is not None and stored.get(vector_field) is not None:
-                    pairs.append((str(stored[id_field]), stored[vector_field]))
-        if pairs:
-            provider.add(pairs)
+                if stored.get(id_field) is None or stored.get(vector_field) is None:
+                    continue
+                doc_id = str(stored[id_field])
+                batch.append((doc_id, stored[vector_field]))
+                self._loaded_vector_ids.append(doc_id)
+                if len(batch) >= _VECTOR_LOAD_BATCH:
+                    provider.add(batch)
+                    batch = []
+        if batch:
+            provider.add(batch)
 
     def hybrid_search(
         self,

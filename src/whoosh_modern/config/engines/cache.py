@@ -61,8 +61,10 @@ class CacheEngine:
             around ``provider``; ``provider`` itself when it is ``None`` or
             there is no ``cache`` block.
         """
+        if provider is None:  # nothing to cache: do not build (or import) a backend
+            return None
         backend = self.build()
-        if backend is None or provider is None:
+        if backend is None:
             return provider
         from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
 
