@@ -48,7 +48,33 @@ class _NoManyBackend:
         self.data[key] = value
 
 
+class _ShortManyBackend(MemoryCacheBackend):
+    """A faulty backend whose get_many drops the last value."""
+
+    def get_many(self, keys: list[str]) -> list[object | None]:
+        return super().get_many(keys)[:-1]
+
+
 class TestCachingReranker:
+    def test_nul_characters_do_not_collide(self) -> None:
+        c = CachingReranker(CountingReranker(), MemoryCacheBackend(), namespace="t:")
+        assert c._key("a\0b", "c") != c._key("a", "b\0c")
+
+    def test_short_get_many_reply_falls_back_to_get(self) -> None:
+        inner = CountingReranker()
+        c = CachingReranker(inner, _ShortManyBackend(), namespace="t:")
+        c.score("q", ["gold", "gold gold"])
+        assert c.score("q", ["gold", "gold gold"]) == [1.0, 2.0]
+        assert len(inner.calls) == 1  # second call fully served from the cache
+
+    def test_unreadable_cached_value_is_scored_again(self) -> None:
+        inner = CountingReranker()
+        backend = MemoryCacheBackend()
+        c = CachingReranker(inner, backend, namespace="t:")
+        backend.set(c._key("q", "gold"), "not-a-number")
+        assert c.score("q", ["gold"]) == [1.0]
+        assert len(inner.calls) == 1
+
     def test_hits_partial_hits_and_order(self) -> None:
         inner = CountingReranker()
         c = CachingReranker(inner, MemoryCacheBackend(), namespace="t:")

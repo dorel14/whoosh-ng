@@ -9,11 +9,14 @@ across worker processes (Redis) and expire after a chosen time to live.
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Sequence
 from typing import Any
 
 from whoosh_modern.cache.backend import CacheBackend
 from whoosh_modern.reranking.base import BaseReranker
+
+logger = logging.getLogger(__name__)
 
 
 class CachingReranker(BaseReranker):
@@ -56,8 +59,43 @@ class CachingReranker(BaseReranker):
         self._ttl = ttl
 
     def _key(self, query: str, document: str) -> str:
-        digest = hashlib.sha256(f"{query}\0{document}".encode()).hexdigest()
-        return f"{self._namespace}{digest}"
+        """Return the cache key of a (query, document) pair.
+
+        The query is length-prefixed, so no pair of texts can produce the
+        same hashed payload as another pair (a plain separator could appear
+        inside the texts).
+        """
+        query_bytes = query.encode("utf-8")
+        payload = len(query_bytes).to_bytes(8, "big") + query_bytes + document.encode("utf-8")
+        return f"{self._namespace}{hashlib.sha256(payload).hexdigest()}"
+
+    def _lookup(self, keys: list[str]) -> list[Any]:
+        """Read cached values for ``keys``, one entry per key.
+
+        A ``get_many`` reply of the wrong length (a faulty backend) is
+        ignored and the keys are read one by one.
+        """
+        get_many: Any = getattr(self._backend, "get_many", None)
+        if get_many is not None:
+            values = list(get_many(keys))
+            if len(values) == len(keys):
+                return values
+            logger.warning(
+                "cache backend get_many returned %d values for %d keys; reading keys one by one",
+                len(values),
+                len(keys),
+            )
+        return [self._backend.get(k) for k in keys]
+
+    @staticmethod
+    def _parse(value: Any) -> float | None:
+        """Return a cached score, or ``None`` when the value is unreadable."""
+        if isinstance(value, bytes):
+            value = value.decode("utf-8", errors="replace")
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
 
     def score(self, query: str, documents: Sequence[str]) -> list[float]:
         """Score documents, computing only the ones missing from the cache.
@@ -72,17 +110,14 @@ class CachingReranker(BaseReranker):
         if not documents:
             return []
         keys = [self._key(query, d) for d in documents]
-        get_many: Any = getattr(self._backend, "get_many", None)
-        cached: list[Any] = (
-            list(get_many(keys)) if get_many is not None else [self._backend.get(k) for k in keys]
-        )
         scores: list[float] = [0.0] * len(documents)
         missing: list[int] = []
-        for i, value in enumerate(cached):
-            if value is None:
+        for i, value in enumerate(self._lookup(keys)):
+            parsed = None if value is None else self._parse(value)
+            if parsed is None:  # absent or unreadable: score it again
                 missing.append(i)
             else:
-                scores[i] = float(value)
+                scores[i] = parsed
         if missing:
             fresh = self._reranker.score(query, [documents[i] for i in missing])
             if len(fresh) != len(missing):
