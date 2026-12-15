@@ -295,6 +295,23 @@ app = SearchApplication(
 app.build()
 ```
 
+Les `fields` de la configuration façonnent désormais l'index : type, `stored`,
+`sortable` et, pour les champs texte, `language`, `stopwords`, `stemming` et
+`dictionary_stem_overrides` (voir [Linguistique](./linguistics.md)). Les
+champs passés avec `fields=` l'emportent sur ceux de la configuration. Les
+remplacements ne concernent que les champs configurés avec `stemming: true`.
+
+:::warning Mise à jour d'un index existant
+
+Avant ce changement, les `fields` de la configuration étaient ignorés sans
+message lors de la construction du schéma. Si vous avez construit un index à
+partir d'une configuration qui contient un bloc `fields`, le schéma diffère
+désormais et `build()` lève `SchemaMismatchError` avec la valeur par défaut
+`on_schema_change="error"`. Reconstruisez l'index une fois, en supprimant
+son répertoire ou avec `SearchApplication(..., on_schema_change="rebuild")`.
+
+:::
+
 ## SearchApplication vs SearchView
 
 `SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
