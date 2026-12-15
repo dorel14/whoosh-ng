@@ -415,6 +415,10 @@ class DATETIME(NUMERIC):
             x = self._parse_datestring(x)
             x = floor(x)  # this makes most sense (unspecified = lowest)
 
+        if isinstance(x, datetime.date) and not isinstance(x, datetime.datetime):
+            # A plain date (e.g. a SQL DATE column) means midnight of that day.
+            x = datetime.datetime(x.year, x.month, x.day)
+
         if isinstance(x, datetime.datetime):
             return datetime_to_long(x)
         elif isinstance(x, bytes):

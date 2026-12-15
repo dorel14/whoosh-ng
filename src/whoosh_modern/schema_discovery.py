@@ -454,6 +454,7 @@ class SchemaDiscovery:
                 else:
                     most_common = Counter(types).most_common(1)[0][0]
                     fields[field_name] = most_common
+            SchemaDiscovery._widen_wide_integers(fields, sample)
             return SchemaDiscovery.apply_contract(Schema(**fields), overrides, exclude)
 
         options = SearchOptions(stored=stored)
@@ -477,7 +478,41 @@ class SchemaDiscovery:
                 text_analyzer=text_analyzer,
                 keyword_options=keyword_options,
             )
+        SchemaDiscovery._widen_wide_integers(built, sample)
         return SchemaDiscovery.apply_contract(Schema(**built), overrides, exclude)
+
+    @staticmethod
+    def _widen_wide_integers(fields: dict[str, Any], sample: Sequence[Mapping[str, Any]]) -> None:
+        """Give integer ``NUMERIC`` fields 64 bits when sampled values need them.
+
+        ``NUMERIC`` defaults to 32 bits, which rejects values such as a
+        PostgreSQL ``bigint`` above 2**31 - 1. Only the sampled values are
+        known, so a column whose first wide value comes later still needs a
+        ``NUMERIC(int, bits=64)`` override.
+
+        Args:
+            fields: Inferred fields by name, edited in place.
+            sample: The sampled documents.
+        """
+        for name, field in list(fields.items()):
+            is_int_numeric = field is NUMERIC or (
+                isinstance(field, NUMERIC)
+                and not isinstance(field, DATETIME)
+                and getattr(field, "numtype", None) is int
+                and getattr(field, "bits", 32) < 64
+            )
+            if not is_int_numeric:
+                continue
+            for doc in sample:
+                value = doc.get(name)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and not -(2**31) <= value < 2**31
+                ):
+                    stored = bool(getattr(field, "stored", False))
+                    fields[name] = NUMERIC(int, bits=64, stored=stored)
+                    break
 
     @staticmethod
     def _configure_field(

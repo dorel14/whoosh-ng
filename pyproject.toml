@@ -130,6 +130,7 @@ dev = [
   "pydoctor>=25.5",
   "sqlalchemy[asyncio]>=2",
   "aiosqlite",
+  "asyncpg",
 ]
 benchmark = [
   "pytest-benchmark>=4",
