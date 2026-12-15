@@ -36,7 +36,10 @@ class GoldReranker(BaseReranker):
         return [float(d.count("gold")) for d in documents]
 
 
-def _provider_searcher(tmp_path: Any, reranker: BaseReranker | None = None) -> HybridSearcher:
+def _provider_searcher(
+    tmp_path: Any, reranker: BaseReranker | None = None, query_expander: Any = None
+) -> HybridSearcher:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     schema = Schema(id=ID(stored=True), title=TEXT(stored=True), content=TEXT(stored=True))
     ix = create_in(str(tmp_path), schema)
     with ix.writer() as writer:
@@ -44,7 +47,7 @@ def _provider_searcher(tmp_path: Any, reranker: BaseReranker | None = None) -> H
             writer.add_document(id=doc_id, title=title, content=content)
     provider = NumpyProvider()
     provider.add([(doc_id, vec) for doc_id, _, _, vec in DOCS])
-    return HybridSearcher(ix.searcher(), provider, reranker=reranker)
+    return HybridSearcher(ix.searcher(), provider, reranker=reranker, query_expander=query_expander)
 
 
 def _native_searcher(tmp_path: Any) -> HybridSearcher:
@@ -260,6 +263,39 @@ def test_fastapi_explain_and_offset() -> None:
         assert "explanation" not in full["hits"][0]
         bad = client.post("/api/v1/search", json={"q": "word", "offset": -1})
         assert bad.status_code == 422
+
+
+def test_query_expansion_in_hybrid_search(tmp_path: Any) -> None:
+    from whoosh_modern.query_expansion import DictionaryExpander, QueryExpander
+
+    plain = _provider_searcher(tmp_path / "plain")
+    expander = QueryExpander(DictionaryExpander({"systems": ["python"]}), "content")
+    expanded = _provider_searcher(tmp_path / "expanded", query_expander=expander)
+    assert [r.doc_id for r in plain.search("content:systems")] == ["doc4"]
+    ids = [r.doc_id for r in expanded.search("content:systems")]
+    assert ids[0] == "doc4"
+    assert "doc1" in ids
+
+    explanation = expanded.explain("content:systems", "doc1")
+    assert explanation.expansion is not None
+    assert [t.term for t in explanation.expansion.added] == ["python"]
+    assert explanation.terms["content"] == ["systems", "python"]
+    assert explanation.rank is not None
+    assert explanation.to_dict()["expansion"]["added"][0]["source"] == "dictionary"
+    assert "expansion: python (dictionary" in str(explanation)
+    assert plain.explain("content:systems", "doc4").expansion is None
+
+
+def test_query_expander_constructor_argument(tmp_path: Any) -> None:
+    from whoosh_modern.query_expansion import DictionaryExpander, QueryExpander
+
+    base = _provider_searcher(tmp_path)
+    expander = QueryExpander(DictionaryExpander({"zzz": ["yyy"]}), "content")
+    hybrid = HybridSearcher(base._searcher, base._vector_provider, query_expander=expander)
+    explanation = hybrid.explain("content:python", "doc1")
+    assert explanation.expansion is not None
+    assert explanation.expansion.added == []
+    assert "no terms added" in str(explanation)
 
 
 def test_reranked_document_cut_by_limit(tmp_path: Any) -> None:

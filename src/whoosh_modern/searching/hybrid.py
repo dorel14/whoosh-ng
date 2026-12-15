@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorProvider
@@ -26,6 +26,9 @@ from whoosh_modern.searching.explanation import (
     query_terms,
 )
 from whoosh_modern.searching.parsing import parse_query
+
+if TYPE_CHECKING:
+    from whoosh_modern.query_expansion import ExpansionExplanation, QueryExpander
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
 
@@ -55,6 +58,7 @@ class _Trace:
     """Scores kept at each stage of one hybrid search (for explain)."""
 
     parsed_query: Any
+    expansion: ExpansionExplanation | None
     by_docnum: bool
     vector_ran: bool
     bm25: dict[Any, tuple[float, int]]
@@ -103,6 +107,7 @@ class HybridSearcher:
         vector_column: str | None = None,
         reranker: BaseReranker | None = None,
         rerank_field: str = "content",
+        query_expander: QueryExpander | None = None,
     ) -> None:
         """Initialize the hybrid searcher.
 
@@ -119,7 +124,12 @@ class HybridSearcher:
             reranker: Optional :class:`BaseReranker` applied after fusion.
             rerank_field: Stored field holding the text given to the
                 reranker. Results lacking it are not reranked.
+            query_expander: Optional
+                :class:`~whoosh_modern.query_expansion.QueryExpander`
+                applied to the lexical query before the BM25 search. The
+                vector search and the reranker keep the original query.
         """
+        self._query_expander = query_expander
         self._reranker = reranker
         self._rerank_field = rerank_field
         self._searcher = searcher
@@ -254,6 +264,7 @@ class HybridSearcher:
             query=query if isinstance(query, str) else str(query),
             parsed_query=str(trace.parsed_query),
             terms=query_terms(trace.parsed_query),
+            expansion=trace.expansion,
             doc_id=doc_id,
             score=final.score if final is not None else None,
             rank=final.rank if final is not None else None,
@@ -297,6 +308,11 @@ class HybridSearcher:
             raise ValueError(f"alpha must be in [0, 1], got {alpha}")
 
         parsed_query = parse_query(query, self._searcher.schema)
+        expansion: ExpansionExplanation | None = None
+        if self._query_expander is not None:
+            parsed_query, expansion = self._query_expander.expand_query(
+                parsed_query, self._searcher
+            )
 
         fetch = limit
         if self._reranker is not None and rerank_top_n is not None:
@@ -329,6 +345,7 @@ class HybridSearcher:
         fused_results = self._fuse(bm25, vector, by_docnum, norms, fetch, alpha, method, rrf_k)
         trace = _Trace(
             parsed_query=parsed_query,
+            expansion=expansion,
             by_docnum=by_docnum,
             vector_ran=vector_ran,
             bm25=bm25,

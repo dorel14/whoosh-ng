@@ -18,9 +18,12 @@ Build one with :meth:`whoosh_modern.searching.hybrid.HybridSearcher.explain`,
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from whoosh.searching.explain import Explanation
+
+if TYPE_CHECKING:
+    from whoosh_modern.query_expansion import ExpansionExplanation
 
 __all__ = [
     "FusionExplanation",
@@ -135,7 +138,8 @@ class SearchExplanation:
     Attributes:
         query: The query as given (text, or the query object's text form).
         parsed_query: The parsed query, as text.
-        terms: Terms the query searches after analysis, by field.
+        terms: Terms the query searches after analysis (and expansion), by
+            field.
         doc_id: The explained document's identifier.
         score: Final score of the document, or None when it is not in the
             returned results.
@@ -148,6 +152,7 @@ class SearchExplanation:
         vector: Vector similarity and rank, if a vector search ran.
         fusion: Fusion details, if lexical and vector lists were fused.
         rerank: Reranker details, if a reranker is set.
+        expansion: Terms the query expander added, if one is set.
     """
 
     query: str
@@ -161,6 +166,7 @@ class SearchExplanation:
     vector: StageScore | None = None
     fusion: FusionExplanation | None = None
     rerank: RerankExplanation | None = None
+    expansion: ExpansionExplanation | None = None
 
     @property
     def matched(self) -> bool:
@@ -186,6 +192,7 @@ class SearchExplanation:
             "vector": self.vector.to_dict() if self.vector else None,
             "fusion": self.fusion.to_dict() if self.fusion else None,
             "rerank": self.rerank.to_dict() if self.rerank else None,
+            "expansion": self.expansion.to_dict() if self.expansion else None,
         }
 
     def __str__(self) -> str:
@@ -198,6 +205,11 @@ class SearchExplanation:
         lines.append(f"  parsed query: {self.parsed_query}")
         for name, texts in self.terms.items():
             lines.append(f"  terms in {name}: {', '.join(texts)}")
+        if self.expansion is not None:
+            added = ", ".join(
+                f"{t.term} ({t.source}, {t.weight:.3f})" for t in self.expansion.added
+            )
+            lines.append(f"  expansion: {added or 'no terms added'}")
         if self.lexical is not None:
             lines.append(f"  lexical: {_stage(self.lexical)}")
             if self.lexical_tree is not None:
