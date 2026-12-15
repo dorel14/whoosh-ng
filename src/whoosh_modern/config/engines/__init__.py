@@ -14,6 +14,7 @@ component:
 - :class:`VectorEngine` — ``VectorProvider`` from vector config
 - :class:`EmbeddingEngine` — ``EmbeddingProvider`` from embedding config
 - :class:`LanguageEngine` — ``LanguageDetector`` from language detection config
+- :class:`QueryExpansionEngine` — ``QueryExpansionMiddleware`` from query expansion config
 - :class:`SearcherEngine` — ``SearcherConfig`` from search config
 
 Author: dorel14
@@ -29,6 +30,7 @@ from whoosh_modern.config.engines.embedding import EmbeddingEngine
 from whoosh_modern.config.engines.facet import FacetEngine
 from whoosh_modern.config.engines.language import LanguageEngine
 from whoosh_modern.config.engines.plugin import PluginEngine
+from whoosh_modern.config.engines.query_expansion import QueryExpansionEngine
 from whoosh_modern.config.engines.schema import SchemaEngine
 from whoosh_modern.config.engines.search_model import SearchModelEngine
 from whoosh_modern.config.engines.searcher import SearcherEngine
@@ -43,6 +45,7 @@ __all__ = [
     "FacetEngine",
     "LanguageEngine",
     "PluginEngine",
+    "QueryExpansionEngine",
     "SearcherEngine",
     "SchemaEngine",
     "SearchModelEngine",

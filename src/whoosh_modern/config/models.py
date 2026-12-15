@@ -9,9 +9,9 @@ Version: 3.1.0
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
@@ -241,6 +241,35 @@ class EmbeddingConfig(BaseModel):
     preferred_quantization: str | None = None
 
 
+class QueryExpansionConfig(BaseModel):
+    """Query expansion configuration (``query_expansion:`` block).
+
+    With ``enabled: true``, ``SearchApplication.search(query, expand=True)``
+    expands the query with the chosen
+    :class:`whoosh_modern.query_expansion.QueryExpansionPresets` preset.
+
+    Attributes:
+        enabled: Whether query expansion is available.
+        preset: ``"fast"``, ``"precise"``, ``"semantic"`` or ``"aggressive"``.
+        field: Field to expand; default the first TEXT field of the index.
+        synonyms: Optional ``{word: [synonyms]}`` dictionary. Required by the
+            ``semantic`` preset.
+        default: Expand the searches that do not pass ``expand``.
+    """
+
+    enabled: bool = False
+    preset: Literal["fast", "precise", "semantic", "aggressive"] = "fast"
+    field: str | None = None
+    synonyms: dict[str, list[str]] | None = None
+    default: bool = False
+
+    @model_validator(mode="after")
+    def _semantic_needs_synonyms(self) -> QueryExpansionConfig:
+        if self.enabled and self.preset == "semantic" and not self.synonyms:
+            raise ValueError("the semantic preset needs a non-empty 'synonyms' dictionary")
+        return self
+
+
 class WhooshNGConfig(BaseModel):
     """Top-level Whoosh-NG application configuration.
 
@@ -256,6 +285,8 @@ class WhooshNGConfig(BaseModel):
             default) disables embeddings, so building an application never
             downloads a model unless an ``embedding`` section is given.
         language_detection: Optional language detection configuration.
+        query_expansion: Optional query expansion configuration. ``None`` (the
+            default) leaves ``search(..., expand=...)`` unavailable.
     """
 
     index: str = "default"
@@ -267,6 +298,7 @@ class WhooshNGConfig(BaseModel):
     vector: dict[str, Any] = Field(default_factory=dict)
     embedding: EmbeddingConfig | None = None
     language_detection: dict[str, Any] = Field(default_factory=dict)
+    query_expansion: QueryExpansionConfig | None = None
 
 
 __all__ = [
@@ -275,6 +307,7 @@ __all__ = [
     "EmbeddingConfig",
     "FieldConfig",
     "FuzzyConfig",
+    "QueryExpansionConfig",
     "RankingConfig",
     "SearcherConfig",
     "SearchConfig",

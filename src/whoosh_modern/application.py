@@ -129,6 +129,7 @@ class SearchApplication:
         self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
         self._facet_manager: tuple[Any, Any] | None = None
+        self._expansion: Any = None
 
     def close(self) -> None:
         """Release resources owned by the application.
@@ -293,6 +294,10 @@ class SearchApplication:
         self._schema = index.schema
         self._view = view
         self._fill_vector_provider(index)
+        if self._config is not None:
+            from whoosh_modern.config.engines.query_expansion import QueryExpansionEngine
+
+            self._expansion = QueryExpansionEngine(self._config).build(index.schema)
 
         return self
 
@@ -338,7 +343,8 @@ class SearchApplication:
                 query string when an embedding provider is set.
             **kwargs: Passed on to
                 :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
-                (``limit``, ``alpha``, ``method``, ...).
+                (``limit``, ``alpha``, ``method``, ...). ``expand=True`` expands
+                the text query when a ``query_expansion`` block is configured.
 
         Returns:
             The list of ``HybridResult``.
@@ -355,8 +361,15 @@ class SearchApplication:
 
         if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
             query_vector = self._embedding_provider.embed(query)
+        expansion = self._expansion
+        expander = None
+        if expansion is not None and kwargs.pop("expand", expansion.default):
+            expander = expansion.expander
         hybrid = HybridSearcher(
-            self._current_searcher(), self._vector_provider, id_field=self._id_field()
+            self._current_searcher(),
+            self._vector_provider,
+            id_field=self._id_field(),
+            query_expander=expander,
         )
         return hybrid.search(query, query_vector=query_vector, **kwargs)
 
@@ -415,7 +428,10 @@ class SearchApplication:
                 (any term matches) for a query string. Ignored for Query
                 objects.
             **kwargs: Additional keyword arguments forwarded to
-                ``Searcher.search()``.
+                ``Searcher.search()``. With a ``query_expansion`` config
+                block, ``expand=True`` (or ``False``) turns the query
+                expansion on (or off) for this search; the expansion is then
+                in ``results.expansion``.
 
         Returns:
             Search results object from the Whoosh searcher. The application
@@ -435,7 +451,12 @@ class SearchApplication:
                 query, self._schema or self._index.schema, fields=fields, group=group
             )
 
-        return self._current_searcher().search(query, **kwargs)
+        searcher = self._current_searcher()
+        if self._expansion is not None:
+            from whoosh.middleware.integration import apply_middleware_to_searcher
+
+            searcher = apply_middleware_to_searcher(searcher, [self._expansion])
+        return searcher.search(query, **kwargs)
 
     def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
         """Explain how a document scores and ranks for a query.

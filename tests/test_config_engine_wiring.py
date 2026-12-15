@@ -153,3 +153,89 @@ class TestAPIEngineWiring:
         assert response.json()["total"] == 2
         # The max_limit option reached create_app.
         assert client.post("/api/v1/search", json={"q": "cat", "limit": 50}).status_code == 422
+
+
+class TestQueryExpansionBlock:
+    @pytest.fixture
+    def synonym_csv(self, tmp_path: Path) -> Path:
+        path = tmp_path / "syn.csv"
+        path.write_text(
+            "id,title,content\n1,a,the cat sleeps\n2,b,a feline naps\n3,c,dogs bark\n",
+            encoding="utf-8",
+        )
+        return path
+
+    def _app(self, tmp_path: Path, csv: Path, **expansion: Any) -> Any:
+        return _build(
+            _config(
+                tmp_path,
+                csv,
+                query_expansion={"enabled": True, "synonyms": {"cat": ["feline"]}, **expansion},
+            )
+            | {"embedding": None}
+        )
+
+    def test_expand_true_adds_synonyms(self, tmp_path: Path, synonym_csv: Path) -> None:
+        app = self._app(tmp_path, synonym_csv)
+        assert {h["id"] for h in app.search("cat")} == {"1"}
+        results = app.search("cat", expand=True)
+        assert {h["id"] for h in results} >= {"1", "2"}
+        assert results.expansion is not None
+
+    @pytest.mark.parametrize("preset", ["fast", "precise", "semantic", "aggressive"])
+    def test_every_preset_builds(self, tmp_path: Path, synonym_csv: Path, preset: str) -> None:
+        app = self._app(tmp_path / preset, synonym_csv, preset=preset)
+        assert len(app.search("cat", expand=True)) >= 1
+
+    def test_default_true_expands_without_the_keyword(
+        self, tmp_path: Path, synonym_csv: Path
+    ) -> None:
+        app = self._app(tmp_path, synonym_csv, default=True)
+        assert {h["id"] for h in app.search("cat")} >= {"1", "2"}
+        assert {h["id"] for h in app.search("cat", expand=False)} == {"1"}
+
+    def test_without_block_expand_is_not_accepted(self, tmp_path: Path, synonym_csv: Path) -> None:
+        app = _build(_config(tmp_path, synonym_csv) | {"embedding": None})
+        with pytest.raises(TypeError):
+            app.search("cat", expand=True)
+
+    def test_disabled_block_does_nothing(self, tmp_path: Path, synonym_csv: Path) -> None:
+        app = _build(
+            _config(tmp_path, synonym_csv, query_expansion={"enabled": False}) | {"embedding": None}
+        )
+        assert app._expansion is None  # pyright: ignore[reportPrivateUsage]
+
+    def test_semantic_preset_needs_synonyms(self) -> None:
+        from pydantic import ValidationError
+
+        with pytest.raises(ValidationError, match="synonyms"):
+            ConfigEngine().merge({"query_expansion": {"enabled": True, "preset": "semantic"}})
+
+    def test_unknown_field_is_rejected_at_build(self, tmp_path: Path, synonym_csv: Path) -> None:
+        with pytest.raises(ValueError, match="not in the index schema"):
+            self._app(tmp_path, synonym_csv, field="nope")
+
+    def test_yaml_block(self, tmp_path: Path, synonym_csv: Path) -> None:
+        pytest.importorskip("yaml")
+        index = tmp_path / "index"
+        index.mkdir()
+        cfg = tmp_path / "whoosh-ng.yml"
+        cfg.write_text(
+            f"""
+data_source: {{type: csv, path: '{synonym_csv.as_posix()}', id_field: id}}
+storage: {{type: file, path: '{index.as_posix()}'}}
+fields:
+  id: {{type: id, stored: true}}
+  content: {{type: text, stored: true}}
+query_expansion:
+  enabled: true
+  preset: precise
+  synonyms:
+    cat: [feline]
+""",
+            encoding="utf-8",
+        )
+        engine = ConfigEngine()
+        engine.load(cfg)
+        app = engine.build().build()
+        assert {h["id"] for h in app.search("cat", expand=True)} >= {"1", "2"}
