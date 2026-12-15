@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
+from whoosh.middleware.context import MiddlewareContext
 from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh.util.async_utils import run_sync
 
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 
     class SearchRequest(BaseModel):
@@ -446,6 +447,8 @@ try:
         auth: Callable[..., Any] | None = None,
         max_limit: int = 100,
         search_timeout: float | None = 10.0,
+        metrics: bool = False,
+        metrics_registry: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -464,6 +467,17 @@ try:
                 whoosh ``TimeLimitCollector`` and an outer ``asyncio`` timeout.
                 On expiry the response is HTTP 504 ``search_timeout``; partial
                 results are never returned.
+            metrics: Expose Prometheus metrics at ``GET /metrics`` (root of
+                the app, not under ``prefix``; guarded by ``auth``) and count
+                the successful searches (``whoosh_searches_total``,
+                ``whoosh_search_duration_seconds``). Needs
+                ``pip install whoosh-ng[metrics]``.
+            metrics_registry: Prometheus registry to use; default the
+                ``prometheus_client`` global registry.
+
+        Raises:
+            ImportError: If ``metrics`` is true and ``prometheus_client`` is
+                not installed.
 
         Search and suggest errors use the shape
         ``{"error": {"code": ..., "message": ...}}``: 400 ``invalid_query``,
@@ -490,6 +504,26 @@ try:
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
+        metrics_mw: Any = None
+        if metrics:
+            try:
+                from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
+            except ImportError as exc:
+                raise ImportError(
+                    "create_app(metrics=True) requires prometheus-client. "
+                    "Install with: pip install whoosh-ng[metrics]"
+                ) from exc
+            from whoosh.middleware.metrics import PrometheusMiddleware
+
+            registry = REGISTRY if metrics_registry is None else metrics_registry
+            # Raises ImportError naming the ``metrics`` extra when missing.
+            metrics_mw = PrometheusMiddleware(registry)
+
+            @app.get("/metrics", include_in_schema=False, dependencies=guard)
+            async def metrics_endpoint() -> Response:
+                """Prometheus text exposition of the registry."""
+                return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
         @app.get(f"{prefix}/health", response_model=HealthResponse)
         async def health_check() -> dict[str, str]:
             """Health check endpoint.
@@ -507,6 +541,17 @@ try:
             description: Executes a search query against the configured Whoosh-NG
                 index and returns matching documents with scores and total count.
             """
+            if metrics_mw is None:
+                return await _search(request)
+            context = MiddlewareContext("search")
+            context = metrics_mw.before_search(context)
+            result = await _search(request)
+            if not isinstance(result, JSONResponse):  # error responses are not counted
+                metrics_mw.after_search(context)
+            return result
+
+        async def _search(request: SearchRequest) -> Any:
+            """Validate and run a search request."""
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
             _check_offset(request.offset)
