@@ -94,6 +94,34 @@ Tune the `boost` of each side: BM25 and SPLADE scores are on different scales.
 For rank fusion instead of score addition, see the hybrid search (RRF) in
 `whoosh_modern.searching.hybrid`.
 
+## Advanced: fusion with BM25 and dense vectors
+
+`HybridSearcher` fuses a third list ranked by sparse dot product. Build it
+with `sparse_field=` and pass the query's sparse vector to `search()`:
+
+```python
+from whoosh_modern.searching.hybrid import HybridSearcher
+
+hybrid = HybridSearcher(searcher, provider, sparse_field="splade")
+results = hybrid.search(
+    "kitten napping",
+    query_vector=dense_vector,        # optional
+    sparse_vector=splade_vector,      # dict, (indices, weights)...
+    sparse_k=50,                      # sparse candidates (default: vector_k)
+    sparse_top_terms=32,              # bound the query cost
+    method="rrf",
+)
+```
+
+- With `method="rrf"`, the sparse list counts like the others:
+  `1 / (rrf_k + rank)`.
+- With `method="weighted"`, the min-max normalized sparse score is added with
+  `sparse_weight` (default 0.5):
+  `alpha * bm25 + (1 - alpha) * vector + sparse_weight * sparse`.
+- `filter=` and `mask=` also restrict the sparse list.
+- `hybrid.explain(...)` reports the `sparse` stage (dot product and rank) and
+  the `sparse_part` of the fused score.
+
 ## Accepted vector formats
 
 Any of these can be indexed or queried (`to_sparse_dict` normalises them):

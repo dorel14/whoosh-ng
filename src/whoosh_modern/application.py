@@ -116,6 +116,7 @@ class SearchApplication:
         # threads (posting reads seek a shared file position).
         self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
+        self._facet_manager: tuple[Any, Any] | None = None
 
     def close(self) -> None:
         """Release resources owned by the application.
@@ -262,7 +263,9 @@ class SearchApplication:
         for searcher in stale:
             searcher.close()
         index = view.build(index_path)
-        self._index = index
+        with self._searcher_lock:
+            self._index = index
+            self._facet_manager = None
         # The index schema, with the field overrides: queries must be parsed
         # with the analyzers the documents were indexed with.
         self._schema = index.schema
@@ -332,6 +335,114 @@ class SearchApplication:
             query = parse_query(query, self._schema or self._index.schema)
 
         return self._current_searcher().search(query, **kwargs)
+
+    def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
+        """Explain how a document scores and ranks for a query.
+
+        Args:
+            query: Query string (searched in every TEXT field) or pre-parsed
+                Query object, as for :meth:`search`.
+            docnum: Number of the document to explain (``hit.docnum``).
+            limit: Number of results the search returns, used to find the
+                document's rank. None ranks over all matches.
+
+        Returns:
+            A :class:`~whoosh_modern.searching.explanation.SearchExplanation`
+            with the analyzed query terms and the BM25F score tree.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called yet.
+            ValueError: If ``docnum`` is not in the index.
+        """
+        if self._index is None:
+            raise RuntimeError("Call build() before searching")
+        from whoosh_modern.searching.explanation import explain_lexical
+        from whoosh_modern.searching.parsing import parse_query
+
+        text = query if isinstance(query, str) else None
+        parsed = parse_query(query, self._schema or self._index.schema)
+        explanation = explain_lexical(self._current_searcher(), parsed, docnum, limit=limit)
+        if text is not None:
+            explanation.query = text
+        return explanation
+
+    @property
+    def facet_manager(self) -> Any:
+        """FacetManager: Facets of the index, built on first use.
+
+        Fields marked ``faceted`` in the configuration use their configured
+        facet; the other fields use the facet auto-discovered from their type.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called yet.
+        """
+        index = self._index
+        if index is None:
+            raise RuntimeError("Call build() before using facets")
+        cached = self._facet_manager
+        if cached is not None and cached[0] is index:
+            return cached[1]
+        from whoosh_modern.facets import FacetManager
+
+        # The index schema includes the field overrides applied at build time.
+        schema = index.schema
+        if self._config is not None and getattr(self._config, "fields", None):
+            from whoosh_modern.config.engines.facet import FacetEngine
+
+            manager = FacetEngine(self._config, schema).build()
+        else:
+            manager = FacetManager(schema)
+        with self._searcher_lock:
+            # A concurrent build() may have replaced the index meanwhile: never
+            # cache a manager made for the old one.
+            if self._index is index:
+                self._facet_manager = (index, manager)
+        return manager
+
+    def faceted_search(
+        self,
+        query: Any,
+        *,
+        facets: Any = (),
+        filters: dict[str, Any] | None = None,
+        disjunctive: bool = True,
+        limit: int | None = 10,
+        **kwargs: Any,
+    ) -> Any:
+        """Search with facet filters and return the hits with facet counts.
+
+        See :func:`whoosh_modern.searching.faceted.faceted_search`; facet
+        names are resolved with :attr:`facet_manager`.
+
+        Args:
+            query: Query string (searched in every TEXT field) or Query.
+            facets: Facet names, or a mapping name -> core facet.
+            filters: Facet name -> selected value or list of values.
+            disjunctive: Count a filtered facet without its own filter.
+            limit: Maximum number of hits; None for all.
+            **kwargs: Passed on to ``Searcher.search``.
+
+        Returns:
+            A :class:`~whoosh_modern.searching.faceted.FacetedResults`. It
+            stays readable like :meth:`search` results.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called yet.
+        """
+        if self._index is None:
+            raise RuntimeError("Call build() before searching")
+        from whoosh_modern.searching.faceted import faceted_search
+
+        return faceted_search(
+            self._current_searcher(),
+            query,
+            facets=facets,
+            filters=filters,
+            facet_manager=self.facet_manager,
+            disjunctive=disjunctive,
+            limit=limit,
+            **kwargs,
+        )
 
     def _current_searcher(self) -> Any:
         """Return this thread's searcher, opening or refreshing it as needed."""

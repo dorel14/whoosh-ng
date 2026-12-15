@@ -97,6 +97,16 @@ curl http://localhost:8000/api/v1/documents/doc1
 curl "http://localhost:8000/api/v1/autocomplete?q=py"
 ```
 
+### Pagination et explication du score
+
+`POST /search` accepte aussi `offset` (résultats à ignorer, de `0` à `10000`, sinon HTTP 422 ; `0` par défaut) et `explain` (`false` par défaut). Avec `explain: true`, chaque résultat reçoit une clé `explanation` qui contient `SearchExplanation.to_dict()` : termes de la requête après analyse, arbre de score BM25F et rang. Une page profonde coûte `offset + limit` résultats.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
+```
+
 ## 6. Indexation en lot
 
 ```python
@@ -111,6 +121,33 @@ async def index_docs(docs: list[dict]):
             w.add_document(**doc)
     return {"indexed": len(docs)}
 ```
+
+## 6b. Facettes et agrégations dans le corps de recherche
+
+`POST /search` accepte quatre clés optionnelles. Sans `facets`, `filters` ni
+`aggs`, la réponse est la réponse simple, avec `facets` et `aggregations` à
+`null`.
+
+| Clé | Comportement |
+|---|---|
+| `facets` | Liste de noms de facettes à compter : champs du schéma, ou facette découverte selon le type du champ (les champs numériques donnent des plages de 100 de 0 à 1000) |
+| `filters` | Nom de facette -> valeur sélectionnée ou liste de valeurs (OU). Une tranche de plage est désignée par sa clé dans la réponse, comme `"0..100"` |
+| `disjunctive` | `true` par défaut : une facette filtrée est comptée sans son propre filtre |
+| `aggs` | Agrégations en JSON, voir [Agrégations](../modern/aggregations.md#depuis-json). Calculées sur la requête et tous les filtres |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "laptop", "limit": 2, "facets": ["brand"],
+       "filters": {"brand": "acme"},
+       "aggs": {"price": {"stats": {"field": "price"}}}}'
+```
+
+La réponse ajoute `facets` (nom -> valeur -> compte) et `aggregations`.
+`offset` ne concerne que les résultats. Un nom de facette ou de filtre inconnu,
+un filtre qui n'est pas une tranche, ou une agrégation invalide répond
+`400 {"error": {"code": "invalid_facets", "message": ...}}`. Voir
+l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
 
 ## Points clés
 

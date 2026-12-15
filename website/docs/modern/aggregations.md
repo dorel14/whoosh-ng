@@ -77,6 +77,47 @@ out["brands"]["buckets"][0]
 # {"key": "acme", "doc_count": 2, "avg": {"value": 675.0}}
 ```
 
+## From JSON
+
+`aggregations_from_dict(spec)` builds the specs from plain data, in an
+Elasticsearch-like shape: each name maps to one type and its parameters, plus
+an optional `aggs` for the sub-aggregations of a bucket aggregation.
+
+```python
+from whoosh_modern.searching.aggregations import (
+    aggregate, aggregations_from_dict, to_json,
+)
+
+aggs = aggregations_from_dict({
+    "avg_price": {"avg": {"field": "price"}},
+    "brands": {"terms": {"field": "brand", "size": 5},
+               "aggs": {"top": {"max": {"field": "price"}}}},
+    "bands": {"range": {"field": "price", "ranges": [[None, 100], {"from": 100}]}},
+    "steps": {"histogram": {"field": "price", "interval": 500}},
+    "months": {"date_histogram": {"field": "added", "interval": "month"}},
+})
+with ix.searcher() as s:
+    out = to_json(aggregate(s, "laptop", aggs))
+```
+
+| Type | Parameters |
+|---|---|
+| `min`, `max`, `avg`, `sum`, `count`, `stats`, `cardinality` | `field` |
+| `terms` | `field`, `size` (default `10`, `null` keeps all) |
+| `range` | `field`, `ranges`: list of `[from, to]` or `{"from", "to"}`; `null` leaves a side open |
+| `histogram` | `field`, `interval` (number) |
+| `date_histogram` | `field`, `interval`: calendar unit (`day`, `week`, `month`, `quarter`, `year`) or a number of seconds |
+
+- Range bounds given as ISO date strings become datetimes.
+- Only `terms`, `range`, `histogram` and `date_histogram` accept `aggs`.
+- A malformed entry (not an object, zero or several types, missing `field`,
+  unknown type, bad `size`, `interval` or `ranges`) raises `ValueError`
+  naming the aggregation.
+
+`to_json(value)` converts a result into JSON-ready data: datetimes and dates
+become ISO strings, tuples become lists, keys become text, and non-finite
+floats become `None`. `FacetedResults.to_dict()` applies it for you.
+
 ## Bucket results
 
 Each bucket is `{"key": ..., "doc_count": n, <name>: <sub-result>, ...}`: the

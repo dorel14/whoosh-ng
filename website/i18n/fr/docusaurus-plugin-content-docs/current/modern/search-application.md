@@ -156,6 +156,21 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explique comment un document obtient son score et son rang pour une requête. `query` est analysée comme dans `search()`. Le résultat contient les termes de la requête après analyse, l'arbre de score BM25F et le rang de `docnum` parmi les `limit` premiers résultats (`None` classe sur tous les résultats ; `rank` vaut `None` si le document n'est pas renvoyé). Lève `RuntimeError` si `build()` n'a pas été appelé, `ValueError` si `docnum` n'est pas dans l'index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
+
 ### Avec configuration du searcher
 
 ```python
@@ -346,11 +361,13 @@ with app.index.searcher() as searcher:
         "programmation Python",
         query_vector=query_vector,
         method="weighted",   # ou "rrf" pour Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 uniquement, 1.0 = vector uniquement
+        alpha=0.5,           # 1.0 = BM25 uniquement, 0.0 = vecteur uniquement
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` prend les mêmes arguments que `search()` et explique un document : scores lexical et vectoriel, fusion et reranking. Voir [Recherche vectorielle](./vector.md).
 
 ## Embedding parallèle avec ProviderPool
 
