@@ -392,11 +392,23 @@ def format_comparison(reports: Mapping[str, EvaluationReport]) -> str:
     return "\n".join(lines)
 
 
-def load_qrels(path: str | Path) -> dict[str, dict[str, float]]:
-    """Read relevance judgments in TREC qrels format.
+#: Last-column names of a BEIR qrels header line (``query-id corpus-id score``).
+_HEADER_GRADES = frozenset({"score", "grade", "relevance", "label"})
 
-    Each line is ``query_id iteration doc_id grade`` (the iteration column is
-    ignored). Blank lines and lines starting with ``#`` are skipped.
+
+def _is_header(parts: list[str]) -> bool:
+    """Return whether a 3-column line is a BEIR header (its grade is a column name)."""
+    return len(parts) == 3 and parts[2].lower() in _HEADER_GRADES
+
+
+def load_qrels(path: str | Path) -> dict[str, dict[str, float]]:
+    """Read relevance judgments in TREC or BEIR qrels format.
+
+    Each line is ``query_id iteration doc_id grade`` (TREC, the iteration
+    column is ignored) or ``query_id doc_id grade`` (BEIR, whose first line
+    is usually a ``query-id corpus-id score`` header: the first line is skipped
+    when its last column is a column name such as ``score``). Blank lines and
+    lines starting with ``#`` are skipped.
 
     Args:
         path: The qrels file.
@@ -405,19 +417,24 @@ def load_qrels(path: str | Path) -> dict[str, dict[str, float]]:
         Query id -> doc id -> grade.
 
     Raises:
-        ValueError: If a line does not have four columns or its grade is not
-            a number.
+        ValueError: If a line has neither three nor four columns or its grade
+            is not a number.
     """
     judgments: dict[str, dict[str, float]] = {}
+    first = True
     with open(path, encoding="utf-8") as handle:
         for number, line in enumerate(handle, start=1):
             text = line.strip()
             if not text or text.startswith("#"):
                 continue
             parts = text.split()
-            if len(parts) != 4:
-                raise ValueError(f"{path}:{number}: expected 4 columns, got {len(parts)}")
-            query_id, _, doc_id, grade = parts
+            if len(parts) not in (3, 4):
+                raise ValueError(f"{path}:{number}: expected 3 or 4 columns, got {len(parts)}")
+            query_id, doc_id, grade = (parts[0], parts[-2], parts[-1])
+            if first:
+                first = False
+                if _is_header(parts):  # only the first data line may be a header
+                    continue
             try:
                 judgments.setdefault(query_id, {})[doc_id] = float(grade)
             except ValueError:

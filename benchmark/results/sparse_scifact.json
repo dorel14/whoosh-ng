@@ -1,0 +1,114 @@
+{
+  "dataset": "BEIR SciFact (test qrels)",
+  "depth": 100,
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 126 Stepping 5, GenuineIntel",
+    "cpu_count": 8,
+    "python": "3.12.10"
+  },
+  "models": {
+    "onnx": {
+      "model": "prithivida/Splade_PP_en_v1",
+      "docs": 5183,
+      "queries": 300,
+      "encode_seconds": 3335.7033125999733,
+      "encode_docs_per_second": 1.5537952612338817,
+      "index_seconds": 26.019711899978574,
+      "mean_terms_per_doc": 204.6521319699016,
+      "systems": {
+        "bm25": {
+          "ndcg@10": 0.6496038348725597,
+          "mrr@10": 0.6168518518518518,
+          "recall@100": 0.8758888888888888,
+          "queries": 300.0,
+          "latency_mean_ms": 29.119719332472112,
+          "latency_p50_ms": 24.077950016362593,
+          "latency_p95_ms": 68.99773499462754,
+          "latency_max_ms": 114.08159998245537
+        },
+        "splade": {
+          "ndcg@10": 0.7092815899317066,
+          "mrr@10": 0.6811296296296296,
+          "recall@100": 0.9236666666666667,
+          "queries": 300.0,
+          "latency_mean_ms": 163.29409533277308,
+          "latency_p50_ms": 156.06244999798946,
+          "latency_p95_ms": 251.23966998944525,
+          "latency_max_ms": 318.91400000313297
+        },
+        "bm25+splade rrf": {
+          "ndcg@10": 0.6978346223567882,
+          "mrr@10": 0.668526455026455,
+          "recall@100": 0.9203333333333334,
+          "queries": 300.0,
+          "latency_mean_ms": 209.54926199861802,
+          "latency_p50_ms": 194.02174997958355,
+          "latency_p95_ms": 346.4956850075396,
+          "latency_max_ms": 699.5303999865428
+        },
+        "bm25+splade weighted": {
+          "ndcg@10": 0.702549791733138,
+          "mrr@10": 0.674170634920635,
+          "recall@100": 0.917,
+          "queries": 300.0,
+          "latency_mean_ms": 204.90180699814422,
+          "latency_p50_ms": 192.73455001530237,
+          "latency_p95_ms": 317.9934199637501,
+          "latency_max_ms": 721.022300014738
+        }
+      }
+    },
+    "gguf": {
+      "model": "splade-pp-en-v1.gguf",
+      "docs": 5183,
+      "queries": 300,
+      "encode_seconds": 5310.486841299979,
+      "encode_docs_per_second": 0.9759933796825357,
+      "index_seconds": 11.741797399998177,
+      "mean_terms_per_doc": 207.66949643063862,
+      "systems": {
+        "bm25": {
+          "ndcg@10": 0.6496038348725597,
+          "mrr@10": 0.6168518518518518,
+          "recall@100": 0.8758888888888888,
+          "queries": 300.0,
+          "latency_mean_ms": 20.822682999423705,
+          "latency_p50_ms": 20.47600000514649,
+          "latency_p95_ms": 36.12809502519668,
+          "latency_max_ms": 86.16549998987466
+        },
+        "splade": {
+          "ndcg@10": 0.7090261263783078,
+          "mrr@10": 0.680962962962963,
+          "recall@100": 0.9236666666666667,
+          "queries": 300.0,
+          "latency_mean_ms": 205.4683556673505,
+          "latency_p50_ms": 197.27589999092743,
+          "latency_p95_ms": 292.3136850004085,
+          "latency_max_ms": 392.1208999818191
+        },
+        "bm25+splade rrf": {
+          "ndcg@10": 0.6976562241104508,
+          "mrr@10": 0.6683359788359788,
+          "recall@100": 0.9203333333333334,
+          "queries": 300.0,
+          "latency_mean_ms": 222.49257199873682,
+          "latency_p50_ms": 215.57544998358935,
+          "latency_p95_ms": 300.42837499931926,
+          "latency_max_ms": 409.24800001084805
+        },
+        "bm25+splade weighted": {
+          "ndcg@10": 0.7026519438002264,
+          "mrr@10": 0.6742817460317461,
+          "recall@100": 0.917,
+          "queries": 300.0,
+          "latency_mean_ms": 222.38768433220685,
+          "latency_p50_ms": 215.52690002135932,
+          "latency_p95_ms": 309.32002000045037,
+          "latency_max_ms": 429.8811000189744
+        }
+      }
+    }
+  }
+}
