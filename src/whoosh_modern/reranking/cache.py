@@ -65,8 +65,11 @@ class CachingReranker(BaseReranker):
         same hashed payload as another pair (a plain separator could appear
         inside the texts).
         """
-        query_bytes = query.encode("utf-8")
-        payload = len(query_bytes).to_bytes(8, "big") + query_bytes + document.encode("utf-8")
+        # surrogatepass: a lone surrogate (from surrogateescape decoding)
+        # still gets a key instead of raising UnicodeEncodeError.
+        query_bytes = query.encode("utf-8", "surrogatepass")
+        document_bytes = document.encode("utf-8", "surrogatepass")
+        payload = len(query_bytes).to_bytes(8, "big") + query_bytes + document_bytes
         return f"{self._namespace}{hashlib.sha256(payload).hexdigest()}"
 
     def _lookup(self, keys: list[str]) -> list[Any]:

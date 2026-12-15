@@ -67,3 +67,13 @@ def test_abuild_twice_does_not_duplicate(tmp_path: Path) -> None:
     asyncio.run(view.abuild(str(tmp_path)))
     index = asyncio.run(view.abuild(str(tmp_path)))
     assert _ids(index) == ["1", "2"]
+
+
+def test_rebuild_removes_old_segment_files(tmp_path: Path) -> None:
+    rows = [{"id": str(i), "title": f"doc {i}"} for i in range(20)]
+    view = _view(rows)
+    view.build(str(tmp_path))
+    first = {p.name for p in tmp_path.glob("*.seg")}
+    index = view.build(str(tmp_path))
+    assert index.doc_count_all() == 20
+    assert first.isdisjoint(p.name for p in tmp_path.glob("*.seg"))

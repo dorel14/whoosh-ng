@@ -24,6 +24,7 @@ from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
 from whoosh.query import Every
+from whoosh.writing.merge_policies import CLEAR
 from whoosh_modern.data_sources._async_bridge import close_async_iterator, iter_async_batches
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaDriftError, SchemaMismatchError, ValidationError
@@ -917,9 +918,11 @@ class SearchView:
         """Open a middleware writer that replaces every document of ``index``.
 
         A full build or reindex writes the whole source again: the documents
-        already in the index are deleted in the same write, so a rebuild does
-        not duplicate them and drops those gone from the source. Cancelling
-        the write keeps the previous documents.
+        already in the index are dropped by the same write, so a rebuild does
+        not duplicate them and drops those gone from the source. A segment
+        writer drops the old segments at commit (``CLEAR`` merge policy), so
+        their files go at once; other writers delete every document.
+        Cancelling the write keeps the previous documents.
 
         Args:
             index: The index to rewrite.
@@ -928,8 +931,11 @@ class SearchView:
             The wrapping :class:`~whoosh.middleware.wrappers.MiddlewareWriter`.
         """
         writer = index.writer()
-        if index.doc_count():
-            writer.delete_by_query(Every())
+        if index.doc_count_all():
+            if hasattr(writer, "mergetype"):
+                writer.mergetype = CLEAR
+            else:
+                writer.delete_by_query(Every())
         return self._middleware_writer(writer)
 
     def _middleware_writer(self, writer: Any) -> MiddlewareWriter:

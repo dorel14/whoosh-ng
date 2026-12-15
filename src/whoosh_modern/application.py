@@ -133,6 +133,9 @@ class SearchApplication:
         # threads (posting reads seek a shared file position).
         self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
+        # Serialises build(): two concurrent builds would write the same index
+        # and reload the vector provider at the same time.
+        self._build_lock = threading.Lock()
         self._facet_manager: tuple[Any, Any] | None = None
         self._expansion: Any = None
 
@@ -249,6 +252,18 @@ class SearchApplication:
 
     def build(self) -> SearchApplication:
         """Build the index from the data source.
+
+        Returns:
+            self for chaining.
+
+        Raises:
+            ValueError: If no data source was provided.
+        """
+        with self._build_lock:
+            return self._build()
+
+    def _build(self) -> SearchApplication:
+        """Build the index; the caller holds ``_build_lock``.
 
         Returns:
             self for chaining.
