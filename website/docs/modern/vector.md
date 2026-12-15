@@ -159,6 +159,7 @@ For optimal vector search performance:
 
 - [Embeddings](/modern/embeddings) — Embedding providers and configuration
 - [Reranking](./reranking.md) — Re-score search results with a cross-encoder
+- [Relevance Evaluation](./evaluation.md) — Measure precision, recall, MRR and nDCG
 - [Hybrid Search](/modern/search-application) — BM25 + vector fusion
 - [Storage Providers](/modern/storage-providers) — Persisting vector indexes
 - [Configuration Engine](/modern/configuration-engine) — Typed configuration surface
