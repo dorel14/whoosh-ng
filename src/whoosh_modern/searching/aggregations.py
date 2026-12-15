@@ -43,6 +43,8 @@ __all__ = [
     "Range",
     "Terms",
     "aggregate",
+    "aggregations_from_dict",
+    "to_json",
 ]
 
 #: Accepted ``Metric.op`` values.
@@ -146,7 +148,14 @@ class DateHistogram:
             raise ValueError(f"interval must be a timedelta or one of {_CALENDAR}")
 
 
-def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, Any]:
+def aggregate(
+    searcher: Any,
+    query: Any,
+    aggs: Mapping[str, Any],
+    *,
+    filter: Any = None,  # noqa: A002 (same name as Searcher.search)
+    mask: Any = None,
+) -> dict[str, Any]:
     """Compute aggregations over every document matching ``query``.
 
     Args:
@@ -155,6 +164,9 @@ def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, A
             ``Query``.
         aggs: Name -> :class:`Metric`, :class:`Terms`, :class:`Range`,
             :class:`Histogram` or :class:`DateHistogram`.
+        filter: Only aggregate these documents (a query, a docnum set or
+            results), as ``Searcher.search(filter=...)``.
+        mask: Leave these documents out, as ``Searcher.search(mask=...)``.
 
     Returns:
         Name -> result. A metric gives ``{"value": ...}`` (``None`` when no
@@ -169,7 +181,14 @@ def aggregate(searcher: Any, query: Any, aggs: Mapping[str, Any]) -> dict[str, A
     """
     q = parse_query(query, searcher.schema)
     data = _Data(searcher, q)
-    return _run(data, aggs, data.docs)
+    docs: Iterable[int] = data.docs
+    allow = searcher._filter_to_comb(filter)  # pyright: ignore[reportPrivateUsage]
+    restrict = searcher._filter_to_comb(mask)  # pyright: ignore[reportPrivateUsage]
+    if allow is not None:
+        docs = [d for d in docs if d in allow]
+    if restrict is not None:
+        docs = [d for d in docs if d not in restrict]
+    return _run(data, aggs, docs)
 
 
 class _Data:
@@ -389,3 +408,131 @@ def _text(value: Any) -> str:
     if isinstance(value, _dt.datetime | _dt.date):
         return value.isoformat()
     return str(value)
+
+
+def aggregations_from_dict(spec: Mapping[str, Any]) -> dict[str, Any]:
+    """Build aggregations from plain data (for example a JSON request body).
+
+    Each name maps to one aggregation type and its parameters, plus an
+    optional ``aggs`` entry for sub-aggregations of a bucket aggregation::
+
+        {
+            "avg_price": {"avg": {"field": "price"}},
+            "brands": {"terms": {"field": "brand", "size": 5},
+                       "aggs": {"top": {"max": {"field": "price"}}}},
+            "prices": {"range": {"field": "price",
+                                 "ranges": [[null, 100], {"from": 100}]}},
+            "sizes": {"histogram": {"field": "price", "interval": 50}},
+            "months": {"date_histogram": {"field": "added", "interval": "month"}},
+        }
+
+    Range bounds that are ISO date strings become datetimes. A
+    ``date_histogram`` interval is a calendar unit or a number of seconds.
+
+    Args:
+        spec: Name -> aggregation description.
+
+    Returns:
+        Name -> aggregation object, ready for :func:`aggregate`.
+
+    Raises:
+        ValueError: If an entry is malformed or names an unknown type.
+    """
+    return {name: _from_dict(name, body) for name, body in spec.items()}
+
+
+_BUCKET_TYPES = ("terms", "range", "histogram", "date_histogram")
+
+
+def _from_dict(name: str, body: Any) -> Any:
+    if not isinstance(body, Mapping):
+        raise ValueError(f"aggregation {name!r} must be an object")
+    kinds = [key for key in body if key != "aggs"]
+    if len(kinds) != 1:
+        raise ValueError(f"aggregation {name!r} needs exactly one type, got {kinds}")
+    kind = kinds[0]
+    params = body[kind]
+    if not isinstance(params, Mapping) or not isinstance(params.get("field"), str):
+        raise ValueError(f"aggregation {name!r}: {kind} needs a 'field'")
+    sub = body.get("aggs", {})
+    if sub is None:
+        sub = {}
+    if sub and kind not in _BUCKET_TYPES:
+        raise ValueError(f"aggregation {name!r}: a {kind} metric cannot have sub-aggregations")
+    if not isinstance(sub, Mapping):
+        raise ValueError(f"aggregation {name!r}: 'aggs' must be an object")
+    children = aggregations_from_dict(sub)
+    fieldname = params["field"]
+    try:
+        if kind in METRICS:
+            return Metric(fieldname, kind)
+        if kind == "terms":
+            size = params.get("size", 10)
+            if size is not None and (
+                isinstance(size, bool) or not isinstance(size, int) or size < 1
+            ):
+                raise ValueError("size must be a positive integer or null")
+            return Terms(fieldname, size=size, aggs=children)
+        if kind == "range":
+            return Range(fieldname, _ranges_from(params.get("ranges")), aggs=children)
+        if kind == "histogram":
+            interval = params.get("interval")
+            if isinstance(interval, bool) or not isinstance(interval, int | float):
+                raise ValueError("interval must be a number")
+            if not math.isfinite(interval):
+                raise ValueError("interval must be finite")
+            return Histogram(fieldname, interval, aggs=children)
+        if kind == "date_histogram":
+            interval = params.get("interval")
+            if isinstance(interval, int | float) and not isinstance(interval, bool):
+                interval = _dt.timedelta(seconds=interval)
+            if not isinstance(interval, str | _dt.timedelta):
+                raise ValueError("interval must be a calendar unit or a number of seconds")
+            return DateHistogram(fieldname, interval, aggs=children)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"aggregation {name!r}: {exc}") from None
+    raise ValueError(f"aggregation {name!r}: unknown type {kind!r}")
+
+
+def _ranges_from(ranges: Any) -> tuple[tuple[Any, Any], ...]:
+    if not isinstance(ranges, list | tuple) or not ranges:
+        raise ValueError("ranges must be a non-empty list")
+    out = []
+    for item in ranges:
+        if isinstance(item, Mapping):
+            start, end = item.get("from"), item.get("to")
+        elif isinstance(item, list | tuple) and len(item) == 2:
+            start, end = item
+        else:
+            raise ValueError(f"bad range {item!r}: use [from, to] or {{'from', 'to'}}")
+        out.append((_bound(start), _bound(end)))
+    return tuple(out)
+
+
+def _bound(value: Any) -> Any:
+    if isinstance(value, str):
+        try:
+            return _dt.datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError(f"bad range bound {value!r}: not a number or ISO date") from None
+    return value
+
+
+def to_json(value: Any) -> Any:
+    """Return aggregation results as JSON-ready data (dates as ISO text).
+
+    Args:
+        value: The result of :func:`aggregate`, or a part of it.
+
+    Returns:
+        The same structure with datetimes converted to ISO strings.
+    """
+    if isinstance(value, Mapping):
+        return {str(key): to_json(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_json(item) for item in value]
+    if isinstance(value, _dt.datetime | _dt.date):
+        return value.isoformat()
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value

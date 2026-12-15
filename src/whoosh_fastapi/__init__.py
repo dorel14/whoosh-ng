@@ -43,13 +43,26 @@ try:
             q: The search query string.
             limit: Maximum number of hits to return.
             offset: Number of initial hits to skip.
+            facets: Facet names to count (fields, or facets of the index's
+                configuration).
+            filters: Facet name -> selected value or list of values. A
+                range bucket is named by its key in the response, such as
+                ``"0..100"``.
+            disjunctive: Count a filtered facet without its own filter.
+            aggs: Aggregations, as accepted by
+                :func:`whoosh_modern.searching.aggregations.aggregations_from_dict`.
             explain: Attach to each hit the explanation of its score and
-                rank (``SearchExplanation.to_dict()``).
+                rank (``SearchExplanation.to_dict()``); ignored when facets,
+                filters or aggregations are asked.
         """
 
         q: str
         limit: int = 10
         offset: int = 0
+        facets: list[str] = Field(default_factory=list)
+        filters: dict[str, Any] = Field(default_factory=dict)
+        disjunctive: bool = True
+        aggs: dict[str, Any] = Field(default_factory=dict)
         explain: bool = False
 
     class SearchResponse(BaseModel):
@@ -60,12 +73,16 @@ try:
             total: Total number of matching documents.
             limit: Maximum number of hits requested.
             offset: Number of hits skipped.
+            facets: Facet name -> value -> count, when facets were asked.
+            aggregations: Aggregation results, when aggregations were asked.
         """
 
         hits: list[dict[str, Any]]
         total: int
         limit: int
         offset: int
+        facets: dict[str, dict[str, int]] | None = None
+        aggregations: dict[str, Any] | None = None
 
     class MultiSearchRequest(BaseModel):
         """Request model for the multi-index search endpoint.
@@ -256,12 +273,120 @@ try:
     #: collector-level ``TimeLimit`` normally fires first.
     _TIMEOUT_GRACE = 1.0
 
+    class InvalidFacetRequestError(ValueError):
+        """A facet, filter or aggregation of a search request is invalid."""
+
+    def _run_faceted(
+        index: Index,
+        query: str,
+        searchers: ThreadLocalSearchers | None = None,
+        *,
+        limit: int = 10,
+        facets: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
+        disjunctive: bool = True,
+        aggs: dict[str, Any] | None = None,
+        timelimit: float | None = None,
+    ) -> dict[str, Any]:
+        """Run a search with facet counts and aggregations.
+
+        Args:
+            index: The index to search.
+            query: The query string.
+            searchers: Optional per-thread searchers to reuse.
+            limit: Maximum number of hits.
+            facets: Facet names to count.
+            filters: Facet name -> selected values.
+            disjunctive: Count a filtered facet without its own filter.
+            aggs: Aggregations as plain data.
+            timelimit: Optional time budget in seconds. The main search runs
+                under a ``TimeLimitCollector``; the facet recounts and the
+                aggregations check the deadline before they start, so the
+                worker stops at the next step once it has passed.
+
+        Returns:
+            ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
+            ``filters`` and ``aggregations``.
+
+        Raises:
+            InvalidFacetRequestError: If a facet, filter or aggregation is invalid.
+            whoosh.searching.TimeLimit: If ``timelimit`` runs out.
+        """
+        import time
+
+        from whoosh.searching import TimeLimit
+        from whoosh_modern.facets import FacetManager
+        from whoosh_modern.searching.aggregations import aggregations_from_dict
+        from whoosh_modern.searching.faceted import faceted_search
+
+        try:
+            built = aggregations_from_dict(aggs or {})
+        except ValueError as exc:
+            raise InvalidFacetRequestError(str(exc)) from None
+        deadline = None if timelimit is None else time.monotonic() + timelimit
+        opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        with opened as searcher:
+            if deadline is not None:
+                searcher = _DeadlineSearcher(searcher, deadline, TimeLimit)
+            try:
+                results = faceted_search(
+                    searcher,
+                    query,
+                    facets=facets or [],
+                    filters=filters,
+                    facet_manager=FacetManager(index.schema),
+                    disjunctive=disjunctive,
+                    limit=limit,
+                    aggs=built,
+                )
+            except (ValueError, TypeError) as exc:
+                raise InvalidFacetRequestError(str(exc)) from None
+            return results.to_dict()
+
+    class _DeadlineSearcher:
+        """Searcher proxy that stops each search step once a deadline passed.
+
+        ``search()`` runs under a ``TimeLimitCollector`` for the time left;
+        ``docs_for_query()`` (used by aggregations) checks the deadline first.
+        """
+
+        def __init__(self, searcher: Any, deadline: float, timeout_error: type) -> None:
+            self._searcher = searcher
+            self._deadline = deadline
+            self._timeout_error = timeout_error
+
+        def _left(self) -> float:
+            import time
+
+            left = self._deadline - time.monotonic()
+            if left <= 0:
+                raise self._timeout_error()
+            return left
+
+        def search(self, q: Any, **kwargs: Any) -> Any:
+            from whoosh.collectors import TimeLimitCollector
+
+            collector = TimeLimitCollector(
+                self._searcher.collector(**kwargs), self._left(), use_alarm=False
+            )
+            self._searcher.search_with_collector(q, collector)
+            return collector.results()
+
+        def docs_for_query(self, q: Any) -> Any:
+            self._left()
+            return self._searcher.docs_for_query(q)
+
+        def __getattr__(self, name: str) -> Any:
+            return getattr(self._searcher, name)
+
     def _error_code(exc: BaseException) -> tuple[int, str, str]:
         """Return the HTTP status, code and public message of a core exception."""
         from whoosh.fields import UnknownFieldError
         from whoosh.qparser.common import QueryParserError
         from whoosh.searching import TimeLimit
 
+        if isinstance(exc, InvalidFacetRequestError):
+            return 400, "invalid_facets", str(exc)
         if isinstance(exc, TimeLimit | TimeoutError):
             return 504, "search_timeout", "Search timed out"
         if isinstance(exc, QueryParserError | UnknownFieldError):
@@ -359,6 +484,8 @@ try:
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
             _check_offset(request.offset)
+            if request.facets or request.filters or request.aggs:
+                return await _faceted_endpoint(request)
             kwargs: dict[str, Any] = {
                 "limit": request.limit,
                 "offset": request.offset,
@@ -384,6 +511,36 @@ try:
             except Exception as exc:
                 return _map_exception(exc)
             return {"hits": hits, "total": total, "limit": request.limit, "offset": request.offset}
+
+        async def _faceted_endpoint(request: SearchRequest) -> Any:
+            """Answer a search request that asks for facets or aggregations."""
+            call = run_sync(
+                _run_faceted,
+                index,
+                request.q,
+                searchers,
+                limit=request.limit + request.offset,
+                facets=request.facets,
+                filters=request.filters,
+                disjunctive=request.disjunctive,
+                aggs=request.aggs,
+                timelimit=search_timeout,
+            )
+            try:
+                if search_timeout is None:
+                    out = await call
+                else:
+                    out = await asyncio.wait_for(call, timeout=search_timeout + _TIMEOUT_GRACE)
+            except Exception as exc:
+                return _map_exception(exc)
+            return {
+                "hits": out["hits"][request.offset :],
+                "total": out["total"],
+                "limit": request.limit,
+                "offset": request.offset,
+                "facets": out["facets"],
+                "aggregations": out["aggregations"],
+            }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
         async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
