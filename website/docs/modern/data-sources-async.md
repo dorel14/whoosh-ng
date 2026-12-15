@@ -81,15 +81,21 @@ infers the Whoosh types from the Python values the driver returns, for example:
 
 | PostgreSQL type | Python value | Whoosh field |
 |---|---|---|
-| `integer`, `bigint`, `numeric` | `int`, `Decimal` | `NUMERIC` |
+| `integer`, `bigint` | `int` | `NUMERIC` (int) |
+| `numeric`, `double precision` | `Decimal`, `float` | `NUMERIC` (float) |
 | `text`, `varchar`, `uuid` | `str`, `UUID` | `TEXT` |
 | `jsonb` | `dict` | `KEYWORD` |
 | `boolean` | `bool` | `BOOLEAN` |
 | `timestamp`, `timestamptz`, `date` | `datetime`, `date` | `DATETIME` |
 
-Integers beyond 32 bits (`bigint`) give a 64-bit `NUMERIC`, but only the
-sampled rows are inspected: if the first wide value comes later, pass
-`overrides={"big": NUMERIC(int, bits=64)}`. Use `exclude=[...]` to drop columns.
+Integers beyond 32 bits (`bigint`) give a 64-bit `NUMERIC`, and a column
+with fractional values (`Decimal`, `float`) gives `NUMERIC(float)`, so `1.50`
+is not truncated to `1`. Only the sampled rows are inspected: if the first
+wide or fractional value comes later, pass an override such as
+`overrides={"big": NUMERIC(int, bits=64), "price": NUMERIC(float)}`.
+A `Decimal` is indexed as a `float`: past 15 significant digits, store the
+exact value in a separate `STORED` or `TEXT` field. Use `exclude=[...]` to
+drop columns.
 `SearchView` converts `Decimal`, `UUID` and `jsonb` values for you; `aindex`
 writes the values as they come, so cast them in the query (`price::float8`,
 `uid::text`, `meta::text`) when you use it directly.

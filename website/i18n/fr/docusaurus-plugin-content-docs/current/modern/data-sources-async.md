@@ -84,16 +84,22 @@ exemple :
 
 | Type PostgreSQL | Valeur Python | Champ Whoosh |
 |---|---|---|
-| `integer`, `bigint`, `numeric` | `int`, `Decimal` | `NUMERIC` |
+| `integer`, `bigint` | `int` | `NUMERIC` (int) |
+| `numeric`, `double precision` | `Decimal`, `float` | `NUMERIC` (float) |
 | `text`, `varchar`, `uuid` | `str`, `UUID` | `TEXT` |
 | `jsonb` | `dict` | `KEYWORD` |
 | `boolean` | `bool` | `BOOLEAN` |
 | `timestamp`, `timestamptz`, `date` | `datetime`, `date` | `DATETIME` |
 
-Les entiers au-delà de 32 bits (`bigint`) donnent un `NUMERIC` 64 bits, mais seules
-les lignes échantillonnées sont inspectées : si la première grande valeur arrive
-plus tard, passez `overrides={"big": NUMERIC(int, bits=64)}`. Utilisez
-`exclude=[...]` pour écarter des colonnes. `SearchView` convertit pour vous les
+Les entiers au-delà de 32 bits (`bigint`) donnent un `NUMERIC` 64 bits, et une
+colonne à valeurs décimales (`Decimal`, `float`) donne `NUMERIC(float)` : `1.50`
+n'est pas tronqué en `1`. Seules les lignes échantillonnées sont inspectées : si
+la première grande valeur ou valeur décimale arrive plus tard, passez un
+`overrides`, par exemple
+`overrides={"big": NUMERIC(int, bits=64), "price": NUMERIC(float)}`. Un `Decimal`
+est indexé comme un `float` : au-delà de 15 chiffres significatifs, stockez la
+valeur exacte dans un champ `STORED` ou `TEXT` séparé. Utilisez `exclude=[...]`
+pour écarter des colonnes. `SearchView` convertit pour vous les
 valeurs `Decimal`, `UUID` et `jsonb` ; `aindex` écrit les valeurs telles quelles,
 donc castez-les dans la requête (`price::float8`, `uid::text`, `meta::text`) si
 vous l'utilisez directement.

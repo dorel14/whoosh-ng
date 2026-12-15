@@ -161,7 +161,9 @@ class TestSchemaDiscoveryFieldOptions:
     def test_defaults_unchanged(self):
         schema = SchemaDiscovery.from_sample(self.DOCS)
         assert not any(schema[name].stored for name in schema.names())
-        assert schema["score"].numtype is int  # legacy behaviour kept
+        # A fractional value gives a float field, so 2.5 is not truncated.
+        assert schema["score"].numtype is float
+        assert schema["count"].numtype is int
 
     def test_stored_applies_to_every_field(self):
         schema = SchemaDiscovery.from_sample(self.DOCS, stored=True)

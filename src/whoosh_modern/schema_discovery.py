@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
+import decimal as _decimal
 import hashlib
 import json
 from collections import Counter
@@ -454,7 +455,7 @@ class SchemaDiscovery:
                 else:
                     most_common = Counter(types).most_common(1)[0][0]
                     fields[field_name] = most_common
-            SchemaDiscovery._widen_wide_integers(fields, sample)
+            SchemaDiscovery._refine_numeric_fields(fields, sample)
             return SchemaDiscovery.apply_contract(Schema(**fields), overrides, exclude)
 
         options = SearchOptions(stored=stored)
@@ -478,41 +479,49 @@ class SchemaDiscovery:
                 text_analyzer=text_analyzer,
                 keyword_options=keyword_options,
             )
-        SchemaDiscovery._widen_wide_integers(built, sample)
+        SchemaDiscovery._refine_numeric_fields(built, sample)
         return SchemaDiscovery.apply_contract(Schema(**built), overrides, exclude)
 
     @staticmethod
-    def _widen_wide_integers(fields: dict[str, Any], sample: Sequence[Mapping[str, Any]]) -> None:
-        """Give integer ``NUMERIC`` fields 64 bits when sampled values need them.
+    def _refine_numeric_fields(fields: dict[str, Any], sample: Sequence[Mapping[str, Any]]) -> None:
+        """Fit integer ``NUMERIC`` fields to the sampled values.
 
-        ``NUMERIC`` defaults to 32 bits, which rejects values such as a
-        PostgreSQL ``bigint`` above 2**31 - 1. Only the sampled values are
-        known, so a column whose first wide value comes later still needs a
-        ``NUMERIC(int, bits=64)`` override.
+        A field inferred as an integer ``NUMERIC`` (32 bits by default)
+        becomes ``NUMERIC(float)`` when a sampled value has a fraction
+        (``float`` or ``Decimal``), so ``1.5`` is not truncated to ``1``, and
+        ``NUMERIC(int, bits=64)`` when a sampled int does not fit in 32 bits
+        (a PostgreSQL ``bigint``). Only the sampled values are known, so a
+        column whose first such value comes later still needs an override.
 
         Args:
             fields: Inferred fields by name, edited in place.
-            sample: The sampled documents.
+            sample: The sampled documents (at most ``sample_size``).
         """
         for name, field in list(fields.items()):
             is_int_numeric = field is NUMERIC or (
                 isinstance(field, NUMERIC)
                 and not isinstance(field, DATETIME)
                 and getattr(field, "numtype", None) is int
-                and getattr(field, "bits", 32) < 64
             )
             if not is_int_numeric:
                 continue
+            fractional = wide = False
             for doc in sample:
                 value = doc.get(name)
+                if isinstance(value, float | _decimal.Decimal):
+                    fractional = True
+                    break
                 if (
                     isinstance(value, int)
                     and not isinstance(value, bool)
                     and not -(2**31) <= value < 2**31
                 ):
-                    stored = bool(getattr(field, "stored", False))
-                    fields[name] = NUMERIC(int, bits=64, stored=stored)
-                    break
+                    wide = True
+            stored = bool(getattr(field, "stored", False))
+            if fractional:
+                fields[name] = NUMERIC(float, stored=stored)
+            elif wide and getattr(field, "bits", 32) < 64:
+                fields[name] = NUMERIC(int, bits=64, stored=stored)
 
     @staticmethod
     def _configure_field(

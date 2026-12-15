@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import create_async_engine  # noqa: E402
 from whoosh.fields import BOOLEAN, DATETIME, ID, NUMERIC, TEXT  # noqa: E402
 from whoosh.index import create_in, open_dir  # noqa: E402
 from whoosh.qparser import QueryParser  # noqa: E402
+from whoosh.query import NumericRange  # noqa: E402
 from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource  # noqa: E402
 from whoosh_modern.indexing.async_writer import aindex  # noqa: E402
 from whoosh_modern.views.search import SearchView  # noqa: E402
@@ -112,6 +113,7 @@ class TestSchemaAndReading:
         assert isinstance(schema["id"], NUMERIC)
         assert isinstance(schema["big"], NUMERIC)
         assert isinstance(schema["price"], NUMERIC)
+        assert schema["price"].numtype is float  # numeric(10, 2) keeps its fraction
         assert isinstance(schema["active"], BOOLEAN)
         assert isinstance(schema["created"], DATETIME)
         assert isinstance(schema["updated"], DATETIME)
@@ -252,6 +254,10 @@ class TestEndToEnd:
             ix = await view.abuild(str(tmp_path / "view"))
             assert ix.doc_count() == N
             _assert_search(str(tmp_path / "view"))
+            with ix.searcher() as searcher:
+                # price is numeric(10, 2): 1.50 must not be truncated to 1.
+                hits = searcher.search(NumericRange("price", 1.4, 1.6))
+                assert [h["id"] for h in hits] == ["1"]
 
             engine = create_async_engine(PG_URL)
             try:
