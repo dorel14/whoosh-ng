@@ -7,7 +7,14 @@ sidebar_position: 70
 
 This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
 
-> **Target release**: 7.0.0. See [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 7.0.0. See [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading from 7.0.x
+
+Bug fixes that change behaviour on an existing index:
+
+- **A full rebuild replaces the index content.** `SearchView.build()`, `reindex()`, `abuild()`, `areindex()` and `SearchApplication.build()` used to add every source document again to an existing index, so a second build duplicated all documents and kept those deleted from the source. They now replace the content, and the old segments are removed at commit. If you relied on a second `build()` to append, use `refresh()` or the `BatchIndexWriter` instead.
+- **Fractional columns give a float field.** Schema discovery gave an integer `NUMERIC` to a column whose sampled values are `float` or `Decimal` (for example a SQL `numeric(10, 2)` column), so `1.50` was indexed as `1`. Such a column now gives `NUMERIC(float)`. An index built earlier from such a column no longer matches the discovered schema: `build()` raises `SchemaMismatchError` by default. Rebuild it with `on_schema_change="rebuild"`, or keep the old type with an override (`fields={"price": NUMERIC(int)}`).
 
 ## Upgrading to 7.0
 
