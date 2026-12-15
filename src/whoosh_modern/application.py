@@ -22,6 +22,9 @@ from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
 from whoosh_modern.middleware.storage import FileStorageProvider
 from whoosh_modern.views import SearchView
 
+#: Number of stored vectors added to the vector provider per call.
+_VECTOR_LOAD_BATCH = 1000
+
 
 class SearchApplication:
     """Unified search application entry point.
@@ -62,6 +65,8 @@ class SearchApplication:
         searcher: Any | None = None,
         fields: dict[str, Any] | None = None,
         on_schema_change: str = "error",
+        vector_provider: Any | None = None,
+        plugin_manager: Any | None = None,
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -96,6 +101,13 @@ class SearchApplication:
             on_schema_change: What to do when an existing index was built with a
                 different schema: ``"error"`` (default, raises
                 :class:`SchemaMismatchError`), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
+            vector_provider: Optional :class:`whoosh.vector.base.VectorProvider`.
+                :meth:`build` fills it with the stored embedding vectors of the
+                index (documents need a stored id field), and
+                :meth:`hybrid_search` fuses it with the text search.
+            plugin_manager: Optional :class:`whoosh.plugins.manager.PluginManager`
+                holding the components of this application (vector and
+                embedding providers, middlewares) under the name ``"default"``.
         """
         self._source = source
         self._fields = fields
@@ -109,6 +121,10 @@ class SearchApplication:
         self._dictionary_stem_overrides = DictionaryStemOverride(dictionary_stem_overrides)
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
+        self._vector_provider = vector_provider
+        # Ids loaded into the vector provider by the last build(), removed on rebuild.
+        self._loaded_vector_ids: list[str] = []
+        self._plugin_manager = plugin_manager
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
         # Searcher kept open so returned Results stay usable; refreshed when
@@ -117,7 +133,11 @@ class SearchApplication:
         # threads (posting reads seek a shared file position).
         self._open_searchers: dict[int, Any] = {}
         self._searcher_lock = threading.Lock()
+        # Serialises build(): two concurrent builds would write the same index
+        # and reload the vector provider at the same time.
+        self._build_lock = threading.Lock()
         self._facet_manager: tuple[Any, Any] | None = None
+        self._expansion: Any = None
 
     def close(self) -> None:
         """Release resources owned by the application.
@@ -170,6 +190,16 @@ class SearchApplication:
         if self._index is None:
             raise RuntimeError("Call build() before accessing the index")
         return self._index
+
+    @property
+    def vector_provider(self) -> Any | None:
+        """Return the vector provider used by :meth:`hybrid_search`, if any."""
+        return self._vector_provider
+
+    @property
+    def plugin_manager(self) -> Any | None:
+        """Return the plugin manager holding the application components, if any."""
+        return self._plugin_manager
 
     @property
     def language_detector(self) -> LanguageDetector | None:
@@ -229,6 +259,18 @@ class SearchApplication:
         Raises:
             ValueError: If no data source was provided.
         """
+        with self._build_lock:
+            return self._build()
+
+    def _build(self) -> SearchApplication:
+        """Build the index; the caller holds ``_build_lock``.
+
+        Returns:
+            self for chaining.
+
+        Raises:
+            ValueError: If no data source was provided.
+        """
         if self._source is None:
             raise ValueError("A source is required to build the index")
 
@@ -271,8 +313,97 @@ class SearchApplication:
         # with the analyzers the documents were indexed with.
         self._schema = index.schema
         self._view = view
+        self._fill_vector_provider(index)
+        if self._config is not None:
+            from whoosh_modern.config.engines.query_expansion import QueryExpansionEngine
+
+            self._expansion = QueryExpansionEngine(self._config).build(index.schema)
 
         return self
+
+    def _id_field(self) -> str:
+        """Return the stored field that identifies a document (default ``id``)."""
+        data_source = getattr(self._config, "data_source", None)
+        return getattr(data_source, "id_field", None) or "id"
+
+    def _vector_field(self) -> str:
+        """Return the field holding the document embedding."""
+        embedding = getattr(self._config, "embedding", None)
+        return getattr(embedding, "target_field", None) or "embedding"
+
+    def _fill_vector_provider(self, index: Index) -> None:
+        """Load the stored embedding vectors of ``index`` into the vector provider.
+
+        Documents without a stored id or vector are skipped. Vectors loaded
+        by a previous ``build()`` are removed first, so a rebuild neither
+        duplicates vectors nor keeps those of deleted documents. Vectors are
+        added in batches, without holding every stored document in memory.
+        """
+        provider = self._vector_provider
+        if provider is None:
+            return
+        if self._loaded_vector_ids and hasattr(provider, "remove"):
+            provider.remove(self._loaded_vector_ids)
+        self._loaded_vector_ids = []
+        id_field, vector_field = self._id_field(), self._vector_field()
+        batch: list[tuple[str, Any]] = []
+        with index.searcher() as searcher:
+            for stored in searcher.all_stored_fields():
+                if stored.get(id_field) is None or stored.get(vector_field) is None:
+                    continue
+                doc_id = str(stored[id_field])
+                batch.append((doc_id, stored[vector_field]))
+                self._loaded_vector_ids.append(doc_id)
+                if len(batch) >= _VECTOR_LOAD_BATCH:
+                    provider.add(batch)
+                    batch = []
+        if batch:
+            provider.add(batch)
+
+    def hybrid_search(
+        self,
+        query: Any,
+        *,
+        query_vector: Sequence[float] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Search the text index and the vector provider, and fuse both rankings.
+
+        Args:
+            query: Query string or Query object, as for :meth:`search`.
+            query_vector: Vector of the query. Defaults to the embedding of the
+                query string when an embedding provider is set.
+            **kwargs: Passed on to
+                :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
+                (``limit``, ``alpha``, ``method``, ...). ``expand=True`` expands
+                the text query when a ``query_expansion`` block is configured.
+
+        Returns:
+            The list of ``HybridResult``.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called, or no vector
+                provider is configured.
+        """
+        if self._index is None:
+            raise RuntimeError("Call build() before searching")
+        if self._vector_provider is None:
+            raise RuntimeError("hybrid_search needs a vector provider (config 'vector' section)")
+        from whoosh_modern.searching.hybrid import HybridSearcher
+
+        if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
+            query_vector = self._embedding_provider.embed(query)
+        expansion = self._expansion
+        expander = None
+        if expansion is not None and kwargs.pop("expand", expansion.default):
+            expander = expansion.expander
+        hybrid = HybridSearcher(
+            self._current_searcher(),
+            self._vector_provider,
+            id_field=self._id_field(),
+            query_expander=expander,
+        )
+        return hybrid.search(query, query_vector=query_vector, **kwargs)
 
     def _field_overrides(self) -> dict[str, Any] | None:
         """Return the field types that win over schema inference.
@@ -329,7 +460,10 @@ class SearchApplication:
                 (any term matches) for a query string. Ignored for Query
                 objects.
             **kwargs: Additional keyword arguments forwarded to
-                ``Searcher.search()``.
+                ``Searcher.search()``. With a ``query_expansion`` config
+                block, ``expand=True`` (or ``False``) turns the query
+                expansion on (or off) for this search; the expansion is then
+                in ``results.expansion``.
 
         Returns:
             Search results object from the Whoosh searcher. The application
@@ -349,7 +483,12 @@ class SearchApplication:
                 query, self._schema or self._index.schema, fields=fields, group=group
             )
 
-        return self._current_searcher().search(query, **kwargs)
+        searcher = self._current_searcher()
+        if self._expansion is not None:
+            from whoosh.middleware.integration import apply_middleware_to_searcher
+
+            searcher = apply_middleware_to_searcher(searcher, [self._expansion])
+        return searcher.search(query, **kwargs)
 
     def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
         """Explain how a document scores and ranks for a query.
