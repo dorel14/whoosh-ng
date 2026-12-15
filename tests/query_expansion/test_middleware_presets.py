@@ -42,6 +42,9 @@ def _expander() -> QueryExpander:
     return QueryExpander(DictionaryExpander({"car": ["automobile"]}), "body")
 
 
+pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
+
+
 class _Recorder(Middleware):
     """Records the query string and kwargs seen after expansion."""
 

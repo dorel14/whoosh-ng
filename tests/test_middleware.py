@@ -15,6 +15,8 @@ from whoosh.middleware.base import (
 )
 from whoosh.middleware.exceptions import StopOperation
 
+pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
+
 
 class MockWriter:
     """Mock writer for testing MiddlewareWriter."""
@@ -435,3 +437,10 @@ class TestCacheReviewFixes:
         stats = cache.stats
         assert stats["size"] <= 16
         assert stats["hits"] + stats["misses"] == 8 * 2000
+
+
+class TestCacheMiddlewareDeprecation:
+    def test_construction_warns_and_still_works(self):
+        with pytest.deprecated_call(match=r"whoosh_modern\.cache"):
+            cache = CacheMiddleware(maxsize=4)
+        assert cache.wrap(lambda x: x + 1)(1) == 2
