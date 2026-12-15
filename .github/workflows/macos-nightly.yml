@@ -1,0 +1,41 @@
+---
+name: macOS nightly
+
+# GitHub macOS runners are often unavailable during the day, so pull requests
+# skip macOS (see test.yml). This workflow tests the dev branch on macOS every
+# evening. It is not named "CI", so it never triggers semantic-release.
+on:
+  schedule:
+    - cron: "0 20 * * *"  # 21:00 Paris in winter, 22:00 in summer
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-nightly
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: Test (macos-latest, Python ${{ matrix.python-version }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: dev
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          cache-suffix: ${{ matrix.python-version }}
+          python-version: ${{ matrix.python-version }}
+      - name: Install deps
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
+      - name: Run pytest
+        run: uv run pytest tests
