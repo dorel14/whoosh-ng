@@ -78,6 +78,7 @@ const sidebars: SidebarsConfig = {
       'modern/storage-providers',
       'modern/embeddings',
       'modern/cache',
+      'modern/data-sources-async',
       'modern/provider-integration',
       'modern/configuration-engine',
     ],

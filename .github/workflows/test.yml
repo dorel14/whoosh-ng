@@ -101,6 +101,38 @@ jobs:
       - name: Run pytest
         run: uv run pytest tests
 
+  async-postgres:
+    name: Async SQLAlchemy (PostgreSQL)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: whoosh
+          POSTGRES_PASSWORD: whoosh
+          POSTGRES_DB: whoosh
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U whoosh"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      WHOOSH_NG_POSTGRES_URL: postgresql+asyncpg://whoosh:whoosh@localhost:5432/whoosh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.13"
+      - name: Install deps
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
+      - name: Run PostgreSQL integration tests
+        run: uv run pytest tests/test_data_sources/test_sqlalchemy_async_postgres.py -p no:cacheprovider --no-cov -rs
+
   quality:
     name: Quality (ruff, pyright, build)
     runs-on: ubuntu-latest
