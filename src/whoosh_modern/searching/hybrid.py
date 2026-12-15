@@ -6,7 +6,7 @@ external :class:`VectorProvider` backends and native Whoosh VECTOR
 columns via :class:`VectorSearcher`.
 
 Author: dorel14
-Version: 2.0.0
+Version: 2.1.0
 """
 
 from __future__ import annotations
@@ -366,6 +366,70 @@ class HybridSearcher:
             rerank_min_score,
         )
         trace = self._run(query, query_vector, options, kwargs)
+        return self._explain_doc(query, doc_id, docnum, trace, options)
+
+    def search_explained(
+        self,
+        query: str | Any,
+        query_vector: Sequence[float] | None = None,
+        limit: int = 10,
+        alpha: float = 0.5,
+        method: str = "weighted",
+        rrf_k: int = 60,
+        vector_k: int = 10,
+        rerank_top_n: int | None = None,
+        *,
+        sparse_vector: Any = None,
+        sparse_k: int | None = None,
+        sparse_weight: float = 0.5,
+        sparse_top_terms: int | None = None,
+        fields: Sequence[str] | None = None,
+        group: Literal["and", "or"] = "and",
+        rerank_min_score: float | None = None,
+        **kwargs: Any,
+    ) -> list[tuple[HybridResult, SearchExplanation]]:
+        """Run :meth:`search` once and explain every returned result.
+
+        Same arguments as :meth:`search`. Unlike calling :meth:`explain` for
+        each result, the search pipeline runs a single time.
+
+        Returns:
+            ``(result, explanation)`` pairs, in result order.
+
+        Raises:
+            ValueError: For the same invalid arguments as :meth:`search`.
+        """
+        options = _Options(
+            limit,
+            alpha,
+            method,
+            rrf_k,
+            vector_k,
+            rerank_top_n,
+            sparse_vector,
+            sparse_k,
+            sparse_weight,
+            sparse_top_terms,
+            fields,
+            group,
+            rerank_min_score,
+        )
+        trace = self._run(query, query_vector, options, kwargs)
+        pairs: list[tuple[HybridResult, SearchExplanation]] = []
+        for result in trace.results:
+            docnum = self._id_to_docnum.get(result.doc_id)
+            if docnum is None and trace.by_docnum and result.doc_id.isdigit():
+                docnum = int(result.doc_id)
+            if docnum is None:
+                continue
+            pairs.append((result, self._explain_doc(query, result.doc_id, docnum, trace, options)))
+        return pairs
+
+    def _explain_doc(
+        self, query: str | Any, doc_id: str, docnum: int, trace: _Trace, options: _Options
+    ) -> SearchExplanation:
+        """Build the explanation of one document from a finished search trace."""
+        method = options.method
         key: Any = docnum if trace.by_docnum else doc_id
         bm25 = trace.bm25.get(key)
         vector = trace.vector.get(key)

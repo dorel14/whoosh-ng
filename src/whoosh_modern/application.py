@@ -385,6 +385,42 @@ class SearchApplication:
             RuntimeError: If ``build()`` has not been called, or no vector
                 provider is configured.
         """
+        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        return hybrid.search(query, query_vector=query_vector, **kwargs)
+
+    def hybrid_search_explained(
+        self,
+        query: Any,
+        *,
+        query_vector: Sequence[float] | None = None,
+        **kwargs: Any,
+    ) -> list[tuple[Any, Any]]:
+        """Run :meth:`hybrid_search` and explain every result, in one search pass.
+
+        Args:
+            query: Query string or Query object.
+            query_vector: Vector of the query, as for :meth:`hybrid_search`.
+            **kwargs: As for :meth:`hybrid_search`.
+
+        Returns:
+            ``(HybridResult, SearchExplanation)`` pairs, best first.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called, or no vector
+                provider is configured.
+        """
+        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        return hybrid.search_explained(query, query_vector=query_vector, **kwargs)
+
+    @property
+    def can_embed(self) -> bool:
+        """Whether a query string can be turned into a vector (embedding provider set)."""
+        return self._embedding_provider is not None
+
+    def _prepare_hybrid(
+        self, query: Any, query_vector: Sequence[float] | None, kwargs: dict[str, Any]
+    ) -> tuple[Any, Sequence[float] | None, dict[str, Any]]:
+        """Build the HybridSearcher and resolve the query vector and options."""
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if self._vector_provider is None:
@@ -393,17 +429,19 @@ class SearchApplication:
 
         if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
             query_vector = self._embedding_provider.embed(query)
+        kwargs = dict(kwargs)
         expansion = self._expansion
         expander = None
         if expansion is not None and kwargs.pop("expand", expansion.default):
             expander = expansion.expander
+        kwargs.pop("expand", None)
         hybrid = HybridSearcher(
             self._current_searcher(),
             self._vector_provider,
             id_field=self._id_field(),
             query_expander=expander,
         )
-        return hybrid.search(query, query_vector=query_vector, **kwargs)
+        return hybrid, query_vector, kwargs
 
     def _field_overrides(self) -> dict[str, Any] | None:
         """Return the field types that win over schema inference.
