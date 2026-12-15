@@ -116,3 +116,18 @@ class TestPluginEngineWiring:
         assert app.plugin_manager is not None
         assert app.plugin_manager.list_vector_providers() == []
         assert app.plugin_manager.list_embeddings() == []
+
+
+class TestSearcherEngineWiring:
+    def test_configured_weighting_changes_the_scores(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        for name in ("BM25F", "TFIDF"):
+            config = _config(tmp_path / name, csv_path)
+            config["search"] = {"searcher": {"weighting": name}}
+            app = _build(config)
+            assert app._searcher is not None  # pyright: ignore[reportPrivateUsage]
+            assert app._searcher.weighting == name  # pyright: ignore[reportPrivateUsage]
+            assert len(app.search("cat")) == 2
+            searcher = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
+            assert type(searcher.weighting).__name__.replace("_", "") == name

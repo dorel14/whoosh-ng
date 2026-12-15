@@ -23,6 +23,7 @@ from whoosh_modern.config.engines import (
     EmbeddingEngine,
     LanguageEngine,
     PluginEngine,
+    SearcherEngine,
     StorageEngine,
     VectorEngine,
 )
@@ -144,6 +145,7 @@ class ConfigEngine:
             embedding_provider=embedding_provider,
             vector_provider=vector_provider,
             plugin_manager=plugin_manager,
+            searcher=SearcherEngine(self._config).build(),
             config=self._config,
         )
         return self._app_cache
