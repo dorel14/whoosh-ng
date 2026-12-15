@@ -96,6 +96,8 @@ class AnalyzerEngine:
         if field_config.stemming:
             if not has_stemmer(language):
                 raise ValueError(f"no stemmer for language {language!r}")
-            overrides = {**self._overrides, **field_config.dictionary_stem_overrides}
+            merged = {**self._overrides, **field_config.dictionary_stem_overrides}
+            # The chain lowercases tokens first: match keys case-insensitively.
+            overrides = {word.lower(): stem for word, stem in merged.items()}
             chain = chain | OverrideStemFilter(lang=language, overrides=overrides)
         return chain

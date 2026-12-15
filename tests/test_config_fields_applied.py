@@ -174,3 +174,52 @@ def test_filter_inequality_does_not_recurse() -> None:
 
     assert LowercaseFilter() != StopFilter()
     assert not (LowercaseFilter() != LowercaseFilter())  # noqa: SIM202 (tests __ne__)
+
+
+def _build_app(tmp_path: Any, language: str) -> SearchApplication:
+    config = WhooshNGConfig(fields={"body": FieldConfig(language=language, stemming=True)})
+    return SearchApplication(source=_Source(), storage=FileStorage(str(tmp_path)), config=config)
+
+
+def test_rebuild_with_same_config_keeps_index(tmp_path: Any) -> None:
+    first = _build_app(tmp_path, "fr")
+    first.build()
+    first.close()
+    second = _build_app(tmp_path, "fr")
+    second.build()  # the pickled analyzer compares equal: no mismatch
+    second.close()
+
+
+def test_analyzer_only_change_raises_mismatch(tmp_path: Any) -> None:
+    from whoosh_modern.exceptions import SchemaMismatchError
+
+    first = _build_app(tmp_path, "fr")
+    first.build()
+    first.close()
+    second = _build_app(tmp_path, "en")
+    try:
+        with pytest.raises(SchemaMismatchError, match="analysis"):
+            second.build()
+    finally:
+        second.close()
+
+
+def test_schema_compare_ignores_snowball_bookkeeping() -> None:
+    from whoosh.analysis import LanguageAnalyzer
+    from whoosh_modern.schema_discovery import compare_schemas
+
+    old = Schema(t=TEXT(analyzer=LanguageAnalyzer("fr")))
+    new = Schema(t=TEXT(analyzer=LanguageAnalyzer("fr")))
+    # Old pickles predate the per-instance snowball_version attribute.
+    for component in old["t"].analyzer.items:
+        vars(component).pop("snowball_version", None)
+    assert not compare_schemas(old, new)
+    assert compare_schemas(old, Schema(t=TEXT(analyzer=LanguageAnalyzer("de"))))
+
+
+def test_override_keys_match_case_insensitively() -> None:
+    config = WhooshNGConfig(
+        fields={"t": FieldConfig(stemming=True, dictionary_stem_overrides={"Paris": "paris"})}
+    )
+    analyzer = AnalyzerEngine(config).build()["t"]
+    assert _texts(analyzer, "Paris") == ["paris"]
