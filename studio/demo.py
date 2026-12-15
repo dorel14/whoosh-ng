@@ -49,6 +49,7 @@ TYPES = [
 
 @ui.page("/")
 def index():
+    recent = list(RECENT)  # une copie par session : « oublier » ne touche pas les autres
     state = {
         "types": {"Plugin"},
         "modified": {"from": "2024-01-01", "to": "2026-12-15", "preset": "custom"},
@@ -151,8 +152,8 @@ def index():
                 suggest,
                 on_search=lambda q: ui.notify(f"Recherche : {q}"),
                 on_open=lambda d: ui.notify(f"Ouvrir : {d['title']}"),
-                recent=RECENT,
-                on_forget=RECENT.remove,
+                recent=recent,
+                on_forget=recent.remove,
             )
             ui.label("1 284 résultats").classes("body-sm text-muted")
             for title in ["whoosh-ng-plugin-fr", "whoosh-ng-vector", "whoosh-ng-sqlite"]:

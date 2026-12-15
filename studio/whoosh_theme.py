@@ -189,9 +189,8 @@ def active_filters(filters: list[tuple[str, str]], on_remove, on_clear) -> None:
         for key, text in filters:
             with ui.element("span").classes("wng-filter"):
                 ui.label(text)
-                ui.button("×", on_click=lambda k=key: on_remove(k)).props(
-                    f'flat dense aria-label="Retirer {text}"'
-                )
+                remove = ui.button("×", on_click=lambda k=key: on_remove(k)).props("flat dense")
+                remove.props["aria-label"] = f"Retirer {text}"  # dict : aucun échappement requis
 
 
 def _facet_card(label: str, summary: str = "") -> ui.element:
@@ -497,21 +496,30 @@ def search_suggest(
         @ui.refreshable
         def panel():
             rows = items()
-            if (
+            shown = not (
                 not state["open"]
                 or (state["q"] and len(state["q"]) < min_chars)
                 or (not state["q"] and not rows)
-            ):
+            )
+            inp.props["aria-expanded"] = "true" if shown else "false"
+            inp.props.pop("aria-activedescendant", None)
+            if not shown:
+                inp.props.pop("aria-controls", None)
                 return
-            with (
+            option_ids: dict[int, str] = {}
+            box = (
                 ui.element("div")
                 .classes("wng-suggest__panel")
                 .props('role=listbox aria-label="Propositions"')
-            ):
+            )
+            inp.props["aria-controls"] = box.html_id
+            with box:
 
                 def row(i, kind, value):
                     act = " wng-suggest__item--active" if i == state["active"] else ""
                     el = ui.element("div").classes("wng-suggest__item" + act).props("role=option")
+                    el.props["aria-selected"] = "true" if i == state["active"] else "false"
+                    option_ids[i] = el.html_id
                     el.on(
                         "mousedown.prevent", lambda: choose(kind, value)
                     )  # .prevent : le champ garde le focus
@@ -528,7 +536,9 @@ def search_suggest(
                             )
                             score = value.get("score")
                             ui.label(
-                                f"{score:.2f}".replace(".", ",") if isinstance(score, float) else ""
+                                f"{score:.2f}".replace(".", ",")
+                                if isinstance(score, int | float) and not isinstance(score, bool)
+                                else ""
                             ).classes("wng-suggest__side")
                         else:
                             ui.html(
@@ -536,13 +546,16 @@ def search_suggest(
                                 sanitize=False,
                             )
                             if kind == "h" and on_forget:
-                                ui.button(
-                                    "×", on_click=lambda v=value: (on_forget(v), panel.refresh())
-                                ).props(
-                                    f'flat dense color=muted aria-label="Oublier {html.escape(value)}"'
-                                ).classes("wng-suggest__remove").on(
-                                    "mousedown.prevent", lambda: None
+                                forget = (
+                                    ui.button(
+                                        "×",
+                                        on_click=lambda v=value: (on_forget(v), panel.refresh()),
+                                    )
+                                    .props("flat dense color=muted")
+                                    .classes("wng-suggest__remove")
+                                    .on("mousedown.prevent", lambda: None)
                                 )
+                                forget.props["aria-label"] = f"Oublier {value}"
                             else:
                                 ui.label("")
 
@@ -569,6 +582,8 @@ def search_suggest(
                     '<span><span class="wng-kbd">Échap</span>fermer</span></div>',
                     sanitize=False,
                 )
+            if state["active"] in option_ids:
+                inp.props["aria-activedescendant"] = option_ids[state["active"]]
 
         panel()
 
@@ -589,7 +604,9 @@ def search_suggest(
     def move(step):
         n = len(items())
         if n:
-            state["active"] = (state["active"] + step) % n
+            start = state["active"]
+            # Sans proposition active, ↑ va à la dernière et ↓ à la première.
+            state["active"] = (n - 1 if step < 0 else 0) if start < 0 else (start + step) % n
             state["open"] = True
             panel.refresh()
 
