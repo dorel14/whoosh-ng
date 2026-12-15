@@ -47,9 +47,14 @@ Do not regress any of these. Fix the warnings you touch.
 - Core `src/whoosh/` must not import optional deps at module level.
 - Roadmap status in `.kilo/plans/1786003980063-whoosh-ng-roadmap.md` is **not reliable** (e.g. Query Expansion EPIC 5.7 marked DONE, absent from code). Verify in code before trusting a status.
 - License: `MIT AND BSD-2-Clause AND Apache-2.0` (Snowball stemmers are Apache-2.0, see `LICENSES/Apache-2.0-Snowball-NLTK.txt`). Files with the Matt Chaput header stay BSD-2-Clause (`LICENSES/BSD-2-Clause-Whoosh.txt`); keep those headers when editing.
-- CI: `test.yml` (name "CI") is the only CI workflow; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI).
+- CI: `test.yml` (name "CI") is the only CI workflow that gates merges and releases; `semantic-release.yml` triggers on `workflow_run: ["CI"]`. Release branch is `master` (publishes to PyPI). Pull requests skip macOS (runners are scarce by day); pushes to dev/master still run it, and `macos-nightly.yml` tests dev on macOS every evening (scheduled workflows only run once the file is on `master`).
 
 ## Plans
 
 - Production readiness review and fix plan: `.kilo/plans/1786400000000-production-readiness-review.md`.
 - Specs per sprint: `.kilo/plans/specs/`.
+
+## Search Studio (UI)
+
+- `studio/` holds the Search Studio design system (NiceGUI theme, tokens, component guides, demo). Its rules are in `studio/CLAUDE.md`, loaded when working there: read it before any UI work.
+- The Studio ships as a separate distribution (`whoosh-ng-studio`, module `whoosh_ng_studio`) from 8.0.0. It uses only the public whoosh-ng API; the core never imports it.

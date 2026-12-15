@@ -236,7 +236,7 @@ class SearchApplication:
         view = SearchView(
             name="search_application",
             source=self._source,
-            fields=self._fields,
+            fields=self._field_overrides(),
             on_schema_change=self._on_schema_change,
         )
         if self._embedding_provider is not None:
@@ -266,10 +266,28 @@ class SearchApplication:
         with self._searcher_lock:
             self._index = index
             self._facet_manager = None
-        self._schema = view._schema  # pyright: ignore[reportPrivateUsage]
+        # The index schema, with the field overrides: queries must be parsed
+        # with the analyzers the documents were indexed with.
+        self._schema = index.schema
         self._view = view
 
         return self
+
+    def _field_overrides(self) -> dict[str, Any] | None:
+        """Return the field types that win over schema inference.
+
+        The configuration's ``fields`` (type, stored, sortable, language,
+        stemming, stop words, stem overrides) come first; the ``fields``
+        given to the constructor win over them.
+        """
+        config = self._config
+        if config is None or not getattr(config, "fields", None):
+            return self._fields
+        from whoosh_modern.config.engines.schema import SchemaEngine
+
+        overrides = self._dictionary_stem_overrides.rules
+        built = SchemaEngine(config, overrides).build_fields()
+        return {**built, **(self._fields or {})}
 
     def _resolve_index_path(self) -> str:
         """Resolve a filesystem path where the index will be built.

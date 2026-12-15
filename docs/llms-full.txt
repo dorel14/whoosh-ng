@@ -20826,6 +20826,35 @@ app = SearchApplication(
 )
 ```
 
+The overrides apply to the text fields that the configuration stems
+(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
+word found in the dictionary and stems the others. A field's own
+`dictionary_stem_overrides` win over the application-wide ones.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` can also be used directly in an analyzer chain:
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
+
 ## Cached Stemming Analyzer
 
 `CachedStemmingAnalyzer` wraps language analyzers with LRU caching:
@@ -24001,6 +24030,23 @@ app = SearchApplication(
 )
 app.build()
 ```
+
+The configuration's `fields` now shape the index: type, `stored`, `sortable`,
+and for text fields `language`, `stopwords`, `stemming` and
+`dictionary_stem_overrides` (see [Linguistics](./linguistics.md)). Fields
+passed with `fields=` win over the configured ones. The overrides only affect
+fields configured with `stemming: true`.
+
+:::warning Upgrading an existing index
+
+Before this change, the configuration's `fields` were silently ignored when
+building the schema. If you built an index from a configuration that has a
+`fields` block, the schema now differs, and `build()` raises
+`SchemaMismatchError` with the default `on_schema_change="error"`. Rebuild
+the index once, either by deleting its directory or with
+`SearchApplication(..., on_schema_change="rebuild")`.
+
+:::
 
 ## SearchApplication vs SearchView
 
@@ -45472,6 +45518,36 @@ app = SearchApplication(
 )
 ```
 
+Les remplacements s'appliquent aux champs texte que la configuration
+racinise (`stemming: true`) : leur analyseur exécute `OverrideStemFilter`, qui
+remplace un mot présent dans le dictionnaire et racinise les autres. Les
+`dictionary_stem_overrides` propres à un champ l'emportent sur ceux de
+l'application.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` s'utilise aussi directement dans une chaîne d'analyse :
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
+
 ## Analyseur de stemming avec cache
 
 `CachedStemmingAnalyzer` encapsule les analyseurs de langue avec un cache LRU :
@@ -48437,6 +48513,23 @@ app = SearchApplication(
 )
 app.build()
 ```
+
+Les `fields` de la configuration façonnent désormais l'index : type, `stored`,
+`sortable` et, pour les champs texte, `language`, `stopwords`, `stemming` et
+`dictionary_stem_overrides` (voir [Linguistique](./linguistics.md)). Les
+champs passés avec `fields=` l'emportent sur ceux de la configuration. Les
+remplacements ne concernent que les champs configurés avec `stemming: true`.
+
+:::warning Mise à jour d'un index existant
+
+Avant ce changement, les `fields` de la configuration étaient ignorés sans
+message lors de la construction du schéma. Si vous avez construit un index à
+partir d'une configuration qui contient un bloc `fields`, le schéma diffère
+désormais et `build()` lève `SchemaMismatchError` avec la valeur par défaut
+`on_schema_change="error"`. Reconstruisez l'index une fois, en supprimant
+son répertoire ou avec `SearchApplication(..., on_schema_change="rebuild")`.
+
+:::
 
 ## SearchApplication vs SearchView
 
