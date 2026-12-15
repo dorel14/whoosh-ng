@@ -97,3 +97,22 @@ class TestVectorEngineWiring:
         before = embedder.calls
         app.hybrid_search("cat", limit=3)
         assert embedder.calls == before + 1
+
+
+class TestPluginEngineWiring:
+    def test_components_are_registered_on_the_plugin_manager(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path, vector={"provider": "numpy"}))
+        manager = app.plugin_manager
+        assert manager is not None
+        assert manager.get_vector_provider("default") is app.vector_provider
+        assert manager.get_embedding("default") is embedder
+
+    def test_manager_is_empty_without_components(self, tmp_path: Path, csv_path: Path) -> None:
+        config = _config(tmp_path, csv_path)
+        del config["embedding"]
+        app = _build(config)
+        assert app.plugin_manager is not None
+        assert app.plugin_manager.list_vector_providers() == []
+        assert app.plugin_manager.list_embeddings() == []

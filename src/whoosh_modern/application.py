@@ -63,6 +63,7 @@ class SearchApplication:
         fields: dict[str, Any] | None = None,
         on_schema_change: str = "error",
         vector_provider: Any | None = None,
+        plugin_manager: Any | None = None,
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -101,6 +102,9 @@ class SearchApplication:
                 :meth:`build` fills it with the stored embedding vectors of the
                 index (documents need a stored id field), and
                 :meth:`hybrid_search` fuses it with the text search.
+            plugin_manager: Optional :class:`whoosh.plugins.manager.PluginManager`
+                holding the components of this application (vector and
+                embedding providers, middlewares) under the name ``"default"``.
         """
         self._source = source
         self._fields = fields
@@ -115,6 +119,7 @@ class SearchApplication:
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
         self._vector_provider = vector_provider
+        self._plugin_manager = plugin_manager
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
         # Searcher kept open so returned Results stay usable; refreshed when
@@ -181,6 +186,11 @@ class SearchApplication:
     def vector_provider(self) -> Any | None:
         """Return the vector provider used by :meth:`hybrid_search`, if any."""
         return self._vector_provider
+
+    @property
+    def plugin_manager(self) -> Any | None:
+        """Return the plugin manager holding the application components, if any."""
+        return self._plugin_manager
 
     @property
     def language_detector(self) -> LanguageDetector | None:

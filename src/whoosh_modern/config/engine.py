@@ -22,6 +22,7 @@ from whoosh_modern.config.engines import (
     DataSourceEngine,
     EmbeddingEngine,
     LanguageEngine,
+    PluginEngine,
     StorageEngine,
     VectorEngine,
 )
@@ -127,6 +128,12 @@ class ConfigEngine:
         vector_provider = VectorEngine(self._config).build()
         embedding_provider = EmbeddingEngine(self._config).build()
         language_detector = LanguageEngine(self._config).build()
+        plugin_manager = PluginEngine(self._config).build()
+        if plugin_manager is not None:
+            if vector_provider is not None:
+                plugin_manager.register_vector_provider("default", vector_provider)
+            if embedding_provider is not None:
+                plugin_manager.register_embedding("default", embedding_provider)
         from whoosh_modern.application import SearchApplication
 
         self._app_cache = SearchApplication(
@@ -136,6 +143,7 @@ class ConfigEngine:
             language_detector=language_detector,
             embedding_provider=embedding_provider,
             vector_provider=vector_provider,
+            plugin_manager=plugin_manager,
             config=self._config,
         )
         return self._app_cache
