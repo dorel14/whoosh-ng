@@ -106,7 +106,7 @@ class Filter(Composable):
         return other and self.__class__ is other.__class__ and self.__dict__ == other.__dict__
 
     def __ne__(self, other):
-        return self != other
+        return not self.__eq__(other)
 
     def __call__(self, tokens):
         raise NotImplementedError

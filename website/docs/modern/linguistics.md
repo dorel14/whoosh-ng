@@ -499,6 +499,35 @@ app = SearchApplication(
 )
 ```
 
+The overrides apply to the text fields that the configuration stems
+(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
+word found in the dictionary and stems the others. A field's own
+`dictionary_stem_overrides` win over the application-wide ones.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` can also be used directly in an analyzer chain:
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
+
 ## Cached Stemming Analyzer
 
 `CachedStemmingAnalyzer` wraps language analyzers with LRU caching:
