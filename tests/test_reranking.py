@@ -248,3 +248,40 @@ class TestHybridRerank:
         for t in threads:
             t.join()
         assert len(_FakeModel.instances) == 1
+
+
+class TestRerankMinScore:
+    def test_drops_low_scores(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        hs = HybridSearcher(searcher, provider, reranker=KeywordReranker())
+        out = hs.search("python", [1.0, 0.0], limit=4, rerank_min_score=1.0)
+        assert [r.doc_id for r in out] == ["doc3", "doc4"]
+        assert [r.rank for r in out] == [0, 1]
+        assert all(r.score >= 1.0 for r in out)
+
+    def test_none_keeps_all(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        hs = HybridSearcher(searcher, provider, reranker=KeywordReranker())
+        assert len(hs.search("python", [1.0, 0.0], limit=4, rerank_min_score=None)) == 4
+
+    def test_not_reranked_tail_unaffected(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path, with_content=False)
+        hs = HybridSearcher(searcher, provider, reranker=KeywordReranker())
+        out = hs.search("python", [1.0, 0.0], limit=4, rerank_min_score=100.0)
+        # doc4 has no content: it was not reranked, so it is kept.
+        assert [r.doc_id for r in out] == ["doc4"]
+
+    def test_ignored_without_reranker(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        out = HybridSearcher(searcher, provider).search(
+            "python", [1.0, 0.0], limit=4, rerank_min_score=100.0
+        )
+        assert len(out) == 4
+
+    def test_explain_marks_dropped_document(self, tmp_path: Any) -> None:
+        searcher, provider = _build(tmp_path)
+        hs = HybridSearcher(searcher, provider, reranker=KeywordReranker())
+        exp = hs.explain("python", "doc1", [1.0, 0.0], limit=4, rerank_min_score=1.0)
+        assert exp.rank is None
+        assert exp.rerank is not None
+        assert exp.rerank.reranked
