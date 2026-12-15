@@ -6050,6 +6050,10 @@ class whoosh.middleware.base.CacheMiddleware
 
 In-memory search cache.
 
+:::warning Deprecated
+Constructing `CacheMiddleware` emits a `DeprecationWarning`. Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead. The behaviour is unchanged until removal.
+:::
+
 #### Methods
 
 ##### `before_search()`
@@ -6338,7 +6342,7 @@ result = pipeline.execute(my_operation)
 - **`RetryMiddleware`**: Retries failed operations with exponential or linear
   backoff, with optional jitter.
 - **`LoggingMiddleware`**: Logs execution time and errors.
-- **`CacheMiddleware`**: Caches results keyed by operation name and arguments.
+- **`CacheMiddleware`** (deprecated, use `whoosh_modern.cache`): Caches results keyed by operation name and arguments.
   Exposes `stats` property and `clear()` method.
 
 ## SearchView
@@ -16499,6 +16503,16 @@ curl -X POST http://localhost:8000/api/v1/search \
   -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
 ```
 
+### Term combination and searched fields
+
+`POST /search` also accepts `group` (`"and"` by default: every term must match; `"or"`: any term matches, more matching terms score higher) and `fields` (fields searched by unprefixed terms; default every `TEXT` field). An invalid `group` or a field absent from the schema returns HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Bulk Indexing Endpoint
 
 ```python
@@ -19898,6 +19912,18 @@ class MyProvider:
     def embed(self, text: str) -> list[float]: ...
 ```
 
+### Async providers
+
+`AsyncEmbeddingProvider` (runtime-checkable) is the awaitable counterpart: `async def aembed(text)` and `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` wraps any synchronous provider and runs each call in a worker thread (`asyncio.to_thread`, or your `executor`), so a model never blocks the event loop. `aembed_batch` uses the provider's `embed_batch` when it has one. Concurrent calls run in parallel threads: if your provider is not thread-safe, pass a single-worker executor (`ThreadPoolExecutor(max_workers=1)`).
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Examples
 
 - [Embeddings with LibEmbedding](/examples/embeddings_libembedding) — Runnable LibEmbedding example
@@ -21955,6 +21981,18 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 
 A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
 
+## Deleting by term or query
+
+`delete_by_term(field, value)` and `delete_by_query(query)` delete every matching document and return how many were deleted. `query` is a `whoosh.query.Query` or a query string (parsed against the schema, searched in every `TEXT` field, all terms required). Neither needs a unique field. Documents added earlier through the same writer are committed first so they can match.
+
+```python
+with BatchIndexWriter(ix) as writer:
+    n = writer.delete_by_term("tag", "obsolete")
+    m = writer.delete_by_query("red shoes")
+```
+
+The async writer has `adelete_by_term` and `adelete_by_query`.
+
 ## Committing without closing
 
 `writer.commit()` writes the buffered documents and commits them: new searchers see them, and a later `cancel()` keeps them. The writer stays open and keeps its counters.
@@ -22139,6 +22177,16 @@ pip install whoosh-ng[metrics]
 | `whoosh_indexing_duration_seconds` | Histogram | Indexing latency |
 | `whoosh_search_duration_seconds` | Histogram | Search latency |
 | `whoosh_index_size_bytes` | Gauge | Current index size |
+
+### `/metrics` route of the REST API
+
+`create_app(index, metrics=True)` mounts `GET /metrics` (Prometheus text format, at the root of the app, not under the API prefix) and counts each successful `POST /search` in `whoosh_searches_total` and `whoosh_search_duration_seconds`. The route is off by default and follows the `auth` dependency. Without `prometheus-client`, `create_app(..., metrics=True)` raises an `ImportError` that names the `metrics` extra. Pass `metrics_registry=` to use your own registry.
+
+```python
+from whoosh_fastapi import create_app
+
+app = create_app(ix, metrics=True, auth=require_token)
+```
 
 ## Best practices
 
@@ -23659,6 +23707,16 @@ with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
 
 Set `rerank_top_n` to the number of candidates you want the reranker to read. Results beyond it are not reranked.
 
+### Dropping Weak Candidates
+
+Pass `rerank_min_score=<float>` to `search()` or `explain()` to drop the reranked candidates whose reranker score is below that value. Candidates that were not reranked (no text in `rerank_field`, or beyond `rerank_top_n`) are kept. The reranker score scale depends on the model, so pick the threshold by looking at real scores.
+
+```python
+results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_score=0.0)
+```
+
+`HybridSearcher.search()` and `explain()` also take `group="or"` and `fields=[...]` for string queries (default: `"and"` over every `TEXT` field).
+
 ## Writing Your Own Reranker
 
 Subclass `BaseReranker` and implement `score()`. It receives the query and a sequence of document texts, and must return one float per document, in the same order as the input. Higher means more relevant.
@@ -23879,10 +23937,14 @@ Raises `ValueError` if no data source was provided.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Search the index.
+
+- `group` (string queries): `"and"` (default) requires every term to match; `"or"` matches any term and ranks documents with more matching terms higher.
+- `fields` (string queries): the fields searched by unprefixed terms; default every `TEXT` field.
 
 - If `query` is a string, it is parsed using `QueryParser` with the first schema field as the default field.
 - When a `searcher` configuration was provided at construction time or via `config`, the index is opened with the configured `weighting` model. Otherwise the default Whoosh searcher is used.
@@ -31319,6 +31381,12 @@ class whoosh.middleware.base.Skip(metadata)
 ```
 
 Exception pour sauter une opération tout en la commitant.
+
+### CacheMiddleware (déprécié)
+
+:::warning Déprécié
+Construire `CacheMiddleware` émet un `DeprecationWarning`. Utilisez plutôt les backends de cache de `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`). Le comportement reste inchangé jusqu'à la suppression.
+:::
 
 ## Intégration
 
@@ -40346,6 +40414,16 @@ curl -X POST http://localhost:8000/api/v1/search \
   -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
 ```
 
+### Combinaison des termes et champs cherchés
+
+`POST /search` accepte aussi `group` (`"and"` par défaut : tous les termes doivent correspondre ; `"or"` : un seul terme suffit, plus de termes correspondants donnent un meilleur score) et `fields` (champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`). Un `group` invalide ou un champ absent du schéma renvoie HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Indexation en lot
 
 ```python
@@ -44609,6 +44687,18 @@ class MonProvider:
     def embed(self, text: str) -> list[float]: ...
 ```
 
+### Providers asynchrones
+
+`AsyncEmbeddingProvider` (vérifiable à l'exécution) est la version awaitable : `async def aembed(text)` et `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` enveloppe n'importe quel provider synchrone et exécute chaque appel dans un thread (`asyncio.to_thread`, ou votre `executor`), pour qu'un modèle ne bloque jamais la boucle d'événements. `aembed_batch` utilise `embed_batch` du provider quand il existe. Les appels concurrents s'exécutent dans des threads parallèles : si votre provider n'est pas thread-safe, passez un executor à un seul worker (`ThreadPoolExecutor(max_workers=1)`).
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Exemples
 
 - [Embeddings avec FastEmbed](/examples/embeddings-fastembed) — Exemple FastEmbed exécutable
@@ -46535,6 +46625,18 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 
 Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
 
+## Supprimer par terme ou par requête
+
+`delete_by_term(field, value)` et `delete_by_query(query)` suppriment tous les documents correspondants et renvoient leur nombre. `query` est un `whoosh.query.Query` ou une chaîne de requête (analysée selon le schéma, cherchée dans tous les champs `TEXT`, tous les termes requis). Aucune des deux ne demande de champ unique. Les documents ajoutés plus tôt par le même writer sont d'abord validés (commit) pour pouvoir correspondre.
+
+```python
+with BatchIndexWriter(ix) as writer:
+    n = writer.delete_by_term("tag", "obsolete")
+    m = writer.delete_by_query("red shoes")
+```
+
+Le writer asynchrone propose `adelete_by_term` et `adelete_by_query`.
+
 ## Valider sans fermer
 
 `writer.commit()` écrit les documents en tampon et les valide : les nouveaux searchers les voient, et un `cancel()` ultérieur les conserve. Le writer reste ouvert et garde ses compteurs.
@@ -46711,6 +46813,16 @@ pip install whoosh-ng[metrics]
 | `whoosh_index_size_bytes` | Gauge | Taille actuelle de l'index |
 | `whoosh_cache_hits_total` | Counter | Cache hits |
 | `whoosh_cache_misses_total` | Counter | Cache misses |
+
+### Route `/metrics` de l'API REST
+
+`create_app(index, metrics=True)` monte `GET /metrics` (format texte Prometheus, à la racine de l'application, hors du préfixe de l'API) et compte chaque `POST /search` réussi dans `whoosh_searches_total` et `whoosh_search_duration_seconds`. La route est désactivée par défaut et suit la dépendance `auth`. Sans `prometheus-client`, `create_app(..., metrics=True)` lève une `ImportError` qui nomme l'extra `metrics`. Passez `metrics_registry=` pour utiliser votre propre registre.
+
+```python
+from whoosh_fastapi import create_app
+
+app = create_app(ix, metrics=True, auth=require_token)
+```
 
 ## Event Bus pour monitoring
 
@@ -48186,6 +48298,16 @@ with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
 
 Réglez `rerank_top_n` au nombre de candidats que le reranker doit lire. Les résultats au-delà ne sont pas reclassés.
 
+### Écarter les candidats faibles
+
+Passez `rerank_min_score=<float>` à `search()` ou `explain()` pour écarter les candidats reclassés dont le score du reranker est inférieur à cette valeur. Les candidats non reclassés (sans texte dans `rerank_field`, ou au-delà de `rerank_top_n`) sont conservés. L'échelle des scores dépend du modèle : choisissez le seuil d'après des scores réels.
+
+```python
+results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_score=0.0)
+```
+
+`HybridSearcher.search()` et `explain()` acceptent aussi `group="or"` et `fields=[...]` pour les requêtes texte (défaut : `"and"` sur tous les champs `TEXT`).
+
 ## Écrire votre propre reranker
 
 Héritez de `BaseReranker` et implémentez `score()`. Cette méthode reçoit la requête et une séquence de textes de documents, et doit renvoyer un float par document, dans le même ordre que l'entrée. Plus la valeur est élevée, plus le document est pertinent.
@@ -48406,10 +48528,14 @@ Lève `ValueError` si aucune source de données n'a été fournie.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Recherche dans l'index.
+
+- `group` (requêtes texte) : `"and"` (défaut) exige que tous les termes correspondent ; `"or"` accepte n'importe quel terme et classe plus haut les documents qui en contiennent davantage.
+- `fields` (requêtes texte) : les champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`.
 
 - Si `query` est une chaîne, elle est analysée en utilisant `QueryParser` avec le premier champ du schéma comme champ par défaut.
 - Lorsqu'une configuration `searcher` a été fournie lors de la construction ou via `config`, l'index est ouvert avec le modèle de pondération configuré. Sinon, le searcher Whoosh par défaut est utilisé.
