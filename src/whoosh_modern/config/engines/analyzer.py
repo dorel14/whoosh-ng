@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from whoosh.analysis import LowercaseFilter, RegexTokenizer, StopFilter
+from whoosh.lang import has_stemmer, has_stopwords
 from whoosh_modern.config.models import WhooshNGConfig
 from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
 
@@ -87,7 +88,6 @@ class AnalyzerEngine:
         """
         if not field_config.stemming and not field_config.stopwords:
             return None
-        from whoosh.lang import has_stemmer, has_stopwords
 
         language = self.language_for(field_config)
         chain = RegexTokenizer() | LowercaseFilter()
