@@ -403,4 +403,5 @@ Expected improvement: parallel throughput vs single provider (benchmark on your 
 - [Middleware Pipeline](/modern/middleware-pipeline) — Cross-cutting indexing and search hooks
 - [Linguistics](/modern/linguistics) — Language detection and synonym expansion
 - [Provider Integration](/modern/provider-integration) — End-to-end pipeline guide
+- [Hybrid Search](./hybrid-search.md) — `hybrid_search()` options and the `POST /hybrid-search` endpoint
 - [Auto-Indexing](/modern/auto-indexing) — Schema discovery and data-source driven indexing

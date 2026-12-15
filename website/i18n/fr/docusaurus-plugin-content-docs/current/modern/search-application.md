@@ -400,6 +400,7 @@ Amélioration attendue : throughput parallèle vs provider unique (à mesurer su
 
 - [SearchView](/examples/search-view) — Vue de bas niveau avec rafraîchissement, réindexation et validation
 - [Fournisseurs de stockage](/modern/storage-providers) — Backends de stockage enfichables
+- [Recherche hybride](./hybrid-search.md) — Options de `hybrid_search()` et route `POST /hybrid-search`
 - [Pipeline de middleware](/modern/middleware-pipeline) — Hooks d'indexation et de recherche transverses
 - [Linguistique](/modern/linguistics) — Détection de langue et expansion de synonymes
 - [Intégration des providers](/modern/provider-integration) — Guide de pipeline de bout en bout

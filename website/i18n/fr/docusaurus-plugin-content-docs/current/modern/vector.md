@@ -160,6 +160,7 @@ Pour des performances de recherche vectorielle optimales :
 - [Embeddings](/modern/embeddings) — Providers d'embeddings et configuration
 - [Reranking](./reranking.md) — Re-scorer les résultats de recherche avec un cross-encoder
 - [Évaluation de la pertinence](./evaluation.md) — Mesurer precision, recall, MRR et nDCG
+- [Recherche hybride](./hybrid-search.md) — `hybrid_search`, `POST /hybrid-search`, explications
 - [Recherche hybride](/modern/search-application) — Fusion BM25 + vectorielle
 - [Stockage](/modern/storage-providers) — Persistance des indexes vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Interface de configuration typée
