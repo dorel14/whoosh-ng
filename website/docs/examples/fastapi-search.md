@@ -113,6 +113,16 @@ curl -X POST http://localhost:8000/api/v1/search \
   -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
 ```
 
+### Term combination and searched fields
+
+`POST /search` also accepts `group` (`"and"` by default: every term must match; `"or"`: any term matches, more matching terms score higher) and `fields` (fields searched by unprefixed terms; default every `TEXT` field). An invalid `group` or a field absent from the schema returns HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Bulk Indexing Endpoint
 
 ```python

@@ -143,10 +143,14 @@ Raises `ValueError` if no data source was provided.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Search the index.
+
+- `group` (string queries): `"and"` (default) requires every term to match; `"or"` matches any term and ranks documents with more matching terms higher.
+- `fields` (string queries): the fields searched by unprefixed terms; default every `TEXT` field.
 
 - If `query` is a string, it is parsed using `QueryParser` with the first schema field as the default field.
 - When a `searcher` configuration was provided at construction time or via `config`, the index is opened with the configured `weighting` model. Otherwise the default Whoosh searcher is used.

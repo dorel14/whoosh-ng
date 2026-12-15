@@ -9,7 +9,8 @@ Version: 3.3.0
 from __future__ import annotations
 
 import threading
-from typing import Any
+from collections.abc import Sequence
+from typing import Any, Literal
 
 from whoosh.index import Index
 from whoosh.plugins.storage_base import SyncStorageProvider
@@ -309,12 +310,24 @@ class SearchApplication:
 
         return tempfile.mkdtemp()
 
-    def search(self, query: Any, **kwargs: Any) -> Any:
+    def search(
+        self,
+        query: Any,
+        *,
+        fields: Sequence[str] | None = None,
+        group: Literal["and", "or"] = "and",
+        **kwargs: Any,
+    ) -> Any:
         """Search the index.
 
         Args:
             query: Query string (searched in every TEXT field) or pre-parsed
                 Query object.
+            fields: Fields searched by the unprefixed terms of a query
+                string; default every TEXT field. Ignored for Query objects.
+            group: ``"and"`` (default, every term must match) or ``"or"``
+                (any term matches) for a query string. Ignored for Query
+                objects.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -332,7 +345,9 @@ class SearchApplication:
         if isinstance(query, str):
             from whoosh_modern.searching.parsing import parse_query
 
-            query = parse_query(query, self._schema or self._index.schema)
+            query = parse_query(
+                query, self._schema or self._index.schema, fields=fields, group=group
+            )
 
         return self._current_searcher().search(query, **kwargs)
 

@@ -107,6 +107,16 @@ curl -X POST http://localhost:8000/api/v1/search \
   -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
 ```
 
+### Combinaison des termes et champs cherchés
+
+`POST /search` accepte aussi `group` (`"and"` par défaut : tous les termes doivent correspondre ; `"or"` : un seul terme suffit, plus de termes correspondants donnent un meilleur score) et `fields` (champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`). Un `group` invalide ou un champ absent du schéma renvoie HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Indexation en lot
 
 ```python

@@ -9,10 +9,10 @@ parses the string over them with a ``MultifieldParser``.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import Any
+from typing import Any, Literal
 
 from whoosh.fields import TEXT, Schema
-from whoosh.qparser import MultifieldParser
+from whoosh.qparser import MultifieldParser, OrGroup
 
 __all__ = ["default_search_fields", "parse_query"]
 
@@ -34,7 +34,13 @@ def default_search_fields(schema: Schema) -> list[str]:
     return [name for name in names if schema[name].indexed]
 
 
-def parse_query(query: Any, schema: Schema, fields: Sequence[str] | None = None) -> Any:
+def parse_query(
+    query: Any,
+    schema: Schema,
+    fields: Sequence[str] | None = None,
+    *,
+    group: Literal["and", "or"] = "and",
+) -> Any:
     """Parse ``query`` when it is a string; return query objects unchanged.
 
     Args:
@@ -42,11 +48,20 @@ def parse_query(query: Any, schema: Schema, fields: Sequence[str] | None = None)
         schema: The schema of the index searched.
         fields: Fields searched by unprefixed terms; default
             :func:`default_search_fields`.
+        group: How the terms of the string combine: ``"and"`` (default, every
+            term must match) or ``"or"`` (any term matches; more matching
+            terms score higher).
 
     Returns:
         A ``whoosh.query.Query``.
+
+    Raises:
+        ValueError: If ``group`` is neither ``"and"`` nor ``"or"``.
     """
+    if group not in ("and", "or"):
+        raise ValueError(f"group must be 'and' or 'or', got {group!r}")
     if not isinstance(query, str):
         return query
     names = list(fields) if fields else default_search_fields(schema)
-    return MultifieldParser(names or ["content"], schema).parse(query)
+    kwargs: dict[str, Any] = {"group": OrGroup} if group == "or" else {}
+    return MultifieldParser(names or ["content"], schema, **kwargs).parse(query)

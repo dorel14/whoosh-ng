@@ -54,6 +54,10 @@ try:
             explain: Attach to each hit the explanation of its score and
                 rank (``SearchExplanation.to_dict()``); ignored when facets,
                 filters or aggregations are asked.
+            fields: Fields searched by the unprefixed terms of ``q``; default
+                every TEXT field. Each must be a field of the schema.
+            group: ``"and"`` (default, every term must match) or ``"or"``
+                (any term matches).
         """
 
         q: str
@@ -64,6 +68,8 @@ try:
         disjunctive: bool = True
         aggs: dict[str, Any] = Field(default_factory=dict)
         explain: bool = False
+        fields: list[str] | None = None
+        group: Literal["and", "or"] = "and"
 
     class SearchResponse(BaseModel):
         """Response model for search endpoint.
@@ -167,6 +173,8 @@ try:
         *,
         offset: int = 0,
         explain: bool = False,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
         **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
@@ -184,6 +192,8 @@ try:
             offset: Number of top hits to skip.
             explain: Add an ``explanation`` key to each hit
                 (``SearchExplanation.to_dict()``).
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -194,7 +204,7 @@ try:
 
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
-            parsed_query = parse_query(query, index.schema)
+            parsed_query = parse_query(query, index.schema, fields=fields, group=group)
             if offset:
                 # The searcher has no offset: collect offset + limit and skip.
                 kwargs["limit"] = kwargs.get("limit", 10) + offset
@@ -254,6 +264,17 @@ try:
                 status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
             )
 
+    def _check_fields(index: Index, fields: list[str] | None) -> None:
+        """Reject ``fields`` naming a field absent from the schema with HTTP 422."""
+        if not fields:
+            return
+        known = set(index.schema.names())
+        unknown = [name for name in fields if name not in known]
+        if unknown:
+            raise HTTPException(
+                status_code=422, detail=f"Unknown search field(s): {', '.join(unknown)}"
+            )
+
     #: Largest accepted ``offset`` (deep pages cost offset + limit hits).
     MAX_OFFSET = 10_000
 
@@ -287,6 +308,8 @@ try:
         disjunctive: bool = True,
         aggs: dict[str, Any] | None = None,
         timelimit: float | None = None,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
     ) -> dict[str, Any]:
         """Run a search with facet counts and aggregations.
 
@@ -303,6 +326,8 @@ try:
                 under a ``TimeLimitCollector``; the facet recounts and the
                 aggregations check the deadline before they start, so the
                 worker stops at the next step once it has passed.
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
 
         Returns:
             ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
@@ -318,6 +343,7 @@ try:
         from whoosh_modern.facets import FacetManager
         from whoosh_modern.searching.aggregations import aggregations_from_dict
         from whoosh_modern.searching.faceted import faceted_search
+        from whoosh_modern.searching.parsing import parse_query
 
         try:
             built = aggregations_from_dict(aggs or {})
@@ -331,7 +357,7 @@ try:
             try:
                 results = faceted_search(
                     searcher,
-                    query,
+                    parse_query(query, index.schema, fields=fields, group=group),
                     facets=facets or [],
                     filters=filters,
                     facet_manager=FacetManager(index.schema),
@@ -484,12 +510,15 @@ try:
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
             _check_offset(request.offset)
+            _check_fields(index, request.fields)
             if request.facets or request.filters or request.aggs:
                 return await _faceted_endpoint(request)
             kwargs: dict[str, Any] = {
                 "limit": request.limit,
                 "offset": request.offset,
                 "explain": request.explain,
+                "fields": request.fields,
+                "group": request.group,
             }
             try:
                 if search_timeout is None:
@@ -525,6 +554,8 @@ try:
                 disjunctive=request.disjunctive,
                 aggs=request.aggs,
                 timelimit=search_timeout,
+                fields=request.fields,
+                group=request.group,
             )
             try:
                 if search_timeout is None:

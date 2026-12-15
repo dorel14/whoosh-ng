@@ -158,6 +158,16 @@ with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
 
 Set `rerank_top_n` to the number of candidates you want the reranker to read. Results beyond it are not reranked.
 
+### Dropping Weak Candidates
+
+Pass `rerank_min_score=<float>` to `search()` or `explain()` to drop the reranked candidates whose reranker score is below that value. Candidates that were not reranked (no text in `rerank_field`, or beyond `rerank_top_n`) are kept. The reranker score scale depends on the model, so pick the threshold by looking at real scores.
+
+```python
+results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_score=0.0)
+```
+
+`HybridSearcher.search()` and `explain()` also take `group="or"` and `fields=[...]` for string queries (default: `"and"` over every `TEXT` field).
+
 ## Writing Your Own Reranker
 
 Subclass `BaseReranker` and implement `score()`. It receives the query and a sequence of document texts, and must return one float per document, in the same order as the input. Higher means more relevant.
