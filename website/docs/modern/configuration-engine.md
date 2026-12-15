@@ -293,6 +293,74 @@ for doc in app._source.iter_documents():
 results = app.search("python")
 ```
 
+## What `build()` wires
+
+`ConfigEngine.build()` assembles the application from the engines. Each
+piece is effective, not only constructed:
+
+| Config block | Engine | Effect on the built `SearchApplication` |
+|---|---|---|
+| `data_source`, `storage` | `DataSourceEngine`, `StorageEngine` | source of the documents, index location |
+| `fields` | `SchemaEngine`, `AnalyzerEngine`, `FacetEngine` | field types and analyzers at index time, facets (used by the application itself) |
+| `embedding` | `EmbeddingEngine` | embeds the documents at index time |
+| `cache` | `CacheEngine` | the embedding provider is wrapped in a `CachingEmbeddingProvider` |
+| `vector` | `VectorEngine` | `app.vector_provider`, filled with the stored embeddings at `build()`; used by `app.hybrid_search()` |
+| `search.searcher` | `SearcherEngine` | weighting model of every searcher |
+| `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` and `hybrid_search(..., expand=True)` |
+| (none) | `PluginEngine` | `app.plugin_manager`, with the vector and embedding providers registered as `"default"` |
+| `language_detection` | `LanguageEngine` | language detector |
+
+`ConfigEngine.build_api(**options)` builds the application and its index and
+returns a FastAPI app (via `APIEngine`) serving it; `options` go to
+`whoosh_fastapi.create_app` (`auth`, `max_limit`, ...). The application is
+available as `api.state.search_application`. It needs the `api` extra.
+
+`SearchModelEngine` is not wired: it only describes the `fields` block as a
+dictionary, which `SchemaEngine` already turns into the real schema.
+
+Hybrid search needs a stored id field (`data_source.id_field`, default `id`)
+and an `embedding` block:
+
+```python
+app = engine.build().build()
+results = app.hybrid_search("cat", limit=5, alpha=0.5)
+```
+
+## Query expansion block
+
+```yaml
+query_expansion:
+  enabled: true
+  preset: precise        # fast | precise | semantic | aggressive
+  field: content         # default: the first TEXT field
+  synonyms:              # optional; required by "semantic"
+    cat: [feline]
+  default: false         # true: expand even without expand=True
+```
+
+```python
+app.search("cat", expand=True).expansion   # explanation of the added terms
+```
+
+The field should be stored or vectored (pseudo-relevance feedback reads it).
+Without the block, `expand` is not accepted by `search()`.
+
+## Cache block
+
+```yaml
+cache:
+  backend: redis                       # memory (default) | redis
+  redis_url: redis://localhost:6379/0
+  maxsize: 8192                        # memory only
+  ttl: 86400                           # seconds; omit for no expiry
+  namespace: my-app                    # also the Redis key prefix
+```
+
+The cache stores the embedding vectors, so a text is embedded once. The
+`redis` backend needs `pip install whoosh-ng[redis]` and raises an
+`ImportError` naming that extra otherwise. `embedding.cache` (a size for the
+provider's own in-memory cache) is unchanged and independent.
+
 ## Module reference
 
 | Module | Purpose |

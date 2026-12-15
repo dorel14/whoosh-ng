@@ -174,7 +174,8 @@ class TestSchemaMismatch:
         schema = Schema(id=ID(stored=True), year=NUMERIC(stored=True))
         _build(tmp_path, schema, ROWS).index.close()
         app = _build(tmp_path, schema, ROWS)
-        assert app.index.doc_count() == 4
+        # The index is reopened and its content replaced: no duplicate.
+        assert app.index.doc_count() == len(ROWS)
 
     def test_mismatch_errors_by_default(self, tmp_path: Path) -> None:
         _build(tmp_path, Schema(id=ID(stored=True), year=TEXT(stored=True)), ROWS).index.close()

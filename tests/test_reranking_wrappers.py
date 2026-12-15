@@ -195,3 +195,8 @@ class TestChunkedReranker:
 
         with pytest.raises(ValueError, match="scores"):
             ChunkedReranker(Bad()).score("q", ["a"])
+
+
+def test_cache_key_accepts_lone_surrogates() -> None:
+    c = CachingReranker(CountingReranker(), MemoryCacheBackend(), namespace="t:")
+    assert c._key("q\udcff", "doc") != c._key("q", "doc")

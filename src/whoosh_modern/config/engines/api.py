@@ -26,11 +26,14 @@ class APIEngine:
         """
         self._config = config
 
-    def build(self, index: Any) -> Any:
+    def build(self, index: Any, **options: Any) -> Any:
         """Build a FastAPI application from the configured search settings.
 
         Args:
             index: An open Whoosh Index instance.
+            **options: Passed on to ``whoosh_fastapi.create_app`` (``auth``,
+                ``autocomplete``, ``max_limit``, ``metrics``, ...). ``prefix``
+                defaults to ``"/api/v1"``.
 
         Returns:
             A FastAPI application instance.
@@ -41,4 +44,5 @@ class APIEngine:
             raise ImportError(
                 "FastAPI plugin requires fastapi. Install with: pip install whoosh-ng[api]"
             ) from exc
-        return create_app(index, prefix="/api/v1")
+        options.setdefault("prefix", "/api/v1")
+        return create_app(index, **options)
