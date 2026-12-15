@@ -239,3 +239,91 @@ query_expansion:
         engine.load(cfg)
         app = engine.build().build()
         assert {h["id"] for h in app.search("cat", expand=True)} >= {"1", "2"}
+
+
+class TestCacheBlock:
+    def test_memory_cache_wraps_the_embedding_provider(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        from whoosh_modern.cache import MemoryCacheBackend
+        from whoosh_modern.embeddings.caching import CachingEmbeddingProvider
+
+        app = _build(
+            _config(tmp_path, csv_path, cache={"backend": "memory", "maxsize": 10, "ttl": 60})
+        )
+        provider = app._embedding_provider  # pyright: ignore[reportPrivateUsage]
+        assert isinstance(provider, CachingEmbeddingProvider)
+        assert isinstance(provider._backend, MemoryCacheBackend)  # pyright: ignore[reportPrivateUsage]
+        assert provider.dimension == 3
+        # Indexing 3 documents embedded them once each; the cache is filled.
+        assert provider.stats()["size"] == 3
+        calls = embedder.calls
+        provider.embed("the cat sleeps")
+        assert embedder.calls == calls  # served from the cache
+
+    def test_namespace_is_applied(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path, cache={"namespace": "tenant-a"}))
+        assert app._embedding_provider._namespace == "tenant-a"  # pyright: ignore[reportPrivateUsage]
+
+    def test_without_block_the_provider_is_not_wrapped(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path))
+        assert app._embedding_provider is embedder  # pyright: ignore[reportPrivateUsage]
+
+    def test_cache_block_without_embedding_is_harmless(
+        self, tmp_path: Path, csv_path: Path
+    ) -> None:
+        config = _config(tmp_path, csv_path, cache={"backend": "memory"})
+        del config["embedding"]
+        app = _build(config)
+        assert app._embedding_provider is None  # pyright: ignore[reportPrivateUsage]
+
+    def test_redis_without_package_names_the_extra(
+        self,
+        tmp_path: Path,
+        csv_path: Path,
+        embedder: _FakeEmbedder,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setitem(__import__("sys").modules, "redis", None)
+        with pytest.raises(ImportError, match=r"whoosh-ng\[redis\]"):
+            _build(_config(tmp_path, csv_path, cache={"backend": "redis"}))
+
+    def test_invalid_values_are_rejected(self) -> None:
+        from pydantic import ValidationError
+
+        for bad in ({"backend": "disk"}, {"maxsize": 0}, {"ttl": -1}):
+            with pytest.raises(ValidationError):
+                ConfigEngine().merge({"cache": bad})
+
+    def test_redis_backend_from_config(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        import os
+
+        url = os.environ.get("WHOOSH_NG_REDIS_URL")
+        if not url:
+            pytest.skip("WHOOSH_NG_REDIS_URL is not set")
+        pytest.importorskip("redis")
+        from whoosh_modern.cache import RedisCacheBackend
+
+        namespace = f"cfg-test-{tmp_path.name}"
+        app = _build(
+            _config(
+                tmp_path,
+                csv_path,
+                cache={"backend": "redis", "redis_url": url, "namespace": namespace},
+            )
+        )
+        provider = app._embedding_provider  # pyright: ignore[reportPrivateUsage]
+        try:
+            assert isinstance(provider._backend, RedisCacheBackend)  # pyright: ignore[reportPrivateUsage]
+            assert embedder.calls >= 3
+            calls = embedder.calls
+            provider.embed("the cat sleeps")
+            assert embedder.calls == calls
+        finally:
+            provider._backend.clear()  # pyright: ignore[reportPrivateUsage]

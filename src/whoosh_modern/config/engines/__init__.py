@@ -3,6 +3,7 @@
 Each engine turns a merged :class:`WhooshNGConfig` into a concrete Whoosh-NG
 component:
 
+- :class:`CacheEngine` — ``CacheBackend`` and cached embedding provider from ``cache``
 - :class:`SchemaEngine` — Whoosh ``Schema`` from ``fields``
 - :class:`AnalyzerEngine` — analyzer mapping from ``fields``
 - :class:`DataSourceEngine` — ``DataSource`` instance from ``data_source``
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 from whoosh_modern.config.engines.analyzer import AnalyzerEngine
 from whoosh_modern.config.engines.api import APIEngine
+from whoosh_modern.config.engines.cache import CacheEngine
 from whoosh_modern.config.engines.data_source import DataSourceEngine
 from whoosh_modern.config.engines.embedding import EmbeddingEngine
 from whoosh_modern.config.engines.facet import FacetEngine
@@ -40,6 +42,7 @@ from whoosh_modern.config.engines.vector import VectorEngine
 __all__ = [
     "AnalyzerEngine",
     "APIEngine",
+    "CacheEngine",
     "DataSourceEngine",
     "EmbeddingEngine",
     "FacetEngine",

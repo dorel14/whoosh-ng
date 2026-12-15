@@ -270,6 +270,30 @@ class QueryExpansionConfig(BaseModel):
         return self
 
 
+class CacheConfig(BaseModel):
+    """Cache configuration (``cache:`` block).
+
+    The cache holds the embedding vectors, so a text is embedded once, also
+    across runs and processes with the ``redis`` backend.
+
+    Attributes:
+        backend: ``"memory"`` (in-process LRU) or ``"redis"`` (needs the
+            ``redis`` extra: ``pip install whoosh-ng[redis]``).
+        redis_url: Redis URL (``redis`` backend only).
+        maxsize: Maximum number of entries (``memory`` backend only).
+        ttl: Seconds before an entry expires; ``None`` for no expiry.
+        namespace: Key namespace; default the embedding model name. With the
+            ``redis`` backend it is also the key prefix (default ``whoosh:``),
+            so apps sharing one Redis should use distinct namespaces.
+    """
+
+    backend: Literal["memory", "redis"] = "memory"
+    redis_url: str = "redis://localhost:6379/0"
+    maxsize: int = Field(default=8192, gt=0)
+    ttl: float | None = Field(default=None, gt=0)
+    namespace: str | None = None
+
+
 class WhooshNGConfig(BaseModel):
     """Top-level Whoosh-NG application configuration.
 
@@ -287,6 +311,8 @@ class WhooshNGConfig(BaseModel):
         language_detection: Optional language detection configuration.
         query_expansion: Optional query expansion configuration. ``None`` (the
             default) leaves ``search(..., expand=...)`` unavailable.
+        cache: Optional cache configuration for the embedding vectors. ``None``
+            (the default) adds no cache layer.
     """
 
     index: str = "default"
@@ -299,9 +325,11 @@ class WhooshNGConfig(BaseModel):
     embedding: EmbeddingConfig | None = None
     language_detection: dict[str, Any] = Field(default_factory=dict)
     query_expansion: QueryExpansionConfig | None = None
+    cache: CacheConfig | None = None
 
 
 __all__ = [
+    "CacheConfig",
     "AIConfig",
     "DataSourceConfigModel",
     "EmbeddingConfig",

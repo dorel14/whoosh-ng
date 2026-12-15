@@ -20,6 +20,7 @@ from typing import Any
 
 from whoosh_modern.config.engines import (
     APIEngine,
+    CacheEngine,
     DataSourceEngine,
     EmbeddingEngine,
     LanguageEngine,
@@ -128,7 +129,9 @@ class ConfigEngine:
         source = DataSourceEngine(self._config).build()
         storage = StorageEngine(self._config).build()
         vector_provider = VectorEngine(self._config).build()
-        embedding_provider = EmbeddingEngine(self._config).build()
+        embedding_provider = CacheEngine(self._config).wrap_embedding(
+            EmbeddingEngine(self._config).build()
+        )
         language_detector = LanguageEngine(self._config).build()
         plugin_manager = PluginEngine(self._config).build()
         if plugin_manager is not None:
