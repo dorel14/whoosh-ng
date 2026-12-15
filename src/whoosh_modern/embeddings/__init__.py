@@ -9,7 +9,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from whoosh_modern.embeddings.libembedding_provider import LibEmbeddingProvider
-from whoosh_modern.embeddings.protocol import EmbeddingProvider
+from whoosh_modern.embeddings.protocol import (
+    AsyncEmbeddingAdapter,
+    AsyncEmbeddingProvider,
+    EmbeddingProvider,
+)
 from whoosh_modern.embeddings.registry import EmbeddingModelRegistry, get_default_registry
 from whoosh_modern.embeddings.sentence_transformers_provider import (
     SentenceTransformersProvider,
@@ -33,6 +37,8 @@ else:
         LibEmbeddingProvider = None
 
 __all__ = [
+    "AsyncEmbeddingAdapter",
+    "AsyncEmbeddingProvider",
     "EmbeddingProvider",
     "SentenceTransformersProvider",
     "ONNXEmbeddingProvider",

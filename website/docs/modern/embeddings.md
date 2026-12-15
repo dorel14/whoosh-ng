@@ -626,6 +626,18 @@ class MyProvider:
     def embed(self, text: str) -> list[float]: ...
 ```
 
+### Async providers
+
+`AsyncEmbeddingProvider` (runtime-checkable) is the awaitable counterpart: `async def aembed(text)` and `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` wraps any synchronous provider and runs each call in a worker thread (`asyncio.to_thread`, or your `executor`), so a model never blocks the event loop. `aembed_batch` uses the provider's `embed_batch` when it has one.
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Examples
 
 - [Embeddings with LibEmbedding](/examples/embeddings_libembedding) — Runnable LibEmbedding example
