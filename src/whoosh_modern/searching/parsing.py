@@ -56,10 +56,13 @@ def parse_query(
         A ``whoosh.query.Query``.
 
     Raises:
-        ValueError: If ``group`` is neither ``"and"`` nor ``"or"``.
+        ValueError: If ``group`` is neither ``"and"`` nor ``"or"``, or if
+            ``fields`` is an empty sequence.
     """
     if group not in ("and", "or"):
         raise ValueError(f"group must be 'and' or 'or', got {group!r}")
+    if fields is not None and not list(fields):
+        raise ValueError("fields must not be empty (use None for the default fields)")
     if not isinstance(query, str):
         return query
     names = list(fields) if fields else default_search_fields(schema)

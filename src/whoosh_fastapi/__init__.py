@@ -266,14 +266,29 @@ try:
             )
 
     def _check_fields(index: Index, fields: list[str] | None) -> None:
-        """Reject ``fields`` naming a field absent from the schema with HTTP 422."""
-        if not fields:
+        """Reject an empty ``fields`` list, or one naming a field that cannot be searched.
+
+        A field must exist in the schema (dynamic fields included) and be
+        indexed: a ``STORED`` field has no postings to search.
+        """
+        if fields is None:
             return
-        known = set(index.schema.names())
-        unknown = [name for name in fields if name not in known]
-        if unknown:
+        if not fields:
+            raise HTTPException(status_code=422, detail="fields must not be empty")
+        schema = index.schema
+        invalid = []
+        for name in fields:
+            try:
+                field_type = schema[name]
+            except KeyError:
+                invalid.append(name)
+                continue
+            if not getattr(field_type, "indexed", True):
+                invalid.append(name)
+        if invalid:
             raise HTTPException(
-                status_code=422, detail=f"Unknown search field(s): {', '.join(unknown)}"
+                status_code=422,
+                detail=f"Unknown or non-searchable field(s): {', '.join(invalid)}",
             )
 
     #: Largest accepted ``offset`` (deep pages cost offset + limit hits).

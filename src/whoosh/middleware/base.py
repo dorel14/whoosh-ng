@@ -167,14 +167,14 @@ class CacheMiddleware(Middleware):
     """
 
     def __init__(self, maxsize: int = 128) -> None:
+        if maxsize <= 0:
+            raise ValueError("maxsize must be positive")
         warnings.warn(
             "CacheMiddleware is deprecated; use whoosh_modern.cache "
             "(CacheBackend, MemoryCacheBackend) instead.",
             DeprecationWarning,
             stacklevel=2,
         )
-        if maxsize <= 0:
-            raise ValueError("maxsize must be positive")
         self._lock = threading.RLock()
         # key -> (weak reference to the searcher or None, value)
         self._cache: dict[Hashable, tuple[weakref.ref[Any] | None, Any]] = {}

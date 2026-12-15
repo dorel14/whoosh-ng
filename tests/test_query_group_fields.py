@@ -18,6 +18,7 @@ def index(tmp_path: Any) -> Any:
         id=fields.ID(stored=True),
         title=fields.TEXT(stored=True),
         body=fields.TEXT(stored=True),
+        note=fields.STORED(),
     )
     ix = create_in(str(tmp_path), schema)
     with ix.writer() as w:
@@ -124,3 +125,21 @@ class TestApi:
         r = client.post("/api/v1/search", json={"q": "a", "fields": ["nope"]})
         assert r.status_code == 422
         assert "nope" in r.json()["detail"]
+
+    def test_stored_only_field_is_rejected(self, index: Any) -> None:
+        client = self._client(index)
+        r = client.post("/api/v1/search", json={"q": "a", "fields": ["note"]})
+        assert r.status_code == 422
+        assert "note" in r.json()["detail"]
+
+    def test_empty_fields_is_rejected(self, index: Any) -> None:
+        client = self._client(index)
+        assert client.post("/api/v1/search", json={"q": "a", "fields": []}).status_code == 422
+
+
+def test_parse_query_rejects_empty_fields() -> None:
+    from whoosh.fields import TEXT, Schema
+    from whoosh_modern.searching.parsing import parse_query
+
+    with pytest.raises(ValueError, match="fields must not be empty"):
+        parse_query("red", Schema(body=TEXT), fields=[])
