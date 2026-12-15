@@ -53,3 +53,8 @@ Do not regress any of these. Fix the warnings you touch.
 
 - Production readiness review and fix plan: `.kilo/plans/1786400000000-production-readiness-review.md`.
 - Specs per sprint: `.kilo/plans/specs/`.
+
+## Search Studio (UI)
+
+- `studio/` holds the Search Studio design system (NiceGUI theme, tokens, component guides, demo). Its rules are in `studio/CLAUDE.md`, loaded when working there: read it before any UI work.
+- The Studio ships as a separate distribution (`whoosh-ng-studio`, module `whoosh_ng_studio`) from 8.0.0. It uses only the public whoosh-ng API; the core never imports it.

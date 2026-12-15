@@ -245,6 +245,8 @@ known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"
 "tests/*" = ["E402"]
 "src/whoosh/support/charset.py" = ["E501", "B905", "SIM105"]
 "src/whoosh/lang/morph_en.py" = ["E501", "UP031"]
+# Inline HTML/SVG strings of the Studio theme.
+"studio/whoosh_theme.py" = ["E501"]
 "src/whoosh/lang/stopwords.py" = ["E501"]
 "src/whoosh/query/ranges.py" = ["E501"]
 "tests/test_parsing.py" = ["E501", "N802"]

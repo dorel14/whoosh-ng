@@ -1,0 +1,71 @@
+/* whoosh-ng — variables CSS générées depuis tokens.json (thème sombre unique) */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500&family=JetBrains+Mono:wght@400&family=Montserrat:wght@500&family=Space+Grotesk:wght@600&family=Urbanist:ital,wght@1,800&display=swap");
+
+:root {
+  --deep-navy: #020815;
+  --navy-900: #0b1624;
+  --slate-800: #1e293b;
+  --blue-600: #2563eb;
+  --cyan-500: #06b6d4;
+  --sky-400: #22d3ee;
+  --white: #ffffff;
+  --slate-400: #94a3b8;
+  --green-500: #22c55e;
+  --amber-500: #f59e0b;
+  --red-500: #ef4444;
+  --blue-800: #1e40af;
+  --indigo-500: #6366f1;
+  --slate-700: #334155;
+  --slate-500: #64748b;
+  --bg: var(--deep-navy);
+  --surface: var(--navy-900);
+  --text: var(--white);
+  --text-muted: var(--slate-400);
+  --accent: var(--blue-600);
+  --on-accent: var(--white);
+  --accent-2: var(--cyan-500);
+  --on-accent-2: var(--deep-navy);
+  --border: var(--slate-800);
+  --border-control: var(--slate-500);
+  --focus-ring: var(--sky-400);
+  --success: var(--green-500);
+  --warning: var(--amber-500);
+  --danger: var(--red-500);
+  --font-display: "Space Grotesk", system-ui, sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  --font-brand: Urbanist, "Montserrat", system-ui, sans-serif;
+  --font-tagline: Montserrat, system-ui, sans-serif;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-full: 9999px;
+  --gradient-primary: linear-gradient(90deg, #2563eb, #06b6d4);
+  --gradient-sky: linear-gradient(90deg, #06b6d4, #22d3ee);
+  --gradient-deep: linear-gradient(90deg, #1e40af, #6366f1);
+}
+
+.wordmark { font-family: var(--font-brand); font-size: 64px; line-height: 1; font-weight: 800; font-style: italic; letter-spacing: -0.01em; }
+.display { font-family: var(--font-display); font-size: 48px; line-height: 52px; font-weight: 600; letter-spacing: -0.02em; }
+.h1 { font-family: var(--font-display); font-size: 36px; line-height: 40px; font-weight: 600; letter-spacing: -0.01em; }
+.h2 { font-family: var(--font-display); font-size: 30px; line-height: 36px; font-weight: 600; }
+.h3 { font-family: var(--font-display); font-size: 24px; line-height: 32px; font-weight: 600; }
+.h4 { font-family: var(--font-display); font-size: 20px; line-height: 28px; font-weight: 600; }
+.subtitle { font-family: var(--font-sans); font-size: 18px; line-height: 28px; font-weight: 500; }
+.body { font-family: var(--font-sans); font-size: 16px; line-height: 24px; font-weight: 400; }
+.body-sm { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 400; }
+.label { font-family: var(--font-sans); font-size: 14px; line-height: 20px; font-weight: 500; }
+.caption { font-family: var(--font-sans); font-size: 12px; line-height: 16px; font-weight: 400; }
+.eyebrow { font-family: var(--font-tagline); font-size: 12px; line-height: 16px; font-weight: 500; letter-spacing: 0.2em; text-transform: uppercase; }
+.code { font-family: var(--font-mono); font-size: 14px; line-height: 22px; font-weight: 400; }
+.code-sm { font-family: var(--font-mono); font-size: 12px; line-height: 18px; font-weight: 400; }
