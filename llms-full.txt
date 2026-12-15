@@ -23770,6 +23770,49 @@ Pass your reranker to `HybridSearcher` exactly like `LibEmbeddingReranker`:
 hs = HybridSearcher(searcher, provider, id_field="id", reranker=KeywordOverlapReranker())
 ```
 
+## Batching
+
+`LibEmbeddingReranker.score()` sends all documents to the model in one native `rerank` call, never one call per document. The model batches them internally: the `batch_size` argument (default 256) is forwarded to `libembedding.Reranker`. Scores from one batched call match single-document calls (tolerance 1e-4), so batching never changes the ranking.
+
+## Caching Scores Across Workers
+
+`libembedding` has a native `cache_size` option, but that cache lives inside one process. `CachingReranker` wraps any reranker and stores each `(query, document)` score in a `CacheBackend`. Use it to share scores between worker processes (with `RedisCacheBackend`) or to expire them with a TTL.
+
+```python
+from whoosh_modern.cache.memory import MemoryCacheBackend
+from whoosh_modern.reranking import CachingReranker, LibEmbeddingReranker
+
+reranker = CachingReranker(
+    LibEmbeddingReranker(),
+    MemoryCacheBackend(),
+    namespace="rerank:bge-base:",  # include the model name
+    ttl=3600,
+)
+```
+
+The key is the namespace plus `sha256(query + "\0" + document)`. Scores are looked up in one batch (`get_many` when the backend has it). Only the misses go to the wrapped reranker, in a single call, and are then stored. Scores come back in input order. `close()` closes the wrapped reranker, not the backend.
+
+## Long Documents
+
+Cross-encoders cut their input at a fixed length, so a relevant passage at the end of a long document can be missed. `ChunkedReranker` splits each document into overlapping word windows, scores all windows of all documents in one call to the wrapped reranker, and combines the window scores per document.
+
+```python
+from whoosh_modern.reranking import ChunkedReranker, LibEmbeddingReranker
+
+reranker = ChunkedReranker(LibEmbeddingReranker(), max_words=256, overlap=32, aggregate="max")
+```
+
+- `max_words` is the window size in words. `overlap` is the number of words two windows share and must be lower than `max_words`.
+- `aggregate="max"` keeps the best window, which suits "one passage answers the query". `"mean"` averages the windows.
+- Documents with at most `max_words` words are scored unchanged.
+- It costs one model pass per window, so keep `rerank_top_n` small.
+
+Combine both wrappers when needed: `CachingReranker(ChunkedReranker(...), ...)` caches whole-document scores.
+
+## Thread Pools: Not Needed
+
+We measured whether splitting a batch across threads speeds things up. With `BAAI/bge-reranker-base` on an 8-CPU machine, 50 documents of about 200 words took 22.1 to 23.5 s in one call, 22.8 to 27.0 s split in 2 chunks on a `ThreadPoolExecutor`, and 22.5 to 24.0 s split in 4 chunks. The native call already uses the CPU threads (`threads`), so a Python thread pool gives no gain and no such option exists. To use more CPU, raise `threads`; to scale out, run several processes and share scores with `CachingReranker`.
+
 ## Performance Tips
 
 - **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
@@ -48360,6 +48403,49 @@ Passez votre reranker à `HybridSearcher` exactement comme `LibEmbeddingReranker
 ```python
 hs = HybridSearcher(searcher, provider, id_field="id", reranker=KeywordOverlapReranker())
 ```
+
+## Traitement par lots
+
+`LibEmbeddingReranker.score()` envoie tous les documents au modèle en un seul appel natif `rerank`, jamais un appel par document. Le modèle les regroupe en interne : l'argument `batch_size` (256 par défaut) est transmis à `libembedding.Reranker`. Les scores d'un appel groupé correspondent à ceux d'appels document par document (tolérance 1e-4), donc le groupement ne change jamais le classement.
+
+## Mettre les scores en cache entre workers
+
+`libembedding` propose une option native `cache_size`, mais ce cache vit dans un seul processus. `CachingReranker` enveloppe n'importe quel reranker et stocke le score de chaque paire `(requête, document)` dans un `CacheBackend`. Utilisez-le pour partager les scores entre processus (avec `RedisCacheBackend`) ou pour les faire expirer avec un TTL.
+
+```python
+from whoosh_modern.cache.memory import MemoryCacheBackend
+from whoosh_modern.reranking import CachingReranker, LibEmbeddingReranker
+
+reranker = CachingReranker(
+    LibEmbeddingReranker(),
+    MemoryCacheBackend(),
+    namespace="rerank:bge-base:",  # incluez le nom du modèle
+    ttl=3600,
+)
+```
+
+La clé est le namespace suivi de `sha256(requête + "\0" + document)`. Les scores sont lus en un seul lot (`get_many` si le backend le propose). Seuls les manquants sont envoyés au reranker enveloppé, en un seul appel, puis stockés. Les scores sont rendus dans l'ordre d'entrée. `close()` ferme le reranker enveloppé, pas le backend.
+
+## Documents longs
+
+Un cross-encoder tronque son entrée à une longueur fixe : un passage pertinent à la fin d'un long document peut être manqué. `ChunkedReranker` découpe chaque document en fenêtres de mots qui se recouvrent, score toutes les fenêtres de tous les documents en un seul appel au reranker enveloppé, puis combine les scores par document.
+
+```python
+from whoosh_modern.reranking import ChunkedReranker, LibEmbeddingReranker
+
+reranker = ChunkedReranker(LibEmbeddingReranker(), max_words=256, overlap=32, aggregate="max")
+```
+
+- `max_words` est la taille de fenêtre en mots. `overlap` est le nombre de mots partagés par deux fenêtres ; il doit être inférieur à `max_words`.
+- `aggregate="max"` garde la meilleure fenêtre, adapté à « un passage répond à la requête ». `"mean"` fait la moyenne des fenêtres.
+- Un document d'au plus `max_words` mots est scoré tel quel.
+- Le coût est une passe du modèle par fenêtre : gardez `rerank_top_n` petit.
+
+Les deux enveloppes se combinent : `CachingReranker(ChunkedReranker(...), ...)` met en cache les scores de documents entiers.
+
+## Pool de threads : inutile
+
+Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcul. Avec `BAAI/bge-reranker-base` sur une machine à 8 CPU, 50 documents d'environ 200 mots ont pris 22,1 à 23,5 s en un appel, 22,8 à 27,0 s répartis en 2 lots sur un `ThreadPoolExecutor`, et 22,5 à 24,0 s en 4 lots. L'appel natif utilise déjà les threads CPU (`threads`) : un pool Python n'apporte rien, donc cette option n'existe pas. Pour utiliser plus de CPU, augmentez `threads` ; pour passer à l'échelle, lancez plusieurs processus et partagez les scores avec `CachingReranker`.
 
 ## Conseils de performance
 
