@@ -147,3 +147,47 @@ are summed.
 The query parser hands a `SPARSE` field one word at a time
 (`terms:pet` gives `SparseQuery("terms", {"pet": 1.0})`). Build a
 `SparseQuery` directly to search with a full vector.
+
+## Benchmark
+
+Measured on BEIR SciFact (5,183 documents, 300 test queries with judgments),
+with `prithivida/Splade_PP_en_v1` run through libembedding-ng, as ONNX and as
+GGUF. Documents are title plus text. BM25 is Whoosh-NG's default scoring on an
+OR of the analyzed query terms; the fusions use `HybridSearcher` with
+`alpha=0.5` and `sparse_weight=0.5`. Every system returns 100 results.
+
+| System | nDCG@10 | MRR@10 | recall@100 | p50 / p95 latency (ms), ONNX | p50 / p95 latency (ms), GGUF |
+|---|---|---|---|---|---|
+| BM25 | 0.650 | 0.617 | 0.876 | 24 / 69 | 20 / 36 |
+| SPLADE++ alone | 0.709 | 0.681 | 0.924 | 156 / 251 | 197 / 292 |
+| BM25 + SPLADE++ (RRF) | 0.698 | 0.669 | 0.920 | 194 / 346 | 216 / 300 |
+| BM25 + SPLADE++ (weighted) | 0.703 | 0.674 | 0.917 | 193 / 318 | 216 / 309 |
+
+Relevance is the same for both runtimes (the differences are below 0.001).
+SPLADE++ adds about 6 nDCG@10 points over BM25 and 5 recall@100 points. The
+fusions do not beat SPLADE alone on SciFact. Fusion usually pays off on
+corpora with many exact identifiers, which SciFact lacks.
+
+| | ONNX | GGUF |
+|---|---|---|
+| Document encoding | 1.55 docs/s (3,336 s) | 0.98 docs/s (5,310 s) |
+| Indexing (encoding excluded) | 26 s | 12 s |
+| Terms per document | 205 | 208 |
+
+Latencies include encoding the query with SPLADE (about 130 to 190 ms of the
+SPLADE rows). The hardware is one 8-thread Intel laptop CPU (no GPU) running
+other programs, so read throughput and latency as orders of magnitude, not as
+a reference. Published BEIR SciFact nDCG@10 is about 0.665 to 0.69 for BM25
+and about 0.70 for SPLADE++. SPLADE++ matches it (0.709). Our BM25 is a bit
+lower (0.650), probably because of the analyzer (stop words removed, stemming
+off) and the title joined to the text instead of a separate boosted field.
+
+Reproduce (the cached dataset is read from `~/.cache/libembedding`; allow
+about two hours on a CPU):
+
+```bash
+python -m benchmark.sparse_scifact_benchmark --model both \
+    --output benchmark/results/sparse_scifact.json
+# quick check
+python -m benchmark.sparse_scifact_benchmark --model onnx --limit-docs 300
+```

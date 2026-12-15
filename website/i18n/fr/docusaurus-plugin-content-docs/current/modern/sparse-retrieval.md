@@ -151,3 +151,49 @@ termes en double sont additionnés.
 Le query parser transmet un mot à la fois à un champ `SPARSE`
 (`terms:pet` donne `SparseQuery("terms", {"pet": 1.0})`). Construisez une
 `SparseQuery` directement pour chercher avec un vecteur complet.
+
+## Benchmark
+
+Mesuré sur BEIR SciFact (5 183 documents, 300 requêtes de test jugées), avec
+`prithivida/Splade_PP_en_v1` exécuté par libembedding-ng, en ONNX et en GGUF.
+Un document est son titre suivi de son texte. BM25 utilise le scoring par
+défaut de Whoosh-NG sur un OU des termes analysés de la requête ; les fusions
+passent par `HybridSearcher` avec `alpha=0.5` et `sparse_weight=0.5`. Chaque
+système renvoie 100 résultats.
+
+| Système | nDCG@10 | MRR@10 | recall@100 | latence p50 / p95 (ms), ONNX | latence p50 / p95 (ms), GGUF |
+|---|---|---|---|---|---|
+| BM25 | 0.650 | 0.617 | 0.876 | 24 / 69 | 20 / 36 |
+| SPLADE++ seul | 0.709 | 0.681 | 0.924 | 156 / 251 | 197 / 292 |
+| BM25 + SPLADE++ (RRF) | 0.698 | 0.669 | 0.920 | 194 / 346 | 216 / 300 |
+| BM25 + SPLADE++ (pondéré) | 0.703 | 0.674 | 0.917 | 193 / 318 | 216 / 309 |
+
+La pertinence est la même pour les deux moteurs (écarts inférieurs à 0.001).
+SPLADE++ gagne environ 6 points de nDCG@10 et 5 points de recall@100 sur BM25.
+Les fusions ne battent pas SPLADE seul sur SciFact. Elles aident surtout sur
+les corpus riches en identifiants exacts, ce qui n'est pas le cas de SciFact.
+
+| | ONNX | GGUF |
+|---|---|---|
+| Encodage des documents | 1,55 doc/s (3 336 s) | 0,98 doc/s (5 310 s) |
+| Indexation (encodage exclu) | 26 s | 12 s |
+| Termes par document | 205 | 208 |
+
+Les latences incluent l'encodage de la requête par SPLADE (environ 130 à
+190 ms des lignes SPLADE). Le matériel est un processeur Intel portable à
+8 threads (sans GPU) qui faisait tourner d'autres programmes : lisez débit et
+latence comme des ordres de grandeur, pas comme une référence. Les nDCG@10
+publiés sur BEIR SciFact sont d'environ 0.665 à 0.69 pour BM25 et 0.70 pour
+SPLADE++. SPLADE++ est au niveau (0.709). Notre BM25 est un peu plus bas
+(0.650), sans doute à cause de l'analyseur (mots vides retirés, pas de
+stemming) et du titre concaténé au texte au lieu d'un champ séparé pondéré.
+
+Pour reproduire (le jeu de données est lu dans `~/.cache/libembedding` ;
+prévoir environ deux heures sur CPU) :
+
+```bash
+python -m benchmark.sparse_scifact_benchmark --model both \
+    --output benchmark/results/sparse_scifact.json
+# vérification rapide
+python -m benchmark.sparse_scifact_benchmark --model onnx --limit-docs 300
+```

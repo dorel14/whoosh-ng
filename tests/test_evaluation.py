@@ -134,9 +134,20 @@ def test_load_qrels(tmp_path: Path) -> None:
     path = tmp_path / "qrels.txt"
     path.write_text("# comment\nq1 0 d1 2\n\nq1 0 d2 0\nq2 Q0 d9 1.5\n", encoding="utf-8")
     assert load_qrels(path) == {"q1": {"d1": 2.0, "d2": 0.0}, "q2": {"d9": 1.5}}
-    path.write_text("q1 0 d1\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="4 columns"):
+    path.write_text("q1 d1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="3 or 4 columns"):
         load_qrels(path)
     path.write_text("q1 0 d1 high\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a number"):
+        load_qrels(path)
+
+
+def test_load_qrels_beir(tmp_path: Path) -> None:
+    path = tmp_path / "test.tsv"
+    path.write_text(
+        "query-id\tcorpus-id\tscore\n1\t31715818\t1\n1\t5\t0\n3\t14\t2\n", encoding="utf-8"
+    )
+    assert load_qrels(path) == {"1": {"31715818": 1.0, "5": 0.0}, "3": {"14": 2.0}}
+    path.write_text("1\td1\t1\n2\td2\tgrade\n", encoding="utf-8")
     with pytest.raises(ValueError, match="not a number"):
         load_qrels(path)
