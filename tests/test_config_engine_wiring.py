@@ -119,7 +119,7 @@ class TestPluginEngineWiring:
 
 
 class TestSearcherEngineWiring:
-    def test_configured_weighting_changes_the_scores(
+    def test_configured_weighting_is_applied(
         self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
     ) -> None:
         for name in ("BM25F", "TFIDF"):
@@ -131,3 +131,25 @@ class TestSearcherEngineWiring:
             assert len(app.search("cat")) == 2
             searcher = app._current_searcher()  # pyright: ignore[reportPrivateUsage]
             assert type(searcher.weighting).__name__.replace("_", "") == name
+
+
+class TestAPIEngineWiring:
+    def test_build_api_serves_the_configured_index(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        pytest.importorskip("fastapi")
+        pytest.importorskip("httpx")
+        from fastapi.testclient import TestClient
+
+        engine = ConfigEngine()
+        engine.merge(_config(tmp_path, csv_path))
+        (tmp_path / "index").mkdir()
+        api = engine.build_api(max_limit=5)
+        assert api.state.search_application is engine.build()
+        client = TestClient(api)
+        assert client.get("/api/v1/health").status_code == 200
+        response = client.post("/api/v1/search", json={"q": "cat", "limit": 3})
+        assert response.status_code == 200
+        assert response.json()["total"] == 2
+        # The max_limit option reached create_app.
+        assert client.post("/api/v1/search", json={"q": "cat", "limit": 50}).status_code == 422

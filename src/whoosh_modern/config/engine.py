@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from whoosh_modern.config.engines import (
+    APIEngine,
     DataSourceEngine,
     EmbeddingEngine,
     LanguageEngine,
@@ -149,6 +150,33 @@ class ConfigEngine:
             config=self._config,
         )
         return self._app_cache
+
+    def build_api(self, **options: Any) -> Any:
+        """Build the application, its index, and a FastAPI app serving it.
+
+        The application is built with :meth:`build`; its index is created with
+        :meth:`whoosh_modern.application.SearchApplication.build` if that has
+        not been done yet.
+
+        Args:
+            **options: Passed on to ``whoosh_fastapi.create_app`` (``auth``,
+                ``autocomplete``, ``max_limit``, ``metrics``, ...).
+
+        Returns:
+            A FastAPI application. The ``SearchApplication`` is available as
+            ``app.state.search_application``.
+
+        Raises:
+            ImportError: If FastAPI is not installed.
+        """
+        application = self.build()
+        try:
+            index = application.index
+        except RuntimeError:
+            index = application.build().index
+        api = APIEngine(self._config).build(index, **options)
+        api.state.search_application = application
+        return api
 
     def reset(self) -> None:
         """Reset the configuration engine to its default state."""
