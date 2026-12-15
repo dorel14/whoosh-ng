@@ -74,7 +74,7 @@ class CachingReranker(BaseReranker):
         keys = [self._key(query, d) for d in documents]
         get_many: Any = getattr(self._backend, "get_many", None)
         cached: list[Any] = (
-            list(get_many(keys)) if callable(get_many) else [self._backend.get(k) for k in keys]
+            list(get_many(keys)) if get_many is not None else [self._backend.get(k) for k in keys]
         )
         scores: list[float] = [0.0] * len(documents)
         missing: list[int] = []
@@ -94,7 +94,7 @@ class CachingReranker(BaseReranker):
                 scores[i] = float(value)
                 items[keys[i]] = repr(float(value))
             set_many: Any = getattr(self._backend, "set_many", None)
-            if callable(set_many):
+            if set_many is not None:
                 set_many(items, self._ttl)
             else:
                 for key, text in items.items():
