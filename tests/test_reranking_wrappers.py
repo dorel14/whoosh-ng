@@ -121,8 +121,12 @@ class TestChunkedReranker:
     def test_mean_dilutes_long_document(self) -> None:
         inner = CountingReranker()
         long_doc = " ".join(["filler"] * 100 + ["gold"] * 3)
-        mx = ChunkedReranker(inner, max_words=20, overlap=0, aggregate="max").score("q", [long_doc])[0]
-        mean = ChunkedReranker(inner, max_words=20, overlap=0, aggregate="mean").score("q", [long_doc])[0]
+        mx = ChunkedReranker(inner, max_words=20, overlap=0, aggregate="max").score(
+            "q", [long_doc]
+        )[0]
+        mean = ChunkedReranker(inner, max_words=20, overlap=0, aggregate="mean").score(
+            "q", [long_doc]
+        )[0]
         assert mx == 3.0
         assert 0.0 < mean < mx
 
@@ -149,7 +153,7 @@ class TestChunkedReranker:
         [{"max_words": 0}, {"max_words": 4, "overlap": 4}, {"overlap": -1}, {"aggregate": "min"}],
     )
     def test_validation(self, kwargs: dict) -> None:
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="max_words|overlap|aggregate"):
             ChunkedReranker(CountingReranker(), **kwargs)
 
     def test_empty_close_and_count_mismatch(self) -> None:

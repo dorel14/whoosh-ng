@@ -86,7 +86,9 @@ class ChunkedReranker(BaseReranker):
                 owners.append(i)
         chunk_scores = self._reranker.score(query, chunks)
         if len(chunk_scores) != len(chunks):
-            raise ValueError(f"score() returned {len(chunk_scores)} scores for {len(chunks)} documents")
+            raise ValueError(
+                f"score() returned {len(chunk_scores)} scores for {len(chunks)} documents"
+            )
         per_doc: list[list[float]] = [[] for _ in documents]
         for owner, value in zip(owners, chunk_scores, strict=True):
             per_doc[owner].append(float(value))
