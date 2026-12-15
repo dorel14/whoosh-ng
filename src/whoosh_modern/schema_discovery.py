@@ -149,7 +149,7 @@ def _describe_component(component: Any) -> dict[str, Any]:
         desc["expression"] = getattr(expression, "pattern", str(expression))
         desc["gaps"] = bool(attrs.get("gaps", False))
     for name in ("min", "max", "lang"):
-        if name in attrs and isinstance(attrs[name], (str, int, float, bool, type(None))):
+        if name in attrs and isinstance(attrs[name], str | int | float | bool | type(None)):
             desc[name] = attrs[name]
     stemfn = attrs.get("stemfn")
     if stemfn is not None:
@@ -158,7 +158,7 @@ def _describe_component(component: Any) -> dict[str, Any]:
         )
     for name in ("stops", "ignore", "overrides"):
         value = attrs.get(name)
-        if isinstance(value, (Mapping, set, frozenset, list, tuple)):
+        if isinstance(value, Mapping | set | frozenset | list | tuple):
             desc[name] = _digest(value)
     return desc
 
@@ -168,7 +168,7 @@ def _describe_analyzer(analyzer: Any) -> list[dict[str, Any]] | None:
     if analyzer is None:
         return None
     items = getattr(analyzer, "items", None)
-    components = list(items) if isinstance(items, (list, tuple)) else [analyzer]
+    components = list(items) if isinstance(items, list | tuple) else [analyzer]
     return [_describe_component(c) for c in components]
 
 
