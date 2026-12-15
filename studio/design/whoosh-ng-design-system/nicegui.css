@@ -1,0 +1,78 @@
+/* whoosh-ng — adaptation des composants Quasar/NiceGUI. Charger après tokens.css et components.css. */
+body, .q-body--dark { background: var(--bg); color: var(--text); font-family: var(--font-sans); }
+h1, h2, h3, h4, .q-toolbar__title { font-family: var(--font-display); font-weight: 600; }
+
+/* Boutons : pas de capitales, rayon de la marque, police label */
+.q-btn { text-transform: none; border-radius: var(--radius-md); font: 500 14px/20px var(--font-sans); letter-spacing: 0; }
+.q-btn--outline:before { border-color: var(--border-control); }
+.q-btn:focus-visible, .q-field--focused .q-field__control { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* Cartes et surfaces */
+.q-card, .q-dark.q-card { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: none; }
+.q-header { background: var(--bg); border-bottom: 1px solid var(--border); }
+.q-drawer, .q-menu, .q-dialog__inner > div { background: var(--surface); }
+.q-separator { background: var(--border); }
+
+/* Champs */
+.q-field--outlined .q-field__control { border-radius: var(--radius-md); background: var(--bg); }
+.q-field--outlined .q-field__control:before { border-color: var(--border-control); }
+.q-field__label, .q-field__native::placeholder { color: var(--text-muted); }
+
+/* Chips = tags de la marque */
+.q-chip, .q-chip.bg-primary { border-radius: var(--radius-md); font: 500 14px/20px var(--font-sans); background: transparent; border: 1px solid var(--border-control); color: var(--text); }
+.q-chip--selected, .q-chip.bg-primary.q-chip--selected { border-color: var(--accent-2); color: var(--accent-2); }
+.q-chip .q-chip__icon--left { color: var(--accent-2); }
+
+/* Tables */
+.q-table__card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: none; }
+.q-table th { color: var(--text-muted); font-weight: 500; }
+.q-table tbody td { border-color: var(--border); }
+
+/* Texte secondaire et code */
+.text-muted { color: var(--text-muted); }
+code, pre, .q-code { font-family: var(--font-mono); }
+.nicegui-code { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
+.nicegui-code pre, .nicegui-code .codehilite { background: transparent; color: var(--text); }
+body.body--dark .codehilite .k, body.body--dark .codehilite .kn, body.body--dark .codehilite .kd, body.body--dark .codehilite .kc, body.body--dark .codehilite .ow { color: var(--accent-2); font-weight: 400; }
+body.body--dark .codehilite .s, body.body--dark .codehilite .s1, body.body--dark .codehilite .s2, body.body--dark .codehilite .sd { color: var(--sky-400); }
+body.body--dark .codehilite .n, body.body--dark .codehilite .nn, body.body--dark .codehilite .nf, body.body--dark .codehilite .nc, body.body--dark .codehilite .p, body.body--dark .codehilite .o { color: var(--text); font-weight: 400; }
+body.body--dark .codehilite .c, body.body--dark .codehilite .c1, body.body--dark .codehilite .cm { color: var(--text-muted); font-style: normal; }
+body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark .codehilite .mf { color: var(--amber-500); }
+
+/* Facettes (helpers whoosh_theme.*_facet) */
+.wng-facets .q-checkbox, .wng-facets .q-radio { width: 100%; }
+.wng-nopt { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 2px var(--space-2); margin: 0 calc(-1 * var(--space-2)); border-radius: var(--radius-md); }
+.wng-nopt:hover { background: var(--slate-800); }
+.wng-nopt .q-checkbox__label, .wng-nopt .q-radio__label { font: 400 14px/20px var(--font-sans); color: var(--text); }
+.wng-nopt--empty .q-checkbox__label { color: var(--text-muted); }
+.wng-nopt .q-checkbox__bg { border-radius: var(--radius-sm); border-color: var(--border-control); }
+.wng-facets .q-field--outlined .q-field__control { background: var(--bg); }
+.wng-facets .q-field__native { font: 400 13px/20px var(--font-sans); font-variant-numeric: tabular-nums; color: var(--text); cursor: pointer; }
+.wng-facets .q-field--readonly .q-field__control:before { border-style: solid; border-color: var(--border-control); }
+.q-date { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: none; }
+.q-date__header { background: var(--accent); }
+.wng-nopt .q-option-group { flex: 1; margin: 0; }
+.wng-nopt .q-option-group > div { margin: 0; }
+.wng-facet .q-radio__label { font: 400 14px/20px var(--font-sans); color: var(--text); }
+.wng-active__clear.q-btn { min-height: 0; padding: 0; font: 500 13px/16px var(--font-sans); color: var(--accent-2); letter-spacing: 0; text-transform: none; }
+.wng-filter .q-btn { min-height: 0; min-width: 0; width: 18px; height: 18px; padding: 0; color: inherit; font-size: 14px; }
+.wng-facet__more.q-btn { min-height: 0; padding: 0; color: var(--accent-2); }
+.wng-facet__head > :nth-child(2) { color: var(--text-muted); font: 400 12px/16px var(--font-sans); }
+/* Curseur de plage (range_facet) */
+.wng-range { margin: var(--space-2) 0 var(--space-1); }
+.wng-range .q-slider__track { background: var(--slate-700); height: 4px; border-radius: var(--radius-full); }
+.wng-range .q-slider__selection { background-image: var(--gradient-primary); }
+.wng-range .q-slider__thumb { color: var(--text); }
+.wng-range .q-slider__thumb-shape path { stroke: var(--accent); stroke-width: 3.5; }
+.wng-range .q-slider__focus-ring { background: var(--focus-ring); opacity: .25; }
+.wng-facets .wng-facet__range { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: var(--space-2); margin-top: var(--space-2); }
+.wng-facets .wng-facet__range .q-field__native { font-family: var(--font-mono); cursor: text; }
+.wng-facets .wng-facet__range input.q-field__native { border: 0; padding: 0; background: none; border-radius: 0; }
+.wng-histo + .wng-range { margin-top: 0; }
+/* Recherche à la frappe (search_suggest) */
+.wng-suggest { max-width: 560px; }
+.wng-suggest .q-field--outlined .q-field__control { background: var(--bg); }
+.wng-suggest__item .nicegui-html { display: contents; }
+.wng-suggest__item > svg, .wng-suggest__item .nicegui-html > svg { width: 16px; height: 16px; }
+.wng-suggest__remove.q-btn { min-height: 0; min-width: 0; padding: 0 4px; color: var(--text-muted); font-size: 14px; }
+.wng-suggest__footer .wng-kbd { margin-right: 4px; }
