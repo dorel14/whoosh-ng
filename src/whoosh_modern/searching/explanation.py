@@ -70,6 +70,9 @@ class FusionExplanation:
             for min-max normalization (weighted), or ``rrf_k`` (RRF).
         lexical_norm: Normalized lexical score (weighted only).
         vector_norm: Normalized vector score (weighted only).
+        sparse_part: Share of ``score`` that comes from the sparse list.
+        sparse_norm: Normalized sparse score (weighted, with a sparse
+            vector only).
     """
 
     method: str
@@ -79,6 +82,8 @@ class FusionExplanation:
     params: dict[str, Any] = field(default_factory=dict)
     lexical_norm: float | None = None
     vector_norm: float | None = None
+    sparse_part: float = 0.0
+    sparse_norm: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return the fusion as plain data.
@@ -94,6 +99,8 @@ class FusionExplanation:
             "params": dict(self.params),
             "lexical_norm": self.lexical_norm,
             "vector_norm": self.vector_norm,
+            "sparse_part": self.sparse_part,
+            "sparse_norm": self.sparse_norm,
         }
 
 
@@ -150,6 +157,7 @@ class SearchExplanation:
         lexical_tree: Score tree of the lexical score (see
             :class:`whoosh.searching.explain.Explanation`).
         vector: Vector similarity and rank, if a vector search ran.
+        sparse: Sparse dot product and rank, if a sparse search ran.
         fusion: Fusion details, if lexical and vector lists were fused.
         rerank: Reranker details, if a reranker is set.
         expansion: Terms the query expander added, if one is set.
@@ -164,6 +172,7 @@ class SearchExplanation:
     lexical: StageScore | None = None
     lexical_tree: Explanation | None = None
     vector: StageScore | None = None
+    sparse: StageScore | None = None
     fusion: FusionExplanation | None = None
     rerank: RerankExplanation | None = None
     expansion: ExpansionExplanation | None = None
@@ -190,6 +199,7 @@ class SearchExplanation:
             "lexical": self.lexical.to_dict() if self.lexical else None,
             "lexical_tree": self.lexical_tree.to_dict() if self.lexical_tree else None,
             "vector": self.vector.to_dict() if self.vector else None,
+            "sparse": self.sparse.to_dict() if self.sparse else None,
             "fusion": self.fusion.to_dict() if self.fusion else None,
             "rerank": self.rerank.to_dict() if self.rerank else None,
             "expansion": self.expansion.to_dict() if self.expansion else None,
@@ -216,11 +226,14 @@ class SearchExplanation:
                 lines.extend("    " + line for line in str(self.lexical_tree).splitlines())
         if self.vector is not None:
             lines.append(f"  vector: {_stage(self.vector)}")
+        if self.sparse is not None:
+            lines.append(f"  sparse: {_stage(self.sparse)}")
         if self.fusion is not None:
             f = self.fusion
             lines.append(
                 f"  fusion ({f.method}): {f.score:.4f} = lexical {f.lexical_part:.4f}"
                 f" + vector {f.vector_part:.4f}"
+                + (f" + sparse {f.sparse_part:.4f}" if self.sparse is not None else "")
             )
         if self.rerank is not None:
             r = self.rerank

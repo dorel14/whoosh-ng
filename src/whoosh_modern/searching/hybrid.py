@@ -53,6 +53,29 @@ class HybridResult:
     fields: dict[str, object] = field(default_factory=dict)
 
 
+#: ``(min, max)`` of the lexical, vector and sparse scores (weighted fusion).
+_Norms = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
+
+_UNIT: tuple[float, float] = (0.0, 1.0)
+_ABSENT: tuple[float, int] = (0.0, -1)
+
+
+@dataclass(frozen=True)
+class _Options:
+    """Search settings shared by :meth:`HybridSearcher.search` and ``explain``."""
+
+    limit: int
+    alpha: float
+    method: str
+    rrf_k: int
+    vector_k: int
+    rerank_top_n: int | None
+    sparse_vector: Any
+    sparse_k: int | None
+    sparse_weight: float
+    sparse_top_terms: int | None
+
+
 @dataclass
 class _Trace:
     """Scores kept at each stage of one hybrid search (for explain)."""
@@ -63,7 +86,9 @@ class _Trace:
     vector_ran: bool
     bm25: dict[Any, tuple[float, int]]
     vector: dict[Any, tuple[float, int]]
-    norms: tuple[tuple[float, float], tuple[float, float]]
+    sparse: dict[Any, tuple[float, int]]
+    sparse_ran: bool
+    norms: _Norms
     fused: dict[str, tuple[float, int]]
     results: list[HybridResult]
     reranked: set[str] = field(default_factory=set)
@@ -108,6 +133,7 @@ class HybridSearcher:
         reranker: BaseReranker | None = None,
         rerank_field: str = "content",
         query_expander: QueryExpander | None = None,
+        sparse_field: str | None = None,
     ) -> None:
         """Initialize the hybrid searcher.
 
@@ -128,8 +154,19 @@ class HybridSearcher:
                 :class:`~whoosh_modern.query_expansion.QueryExpander`
                 applied to the lexical query before the BM25 search. The
                 vector search and the reranker keep the original query.
+            sparse_field: Optional name of a
+                :class:`~whoosh_modern.sparse.SPARSE` field. When set,
+                ``search(sparse_vector=...)`` adds a third list, ranked by
+                sparse dot product, to the fusion.
+
+        Raises:
+            ValueError: If ``vector_column`` or ``sparse_field`` is not in the
+                schema.
         """
         self._query_expander = query_expander
+        if sparse_field is not None and sparse_field not in searcher.schema:
+            raise ValueError(f"Sparse field {sparse_field!r} not found in schema")
+        self._sparse_field = sparse_field
         self._reranker = reranker
         self._rerank_field = rerank_field
         self._searcher = searcher
@@ -170,6 +207,11 @@ class HybridSearcher:
         rrf_k: int = 60,
         vector_k: int = 10,
         rerank_top_n: int | None = None,
+        *,
+        sparse_vector: Any = None,
+        sparse_k: int | None = None,
+        sparse_weight: float = 0.5,
+        sparse_top_terms: int | None = None,
         **kwargs: Any,
     ) -> list[HybridResult]:
         """Run a hybrid search and return fused results.
@@ -190,6 +232,18 @@ class HybridSearcher:
                 (only when a reranker is set). Defaults to ``limit``. The
                 fusion stage retrieves ``max(limit, rerank_top_n)``
                 candidates; the final list is cut to ``limit``.
+            sparse_vector: Optional query sparse vector (any form accepted
+                by :func:`whoosh_modern.sparse.to_sparse_dict`), searched in
+                ``sparse_field`` and fused as a third list. Needs
+                ``sparse_field``.
+            sparse_k: Number of sparse results retrieved before fusion.
+                Defaults to ``vector_k``.
+            sparse_weight: Weight of the normalized sparse score in
+                ``"weighted"`` mode, added to
+                ``alpha * bm25 + (1 - alpha) * vector``. RRF gives the
+                sparse list the same weight as the others.
+            sparse_top_terms: Keep only the heaviest query terms of
+                ``sparse_vector`` (bounds the query cost).
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -198,11 +252,23 @@ class HybridSearcher:
 
         Raises:
             ValueError: If ``method`` is not ``"weighted"`` or ``"rrf"``.
-            ValueError: If ``alpha`` is not in ``[0, 1]``.
+            ValueError: If ``alpha`` is not in ``[0, 1]``, ``sparse_weight``
+                is negative, or ``sparse_vector`` is given without
+                ``sparse_field``.
         """
-        return self._run(
-            query, query_vector, limit, alpha, method, rrf_k, vector_k, rerank_top_n, kwargs
-        ).results
+        options = _Options(
+            limit,
+            alpha,
+            method,
+            rrf_k,
+            vector_k,
+            rerank_top_n,
+            sparse_vector,
+            sparse_k,
+            sparse_weight,
+            sparse_top_terms,
+        )
+        return self._run(query, query_vector, options, kwargs).results
 
     def explain(
         self,
@@ -215,6 +281,11 @@ class HybridSearcher:
         rrf_k: int = 60,
         vector_k: int = 10,
         rerank_top_n: int | None = None,
+        *,
+        sparse_vector: Any = None,
+        sparse_k: int | None = None,
+        sparse_weight: float = 0.5,
+        sparse_top_terms: int | None = None,
         **kwargs: Any,
     ) -> SearchExplanation:
         """Explain how one document scores and ranks in :meth:`search`.
@@ -236,6 +307,10 @@ class HybridSearcher:
             rrf_k: Same as :meth:`search`.
             vector_k: Same as :meth:`search`.
             rerank_top_n: Same as :meth:`search`.
+            sparse_vector: Same as :meth:`search`.
+            sparse_k: Same as :meth:`search`.
+            sparse_weight: Same as :meth:`search`.
+            sparse_top_terms: Same as :meth:`search`.
             **kwargs: Same as :meth:`search`.
 
         Returns:
@@ -252,12 +327,23 @@ class HybridSearcher:
         if docnum is None or not 0 <= docnum < self._searcher.doc_count_all():
             raise ValueError(f"Unknown document {doc_id!r}")
 
-        trace = self._run(
-            query, query_vector, limit, alpha, method, rrf_k, vector_k, rerank_top_n, kwargs
+        options = _Options(
+            limit,
+            alpha,
+            method,
+            rrf_k,
+            vector_k,
+            rerank_top_n,
+            sparse_vector,
+            sparse_k,
+            sparse_weight,
+            sparse_top_terms,
         )
+        trace = self._run(query, query_vector, options, kwargs)
         key: Any = docnum if trace.by_docnum else doc_id
         bm25 = trace.bm25.get(key)
         vector = trace.vector.get(key)
+        sparse = trace.sparse.get(key)
         final = next((r for r in trace.results if r.doc_id == doc_id), None)
 
         explanation = SearchExplanation(
@@ -275,8 +361,13 @@ class HybridSearcher:
             explanation.vector = StageScore(
                 score=vector[0] if vector else 0.0, rank=vector[1] if vector else None
             )
+        if trace.sparse_ran:
+            explanation.sparse = StageScore(
+                score=sparse[0] if sparse else 0.0, rank=sparse[1] if sparse else None
+            )
+        if trace.vector_ran or trace.sparse_ran:
             score, parts = self._fusion_parts(
-                bm25 or (0.0, -1), vector or (0.0, -1), trace.norms, alpha, method, rrf_k
+                bm25 or _ABSENT, vector or _ABSENT, sparse or _ABSENT, trace.norms, options
             )
             explanation.fusion = FusionExplanation(method=method, score=score, **parts)
         if self._reranker is not None:
@@ -293,19 +384,20 @@ class HybridSearcher:
         self,
         query: str | Any,
         query_vector: Sequence[float] | None,
-        limit: int,
-        alpha: float,
-        method: str,
-        rrf_k: int,
-        vector_k: int,
-        rerank_top_n: int | None,
+        options: _Options,
         kwargs: dict[str, Any],
     ) -> _Trace:
         """Run the search pipeline and keep each stage's scores."""
+        method, alpha, limit = options.method, options.alpha, options.limit
+        rerank_top_n, vector_k = options.rerank_top_n, options.vector_k
         if method not in ("weighted", "rrf"):
             raise ValueError(f"Unknown fusion method: {method!r}")
         if not (0.0 <= alpha <= 1.0):
             raise ValueError(f"alpha must be in [0, 1], got {alpha}")
+        if options.sparse_weight < 0:
+            raise ValueError(f"sparse_weight must be >= 0, got {options.sparse_weight}")
+        if options.sparse_vector is not None and self._sparse_field is None:
+            raise ValueError("sparse_vector needs a HybridSearcher built with sparse_field")
 
         parsed_query = parse_query(query, self._searcher.schema)
         expansion: ExpansionExplanation | None = None
@@ -338,11 +430,20 @@ class HybridSearcher:
             for rank, hit in enumerate(self._vector_provider.search(query_vector, k=vector_k)):
                 vector[hit.doc_id] = (hit.score, rank)
 
-        norms = ((0.0, 1.0), (0.0, 1.0))
-        if method == "weighted":
-            norms = (self._normalize(bm25.values()), self._normalize(vector.values()))
+        sparse: dict[Any, tuple[float, int]] = {}
+        sparse_ran = options.sparse_vector is not None
+        if sparse_ran:
+            sparse = self._sparse_scores(options, by_docnum, kwargs)
 
-        fused_results = self._fuse(bm25, vector, by_docnum, norms, fetch, alpha, method, rrf_k)
+        norms: _Norms = (_UNIT, _UNIT, _UNIT)
+        if method == "weighted":
+            norms = (
+                self._normalize(bm25.values()),
+                self._normalize(vector.values()),
+                self._normalize(sparse.values()),
+            )
+
+        fused_results = self._fuse(bm25, vector, sparse, by_docnum, norms, fetch, options)
         trace = _Trace(
             parsed_query=parsed_query,
             expansion=expansion,
@@ -350,6 +451,8 @@ class HybridSearcher:
             vector_ran=vector_ran,
             bm25=bm25,
             vector=vector,
+            sparse=sparse,
+            sparse_ran=sparse_ran,
             norms=norms,
             fused={r.doc_id: (r.score, r.rank) for r in fused_results},
             results=fused_results,
@@ -360,6 +463,25 @@ class HybridSearcher:
                 query_text, fused_results, limit, rerank_top_n, trace.reranked
             )
         return trace
+
+    def _sparse_scores(
+        self, options: _Options, by_docnum: bool, kwargs: dict[str, Any]
+    ) -> dict[Any, tuple[float, int]]:
+        """Run the sparse query and return key -> (dot product, rank)."""
+        from whoosh_modern.sparse import SparseQuery
+
+        assert self._sparse_field is not None
+        query = SparseQuery(
+            self._sparse_field, options.sparse_vector, top_terms=options.sparse_top_terms
+        )
+        k = options.vector_k if options.sparse_k is None else options.sparse_k
+        restrictions = {key: kwargs[key] for key in ("filter", "mask") if key in kwargs}
+        scores: dict[Any, tuple[float, int]] = {}
+        for rank, hit in enumerate(self._searcher.search(query, limit=k, **restrictions)):
+            key = hit.docnum if by_docnum else self._doc_id_for(hit.docnum)
+            if key is not None:
+                scores[key] = (float(hit.score) if hit.score is not None else 0.0, rank)
+        return scores
 
     def _apply_rerank(
         self,
@@ -399,23 +521,26 @@ class HybridSearcher:
         self,
         bm25: tuple[float, int],
         vector: tuple[float, int],
-        norms: tuple[tuple[float, float], tuple[float, float]],
-        alpha: float,
-        method: str,
-        rrf_k: int,
+        sparse: tuple[float, int],
+        norms: _Norms,
+        options: _Options,
     ) -> tuple[float, dict[str, Any]]:
         """Return a document's fused score and the parts it is made of.
 
-        ``bm25`` and ``vector`` are ``(score, rank)``; a rank of -1 means the
-        document is not in that list.
+        ``bm25``, ``vector`` and ``sparse`` are ``(score, rank)``; a rank of
+        -1 means the document is not in that list.
         """
         (bm25_score, bm25_rank), (vector_score, vector_rank) = bm25, vector
-        if method == "rrf":
-            lexical = 1.0 / (rrf_k + bm25_rank) if bm25_rank >= 0 else 0.0
-            semantic = 1.0 / (rrf_k + vector_rank) if vector_rank >= 0 else 0.0
-            parts: dict[str, Any] = {"params": {"rrf_k": rrf_k}}
+        sparse_score, sparse_rank = sparse
+        if options.method == "rrf":
+            k = options.rrf_k
+            lexical = 1.0 / (k + bm25_rank) if bm25_rank >= 0 else 0.0
+            semantic = 1.0 / (k + vector_rank) if vector_rank >= 0 else 0.0
+            learned = 1.0 / (k + sparse_rank) if sparse_rank >= 0 else 0.0
+            parts: dict[str, Any] = {"params": {"rrf_k": k}}
         else:
-            (bm25_min, bm25_max), (vec_min, vec_max) = norms
+            alpha = options.alpha
+            (bm25_min, bm25_max), (vec_min, vec_max), (sp_min, sp_max) = norms
             bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
             vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
             lexical = alpha * bm25_norm
@@ -429,27 +554,35 @@ class HybridSearcher:
                 "lexical_norm": bm25_norm,
                 "vector_norm": vector_norm,
             }
+            learned = 0.0
+            if options.sparse_vector is not None:
+                sparse_norm = self._min_max_scale(sparse_score, sp_min, sp_max)
+                learned = options.sparse_weight * sparse_norm
+                parts["params"]["sparse_weight"] = options.sparse_weight
+                parts["params"]["sparse_range"] = (sp_min, sp_max)
+                parts["sparse_norm"] = sparse_norm
         parts["lexical_part"] = lexical
         parts["vector_part"] = semantic
-        return lexical + semantic, parts
+        parts["sparse_part"] = learned
+        return lexical + semantic + learned, parts
 
     def _fuse(
         self,
         bm25: dict[Any, tuple[float, int]],
         vector: dict[Any, tuple[float, int]],
+        sparse: dict[Any, tuple[float, int]],
         by_docnum: bool,
-        norms: tuple[tuple[float, float], tuple[float, float]],
+        norms: _Norms,
         limit: int,
-        alpha: float,
-        method: str,
-        rrf_k: int,
+        options: _Options,
     ) -> list[HybridResult]:
         """Fuse score maps keyed by docnum (native column) or by doc_id."""
         scored: list[tuple[float, Any, float, float]] = []
-        for key in set(bm25) | set(vector):
-            bm25_entry = bm25.get(key, (0.0, -1))
-            vector_entry = vector.get(key, (0.0, -1))
-            score, _ = self._fusion_parts(bm25_entry, vector_entry, norms, alpha, method, rrf_k)
+        for key in set(bm25) | set(vector) | set(sparse):
+            bm25_entry = bm25.get(key, _ABSENT)
+            vector_entry = vector.get(key, _ABSENT)
+            sparse_entry = sparse.get(key, _ABSENT)
+            score, _ = self._fusion_parts(bm25_entry, vector_entry, sparse_entry, norms, options)
             scored.append((score, key, bm25_entry[0], vector_entry[0]))
 
         # Ties are broken by key so the order does not depend on set order;
