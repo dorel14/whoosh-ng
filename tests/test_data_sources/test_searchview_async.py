@@ -96,8 +96,8 @@ class TestAsyncSource:
                 await view.areindex()
             await view.abuild(str(tmp_path / "ix"))
             assert await view.areindex() == 5
-        # same add_document semantics as the sync reindex: documents duplicate
-        assert open_dir(str(tmp_path / "ix")).doc_count() == 10
+        # a full reindex replaces the documents: no duplicate
+        assert open_dir(str(tmp_path / "ix")).doc_count() == 5
 
     async def test_strict_validation_failure(self, tmp_path: Path) -> None:
         class BadValues:

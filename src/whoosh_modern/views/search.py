@@ -23,6 +23,7 @@ from whoosh.index import create_in, exists_in, open_dir
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 from whoosh.middleware.wrappers import MiddlewareWriter
+from whoosh.query import Every
 from whoosh_modern.data_sources._async_bridge import close_async_iterator, iter_async_batches
 from whoosh_modern.data_sources.changes import ChangeEventDataSource
 from whoosh_modern.exceptions import SchemaDriftError, SchemaMismatchError, ValidationError
@@ -296,7 +297,7 @@ class SearchView:
         assert self._index is not None
 
         # Populate index
-        with self._middleware_writer(self._index.writer()) as writer:
+        with self._rebuild_writer(self._index) as writer:
             for doc in self.source.iter_documents():
                 prepared = self._coerce_doc(doc, schema)
                 if prepared is not None:
@@ -445,7 +446,7 @@ class SearchView:
         self._quality.reset()
 
         count = 0
-        with self._middleware_writer(self._index.writer()) as writer:
+        with self._rebuild_writer(self._index) as writer:
             for doc in self.source.iter_documents():
                 prepared = self._coerce_doc(doc, schema)
                 if prepared is not None:
@@ -622,7 +623,7 @@ class SearchView:
             return written
 
         async with (
-            _WriterThread(lambda: self._middleware_writer(index.writer())) as wt,
+            _WriterThread(lambda: self._rebuild_writer(index)) as wt,
             aclosing(iter_async_batches(self.source, _ASYNC_BATCH_SIZE)) as batches,
         ):
             async for batch in batches:
@@ -911,6 +912,25 @@ class SearchView:
         context.document = prepared
         context = MiddlewareChain(list(self.middleware)).run_before("before_index", context)
         return context.document if context.document is not None else prepared
+
+    def _rebuild_writer(self, index: Any) -> MiddlewareWriter:
+        """Open a middleware writer that replaces every document of ``index``.
+
+        A full build or reindex writes the whole source again: the documents
+        already in the index are deleted in the same write, so a rebuild does
+        not duplicate them and drops those gone from the source. Cancelling
+        the write keeps the previous documents.
+
+        Args:
+            index: The index to rewrite.
+
+        Returns:
+            The wrapping :class:`~whoosh.middleware.wrappers.MiddlewareWriter`.
+        """
+        writer = index.writer()
+        if index.doc_count():
+            writer.delete_by_query(Every())
+        return self._middleware_writer(writer)
 
     def _middleware_writer(self, writer: Any) -> MiddlewareWriter:
         """Wrap a writer so documents go through the middleware chain.
