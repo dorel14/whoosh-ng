@@ -342,4 +342,5 @@ asyncio.run(main())
 `arefresh` follows the same watermark rule as `refresh`: the next sync starts
 after the highest `incremental_field` value seen. A source given as an
 `AsyncEngine` must not be used on another event loop at the same time; see
-[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route.
+[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route, and
+[Async SQLAlchemy source](../modern/data-sources-async.md) for the source itself.

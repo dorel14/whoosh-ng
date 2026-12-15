@@ -200,6 +200,10 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
+Voir [Source SQLAlchemy asynchrone](../modern/data-sources-async.md) pour le
+streaming et la pagination par cl�, la contre-pression et les chiffres du
+benchmark.
+
 ### Indexer une source async avec `aindex`
 
 `aindex` diffuse une source asynchrone vers un index avec une mémoire bornée :

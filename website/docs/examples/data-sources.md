@@ -221,6 +221,9 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
+See [Async SQLAlchemy source](../modern/data-sources-async.md) for streaming vs
+keyset reads, backpressure and benchmark numbers.
+
 ### Indexing an async source with `aindex`
 
 `aindex` streams an async source into an index with bounded memory: a producer
