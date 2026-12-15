@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 from whoosh.index import Index
+from whoosh.query import Query
 from whoosh.writing import SegmentWriter
 from whoosh_modern.indexing.changes import Change, ChangeStats
 
@@ -394,6 +395,46 @@ class BatchIndexWriter:
             count += len(sub)
             self._after_subbatch(len(sub))
         return count
+
+    def delete_by_term(self, field: str, value: Any) -> int:
+        """Delete every document holding ``value`` as a term of ``field``.
+
+        Documents written earlier through this writer are committed first so
+        that they can be matched.
+
+        Args:
+            field: An indexed field of the schema.
+            value: The term text (for a non-text field, its indexed value).
+
+        Returns:
+            The number of documents deleted.
+        """
+        from whoosh.query import Term
+
+        return self.delete_by_query(Term(field, value))
+
+    def delete_by_query(self, query: Query | str) -> int:
+        """Delete every document matching ``query``.
+
+        Documents written earlier through this writer are committed first so
+        that they can be matched.
+
+        Args:
+            query: A ``whoosh.query.Query``, or a query string parsed against
+                the schema (searched in every ``TEXT`` field, all terms
+                required).
+
+        Returns:
+            The number of documents deleted.
+        """
+        from whoosh_modern.searching.parsing import parse_query
+
+        self._flush_buffer()
+        self._flush_pending()
+        parsed = parse_query(query, self._index.schema)
+        deleted = int(self._open_writer().delete_by_query(parsed))
+        self._after_subbatch(0)
+        return deleted
 
     def apply_changes(self, changes: Iterable[Change]) -> ChangeStats:
         """Apply a stream of add/update/delete operations.
