@@ -62,6 +62,7 @@ class SearchApplication:
         searcher: Any | None = None,
         fields: dict[str, Any] | None = None,
         on_schema_change: str = "error",
+        vector_provider: Any | None = None,
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -96,6 +97,10 @@ class SearchApplication:
             on_schema_change: What to do when an existing index was built with a
                 different schema: ``"error"`` (default, raises
                 :class:`SchemaMismatchError`), ``"rebuild"``, ``"warn"`` or ``"ignore"``.
+            vector_provider: Optional :class:`whoosh.vector.base.VectorProvider`.
+                :meth:`build` fills it with the stored embedding vectors of the
+                index (documents need a stored id field), and
+                :meth:`hybrid_search` fuses it with the text search.
         """
         self._source = source
         self._fields = fields
@@ -109,6 +114,7 @@ class SearchApplication:
         self._dictionary_stem_overrides = DictionaryStemOverride(dictionary_stem_overrides)
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
+        self._vector_provider = vector_provider
         self._config = config
         self._searcher = self._resolve_searcher_config(searcher)
         # Searcher kept open so returned Results stay usable; refreshed when
@@ -170,6 +176,11 @@ class SearchApplication:
         if self._index is None:
             raise RuntimeError("Call build() before accessing the index")
         return self._index
+
+    @property
+    def vector_provider(self) -> Any | None:
+        """Return the vector provider used by :meth:`hybrid_search`, if any."""
+        return self._vector_provider
 
     @property
     def language_detector(self) -> LanguageDetector | None:
@@ -271,8 +282,73 @@ class SearchApplication:
         # with the analyzers the documents were indexed with.
         self._schema = index.schema
         self._view = view
+        self._fill_vector_provider(index)
 
         return self
+
+    def _id_field(self) -> str:
+        """Return the stored field that identifies a document (default ``id``)."""
+        data_source = getattr(self._config, "data_source", None)
+        return getattr(data_source, "id_field", None) or "id"
+
+    def _vector_field(self) -> str:
+        """Return the field holding the document embedding."""
+        embedding = getattr(self._config, "embedding", None)
+        return getattr(embedding, "target_field", None) or "embedding"
+
+    def _fill_vector_provider(self, index: Index) -> None:
+        """Load the stored embedding vectors of ``index`` into the vector provider.
+
+        Documents without a stored id or vector are skipped.
+        """
+        provider = self._vector_provider
+        if provider is None:
+            return
+        id_field, vector_field = self._id_field(), self._vector_field()
+        pairs: list[tuple[str, Any]] = []
+        with index.searcher() as searcher:
+            for stored in searcher.all_stored_fields():
+                if stored.get(id_field) is not None and stored.get(vector_field) is not None:
+                    pairs.append((str(stored[id_field]), stored[vector_field]))
+        if pairs:
+            provider.add(pairs)
+
+    def hybrid_search(
+        self,
+        query: Any,
+        *,
+        query_vector: Sequence[float] | None = None,
+        **kwargs: Any,
+    ) -> Any:
+        """Search the text index and the vector provider, and fuse both rankings.
+
+        Args:
+            query: Query string or Query object, as for :meth:`search`.
+            query_vector: Vector of the query. Defaults to the embedding of the
+                query string when an embedding provider is set.
+            **kwargs: Passed on to
+                :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
+                (``limit``, ``alpha``, ``method``, ...).
+
+        Returns:
+            The list of ``HybridResult``.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called, or no vector
+                provider is configured.
+        """
+        if self._index is None:
+            raise RuntimeError("Call build() before searching")
+        if self._vector_provider is None:
+            raise RuntimeError("hybrid_search needs a vector provider (config 'vector' section)")
+        from whoosh_modern.searching.hybrid import HybridSearcher
+
+        if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
+            query_vector = self._embedding_provider.embed(query)
+        hybrid = HybridSearcher(
+            self._current_searcher(), self._vector_provider, id_field=self._id_field()
+        )
+        return hybrid.search(query, query_vector=query_vector, **kwargs)
 
     def _field_overrides(self) -> dict[str, Any] | None:
         """Return the field types that win over schema inference.

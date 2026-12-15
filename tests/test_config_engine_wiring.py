@@ -1,0 +1,99 @@
+"""Tests that ``ConfigEngine.build()`` wires the engines into a working application."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from whoosh_modern.config.engine import ConfigEngine
+from whoosh_modern.config.engines import embedding as embedding_module
+
+
+class _FakeEmbedder:
+    """Deterministic 3-d embedder: cats and dogs point in different directions."""
+
+    dimension = 3
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def embed(self, text: str) -> list[float]:
+        self.calls += 1
+        lowered = text.lower()
+        return [float("cat" in lowered), float("dog" in lowered), 0.1]
+
+    def embed_batch(self, texts: list[str]) -> list[list[float]]:
+        return [self.embed(t) for t in texts]
+
+
+@pytest.fixture
+def csv_path(tmp_path: Path) -> Path:
+    path = tmp_path / "docs.csv"
+    path.write_text(
+        "id,title,content\n1,a,the cat sleeps\n2,b,the dog barks\n3,c,a cat and a dog\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.fixture
+def embedder(monkeypatch: pytest.MonkeyPatch) -> _FakeEmbedder:
+    fake = _FakeEmbedder()
+    monkeypatch.setattr(embedding_module.EmbeddingEngine, "build", lambda self: fake)
+    return fake
+
+
+def _config(tmp_path: Path, csv_path: Path, **extra: Any) -> dict[str, Any]:
+    return {
+        "data_source": {"type": "csv", "path": str(csv_path), "id_field": "id"},
+        "storage": {"type": "file", "path": str(tmp_path / "index")},
+        "fields": {
+            "id": {"type": "id", "stored": True},
+            "content": {"type": "text", "stored": True},
+        },
+        "embedding": {"provider": "onnx"},
+        **extra,
+    }
+
+
+def _build(config: dict[str, Any]) -> Any:
+    (Path(config["storage"]["path"])).mkdir(parents=True, exist_ok=True)
+    engine = ConfigEngine()
+    engine.merge(config)
+    return engine.build().build()
+
+
+class TestVectorEngineWiring:
+    def test_no_vector_block_means_no_provider(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path))
+        assert app.vector_provider is None
+        with pytest.raises(RuntimeError, match="vector provider"):
+            app.hybrid_search("cat")
+
+    def test_provider_is_filled_and_used(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path, vector={"provider": "numpy"}))
+        provider = app.vector_provider
+        assert provider is not None
+        hits = provider.search([1.0, 0.0, 0.1], k=3)
+        assert {h.doc_id for h in hits} == {"1", "2", "3"}
+
+        # A text query for "dog" and a query vector pointing at "cat": the
+        # fused ranking contains documents from both sides.
+        results = app.hybrid_search("dog", limit=3, query_vector=[1.0, 0.0, 0.1])
+        ids = [r.doc_id for r in results]
+        assert "2" in ids
+        assert "1" in ids
+
+    def test_query_vector_defaults_to_embedding_of_query(
+        self, tmp_path: Path, csv_path: Path, embedder: _FakeEmbedder
+    ) -> None:
+        app = _build(_config(tmp_path, csv_path, vector={"provider": "numpy"}))
+        before = embedder.calls
+        app.hybrid_search("cat", limit=3)
+        assert embedder.calls == before + 1
