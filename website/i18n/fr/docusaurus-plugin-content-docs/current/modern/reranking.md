@@ -158,6 +158,16 @@ with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
 
 Réglez `rerank_top_n` au nombre de candidats que le reranker doit lire. Les résultats au-delà ne sont pas reclassés.
 
+### Écarter les candidats faibles
+
+Passez `rerank_min_score=<float>` à `search()` ou `explain()` pour écarter les candidats reclassés dont le score du reranker est inférieur à cette valeur. Les candidats non reclassés (sans texte dans `rerank_field`, ou au-delà de `rerank_top_n`) sont conservés. L'échelle des scores dépend du modèle : choisissez le seuil d'après des scores réels.
+
+```python
+results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_score=0.0)
+```
+
+`HybridSearcher.search()` et `explain()` acceptent aussi `group="or"` et `fields=[...]` pour les requêtes texte (défaut : `"and"` sur tous les champs `TEXT`).
+
 ## Écrire votre propre reranker
 
 Héritez de `BaseReranker` et implémentez `score()`. Cette méthode reçoit la requête et une séquence de textes de documents, et doit renvoyer un float par document, dans le même ordre que l'entrée. Plus la valeur est élevée, plus le document est pertinent.

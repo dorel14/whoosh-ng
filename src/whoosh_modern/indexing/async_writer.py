@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any, TypeVar
 
 from whoosh.index import Index
+from whoosh.query import Query
 from whoosh_modern.data_sources._async_bridge import iter_async_batches
 from whoosh_modern.indexing.batch_writer import BatchIndexWriter
 from whoosh_modern.indexing.changes import Change, ChangeStats
@@ -103,6 +104,29 @@ class AsyncBatchIndexWriter:
             Number of delete operations issued.
         """
         return await self._call(self._writer.delete_batch, list(ids))
+
+    async def adelete_by_term(self, field: str, value: Any) -> int:
+        """Delete documents holding ``value`` as a term of ``field``.
+
+        Args:
+            field: An indexed field of the schema.
+            value: The term text.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return await self._call(self._writer.delete_by_term, field, value)
+
+    async def adelete_by_query(self, query: Query | str) -> int:
+        """Delete documents matching a query.
+
+        Args:
+            query: A ``Query``, or a query string parsed against the schema.
+
+        Returns:
+            Number of documents deleted.
+        """
+        return await self._call(self._writer.delete_by_query, query)
 
     async def aapply_changes(self, changes: Iterable[Change]) -> ChangeStats:
         """Apply add/update/delete changes.

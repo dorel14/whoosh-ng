@@ -99,6 +99,18 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 
 A `ValueError` is raised if no valid unique field is available when an update or delete is requested.
 
+## Deleting by term or query
+
+`delete_by_term(field, value)` and `delete_by_query(query)` delete every matching document and return how many were deleted. `query` is a `whoosh.query.Query` or a query string (parsed against the schema, searched in every `TEXT` field, all terms required). Neither needs a unique field. Documents added earlier through the same writer are committed first so they can match.
+
+```python
+with BatchIndexWriter(ix) as writer:
+    n = writer.delete_by_term("tag", "obsolete")
+    m = writer.delete_by_query("red shoes")
+```
+
+The async writer has `adelete_by_term` and `adelete_by_query`.
+
 ## Committing without closing
 
 `writer.commit()` writes the buffered documents and commits them: new searchers see them, and a later `cancel()` keeps them. The writer stays open and keeps its counters.

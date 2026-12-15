@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorProvider
@@ -74,6 +74,9 @@ class _Options:
     sparse_k: int | None
     sparse_weight: float
     sparse_top_terms: int | None
+    fields: Sequence[str] | None = None
+    group: Literal["and", "or"] = "and"
+    rerank_min_score: float | None = None
 
 
 @dataclass
@@ -212,6 +215,9 @@ class HybridSearcher:
         sparse_k: int | None = None,
         sparse_weight: float = 0.5,
         sparse_top_terms: int | None = None,
+        fields: Sequence[str] | None = None,
+        group: Literal["and", "or"] = "and",
+        rerank_min_score: float | None = None,
         **kwargs: Any,
     ) -> list[HybridResult]:
         """Run a hybrid search and return fused results.
@@ -244,6 +250,14 @@ class HybridSearcher:
                 sparse list the same weight as the others.
             sparse_top_terms: Keep only the heaviest query terms of
                 ``sparse_vector`` (bounds the query cost).
+            fields: Fields searched by the unprefixed terms of a query
+                string; default every TEXT field.
+            group: ``"and"`` (default) or ``"or"``: how the terms of a query
+                string combine.
+            rerank_min_score: Drop the reranked candidates whose reranker
+                score is below this value (only when a reranker is set).
+                Candidates that were not reranked (no text in
+                ``rerank_field``, or beyond ``rerank_top_n``) are kept.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -267,6 +281,9 @@ class HybridSearcher:
             sparse_k,
             sparse_weight,
             sparse_top_terms,
+            fields,
+            group,
+            rerank_min_score,
         )
         return self._run(query, query_vector, options, kwargs).results
 
@@ -286,6 +303,9 @@ class HybridSearcher:
         sparse_k: int | None = None,
         sparse_weight: float = 0.5,
         sparse_top_terms: int | None = None,
+        fields: Sequence[str] | None = None,
+        group: Literal["and", "or"] = "and",
+        rerank_min_score: float | None = None,
         **kwargs: Any,
     ) -> SearchExplanation:
         """Explain how one document scores and ranks in :meth:`search`.
@@ -311,6 +331,9 @@ class HybridSearcher:
             sparse_k: Same as :meth:`search`.
             sparse_weight: Same as :meth:`search`.
             sparse_top_terms: Same as :meth:`search`.
+            fields: Same as :meth:`search`.
+            group: Same as :meth:`search`.
+            rerank_min_score: Same as :meth:`search`.
             **kwargs: Same as :meth:`search`.
 
         Returns:
@@ -338,6 +361,9 @@ class HybridSearcher:
             sparse_k,
             sparse_weight,
             sparse_top_terms,
+            fields,
+            group,
+            rerank_min_score,
         )
         trace = self._run(query, query_vector, options, kwargs)
         key: Any = docnum if trace.by_docnum else doc_id
@@ -399,7 +425,9 @@ class HybridSearcher:
         if options.sparse_vector is not None and self._sparse_field is None:
             raise ValueError("sparse_vector needs a HybridSearcher built with sparse_field")
 
-        parsed_query = parse_query(query, self._searcher.schema)
+        parsed_query = parse_query(
+            query, self._searcher.schema, fields=options.fields, group=options.group
+        )
         expansion: ExpansionExplanation | None = None
         if self._query_expander is not None:
             parsed_query, expansion = self._query_expander.expand_query(
@@ -460,7 +488,12 @@ class HybridSearcher:
         if self._reranker is not None:
             query_text = query if isinstance(query, str) else str(query)
             trace.results = self._apply_rerank(
-                query_text, fused_results, limit, rerank_top_n, trace.reranked
+                query_text,
+                fused_results,
+                limit,
+                rerank_top_n,
+                trace.reranked,
+                options.rerank_min_score,
             )
         return trace
 
@@ -490,12 +523,14 @@ class HybridSearcher:
         limit: int,
         rerank_top_n: int | None,
         reranked_ids: set[str] | None = None,
+        min_score: float | None = None,
     ) -> list[HybridResult]:
         """Reorder the top fused candidates with the reranker.
 
         Candidates without text in ``rerank_field`` (and those beyond
         ``rerank_top_n``) keep fused order after the reranked ones. The ids
-        of the reranked candidates are added to ``reranked_ids``.
+        of the reranked candidates are added to ``reranked_ids``. Reranked
+        candidates scoring below ``min_score`` are dropped.
         """
         if self._reranker is None:
             return fused
@@ -509,9 +544,11 @@ class HybridSearcher:
             for index, score in self._reranker.rerank(query_text, texts):
                 item = with_text[index]
                 item.score = float(score)
-                reordered.append(item)
                 if reranked_ids is not None:
                     reranked_ids.add(item.doc_id)
+                if min_score is not None and item.score < min_score:
+                    continue
+                reordered.append(item)
         final = (reordered + without_text + tail)[:limit]
         for i, result in enumerate(final):
             result.rank = i

@@ -210,7 +210,7 @@ result = pipeline.execute(my_operation)
 - **`RetryMiddleware`**: Retries failed operations with exponential or linear
   backoff, with optional jitter.
 - **`LoggingMiddleware`**: Logs execution time and errors.
-- **`CacheMiddleware`**: Caches results keyed by operation name and arguments.
+- **`CacheMiddleware`** (deprecated, use `whoosh_modern.cache`): Caches results keyed by operation name and arguments.
   Exposes `stats` property and `clear()` method.
 
 ## SearchView

@@ -143,10 +143,14 @@ Lève `ValueError` si aucune source de données n'a été fournie.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Recherche dans l'index.
+
+- `group` (requêtes texte) : `"and"` (défaut) exige que tous les termes correspondent ; `"or"` accepte n'importe quel terme et classe plus haut les documents qui en contiennent davantage.
+- `fields` (requêtes texte) : les champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`.
 
 - Si `query` est une chaîne, elle est analysée en utilisant `QueryParser` avec le premier champ du schéma comme champ par défaut.
 - Lorsqu'une configuration `searcher` a été fournie lors de la construction ou via `config`, l'index est ouvert avec le modèle de pondération configuré. Sinon, le searcher Whoosh par défaut est utilisé.

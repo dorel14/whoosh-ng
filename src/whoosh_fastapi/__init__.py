@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
+from whoosh.middleware.context import MiddlewareContext
 from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh.util.async_utils import run_sync
 
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 
     class SearchRequest(BaseModel):
@@ -54,6 +55,10 @@ try:
             explain: Attach to each hit the explanation of its score and
                 rank (``SearchExplanation.to_dict()``); ignored when facets,
                 filters or aggregations are asked.
+            fields: Fields searched by the unprefixed terms of ``q``; default
+                every TEXT field. Each must be a field of the schema.
+            group: ``"and"`` (default, every term must match) or ``"or"``
+                (any term matches).
         """
 
         q: str
@@ -64,6 +69,8 @@ try:
         disjunctive: bool = True
         aggs: dict[str, Any] = Field(default_factory=dict)
         explain: bool = False
+        fields: list[str] | None = None
+        group: Literal["and", "or"] = "and"
 
     class SearchResponse(BaseModel):
         """Response model for search endpoint.
@@ -167,6 +174,8 @@ try:
         *,
         offset: int = 0,
         explain: bool = False,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
         **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
@@ -184,6 +193,8 @@ try:
             offset: Number of top hits to skip.
             explain: Add an ``explanation`` key to each hit
                 (``SearchExplanation.to_dict()``).
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -194,7 +205,7 @@ try:
 
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
-            parsed_query = parse_query(query, index.schema)
+            parsed_query = parse_query(query, index.schema, fields=fields, group=group)
             if offset:
                 # The searcher has no offset: collect offset + limit and skip.
                 kwargs["limit"] = kwargs.get("limit", 10) + offset
@@ -254,6 +265,32 @@ try:
                 status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
             )
 
+    def _check_fields(index: Index, fields: list[str] | None) -> None:
+        """Reject an empty ``fields`` list, or one naming a field that cannot be searched.
+
+        A field must exist in the schema (dynamic fields included) and be
+        indexed: a ``STORED`` field has no postings to search.
+        """
+        if fields is None:
+            return
+        if not fields:
+            raise HTTPException(status_code=422, detail="fields must not be empty")
+        schema = index.schema
+        invalid = []
+        for name in fields:
+            try:
+                field_type = schema[name]
+            except KeyError:
+                invalid.append(name)
+                continue
+            if not getattr(field_type, "indexed", True):
+                invalid.append(name)
+        if invalid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown or non-searchable field(s): {', '.join(invalid)}",
+            )
+
     #: Largest accepted ``offset`` (deep pages cost offset + limit hits).
     MAX_OFFSET = 10_000
 
@@ -287,6 +324,8 @@ try:
         disjunctive: bool = True,
         aggs: dict[str, Any] | None = None,
         timelimit: float | None = None,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
     ) -> dict[str, Any]:
         """Run a search with facet counts and aggregations.
 
@@ -303,6 +342,8 @@ try:
                 under a ``TimeLimitCollector``; the facet recounts and the
                 aggregations check the deadline before they start, so the
                 worker stops at the next step once it has passed.
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
 
         Returns:
             ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
@@ -318,6 +359,7 @@ try:
         from whoosh_modern.facets import FacetManager
         from whoosh_modern.searching.aggregations import aggregations_from_dict
         from whoosh_modern.searching.faceted import faceted_search
+        from whoosh_modern.searching.parsing import parse_query
 
         try:
             built = aggregations_from_dict(aggs or {})
@@ -331,7 +373,7 @@ try:
             try:
                 results = faceted_search(
                     searcher,
-                    query,
+                    parse_query(query, index.schema, fields=fields, group=group),
                     facets=facets or [],
                     filters=filters,
                     facet_manager=FacetManager(index.schema),
@@ -420,6 +462,8 @@ try:
         auth: Callable[..., Any] | None = None,
         max_limit: int = 100,
         search_timeout: float | None = 10.0,
+        metrics: bool = False,
+        metrics_registry: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -438,6 +482,17 @@ try:
                 whoosh ``TimeLimitCollector`` and an outer ``asyncio`` timeout.
                 On expiry the response is HTTP 504 ``search_timeout``; partial
                 results are never returned.
+            metrics: Expose Prometheus metrics at ``GET /metrics`` (root of
+                the app, not under ``prefix``; guarded by ``auth``) and count
+                the successful searches (``whoosh_searches_total``,
+                ``whoosh_search_duration_seconds``). Needs
+                ``pip install whoosh-ng[metrics]``.
+            metrics_registry: Prometheus registry to use; default the
+                ``prometheus_client`` global registry.
+
+        Raises:
+            ImportError: If ``metrics`` is true and ``prometheus_client`` is
+                not installed.
 
         Search and suggest errors use the shape
         ``{"error": {"code": ..., "message": ...}}``: 400 ``invalid_query``,
@@ -464,6 +519,26 @@ try:
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
+        metrics_mw: Any = None
+        if metrics:
+            try:
+                from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
+            except ImportError as exc:
+                raise ImportError(
+                    "create_app(metrics=True) requires prometheus-client. "
+                    "Install with: pip install whoosh-ng[metrics]"
+                ) from exc
+            from whoosh.middleware.metrics import PrometheusMiddleware
+
+            registry = REGISTRY if metrics_registry is None else metrics_registry
+            # Raises ImportError naming the ``metrics`` extra when missing.
+            metrics_mw = PrometheusMiddleware(registry)
+
+            @app.get("/metrics", include_in_schema=False, dependencies=guard)
+            async def metrics_endpoint() -> Response:
+                """Prometheus text exposition of the registry."""
+                return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
         @app.get(f"{prefix}/health", response_model=HealthResponse)
         async def health_check() -> dict[str, str]:
             """Health check endpoint.
@@ -481,15 +556,29 @@ try:
             description: Executes a search query against the configured Whoosh-NG
                 index and returns matching documents with scores and total count.
             """
+            if metrics_mw is None:
+                return await _search(request)
+            context = MiddlewareContext("search")
+            context = metrics_mw.before_search(context)
+            result = await _search(request)
+            if not isinstance(result, JSONResponse):  # error responses are not counted
+                metrics_mw.after_search(context)
+            return result
+
+        async def _search(request: SearchRequest) -> Any:
+            """Validate and run a search request."""
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
             _check_offset(request.offset)
+            _check_fields(index, request.fields)
             if request.facets or request.filters or request.aggs:
                 return await _faceted_endpoint(request)
             kwargs: dict[str, Any] = {
                 "limit": request.limit,
                 "offset": request.offset,
                 "explain": request.explain,
+                "fields": request.fields,
+                "group": request.group,
             }
             try:
                 if search_timeout is None:
@@ -525,6 +614,8 @@ try:
                 disjunctive=request.disjunctive,
                 aggs=request.aggs,
                 timelimit=search_timeout,
+                fields=request.fields,
+                group=request.group,
             )
             try:
                 if search_timeout is None:
