@@ -151,3 +151,10 @@ def test_load_qrels_beir(tmp_path: Path) -> None:
     path.write_text("1\td1\t1\n2\td2\tgrade\n", encoding="utf-8")
     with pytest.raises(ValueError, match="not a number"):
         load_qrels(path)
+
+
+def test_load_qrels_bad_first_grade_is_not_a_header(tmp_path: Path) -> None:
+    path = tmp_path / "qrels.tsv"
+    path.write_text("q1 d1 high\nq1 d2 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="grade 'high' is not a number"):
+        load_qrels(path)
