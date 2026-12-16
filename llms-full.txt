@@ -16592,6 +16592,7 @@ that is not a bucket, or an invalid aggregation answers
 - All blocking calls run off the event loop via `run_sync`.
 - Each worker thread keeps one open searcher (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposed as `app.state.searchers`), refreshed when the index changes and closed at shutdown. Searchers are not thread-safe, so they are never shared between threads. On Windows, call `app.state.searchers.close()` before deleting the index directory if the app is not shut down; after `close()` the app can no longer search (`RuntimeError`).
 - Use `BufferedWriter` for high-throughput indexing via POST.
+- `create_app(index, application=app)` also mounts `POST /hybrid-search` (BM25 + vector fusion with per-hit explanation); see [Hybrid Search](/modern/hybrid-search).
 - `WhooshFastAPI` class offers per-endpoint registration for custom integrations.
 
 ## WebSocket autocomplete
@@ -20651,6 +20652,159 @@ Aggregations always follow the query and **all** filters, whatever
 - [Provider Integration](/modern/provider-integration) — Full pipeline guide
 
 
+## DOCUMENT: Hybrid Search
+
+# Hybrid Search
+
+> **Module:** `whoosh_modern.searching.hybrid`, `whoosh_fastapi`
+
+Hybrid search runs a keyword search (BM25) and a vector search side by side, then fuses the two rankings into one. Keywords find exact terms, names and codes; vectors find documents that mean the same thing with other words. Together they cover both cases.
+
+```
+query ──► BM25 search ──────┐
+                            ├─► fusion (weighted or rrf) ──► [reranker] ──► results
+query ──► embedding ──► vector search ┘
+```
+
+## From Python
+
+`SearchApplication.hybrid_search()` needs a vector provider. It embeds the query string when an embedding provider is set, or takes your own `query_vector`.
+
+```yaml
+vector:
+  provider: numpy          # filled with the stored embeddings at build()
+
+embedding:
+  provider: fastembed
+  model: BAAI/bge-small-en-v1.5
+  source_field: content
+  target_field: embedding
+```
+
+```python
+from whoosh_modern import SearchApplication
+
+app = SearchApplication(source=source, storage=storage, config=config)
+app.build()
+
+results = app.hybrid_search("python search", limit=5, alpha=0.4, method="weighted")
+for r in results:
+    print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
+```
+
+| Option | Meaning |
+|---|---|
+| `limit` | Number of fused hits. |
+| `method` | `"weighted"` (default): `alpha * bm25 + (1 - alpha) * vector` on min-max normalized scores. `"rrf"`: Reciprocal Rank Fusion, `sum(1 / (k + rank))`, which ignores score scales. |
+| `alpha` | Weight of the text score in `"weighted"` mode, between 0 (vector only) and 1 (BM25 only). |
+| `rrf_k` | Constant `k` of RRF (default 60). |
+| `fields`, `group` | Fields searched by the unprefixed terms of the query, and `"and"` / `"or"` combination of the terms. |
+| `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
+| `query_vector` | Your own query vector instead of the embedding of the query. |
+
+To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication.hybrid_search()` does not configure a reranker by itself.
+
+### Explaining the hits
+
+`app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
+
+## Over HTTP
+
+Pass the built application to `create_app()` and the route `POST {prefix}/hybrid-search` appears. Without `application=`, the route does not exist (404) and nothing else changes.
+
+```python
+from whoosh_fastapi import create_app
+
+api = create_app(app.index, application=app, auth=require_token)
+```
+
+The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behaviour as `/search`.
+
+### Request
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `q` | string | required | Not empty, at most 1000 characters. |
+| `query_vector` | list of floats | none | Required when the application has no embedding provider. |
+| `limit` | int | 10 | Between 1 and `max_limit`. |
+| `alpha` | float | 0.5 | Between 0 and 1. |
+| `method` | `"weighted"` or `"rrf"` | `"weighted"` | |
+| `fields` | list of strings | all TEXT fields | Each must be an indexed field of the schema. |
+| `group` | `"and"` or `"or"` | `"and"` | |
+| `expand` | bool or null | null | Null follows the configured default. |
+| `explain` | bool | false | Attach the full explanation to each hit. |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/hybrid-search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 2, "method": "rrf", "explain": true}'
+```
+
+### Response
+
+```json
+{
+  "hits": [
+    {
+      "id": "doc1",
+      "score": 0.0327,
+      "rank": 0,
+      "bm25_score": 1.82,
+      "vector_score": 1.0,
+      "fields": {"id": "doc1", "title": "python search"},
+      "explanation": {
+        "query": "python search",
+        "doc_id": "doc1",
+        "score": 0.0327,
+        "rank": 0,
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {
+          "method": "rrf",
+          "score": 0.0327,
+          "lexical_part": 0.0164,
+          "vector_part": 0.0164,
+          "params": {"rrf_k": 60}
+        },
+        "rerank": null,
+        "lexical_tree": {"...": "BM25F score tree"}
+      }
+    }
+  ],
+  "total": 1,
+  "limit": 2,
+  "method": "rrf"
+}
+```
+
+`score` is the fused score and `rank` is 0-based. A hit found by one list only has a score of 0 and no rank (`null`) in the explanation of the other list. With `"weighted"`, `fusion` also gives `lexical_norm`, `vector_norm`, and in `params` the `alpha` and the score ranges used for normalization. `rerank` is `null` unless a reranker ran.
+
+### Errors
+
+Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validation errors (FastAPI's `{"detail": ...}`).
+
+| Status | Code | Cause |
+|---|---|---|
+| 422 | (detail) | Empty `q`, bad `method`, `alpha` outside `[0, 1]`, bad `group`, `limit` outside `1..max_limit`, empty `query_vector` or `fields`, unknown or non-indexed field. |
+| 400 | `vector_search_unavailable` | The application has no vector provider. |
+| 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
+| 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
+| 503 | `index_unavailable` | The application is not built. |
+| 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
+| 500 | `internal_error` | Unexpected error (logged, never returned). |
+
+## BM25 vs hybrid
+
+Whether hybrid beats BM25 depends on the data and the embedding model, so measure it on your own queries with [Relevance Evaluation](./evaluation.md). A measured example is in `benchmark/results/sparse_scifact.json`: BEIR SciFact, BM25 against SPLADE and the fusion of both (a sparse learned model, not a dense one; see [Sparse retrieval](./sparse-retrieval.md)). Reproduce it with `benchmark/sparse_scifact_benchmark.py`. The dense BM25 + vector comparison script is `benchmark/hybrid_search_benchmark.py`.
+
+## See also
+
+- [Vector Search](./vector.md): vector providers and `HybridSearcher`
+- [Reranking](./reranking.md): re-score the fused candidates
+- [Search Application](./search-application.md): the application that owns the providers
+- [FastAPI example](/examples/fastapi-search): the other routes of the HTTP app
+
+
 ## DOCUMENT: Linguistics
 
 # Synonyms & Linguistics
@@ -24131,6 +24285,7 @@ reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=Tr
 ## See Also
 
 - [Vector Search](./vector.md) — Vector providers and hybrid search
+- [Hybrid Search](./hybrid-search.md) — The `/hybrid-search` endpoint and per-hit explanations
 - [Embeddings](./embeddings.md) — Embedding providers and models
 - [Relevance Evaluation](./evaluation.md) — Measure nDCG, MRR and latency with and without a reranker
 
@@ -24537,6 +24692,7 @@ Expected improvement: parallel throughput vs single provider (benchmark on your 
 - [Middleware Pipeline](/modern/middleware-pipeline) — Cross-cutting indexing and search hooks
 - [Linguistics](/modern/linguistics) — Language detection and synonym expansion
 - [Provider Integration](/modern/provider-integration) — End-to-end pipeline guide
+- [Hybrid Search](./hybrid-search.md) — `hybrid_search()` options and the `POST /hybrid-search` endpoint
 - [Auto-Indexing](/modern/auto-indexing) — Schema discovery and data-source driven indexing
 
 
@@ -26145,6 +26301,7 @@ For optimal vector search performance:
 - [Reranking](./reranking.md) — Re-score search results with a cross-encoder
 - [Relevance Evaluation](./evaluation.md) — Measure precision, recall, MRR and nDCG
 - [Hybrid Search](/modern/search-application) — BM25 + vector fusion
+- [Hybrid Search guide and HTTP endpoint](./hybrid-search.md) — `hybrid_search`, `POST /hybrid-search`, explanations
 - [Storage Providers](/modern/storage-providers) — Persisting vector indexes
 - [Configuration Engine](/modern/configuration-engine) — Typed configuration surface
 
@@ -40823,6 +40980,7 @@ l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
 - Tous les appels bloquants s'exécutent hors boucle d'événements via `run_sync`.
 - Chaque thread de travail garde un searcher ouvert (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposé dans `app.state.searchers`), rafraîchi quand l'index change et fermé à l'arrêt. Un searcher n'est pas thread-safe, il n'est donc jamais partagé entre threads. Sous Windows, appelez `app.state.searchers.close()` avant de supprimer le dossier de l'index si l'application n'est pas arrêtée ; après `close()`, l'application ne peut plus chercher (`RuntimeError`).
 - Utilisez `BufferedWriter` pour l'indexation en masse.
+- `create_app(index, application=app)` monte aussi `POST /hybrid-search` (fusion BM25 + vecteurs avec explication par résultat) ; voir [Recherche hybride](/modern/hybrid-search).
 - `WhooshFastAPI` classe offre une enregistrement par endpoint pour les intégrations personnalisées.
 
 ## Sécurité
@@ -45783,6 +45941,159 @@ l'[exemple e-commerce](../examples/ecommerce-search.md).
 - [Provider Integration](/modern/provider-integration) — Guide du pipeline complet
 
 
+## DOCUMENT (FR): Hybrid Search
+
+# Recherche hybride
+
+> **Module :** `whoosh_modern.searching.hybrid`, `whoosh_fastapi`
+
+La recherche hybride lance une recherche par mots-clés (BM25) et une recherche vectorielle, puis fusionne les deux classements en un seul. Les mots-clés trouvent les termes exacts, les noms et les codes ; les vecteurs trouvent les documents qui disent la même chose avec d'autres mots. Ensemble, ils couvrent les deux cas.
+
+```
+requête ──► recherche BM25 ───────┐
+                                  ├─► fusion (weighted ou rrf) ──► [reranker] ──► résultats
+requête ──► embedding ──► recherche vectorielle ┘
+```
+
+## Depuis Python
+
+`SearchApplication.hybrid_search()` a besoin d'un fournisseur de vecteurs. Elle calcule l'embedding de la requête si un fournisseur d'embedding est configuré, ou prend votre propre `query_vector`.
+
+```yaml
+vector:
+  provider: numpy          # rempli avec les embeddings stockés au build()
+
+embedding:
+  provider: fastembed
+  model: BAAI/bge-small-en-v1.5
+  source_field: content
+  target_field: embedding
+```
+
+```python
+from whoosh_modern import SearchApplication
+
+app = SearchApplication(source=source, storage=storage, config=config)
+app.build()
+
+results = app.hybrid_search("python search", limit=5, alpha=0.4, method="weighted")
+for r in results:
+    print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
+```
+
+| Option | Rôle |
+|---|---|
+| `limit` | Nombre de résultats fusionnés. |
+| `method` | `"weighted"` (défaut) : `alpha * bm25 + (1 - alpha) * vector` sur des scores normalisés min-max. `"rrf"` : Reciprocal Rank Fusion, `sum(1 / (k + rang))`, qui ignore l'échelle des scores. |
+| `alpha` | Poids du score texte en mode `"weighted"`, de 0 (vecteur seul) à 1 (BM25 seul). |
+| `rrf_k` | Constante `k` de RRF (60 par défaut). |
+| `fields`, `group` | Champs cherchés par les termes sans préfixe, et combinaison `"and"` / `"or"` des termes. |
+| `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
+| `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
+
+Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication.hybrid_search()` ne configure pas de reranker elle-même.
+
+### Expliquer les résultats
+
+`app.hybrid_search_explained(query, **options)` prend les mêmes arguments et renvoie des paires `(HybridResult, SearchExplanation)` en une seule passe de recherche. Chaque `SearchExplanation` contient le score et le rang texte (BM25), l'arbre de score BM25F, le score et le rang vectoriel, la fusion avec la part de chaque liste, et l'étape du reranker s'il y en a eu un. `to_dict()` donne des données JSON simples. Pour expliquer un seul document, utilisez `HybridSearcher.explain()` (voir [Recherche vectorielle](./vector.md)).
+
+## Via HTTP
+
+Passez l'application construite à `create_app()` : la route `POST {prefix}/hybrid-search` apparaît. Sans `application=`, la route n'existe pas (404) et rien d'autre ne change.
+
+```python
+from whoosh_fastapi import create_app
+
+api = create_app(app.index, application=app, auth=require_token)
+```
+
+La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` et `metrics`.
+
+### Requête
+
+| Champ | Type | Défaut | Remarques |
+|---|---|---|---|
+| `q` | chaîne | obligatoire | Non vide, 1000 caractères au plus. |
+| `query_vector` | liste de flottants | aucun | Obligatoire si l'application n'a pas de fournisseur d'embedding. |
+| `limit` | entier | 10 | Entre 1 et `max_limit`. |
+| `alpha` | flottant | 0.5 | Entre 0 et 1. |
+| `method` | `"weighted"` ou `"rrf"` | `"weighted"` | |
+| `fields` | liste de chaînes | tous les champs TEXT | Chacun doit être un champ indexé du schéma. |
+| `group` | `"and"` ou `"or"` | `"and"` | |
+| `expand` | booléen ou null | null | Null suit la valeur par défaut configurée. |
+| `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/hybrid-search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 2, "method": "rrf", "explain": true}'
+```
+
+### Réponse
+
+```json
+{
+  "hits": [
+    {
+      "id": "doc1",
+      "score": 0.0327,
+      "rank": 0,
+      "bm25_score": 1.82,
+      "vector_score": 1.0,
+      "fields": {"id": "doc1", "title": "python search"},
+      "explanation": {
+        "query": "python search",
+        "doc_id": "doc1",
+        "score": 0.0327,
+        "rank": 0,
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {
+          "method": "rrf",
+          "score": 0.0327,
+          "lexical_part": 0.0164,
+          "vector_part": 0.0164,
+          "params": {"rrf_k": 60}
+        },
+        "rerank": null,
+        "lexical_tree": {"...": "arbre de score BM25F"}
+      }
+    }
+  ],
+  "total": 1,
+  "limit": 2,
+  "method": "rrf"
+}
+```
+
+`score` est le score fusionné et `rank` commence à 0. Un résultat trouvé par une seule liste a un score de 0 et aucun rang (`null`) dans l'explication de l'autre liste. En mode `"weighted"`, `fusion` donne aussi `lexical_norm`, `vector_norm`, et dans `params` la valeur d'`alpha` et les bornes de normalisation. `rerank` vaut `null` tant qu'aucun reranker n'a tourné.
+
+### Erreurs
+
+Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les erreurs de validation (`{"detail": ...}` de FastAPI).
+
+| Statut | Code | Cause |
+|---|---|---|
+| 422 | (detail) | `q` vide, `method` invalide, `alpha` hors de `[0, 1]`, `group` invalide, `limit` hors de `1..max_limit`, `query_vector` ou `fields` vide, champ inconnu ou non indexé. |
+| 400 | `vector_search_unavailable` | L'application n'a pas de fournisseur de vecteurs. |
+| 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
+| 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
+| 503 | `index_unavailable` | L'application n'est pas construite. |
+| 504 | `search_timeout` | La recherche a dépassé `search_timeout`. La recherche texte s'arrête à l'échéance (vérifiée aussi après l'embedding de la requête) : le thread ne continue pas inutilement ; la recherche vectorielle et un embedding déjà lancés vont à leur terme. |
+| 500 | `internal_error` | Erreur inattendue (journalisée, jamais renvoyée). |
+
+## BM25 ou hybride
+
+L'avantage de l'hybride dépend des données et du modèle d'embedding : mesurez-le sur vos propres requêtes avec l'[évaluation de pertinence](./evaluation.md). Un exemple mesuré se trouve dans `benchmark/results/sparse_scifact.json` : BEIR SciFact, BM25 contre SPLADE et la fusion des deux (un modèle parcimonieux appris, pas un modèle dense ; voir [Recherche parcimonieuse](./sparse-retrieval.md)). Reproduisez-le avec `benchmark/sparse_scifact_benchmark.py`. Le script de comparaison BM25 + vecteurs denses est `benchmark/hybrid_search_benchmark.py`.
+
+## Voir aussi
+
+- [Recherche vectorielle](./vector.md) : fournisseurs de vecteurs et `HybridSearcher`
+- [Reranking](./reranking.md) : re-scorer les candidats fusionnés
+- [Search Application](./search-application.md) : l'application qui porte les fournisseurs
+- [Exemple FastAPI](/examples/fastapi-search) : les autres routes de l'application HTTP
+
+
 ## DOCUMENT (FR): Linguistics
 
 # Synonymes & Linguistique
@@ -49071,6 +49382,7 @@ reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=Tr
 ## Voir aussi
 
 - [Recherche vectorielle](./vector.md) — Providers vectoriels et recherche hybride
+- [Recherche hybride](./hybrid-search.md) — La route `/hybrid-search` et les explications par résultat
 - [Embeddings](./embeddings.md) — Providers et modèles d'embeddings
 - [Évaluation de la pertinence](./evaluation.md) — Mesurer nDCG, MRR et latence avec et sans reranker
 
@@ -49474,6 +49786,7 @@ Amélioration attendue : throughput parallèle vs provider unique (à mesurer su
 
 - [SearchView](/examples/search-view) — Vue de bas niveau avec rafraîchissement, réindexation et validation
 - [Fournisseurs de stockage](/modern/storage-providers) — Backends de stockage enfichables
+- [Recherche hybride](./hybrid-search.md) — Options de `hybrid_search()` et route `POST /hybrid-search`
 - [Pipeline de middleware](/modern/middleware-pipeline) — Hooks d'indexation et de recherche transverses
 - [Linguistique](/modern/linguistics) — Détection de langue et expansion de synonymes
 - [Intégration des providers](/modern/provider-integration) — Guide de pipeline de bout en bout
@@ -51068,6 +51381,7 @@ Pour des performances de recherche vectorielle optimales :
 - [Embeddings](/modern/embeddings) — Providers d'embeddings et configuration
 - [Reranking](./reranking.md) — Re-scorer les résultats de recherche avec un cross-encoder
 - [Évaluation de la pertinence](./evaluation.md) — Mesurer precision, recall, MRR et nDCG
+- [Recherche hybride](./hybrid-search.md) — `hybrid_search`, `POST /hybrid-search`, explications
 - [Recherche hybride](/modern/search-application) — Fusion BM25 + vectorielle
 - [Stockage](/modern/storage-providers) — Persistance des indexes vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Interface de configuration typée
