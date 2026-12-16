@@ -192,6 +192,7 @@ that is not a bucket, or an invalid aggregation answers
 - All blocking calls run off the event loop via `run_sync`.
 - Each worker thread keeps one open searcher (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposed as `app.state.searchers`), refreshed when the index changes and closed at shutdown. Searchers are not thread-safe, so they are never shared between threads. On Windows, call `app.state.searchers.close()` before deleting the index directory if the app is not shut down; after `close()` the app can no longer search (`RuntimeError`).
 - Use `BufferedWriter` for high-throughput indexing via POST.
+- `create_app(index, application=app)` also mounts `POST /hybrid-search` (BM25 + vector fusion with per-hit explanation); see [Hybrid Search](/modern/hybrid-search).
 - `WhooshFastAPI` class offers per-endpoint registration for custom integrations.
 
 ## WebSocket autocomplete

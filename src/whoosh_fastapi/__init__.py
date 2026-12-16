@@ -1,6 +1,6 @@
 """FastAPI plugin for Whoosh-NG.
 
-Provides HTTP endpoints for search, autocomplete, suggest, health, and metrics,
+Provides HTTP endpoints for search, hybrid search, autocomplete, suggest, health, and metrics,
 and (:func:`create_hub_app`) a multi-index search over a
 :class:`~whoosh_modern.searching.hub.SearchHub`.
 All blocking core calls are executed off the event loop via
@@ -13,7 +13,7 @@ message pointing to ``pip install whoosh-ng[api]``. This keeps the core
 ``whoosh``/``whoosh_modern`` packages free of mandatory ASG/HTTP dependencies.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -90,6 +90,54 @@ try:
         offset: int
         facets: dict[str, dict[str, int]] | None = None
         aggregations: dict[str, Any] | None = None
+
+    class HybridSearchRequest(BaseModel):
+        """Request model for the hybrid search endpoint.
+
+        Attributes:
+            q: The query text (required, not empty). It is also embedded to
+                get the query vector when ``query_vector`` is not given.
+            query_vector: Vector of the query; needed when the application has
+                no embedding provider.
+            limit: Maximum number of hits.
+            alpha: Weight of the text score in ``"weighted"`` fusion, in
+                ``[0, 1]``.
+            method: Fusion method, ``"weighted"`` or ``"rrf"``.
+            fields: Fields searched by the unprefixed terms of ``q``; each
+                must be an indexed field of the schema.
+            group: ``"and"`` (every term must match) or ``"or"``.
+            expand: Expand the text query (needs a ``query_expansion`` block);
+                ``None`` follows the configured default.
+            explain: Attach to each hit its full composite explanation
+                (``SearchExplanation.to_dict()``).
+        """
+
+        q: str = Field(min_length=1)
+        query_vector: list[float] | None = Field(default=None, min_length=1)
+        limit: int = 10
+        alpha: float = Field(default=0.5, ge=0.0, le=1.0)
+        method: Literal["weighted", "rrf"] = "weighted"
+        fields: list[str] | None = None
+        group: Literal["and", "or"] = "and"
+        expand: bool | None = None
+        explain: bool = False
+
+    class HybridSearchResponse(BaseModel):
+        """Response model for the hybrid search endpoint.
+
+        Attributes:
+            hits: Hits, best first: ``id``, ``score`` (fused), ``rank``
+                (0-based), ``bm25_score``, ``vector_score``, ``fields`` and,
+                with ``explain``, ``explanation``.
+            total: Number of hits returned.
+            limit: Maximum number of hits requested.
+            method: The fusion method used.
+        """
+
+        hits: list[dict[str, Any]]
+        total: int
+        limit: int
+        method: str
 
     class MultiSearchRequest(BaseModel):
         """Request model for the multi-index search endpoint.
@@ -385,41 +433,7 @@ try:
                 raise InvalidFacetRequestError(str(exc)) from None
             return results.to_dict()
 
-    class _DeadlineSearcher:
-        """Searcher proxy that stops each search step once a deadline passed.
-
-        ``search()`` runs under a ``TimeLimitCollector`` for the time left;
-        ``docs_for_query()`` (used by aggregations) checks the deadline first.
-        """
-
-        def __init__(self, searcher: Any, deadline: float, timeout_error: type) -> None:
-            self._searcher = searcher
-            self._deadline = deadline
-            self._timeout_error = timeout_error
-
-        def _left(self) -> float:
-            import time
-
-            left = self._deadline - time.monotonic()
-            if left <= 0:
-                raise self._timeout_error()
-            return left
-
-        def search(self, q: Any, **kwargs: Any) -> Any:
-            from whoosh.collectors import TimeLimitCollector
-
-            collector = TimeLimitCollector(
-                self._searcher.collector(**kwargs), self._left(), use_alarm=False
-            )
-            self._searcher.search_with_collector(q, collector)
-            return collector.results()
-
-        def docs_for_query(self, q: Any) -> Any:
-            self._left()
-            return self._searcher.docs_for_query(q)
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._searcher, name)
+    from whoosh_modern.searching.deadline import DeadlineSearcher as _DeadlineSearcher
 
     def _error_code(exc: BaseException) -> tuple[int, str, str]:
         """Return the HTTP status, code and public message of a core exception."""
@@ -454,6 +468,29 @@ try:
             logger.error("%s: %s", message, exc)
         return _error(status, code, message)
 
+    def _run_hybrid(
+        application: Any, request: HybridSearchRequest, kwargs: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Run a hybrid search and return JSON-ready hits (with explanations if asked)."""
+        if request.explain:
+            pairs = application.hybrid_search_explained(request.q, **kwargs)
+        else:
+            pairs = [(r, None) for r in application.hybrid_search(request.q, **kwargs)]
+        hits: list[dict[str, Any]] = []
+        for result, explanation in pairs:
+            hit: dict[str, Any] = {
+                "id": result.doc_id,
+                "score": result.score,
+                "rank": result.rank,
+                "bm25_score": result.bm25_score,
+                "vector_score": result.vector_score,
+                "fields": result.fields,
+            }
+            if explanation is not None:
+                hit["explanation"] = explanation.to_dict()
+            hits.append(hit)
+        return hits
+
     def create_app(
         index: Index,
         *,
@@ -464,6 +501,7 @@ try:
         search_timeout: float | None = 10.0,
         metrics: bool = False,
         metrics_registry: Any = None,
+        application: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -489,6 +527,11 @@ try:
                 ``pip install whoosh-ng[metrics]``.
             metrics_registry: Prometheus registry to use; default the
                 ``prometheus_client`` global registry.
+            application: Optional built
+                :class:`~whoosh_modern.application.SearchApplication`. When
+                given, ``POST {prefix}/hybrid-search`` is mounted (same
+                ``auth``, ``max_limit``, ``search_timeout`` and ``metrics``
+                as ``/search``). Without it the route does not exist (404).
 
         Raises:
             ImportError: If ``metrics`` is true and ``prometheus_client`` is
@@ -499,6 +542,9 @@ try:
         503 ``index_unavailable`` / ``index_locked``, 504 ``search_timeout``,
         500 ``internal_error`` (details are logged, never returned).
         Auth and validation errors keep FastAPI's ``{"detail": ...}`` shape.
+        ``/hybrid-search`` adds 400 ``vector_search_unavailable`` (the
+        application has no vector provider) and 400 ``query_vector_required``
+        (no ``query_vector`` and no embedding provider).
 
         Returns:
             A configured FastAPI application with search, autocomplete,
@@ -632,6 +678,81 @@ try:
                 "facets": out["facets"],
                 "aggregations": out["aggregations"],
             }
+
+        if application is not None:
+
+            @app.post(
+                f"{prefix}/hybrid-search", response_model=HybridSearchResponse, dependencies=guard
+            )
+            async def hybrid_search_endpoint(request: HybridSearchRequest) -> Any:
+                """Hybrid search endpoint.
+
+                summary: Hybrid search
+                description: Fuses the text (BM25) and vector rankings of the
+                    SearchApplication, optionally with the full explanation of
+                    each hit.
+                """
+                if metrics_mw is None:
+                    return await _hybrid(request)
+                context = MiddlewareContext("search")
+                context = metrics_mw.before_search(context)
+                result = await _hybrid(request)
+                if not isinstance(result, JSONResponse):  # error responses are not counted
+                    metrics_mw.after_search(context)
+                return result
+
+            async def _hybrid(request: HybridSearchRequest) -> Any:
+                """Validate and run a hybrid search request."""
+                _check_query(request.q)
+                _check_limit(request.limit, max_limit)
+                if application.vector_provider is None:
+                    return _error(
+                        400,
+                        "vector_search_unavailable",
+                        "Hybrid search needs a vector provider",
+                    )
+                if request.query_vector is None and not application.can_embed:
+                    return _error(
+                        400,
+                        "query_vector_required",
+                        "Give query_vector: the application has no embedding provider",
+                    )
+                try:
+                    _check_fields(application.index, request.fields)
+                except RuntimeError:  # index not built yet
+                    return _error(503, "index_unavailable", "Index unavailable")
+                kwargs: dict[str, Any] = {
+                    "timelimit": search_timeout,
+                    "query_vector": request.query_vector,
+                    "limit": request.limit,
+                    "alpha": request.alpha,
+                    "method": request.method,
+                    "fields": request.fields,
+                    "group": request.group,
+                }
+                if request.expand is not None:
+                    kwargs["expand"] = request.expand
+                try:
+                    call = run_sync(_run_hybrid, application, request, kwargs)
+                    if search_timeout is None:
+                        hits = await call
+                    else:
+                        # The inner deadline (timelimit) normally stops the worker
+                        # first; the grace keeps the outer timeout as a backstop.
+                        hits = await asyncio.wait_for(call, timeout=search_timeout + _TIMEOUT_GRACE)
+                except ValueError as exc:  # e.g. a query_vector of the wrong size
+                    logger.info("Invalid hybrid search request: %s", exc)
+                    return _error(400, "invalid_request", "Invalid request")
+                except RuntimeError:
+                    return _error(503, "index_unavailable", "Index unavailable")
+                except Exception as exc:
+                    return _map_exception(exc)
+                return {
+                    "hits": hits,
+                    "total": len(hits),
+                    "limit": request.limit,
+                    "method": request.method,
+                }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
         async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
@@ -867,6 +988,8 @@ __all__ = [
     "MultiSearchRequest",
     "MultiSearchResponse",
     "IndexesResponse",
+    "HybridSearchRequest",
+    "HybridSearchResponse",
     "SearchRequest",
     "SearchResponse",
     "AutocompleteResponse",

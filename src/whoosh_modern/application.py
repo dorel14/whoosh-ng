@@ -377,6 +377,8 @@ class SearchApplication:
                 :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
                 (``limit``, ``alpha``, ``method``, ...). ``expand=True`` expands
                 the text query when a ``query_expansion`` block is configured.
+                ``timelimit=seconds`` gives the search a time budget: the text
+                search stops with ``whoosh.searching.TimeLimit`` once it is spent.
 
         Returns:
             The list of ``HybridResult``.
@@ -385,25 +387,73 @@ class SearchApplication:
             RuntimeError: If ``build()`` has not been called, or no vector
                 provider is configured.
         """
+        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        return hybrid.search(query, query_vector=query_vector, **kwargs)
+
+    def hybrid_search_explained(
+        self,
+        query: Any,
+        *,
+        query_vector: Sequence[float] | None = None,
+        **kwargs: Any,
+    ) -> list[tuple[Any, Any]]:
+        """Run :meth:`hybrid_search` and explain every result, in one search pass.
+
+        Args:
+            query: Query string or Query object.
+            query_vector: Vector of the query, as for :meth:`hybrid_search`.
+            **kwargs: As for :meth:`hybrid_search`.
+
+        Returns:
+            ``(HybridResult, SearchExplanation)`` pairs, best first.
+
+        Raises:
+            RuntimeError: If ``build()`` has not been called, or no vector
+                provider is configured.
+        """
+        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        return hybrid.search_explained(query, query_vector=query_vector, **kwargs)
+
+    @property
+    def can_embed(self) -> bool:
+        """Whether a query string can be turned into a vector (embedding provider set)."""
+        return self._embedding_provider is not None
+
+    def _prepare_hybrid(
+        self, query: Any, query_vector: Sequence[float] | None, kwargs: dict[str, Any]
+    ) -> tuple[Any, Sequence[float] | None, dict[str, Any]]:
+        """Build the HybridSearcher and resolve the query vector and options."""
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if self._vector_provider is None:
             raise RuntimeError("hybrid_search needs a vector provider (config 'vector' section)")
         from whoosh_modern.searching.hybrid import HybridSearcher
 
+        kwargs = dict(kwargs)
+        timelimit = kwargs.pop("timelimit", None)
+        searcher: Any = self._current_searcher()
+        if timelimit is not None:
+            import time
+
+            from whoosh_modern.searching.deadline import DeadlineSearcher
+
+            searcher = DeadlineSearcher(searcher, time.monotonic() + timelimit)
         if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
             query_vector = self._embedding_provider.embed(query)
+        if timelimit is not None:
+            searcher.check()  # the embedding may have used the whole budget
         expansion = self._expansion
         expander = None
         if expansion is not None and kwargs.pop("expand", expansion.default):
             expander = expansion.expander
+        kwargs.pop("expand", None)
         hybrid = HybridSearcher(
-            self._current_searcher(),
+            searcher,
             self._vector_provider,
             id_field=self._id_field(),
             query_expander=expander,
         )
-        return hybrid.search(query, query_vector=query_vector, **kwargs)
+        return hybrid, query_vector, kwargs
 
     def _field_overrides(self) -> dict[str, Any] | None:
         """Return the field types that win over schema inference.

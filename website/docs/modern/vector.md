@@ -161,5 +161,6 @@ For optimal vector search performance:
 - [Reranking](./reranking.md) — Re-score search results with a cross-encoder
 - [Relevance Evaluation](./evaluation.md) — Measure precision, recall, MRR and nDCG
 - [Hybrid Search](/modern/search-application) — BM25 + vector fusion
+- [Hybrid Search guide and HTTP endpoint](./hybrid-search.md) — `hybrid_search`, `POST /hybrid-search`, explanations
 - [Storage Providers](/modern/storage-providers) — Persisting vector indexes
 - [Configuration Engine](/modern/configuration-engine) — Typed configuration surface

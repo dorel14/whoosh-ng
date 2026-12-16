@@ -285,5 +285,6 @@ reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=Tr
 ## Voir aussi
 
 - [Recherche vectorielle](./vector.md) — Providers vectoriels et recherche hybride
+- [Recherche hybride](./hybrid-search.md) — La route `/hybrid-search` et les explications par résultat
 - [Embeddings](./embeddings.md) — Providers et modèles d'embeddings
 - [Évaluation de la pertinence](./evaluation.md) — Mesurer nDCG, MRR et latence avec et sans reranker
