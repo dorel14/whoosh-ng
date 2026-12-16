@@ -183,7 +183,7 @@ class DataSourceConfigModel(BaseModel):
         for name, value in super().__repr_args__():
             if name == "query" and isinstance(value, str):
                 value = redact(value[:50])
-            elif isinstance(value, (str, dict)):
+            elif isinstance(value, str | dict):
                 value = redact(value)
             yield name, value
 

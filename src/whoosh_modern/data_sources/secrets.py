@@ -108,7 +108,7 @@ def redact(value: Any) -> Any:
             k: MASK if is_sensitive_key(k) and v is not None else redact(v)
             for k, v in value.items()
         }
-    if isinstance(value, (list, tuple, set, frozenset)):
+    if isinstance(value, list | tuple | set | frozenset):
         return type(value)(redact(v) for v in value)
     return value
 
