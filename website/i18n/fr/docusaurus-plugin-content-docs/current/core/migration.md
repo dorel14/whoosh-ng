@@ -9,6 +9,13 @@ Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Wh
 
 > **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
 
+## Mise à jour depuis la 7.0.x
+
+Corrections de bugs qui changent le comportement sur un index existant :
+
+- **Une reconstruction complète remplace le contenu de l'index.** `SearchView.build()`, `reindex()`, `abuild()`, `areindex()` et `SearchApplication.build()` ajoutaient de nouveau tous les documents de la source à un index existant : un second build dupliquait tous les documents et gardait ceux supprimés de la source. Ils remplacent maintenant le contenu, et les anciens segments sont supprimés au commit. Si vous comptiez sur un second `build()` pour ajouter des documents, utilisez `refresh()` ou le `BatchIndexWriter`.
+- **Les colonnes décimales donnent un champ float.** La découverte de schéma donnait un `NUMERIC` entier à une colonne dont les valeurs échantillonnées sont des `float` ou des `Decimal` (par exemple une colonne SQL `numeric(10, 2)`) : `1.50` était indexé `1`. Une telle colonne donne maintenant `NUMERIC(float)`. Un index construit avant à partir d'une telle colonne ne correspond plus au schéma découvert : `build()` lève `SchemaMismatchError` par défaut. Reconstruisez-le avec `on_schema_change="rebuild"`, ou gardez l'ancien type avec une surcharge (`fields={"price": NUMERIC(int)}`).
+
 ## Passer à la 7.0
 
 ### Changement cassant : requêtes multi-termes classées

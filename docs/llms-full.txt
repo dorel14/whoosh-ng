@@ -13042,7 +13042,14 @@ explicit ledger of debt, and each sprint chips away at it.
 
 This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
 
-> **Target release**: 7.0.0. See [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 7.0.0. See [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading from 7.0.x
+
+Bug fixes that change behaviour on an existing index:
+
+- **A full rebuild replaces the index content.** `SearchView.build()`, `reindex()`, `abuild()`, `areindex()` and `SearchApplication.build()` used to add every source document again to an existing index, so a second build duplicated all documents and kept those deleted from the source. They now replace the content, and the old segments are removed at commit. If you relied on a second `build()` to append, use `refresh()` or the `BatchIndexWriter` instead.
+- **Fractional columns give a float field.** Schema discovery gave an integer `NUMERIC` to a column whose sampled values are `float` or `Decimal` (for example a SQL `numeric(10, 2)` column), so `1.50` was indexed as `1`. Such a column now gives `NUMERIC(float)`. An index built earlier from such a column no longer matches the discovered schema: `build()` raises `SchemaMismatchError` by default. Rebuild it with `on_schema_change="rebuild"`, or keep the old type with an override (`fields={"price": NUMERIC(int)}`).
 
 ## Upgrading to 7.0
 
@@ -15504,6 +15511,9 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
+See [Async SQLAlchemy source](../modern/data-sources-async.md) for streaming vs
+keyset reads, backpressure and benchmark numbers.
+
 ### Indexing an async source with `aindex`
 
 `aindex` streams an async source into an index with bounded memory: a producer
@@ -17831,7 +17841,8 @@ asyncio.run(main())
 `arefresh` follows the same watermark rule as `refresh`: the next sync starts
 after the highest `incremental_field` value seen. A source given as an
 `AsyncEngine` must not be used on another event loop at the same time; see
-[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route.
+[Data Sources](data-sources.md) for the blocking `SyncSourceAdapter` route, and
+[Async SQLAlchemy source](../modern/data-sources-async.md) for the source itself.
 
 
 ## DOCUMENT: Search
@@ -19353,6 +19364,224 @@ provider's own in-memory cache) is unchanged and independent.
 
 - [Storage Providers](storage-providers.md) — Storage backends configurable via `StorageConfigModel`
 - [Data Sources](data-sources.md) — `DataSourceConfigModel` and provider configuration
+
+
+## DOCUMENT: Data Sources Async
+
+# Async SQLAlchemy source
+
+`AsyncSQLAlchemySource` reads documents from a SQLAlchemy `AsyncEngine`
+(PostgreSQL through `asyncpg`, SQLite through `aiosqlite`, MySQL through
+`asyncmy`, ...) without blocking the event loop. This page explains when to use
+it, how to configure it, and how it fits with `aindex` and the async methods of
+`SearchView`.
+
+## When to use it
+
+Use it when your application already runs an asyncio event loop (FastAPI, a
+background worker, a notebook) and the index must be built or refreshed while
+the loop keeps serving requests. The loop stays free: rows are read with
+`await`, and every index write runs on one dedicated thread.
+
+Do not expect it to index faster. Indexing is CPU-bound in Whoosh, and the
+async path adds a queue and a thread hop (see [Benchmark](#benchmark)). For a
+one-shot script or a batch job, the blocking `SQLAlchemySource` is simpler and
+slightly faster.
+
+## Install
+
+```bash
+pip install "whoosh-ng[sqlalchemy-async]" asyncpg   # or aiosqlite
+```
+
+The extra provides `sqlalchemy[asyncio]`; the driver is yours to choose.
+
+## Configuration
+
+Build the source directly, or through `DataSourceConfig`:
+
+```python
+from whoosh_modern.data_sources.config import DataSourceConfig
+
+source = DataSourceConfig(
+    type="sqlalchemy_async",
+    connection="postgresql+asyncpg://user:pass@localhost:5432/shop",
+    query="SELECT id, title, body, updated_at FROM articles",
+    incremental_field="updated_at",
+    id_field="id",
+    sample_size=5,
+).create()
+```
+
+`DataSourceConfig` exposes `connection` (a URL or an `AsyncEngine`), `query`,
+`incremental_field`, `id_field` and `sample_size`. The class itself also takes
+`params`, `fetch_size`, `overrides`, `exclude` and `engine_options`:
+
+```python
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+source = AsyncSQLAlchemySource(
+    "postgresql+asyncpg://user:pass@localhost:5432/shop",
+    "SELECT * FROM articles WHERE lang = :lang",
+    params={"lang": "fr"},
+    fetch_size=2000,
+    engine_options={"pool_size": 5},
+)
+```
+
+A source built from a URL owns its engine: `aclose()` (or leaving `async with`)
+disposes of it. An `AsyncEngine` you pass in stays yours to dispose.
+
+The query goes through SQLAlchemy `text()`: write `:name` for a bind parameter
+and `\:` for a literal colon (a JSON literal such as `'{"a":1}'`, for example).
+
+`incremental_field` and `id_field` must be plain column names. They are
+validated because they are placed in SQL; values always travel as bind
+parameters.
+
+### Schema discovery
+
+`await source.adiscover_schema()` samples the first `sample_size` rows and
+infers the Whoosh types from the Python values the driver returns, for example:
+
+| PostgreSQL type | Python value | Whoosh field |
+|---|---|---|
+| `integer`, `bigint` | `int` | `NUMERIC` (int) |
+| `numeric`, `double precision` | `Decimal`, `float` | `NUMERIC` (float) |
+| `text`, `varchar`, `uuid` | `str`, `UUID` | `TEXT` |
+| `jsonb` | `dict` | `KEYWORD` |
+| `boolean` | `bool` | `BOOLEAN` |
+| `timestamp`, `timestamptz`, `date` | `datetime`, `date` | `DATETIME` |
+
+Integers beyond 32 bits (`bigint`) give a 64-bit `NUMERIC`, and a column
+with fractional values (`Decimal`, `float`) gives `NUMERIC(float)`, so `1.50`
+is not truncated to `1`. Only the sampled rows are inspected: if the first
+wide or fractional value comes later, pass an override such as
+`overrides={"big": NUMERIC(int, bits=64), "price": NUMERIC(float)}`.
+A `Decimal` is indexed as a `float`: past 15 significant digits, store the
+exact value in a separate `STORED` or `TEXT` field. Use `exclude=[...]` to
+drop columns.
+`SearchView` converts `Decimal`, `UUID` and `jsonb` values for you; `aindex`
+writes the values as they come, so cast them in the query (`price::float8`,
+`uid::text`, `meta::text`) when you use it directly.
+
+## Streaming and keyset pagination
+
+Two read modes cover the two needs.
+
+- **Full reads** (`aiter_documents`, `astream_batches`) run the query once and
+  stream the result through `AsyncConnection.stream` in partitions of
+  `fetch_size` rows. Memory stays bounded by one partition, whatever the table
+  size. Keep an `ORDER BY` in your query if you need a stable order.
+- **Incremental reads** (`aiter_changes`) wrap your query and read in keyset
+  order on `(incremental_field, id_field)`: rows with a greater timestamp, or
+  the same timestamp and a greater id. There is no `OFFSET`, so the cost does not
+  grow with the position, and rows sharing a timestamp are neither lost nor read
+  twice.
+
+## Incremental sync with `aiter_changes`
+
+After each yielded row, `source.watermark` holds `(incremental value, id)`.
+Store it, and pass both parts back to resume exactly where you stopped:
+
+```python
+async def sync(source, since, since_id=None):
+    async for doc in source.aiter_changes(since, since_id):
+        ...  # update the index
+    return source.watermark  # persist it for the next run
+```
+
+`since_id` requires `id_field`; `aiter_changes` itself requires
+`incremental_field`. Both raise `DataSourceError` otherwise.
+
+## Indexing with `aindex`
+
+`aindex` reads a source into an index with bounded memory:
+
+```python
+from whoosh_modern.indexing import aindex
+
+async with AsyncSQLAlchemySource(url, query) as source:
+    schema = await source.adiscover_schema()
+    report = await aindex(
+        source, ix, batch_size=1000, commit_every=10, queue_size=4
+    )
+print(report.documents, report.batches, report.elapsed_seconds)
+```
+
+If the run fails or the task is cancelled, the reader is closed (connections go
+back to the pool), the writer is cancelled, and the index keeps only the batches
+committed with `commit_every`.
+
+### Backpressure
+
+A producer task reads batches into an `asyncio.Queue` of `queue_size` items
+while the writer thread consumes them. When indexing is slower than the
+database, the queue fills and the producer waits on `put`, which stops reading:
+at most `queue_size` batches (plus the one being written) are in memory. Raise
+`queue_size` to smooth bursts, lower it to cap memory.
+
+## SearchView async methods
+
+`SearchView.abuild`, `arefresh` and `areindex` accept the async source and keep
+the validation, quality and drift behaviour of their blocking twins:
+
+```python
+from whoosh.fields import ID
+from whoosh_modern.views import SearchView
+
+view = SearchView(
+    "articles",
+    source,
+    incremental_field="updated_at",
+    fields={"id": ID(stored=True, unique=True)},  # needed for updates
+)
+ix = await view.abuild("indexdir")
+changed = await view.arefresh()
+```
+
+Declare a unique key, as above, so a refreshed row replaces its old version
+instead of adding a second document. The first `arefresh` after `abuild` reads
+the whole source again; the next ones read only what changed.
+
+## Benchmark
+
+`benchmark/async_sqlalchemy_benchmark.py` indexes the same generated table with
+the blocking `SQLAlchemySource` and with `AsyncSQLAlchemySource` plus `aindex`:
+
+```bash
+python benchmark/async_sqlalchemy_benchmark.py --rows 100000 --json result.json
+python benchmark/async_sqlalchemy_benchmark.py --rows 50000 \
+    --url postgresql+asyncpg://user:pass@localhost:5432/db
+```
+
+With `--url`, the blocking source needs a sync driver (`psycopg[binary]`, or
+pass `--sync-url`). Measured on one Windows 11 laptop, Python 3.12, PostgreSQL
+17 in a local Docker container, one run each:
+
+| Backend | Rows | Source | Docs/s | Peak Python memory |
+|---|---|---|---|---|
+| SQLite (aiosqlite) | 100,000 | sync | 3,565 | 548 MB |
+| SQLite (aiosqlite) | 100,000 | async | 2,764 | 547 MB |
+| PostgreSQL (asyncpg) | 50,000 | sync | 3,076 | 274 MB |
+| PostgreSQL (asyncpg) | 50,000 | async | 2,069 | 274 MB |
+
+These numbers depend on the hardware, the database latency and the document
+size: treat them as an order of magnitude, not a guarantee. They show that
+(a) the async path costs 20 to 30 percent of throughput on a local database,
+because the Whoosh writer is the bottleneck and the async path adds a queue and
+thread hand-offs; and (b) peak memory is the same, since it is dominated by the
+Whoosh writer buffer (`limitmb`), not by the source. What you buy is a free event
+loop. Network latency to a remote database is where overlapping reads and
+writes helps most.
+
+## See also
+
+- [Data sources](../examples/data-sources.md): every source, including
+  `AsyncSQLAlchemySource` and `SyncSourceAdapter`.
+- [SearchView](../examples/search-view.md#async-sources): `abuild`, `arefresh`,
+  `areindex`.
+- [Modern indexing](modern-indexing.md): `AsyncBatchIndexWriter`.
 
 
 ## DOCUMENT: Embeddings
@@ -37533,6 +37762,13 @@ Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Wh
 
 > **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
 
+## Mise à jour depuis la 7.0.x
+
+Corrections de bugs qui changent le comportement sur un index existant :
+
+- **Une reconstruction complète remplace le contenu de l'index.** `SearchView.build()`, `reindex()`, `abuild()`, `areindex()` et `SearchApplication.build()` ajoutaient de nouveau tous les documents de la source à un index existant : un second build dupliquait tous les documents et gardait ceux supprimés de la source. Ils remplacent maintenant le contenu, et les anciens segments sont supprimés au commit. Si vous comptiez sur un second `build()` pour ajouter des documents, utilisez `refresh()` ou le `BatchIndexWriter`.
+- **Les colonnes décimales donnent un champ float.** La découverte de schéma donnait un `NUMERIC` entier à une colonne dont les valeurs échantillonnées sont des `float` ou des `Decimal` (par exemple une colonne SQL `numeric(10, 2)`) : `1.50` était indexé `1`. Une telle colonne donne maintenant `NUMERIC(float)`. Un index construit avant à partir d'une telle colonne ne correspond plus au schéma découvert : `build()` lève `SchemaMismatchError` par défaut. Reconstruisez-le avec `on_schema_change="rebuild"`, ou gardez l'ancien type avec une surcharge (`fields={"price": NUMERIC(int)}`).
+
 ## Passer à la 7.0
 
 ### Changement cassant : requêtes multi-termes classées
@@ -39842,6 +40078,10 @@ source = AsyncSQLAlchemySource(
 )
 ```
 
+Voir [Source SQLAlchemy asynchrone](../modern/data-sources-async.md) pour le
+streaming et la pagination par clé, la contre-pression et les chiffres du
+benchmark.
+
 ### Indexer une source async avec `aindex`
 
 `aindex` diffuse une source asynchrone vers un index avec une mémoire bornée :
@@ -41532,7 +41772,8 @@ asyncio.run(main())
 démarre après la plus haute valeur de `incremental_field` vue. Une source donnée
 sous forme d'`AsyncEngine` ne doit pas être utilisée sur une autre boucle en même
 temps ; voir [Sources de données](data-sources.md) pour la voie bloquante
-`SyncSourceAdapter`.
+`SyncSourceAdapter`, et [Source SQLAlchemy asynchrone](../modern/data-sources-async.md)
+pour la source elle-même.
 
 
 ## DOCUMENT (FR): Search
@@ -44255,6 +44496,232 @@ propre au provider) reste inchangé et indépendant.
 
 - [Providers de Stockage](storage-providers.md) — Backends configurables via `StorageConfigModel`
 - [Sources de Données](data-sources.md) — `DataSourceConfigModel` et configuration des providers
+
+
+## DOCUMENT (FR): Data Sources Async
+
+# Source SQLAlchemy asynchrone
+
+`AsyncSQLAlchemySource` lit des documents depuis un `AsyncEngine` SQLAlchemy
+(PostgreSQL via `asyncpg`, SQLite via `aiosqlite`, MySQL via `asyncmy`, ...) sans
+bloquer la boucle d'événements. Cette page explique quand l'utiliser, comment la
+configurer, et comment elle s'articule avec `aindex` et les méthodes async de
+`SearchView`.
+
+## Quand l'utiliser
+
+Utilisez-la quand votre application tourne déjà dans une boucle asyncio (FastAPI,
+un worker en arrière-plan, un notebook) et que l'index doit être construit ou
+rafraîchi pendant que la boucle continue de servir des requêtes. La boucle reste
+libre : les lignes sont lues avec `await`, et chaque écriture d'index s'exécute
+sur un thread dédié.
+
+N'en attendez pas une indexation plus rapide. L'indexation Whoosh est liée au CPU,
+et le chemin async ajoute une file et des passages de thread (voir
+[Benchmark](#benchmark)). Pour un script ponctuel ou un traitement par lots,
+`SQLAlchemySource` (bloquante) est plus simple et un peu plus rapide.
+
+## Installation
+
+```bash
+pip install "whoosh-ng[sqlalchemy-async]" asyncpg   # ou aiosqlite
+```
+
+L'extra fournit `sqlalchemy[asyncio]` ; le pilote reste à votre choix.
+
+## Configuration
+
+Construisez la source directement, ou via `DataSourceConfig` :
+
+```python
+from whoosh_modern.data_sources.config import DataSourceConfig
+
+source = DataSourceConfig(
+    type="sqlalchemy_async",
+    connection="postgresql+asyncpg://user:pass@localhost:5432/shop",
+    query="SELECT id, title, body, updated_at FROM articles",
+    incremental_field="updated_at",
+    id_field="id",
+    sample_size=5,
+).create()
+```
+
+`DataSourceConfig` expose `connection` (une URL ou un `AsyncEngine`), `query`,
+`incremental_field`, `id_field` et `sample_size`. La classe accepte aussi
+`params`, `fetch_size`, `overrides`, `exclude` et `engine_options` :
+
+```python
+from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+source = AsyncSQLAlchemySource(
+    "postgresql+asyncpg://user:pass@localhost:5432/shop",
+    "SELECT * FROM articles WHERE lang = :lang",
+    params={"lang": "fr"},
+    fetch_size=2000,
+    engine_options={"pool_size": 5},
+)
+```
+
+Une source construite depuis une URL possède son moteur : `aclose()` (ou la sortie
+de `async with`) le libère. Un `AsyncEngine` que vous fournissez reste à vous.
+
+La requête passe par `text()` de SQLAlchemy : écrivez `:nom` pour un paramètre lié
+et `\:` pour un deux-points littéral (un littéral JSON comme `'{"a":1}'`, par
+exemple).
+
+`incremental_field` et `id_field` doivent être de simples noms de colonne. Ils sont
+validés car ils sont placés dans le SQL ; les valeurs voyagent toujours en
+paramètres liés.
+
+### Découverte du schéma
+
+`await source.adiscover_schema()` échantillonne les `sample_size` premières lignes
+et déduit les types Whoosh des valeurs Python renvoyées par le pilote, par
+exemple :
+
+| Type PostgreSQL | Valeur Python | Champ Whoosh |
+|---|---|---|
+| `integer`, `bigint` | `int` | `NUMERIC` (int) |
+| `numeric`, `double precision` | `Decimal`, `float` | `NUMERIC` (float) |
+| `text`, `varchar`, `uuid` | `str`, `UUID` | `TEXT` |
+| `jsonb` | `dict` | `KEYWORD` |
+| `boolean` | `bool` | `BOOLEAN` |
+| `timestamp`, `timestamptz`, `date` | `datetime`, `date` | `DATETIME` |
+
+Les entiers au-delà de 32 bits (`bigint`) donnent un `NUMERIC` 64 bits, et une
+colonne à valeurs décimales (`Decimal`, `float`) donne `NUMERIC(float)` : `1.50`
+n'est pas tronqué en `1`. Seules les lignes échantillonnées sont inspectées : si
+la première grande valeur ou valeur décimale arrive plus tard, passez un
+`overrides`, par exemple
+`overrides={"big": NUMERIC(int, bits=64), "price": NUMERIC(float)}`. Un `Decimal`
+est indexé comme un `float` : au-delà de 15 chiffres significatifs, stockez la
+valeur exacte dans un champ `STORED` ou `TEXT` séparé. Utilisez `exclude=[...]`
+pour écarter des colonnes. `SearchView` convertit pour vous les
+valeurs `Decimal`, `UUID` et `jsonb` ; `aindex` écrit les valeurs telles quelles,
+donc castez-les dans la requête (`price::float8`, `uid::text`, `meta::text`) si
+vous l'utilisez directement.
+
+## Streaming et pagination par clé
+
+Deux modes de lecture couvrent deux besoins.
+
+- **Lectures complètes** (`aiter_documents`, `astream_batches`) : la requête
+  s'exécute une fois et le résultat est streamé par `AsyncConnection.stream` en
+  partitions de `fetch_size` lignes. La mémoire reste bornée à une partition, quelle
+  que soit la taille de la table. Gardez un `ORDER BY` dans la requête si vous
+  voulez un ordre stable.
+- **Lectures incrémentales** (`aiter_changes`) : la requête est enveloppée et lue
+  en ordre keyset sur `(incremental_field, id_field)` : lignes avec un horodatage
+  supérieur, ou le même horodatage et un id supérieur. Pas d'`OFFSET` : le coût ne
+  croît pas avec la position, et les lignes partageant un horodatage ne sont ni
+  perdues ni lues deux fois.
+
+## Synchronisation incrémentale avec `aiter_changes`
+
+Après chaque ligne produite, `source.watermark` contient `(valeur incrémentale,
+id)`. Stockez-le et repassez les deux parties pour reprendre exactement où vous
+vous êtes arrêté :
+
+```python
+async def sync(source, since, since_id=None):
+    async for doc in source.aiter_changes(since, since_id):
+        ...  # mettre à jour l'index
+    return source.watermark  # à conserver pour le prochain passage
+```
+
+`since_id` exige `id_field` ; `aiter_changes` exige `incremental_field`. Sinon,
+`DataSourceError` est levée.
+
+## Indexer avec `aindex`
+
+`aindex` lit une source dans un index avec une mémoire bornée :
+
+```python
+from whoosh_modern.indexing import aindex
+
+async with AsyncSQLAlchemySource(url, query) as source:
+    schema = await source.adiscover_schema()
+    report = await aindex(
+        source, ix, batch_size=1000, commit_every=10, queue_size=4
+    )
+print(report.documents, report.batches, report.elapsed_seconds)
+```
+
+Si l'exécution échoue ou si la tâche est annulée, le lecteur est fermé (les
+connexions retournent au pool), l'écrivain est annulé, et l'index ne conserve que
+les lots validés grâce à `commit_every`.
+
+### Contre-pression
+
+Une tâche productrice lit les lots dans une `asyncio.Queue` de `queue_size`
+éléments pendant que le thread d'écriture les consomme. Quand l'indexation est plus
+lente que la base, la file se remplit et le producteur attend sur `put`, ce qui
+arrête la lecture : au plus `queue_size` lots (plus celui en cours d'écriture) sont
+en mémoire. Augmentez `queue_size` pour absorber les pics, diminuez-le pour
+plafonner la mémoire.
+
+## Méthodes async de SearchView
+
+`SearchView.abuild`, `arefresh` et `areindex` acceptent la source async et gardent
+la validation, la qualité et la détection de dérive de leurs équivalents
+bloquants :
+
+```python
+from whoosh.fields import ID
+from whoosh_modern.views import SearchView
+
+view = SearchView(
+    "articles",
+    source,
+    incremental_field="updated_at",
+    fields={"id": ID(stored=True, unique=True)},  # nécessaire pour les mises à jour
+)
+ix = await view.abuild("indexdir")
+changed = await view.arefresh()
+```
+
+Déclarez une clé unique, comme ci-dessus, pour qu'une ligne rafraîchie remplace son
+ancienne version au lieu d'ajouter un second document. Le premier `arefresh` après
+`abuild` relit toute la source ; les suivants ne lisent que ce qui a changé.
+
+## Benchmark
+
+`benchmark/async_sqlalchemy_benchmark.py` indexe la même table générée avec
+`SQLAlchemySource` (bloquante) et avec `AsyncSQLAlchemySource` plus `aindex` :
+
+```bash
+python benchmark/async_sqlalchemy_benchmark.py --rows 100000 --json result.json
+python benchmark/async_sqlalchemy_benchmark.py --rows 50000 \
+    --url postgresql+asyncpg://user:pass@localhost:5432/db
+```
+
+Avec `--url`, la source bloquante a besoin d'un pilote synchrone
+(`psycopg[binary]`, ou `--sync-url`). Mesures sur un portable Windows 11, Python
+3.12, PostgreSQL 17 dans un conteneur Docker local, une exécution chacune :
+
+| Backend | Lignes | Source | Docs/s | Pic mémoire Python |
+|---|---|---|---|---|
+| SQLite (aiosqlite) | 100 000 | sync | 3 565 | 548 Mo |
+| SQLite (aiosqlite) | 100 000 | async | 2 764 | 547 Mo |
+| PostgreSQL (asyncpg) | 50 000 | sync | 3 076 | 274 Mo |
+| PostgreSQL (asyncpg) | 50 000 | async | 2 069 | 274 Mo |
+
+Ces chiffres dépendent du matériel, de la latence de la base et de la taille des
+documents : ce sont des ordres de grandeur, pas des garanties. Ils montrent que
+(a) le chemin async coûte 20 à 30 % de débit sur une base locale, car l'écrivain
+Whoosh est le goulot et le chemin async ajoute une file et des passages de thread ;
+et (b) le pic mémoire est identique, car il est dominé par le tampon de l'écrivain
+Whoosh (`limitmb`), pas par la source. Ce que vous gagnez, c'est une boucle
+d'événements libre. C'est avec la latence réseau d'une base distante que le
+recouvrement lecture/écriture aide le plus.
+
+## Voir aussi
+
+- [Sources de données](../examples/data-sources.md) : toutes les sources, dont
+  `AsyncSQLAlchemySource` et `SyncSourceAdapter`.
+- [SearchView](../examples/search-view.md#sources-asynchrones) : `abuild`, `arefresh`,
+  `areindex`.
+- [Indexation moderne](modern-indexing.md) : `AsyncBatchIndexWriter`.
 
 
 ## DOCUMENT (FR): Embeddings

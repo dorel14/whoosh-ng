@@ -283,4 +283,5 @@ asyncio.run(main())
 démarre après la plus haute valeur de `incremental_field` vue. Une source donnée
 sous forme d'`AsyncEngine` ne doit pas être utilisée sur une autre boucle en même
 temps ; voir [Sources de données](data-sources.md) pour la voie bloquante
-`SyncSourceAdapter`.
+`SyncSourceAdapter`, et [Source SQLAlchemy asynchrone](../modern/data-sources-async.md)
+pour la source elle-même.
