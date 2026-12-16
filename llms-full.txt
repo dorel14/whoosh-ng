@@ -23873,7 +23873,7 @@ The provider operates independently of Whoosh's index/searcher.
 # Query Expansion
 
 Module: `whoosh_modern.query_expansion`
-Version: 1.0.0
+Version: 1.1.0
 
 Query expansion adds related terms to a query so that documents using other words for the same idea are also found. Three strategies are provided: synonym dictionary, pseudo-relevance feedback (PRF) and a multi-source combiner. No extra dependency is needed.
 
@@ -24017,6 +24017,75 @@ report.to_dict()                                  # summary plus per-query detai
 Precision at `k` divides by `k`; recall at `k` divides by the number of
 relevant documents. A query with no relevant document raises `ValueError`.
 
+## LLM expansion
+
+`LLMExpander` asks any text generator for related terms. The generator is a
+plain callable `prompt -> text` (the `ExpansionGenerator` protocol), so no LLM
+SDK is required: wrap your client in a function. The same shape lets a
+generator from another library implement it later without changes here.
+
+```python
+import json
+import urllib.request
+
+from whoosh_modern.query_expansion import LLMExpander, QueryExpander
+
+def generate(prompt: str) -> str:
+    # Illustrative only: call whatever model API you use.
+    req = urllib.request.Request(
+        "https://llm.example.com/complete",
+        data=json.dumps({"prompt": prompt}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return json.load(resp)["text"]
+
+expander = LLMExpander(generate, max_terms=5, weight=0.3, timeout=5)
+query_expander = QueryExpander(expander, "content")
+```
+
+The answer may be a JSON list, comma or newline separated terms, or a
+numbered or bulleted list. Terms are lowercased and split into single words;
+original terms, duplicates, empty and overly long items are dropped, and the
+result is capped at `max_terms`. Added terms carry the source `"llm"` in the
+`ExpansionExplanation` and get a low weight (`0.3` by default). The prompt
+template is overridable (`prompt=`, placeholders `{query}` and `{max_terms}`).
+`LLMExpander` can be one source of a `MultiSourceExpander`.
+
+Safety: with `on_error="ignore"` (default), an exception or a `timeout` in the
+generator logs a warning and adds no term, so search keeps working;
+`on_error="raise"` propagates it. Answers are kept in an LRU cache keyed by
+`(query, max_terms)` (`cache_size=128`, `0` disables it); failures are never
+cached. A timed-out call keeps running in its worker thread; each expander uses at
+most 4 such threads, so slow calls queue instead of piling up. `close()` (or a
+`with` block) stops them once the calls in progress have answered; they also
+stop when the expander is garbage-collected.
+
+From the configuration, reference the generator by import path; it is resolved
+when the application is built, and a path that does not resolve or is not
+callable raises a `ValueError`. The LLM terms are merged with those of the
+chosen preset:
+
+```yaml
+query_expansion:
+  enabled: true
+  preset: fast
+  llm:
+    generator: "mypackage.expansion:generate"
+    max_terms: 5
+    weight: 0.3
+    on_error: ignore   # or raise
+    cache_size: 128
+    timeout: 5
+    # prompt: "Synonyms of {query}, at most {max_terms}, as a JSON list."
+```
+
+`generator` is imported when the application is built, so it runs code:
+load configuration files from trusted sources only, as for index directories.
+
+Results depend on the model: evaluate the expander with the evaluation module
+(see "Measuring an expander") before relying on it.
+
 ## Reference
 
 - `ExpandedTerm(term, weight, source, original)`: frozen dataclass; `original` is `None` for PRF.
@@ -24026,6 +24095,7 @@ relevant documents. A query with no relevant document raises `ValueError`.
 - `MultiSourceExpander(expanders, max_terms=None)`: a term found by several sources keeps the highest weight and the first source; sorted by weight descending, then term.
 - `QueryExpander(expander, fieldname, original_boost=1.0)`: `expand_query(query, searcher=None)` and `search(searcher, query, **kwargs)`.
 - Added terms are used as-is: they do not go through the field analyzer. On a stemmed field, give the expander stemmed forms.
+- `LLMExpander(generator, *, max_terms=5, weight=0.3, prompt=DEFAULT_PROMPT, on_error="ignore", cache_size=128, timeout=None)`: `generator` is a callable `prompt -> str | Sequence[str]`. Config block `query_expansion.llm`.
 
 
 ## DOCUMENT: Reranking
@@ -49045,7 +49115,7 @@ Le provider fonctionne indépendamment de l'index/searcher Whoosh.
 # Expansion de requêtes
 
 Module : `whoosh_modern.query_expansion`
-Version : 1.0.0
+Version : 1.1.0
 
 L'expansion de requêtes ajoute des termes proches à une requête afin de retrouver aussi les documents qui utilisent d'autres mots pour la même idée. Trois stratégies sont fournies : dictionnaire de synonymes, retour de pertinence pseudo-aveugle (PRF) et un combinateur multi-sources. Aucune dépendance supplémentaire n'est nécessaire.
 
@@ -49191,6 +49261,79 @@ report.to_dict()                                  # synthèse et détail par req
 La précision à `k` divise par `k` ; le rappel à `k` divise par le nombre de
 documents pertinents. Une requête sans document pertinent lève `ValueError`.
 
+## Expansion par LLM
+
+`LLMExpander` demande des termes proches à n'importe quel générateur de texte.
+Le générateur est un simple appelable `prompt -> texte` (protocole
+`ExpansionGenerator`) : aucun SDK de LLM n'est requis, il suffit d'envelopper
+votre client dans une fonction. Cette forme permet à un générateur d'une autre
+bibliothèque de l'implémenter plus tard sans changement ici.
+
+```python
+import json
+import urllib.request
+
+from whoosh_modern.query_expansion import LLMExpander, QueryExpander
+
+def generate(prompt: str) -> str:
+    # À titre d'illustration : appelez l'API du modèle de votre choix.
+    req = urllib.request.Request(
+        "https://llm.example.com/complete",
+        data=json.dumps({"prompt": prompt}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        return json.load(resp)["text"]
+
+expander = LLMExpander(generate, max_terms=5, weight=0.3, timeout=5)
+query_expander = QueryExpander(expander, "content")
+```
+
+La réponse peut être une liste JSON, des termes séparés par des virgules ou
+des retours à la ligne, ou une liste numérotée ou à puces. Les termes sont
+mis en minuscules et découpés en mots simples ; les termes d'origine, les
+doublons, les éléments vides ou trop longs sont écartés, et le résultat est
+limité à `max_terms`. Les termes ajoutés portent la source `"llm"` dans
+`ExpansionExplanation` et reçoivent un poids faible (`0.3` par défaut). Le
+modèle de prompt est modifiable (`prompt=`, marqueurs `{query}` et
+`{max_terms}`). `LLMExpander` peut être une source d'un `MultiSourceExpander`.
+
+Sûreté : avec `on_error="ignore"` (défaut), une exception ou un `timeout` du
+générateur journalise un avertissement et n'ajoute aucun terme, la recherche
+continue ; `on_error="raise"` la propage. Les réponses sont gardées dans un
+cache LRU indexé par `(query, max_terms)` (`cache_size=128`, `0` le
+désactive) ; les échecs ne sont jamais mis en cache. Un appel expiré continue
+de tourner dans son thread ; chaque expandeur utilise au plus 4 de ces threads,
+les appels lents attendent leur tour au lieu de s'accumuler. `close()` (ou un bloc
+`with`) les arrête une fois les appels en cours terminés ; ils s'arrêtent aussi
+quand l'expandeur est libéré.
+
+Depuis la configuration, référencez le générateur par son chemin d'import ; il
+est résolu à la construction de l'application, et un chemin non résolu ou non
+appelable lève une `ValueError`. Les termes du LLM sont fusionnés avec ceux du
+préréglage choisi :
+
+```yaml
+query_expansion:
+  enabled: true
+  preset: fast
+  llm:
+    generator: "mypackage.expansion:generate"
+    max_terms: 5
+    weight: 0.3
+    on_error: ignore   # ou raise
+    cache_size: 128
+    timeout: 5
+    # prompt: "Synonymes de {query}, au plus {max_terms}, en liste JSON."
+```
+
+`generator` est importé à la construction de l'application, donc exécute du
+code : ne chargez que des fichiers de configuration de confiance, comme pour les
+répertoires d'index.
+
+Les résultats dépendent du modèle : évaluez l'expandeur avec le module
+d'évaluation (voir « Mesurer un expandeur ») avant de vous y fier.
+
 ## Référence
 
 - `ExpandedTerm(term, weight, source, original)` : dataclass figée ; `original` vaut `None` pour le PRF.
@@ -49200,6 +49343,7 @@ documents pertinents. Une requête sans document pertinent lève `ValueError`.
 - `MultiSourceExpander(expanders, max_terms=None)` : un terme trouvé par plusieurs sources garde le poids maximal et la première source ; tri par poids décroissant puis par terme.
 - `QueryExpander(expander, fieldname, original_boost=1.0)` : `expand_query(query, searcher=None)` et `search(searcher, query, **kwargs)`.
 - Les termes ajoutés sont utilisés tels quels : ils ne passent pas par l'analyseur du champ. Sur un champ racinisé, fournissez des formes racinisées.
+- `LLMExpander(generator, *, max_terms=5, weight=0.3, prompt=DEFAULT_PROMPT, on_error="ignore", cache_size=128, timeout=None)` : `generator` est un appelable `prompt -> str | Sequence[str]`. Bloc de configuration `query_expansion.llm`.
 
 
 ## DOCUMENT (FR): Reranking
