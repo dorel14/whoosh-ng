@@ -377,6 +377,8 @@ class SearchApplication:
                 :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
                 (``limit``, ``alpha``, ``method``, ...). ``expand=True`` expands
                 the text query when a ``query_expansion`` block is configured.
+                ``timelimit=seconds`` gives the search a time budget: the text
+                search stops with ``whoosh.searching.TimeLimit`` once it is spent.
 
         Returns:
             The list of ``HybridResult``.
@@ -427,16 +429,26 @@ class SearchApplication:
             raise RuntimeError("hybrid_search needs a vector provider (config 'vector' section)")
         from whoosh_modern.searching.hybrid import HybridSearcher
 
+        kwargs = dict(kwargs)
+        timelimit = kwargs.pop("timelimit", None)
+        searcher: Any = self._current_searcher()
+        if timelimit is not None:
+            import time
+
+            from whoosh_modern.searching.deadline import DeadlineSearcher
+
+            searcher = DeadlineSearcher(searcher, time.monotonic() + timelimit)
         if query_vector is None and isinstance(query, str) and self._embedding_provider is not None:
             query_vector = self._embedding_provider.embed(query)
-        kwargs = dict(kwargs)
+        if timelimit is not None:
+            searcher.check()  # the embedding may have used the whole budget
         expansion = self._expansion
         expander = None
         if expansion is not None and kwargs.pop("expand", expansion.default):
             expander = expansion.expander
         kwargs.pop("expand", None)
         hybrid = HybridSearcher(
-            self._current_searcher(),
+            searcher,
             self._vector_provider,
             id_field=self._id_field(),
             query_expander=expander,

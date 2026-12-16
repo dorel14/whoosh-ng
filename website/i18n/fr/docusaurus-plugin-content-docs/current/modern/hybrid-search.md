@@ -139,7 +139,7 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |
-| 504 | `search_timeout` | La recherche a dépassé `search_timeout`. Le thread de travail n'est pas interrompu et termine en arrière-plan. |
+| 504 | `search_timeout` | La recherche a dépassé `search_timeout`. La recherche texte s'arrête à l'échéance (vérifiée aussi après l'embedding de la requête) : le thread ne continue pas inutilement ; la recherche vectorielle et un embedding déjà lancés vont à leur terme. |
 | 500 | `internal_error` | Erreur inattendue (journalisée, jamais renvoyée). |
 
 ## BM25 ou hybride

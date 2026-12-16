@@ -243,18 +243,55 @@ def test_custom_prefix(application: SearchApplication) -> None:
         assert client.post("/x/hybrid-search", json={"q": "python"}).status_code == 200
 
 
-def test_timeout(application: SearchApplication, monkeypatch: pytest.MonkeyPatch) -> None:
-    real = application.hybrid_search
+class _SlowEmbedder:
+    """Embeds after a delay."""
 
-    def slow(*args: Any, **kwargs: Any) -> Any:
-        time.sleep(0.5)
-        return real(*args, **kwargs)
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
 
-    monkeypatch.setattr(application, "hybrid_search", slow)
+    def embed(self, text: str) -> Sequence[float]:
+        time.sleep(self.delay)
+        return [1.0, 0.0]
+
+
+def test_timeout_stops_the_worker(tmp_path: Any) -> None:
+    application = _application(tmp_path)
+    application._embedding_provider = _SlowEmbedder(0.3)
     with _client(application, search_timeout=0.1) as client:
+        started = time.monotonic()
         response = client.post(URL, json={"q": "python"})
+        elapsed = time.monotonic() - started
+    application.close()
     assert response.status_code == 504
     assert response.json()["error"]["code"] == "search_timeout"
+    # The inner deadline fired after the embedding: the worker raised
+    # TimeLimit instead of running the text and vector searches.
+    assert elapsed < 1.0
+
+
+def test_timelimit_raises_once_spent(tmp_path: Any) -> None:
+    from whoosh.searching import TimeLimit
+
+    application = _application(tmp_path)
+    application._embedding_provider = _SlowEmbedder(0.2)
+    try:
+        with pytest.raises(TimeLimit):
+            application.hybrid_search("python", timelimit=0.05)
+        assert application.hybrid_search("python", timelimit=5.0)
+    finally:
+        application.close()
+
+
+def test_explained_keeps_stale_vector_hits(application: SearchApplication) -> None:
+    application.vector_provider.add([("gone", [1.0, 0.0])])
+    plain = application.hybrid_search("python", limit=10)
+    pairs = application.hybrid_search_explained("python", limit=10)
+    assert [r.doc_id for r in plain] == [r.doc_id for r, _ in pairs]
+    stale = next(e for r, e in pairs if r.doc_id == "gone")
+    assert stale.lexical_tree is None
+    with _client(application) as client:
+        hits = client.post(URL, json={"q": "python", "limit": 10, "explain": True}).json()["hits"]
+    assert [h["rank"] for h in hits] == list(range(len(hits)))  # no gap
 
 
 def test_metrics_count_successes_only(application: SearchApplication) -> None:

@@ -139,7 +139,7 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
 | 503 | `index_unavailable` | The application is not built. |
-| 504 | `search_timeout` | The search took longer than `search_timeout`. The worker thread is not interrupted and finishes in the background. |
+| 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
 | 500 | `internal_error` | Unexpected error (logged, never returned). |
 
 ## BM25 vs hybrid

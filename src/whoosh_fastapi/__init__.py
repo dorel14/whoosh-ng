@@ -433,41 +433,7 @@ try:
                 raise InvalidFacetRequestError(str(exc)) from None
             return results.to_dict()
 
-    class _DeadlineSearcher:
-        """Searcher proxy that stops each search step once a deadline passed.
-
-        ``search()`` runs under a ``TimeLimitCollector`` for the time left;
-        ``docs_for_query()`` (used by aggregations) checks the deadline first.
-        """
-
-        def __init__(self, searcher: Any, deadline: float, timeout_error: type) -> None:
-            self._searcher = searcher
-            self._deadline = deadline
-            self._timeout_error = timeout_error
-
-        def _left(self) -> float:
-            import time
-
-            left = self._deadline - time.monotonic()
-            if left <= 0:
-                raise self._timeout_error()
-            return left
-
-        def search(self, q: Any, **kwargs: Any) -> Any:
-            from whoosh.collectors import TimeLimitCollector
-
-            collector = TimeLimitCollector(
-                self._searcher.collector(**kwargs), self._left(), use_alarm=False
-            )
-            self._searcher.search_with_collector(q, collector)
-            return collector.results()
-
-        def docs_for_query(self, q: Any) -> Any:
-            self._left()
-            return self._searcher.docs_for_query(q)
-
-        def __getattr__(self, name: str) -> Any:
-            return getattr(self._searcher, name)
+    from whoosh_modern.searching.deadline import DeadlineSearcher as _DeadlineSearcher
 
     def _error_code(exc: BaseException) -> tuple[int, str, str]:
         """Return the HTTP status, code and public message of a core exception."""
@@ -756,6 +722,7 @@ try:
                 except RuntimeError:  # index not built yet
                     return _error(503, "index_unavailable", "Index unavailable")
                 kwargs: dict[str, Any] = {
+                    "timelimit": search_timeout,
                     "query_vector": request.query_vector,
                     "limit": request.limit,
                     "alpha": request.alpha,
@@ -770,7 +737,9 @@ try:
                     if search_timeout is None:
                         hits = await call
                     else:
-                        hits = await asyncio.wait_for(call, timeout=search_timeout)
+                        # The inner deadline (timelimit) normally stops the worker
+                        # first; the grace keeps the outer timeout as a backstop.
+                        hits = await asyncio.wait_for(call, timeout=search_timeout + _TIMEOUT_GRACE)
                 except ValueError as exc:  # e.g. a query_vector of the wrong size
                     logger.info("Invalid hybrid search request: %s", exc)
                     return _error(400, "invalid_request", "Invalid request")

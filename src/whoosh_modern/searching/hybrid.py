@@ -420,13 +420,13 @@ class HybridSearcher:
             docnum = self._id_to_docnum.get(result.doc_id)
             if docnum is None and trace.by_docnum and result.doc_id.isdigit():
                 docnum = int(result.doc_id)
-            if docnum is None:
-                continue
+            # A vector hit whose id is no longer in the index (stale vector)
+            # has no docnum: keep it, with no lexical score tree.
             pairs.append((result, self._explain_doc(query, result.doc_id, docnum, trace, options)))
         return pairs
 
     def _explain_doc(
-        self, query: str | Any, doc_id: str, docnum: int, trace: _Trace, options: _Options
+        self, query: str | Any, doc_id: str, docnum: int | None, trace: _Trace, options: _Options
     ) -> SearchExplanation:
         """Build the explanation of one document from a finished search trace."""
         method = options.method
@@ -445,7 +445,9 @@ class HybridSearcher:
             score=final.score if final is not None else None,
             rank=final.rank if final is not None else None,
             lexical=StageScore(score=bm25[0] if bm25 else 0.0, rank=bm25[1] if bm25 else None),
-            lexical_tree=self._searcher.explain(trace.parsed_query, docnum),
+            lexical_tree=(
+                self._searcher.explain(trace.parsed_query, docnum) if docnum is not None else None
+            ),
         )
         if trace.vector_ran:
             explanation.vector = StageScore(
