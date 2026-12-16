@@ -519,7 +519,9 @@ class SchemaDiscovery:
                     wide = True
             stored = bool(getattr(field, "stored", False))
             if fractional:
-                fields[name] = NUMERIC(float, stored=stored)
+                fields[name] = NUMERIC(
+                    cast(Any, float), stored=stored
+                )  # numtype is inferred as type[int]
             elif wide and getattr(field, "bits", 32) < 64:
                 fields[name] = NUMERIC(int, bits=64, stored=stored)
 
