@@ -134,7 +134,7 @@ def build_pydantic(cfg: Any) -> Any:
 
 def build_sqlalchemy(cfg: Any) -> Any:
     """Build a :class:`SQLAlchemySource`."""
-    _need(cfg, "connection", "SQLAlchemySource requires an 'engine' parameter")
+    _need(cfg, "connection", "SQLAlchemySource requires a 'connection' (SQLAlchemy engine)")
     cls = _cls(
         "sqlalchemy_ds",
         "SQLAlchemySource",

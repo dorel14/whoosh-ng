@@ -536,8 +536,8 @@ class ConnectorRegistry:
             ConnectorUnavailable: If an optional dependency is missing.
         """
         info = self.get(config.type)
-        factory = _resolve(info.factory) if isinstance(info.factory, str) else info.factory
         try:
+            factory = _resolve(info.factory) if isinstance(info.factory, str) else info.factory
             return factory(config)
         except ConnectorUnavailable as exc:
             hint = info.install_hint()

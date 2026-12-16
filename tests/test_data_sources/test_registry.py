@@ -392,6 +392,14 @@ def test_unavailable_with_complete_hint_is_not_wrapped() -> None:
     assert str(exc.value).count("whoosh-ng[acme]") == 1
 
 
+def test_dotted_factory_that_fails_to_import_is_unavailable() -> None:
+    registry = ConnectorRegistry(entry_points=False)
+    registry.register(ConnectorInfo("acme", "Acme", "acme_missing_sdk_xyz:build", extra="acme"))
+    with pytest.raises(ConnectorUnavailable, match=r"whoosh-ng\[acme\]") as exc:
+        registry.create(DataSourceConfig(type="acme"))
+    assert exc.value.extra == "acme"
+
+
 def test_get_registry_is_a_singleton() -> None:
     assert get_registry() is get_registry()
     assert set(get_registry().ids()) >= BUILTIN_IDS
