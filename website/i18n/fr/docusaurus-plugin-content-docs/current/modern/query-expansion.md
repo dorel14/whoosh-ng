@@ -215,6 +215,10 @@ query_expansion:
     # prompt: "Synonymes de {query}, au plus {max_terms}, en liste JSON."
 ```
 
+`generator` est importé à la construction de l'application, donc exécute du
+code : ne chargez que des fichiers de configuration de confiance, comme pour les
+répertoires d'index.
+
 Les résultats dépendent du modèle : évaluez l'expandeur avec le module
 d'évaluation (voir « Mesurer un expandeur ») avant de vous y fier.
 

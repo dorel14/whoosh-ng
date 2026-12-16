@@ -210,6 +210,9 @@ query_expansion:
     # prompt: "Synonyms of {query}, at most {max_terms}, as a JSON list."
 ```
 
+`generator` is imported when the application is built, so it runs code:
+load configuration files from trusted sources only, as for index directories.
+
 Results depend on the model: evaluate the expander with the evaluation module
 (see "Measuring an expander") before relying on it.
 
