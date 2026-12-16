@@ -150,9 +150,9 @@ def parse_terms(
     return out
 
 
-def _shutdown_pool(pool: concurrent.futures.ThreadPoolExecutor) -> None:
-    """Shut ``pool`` down without waiting, dropping queued calls."""
-    pool.shutdown(wait=False, cancel_futures=True)
+def _shutdown_pool(pool: concurrent.futures.ThreadPoolExecutor, cancel: bool = True) -> None:
+    """Shut ``pool`` down without waiting; ``cancel`` drops queued calls."""
+    pool.shutdown(wait=False, cancel_futures=cancel)
 
 
 def resolve_generator(path: str) -> ExpansionGenerator:
@@ -264,8 +264,9 @@ class LLMExpander(BaseExpander):
     def close(self) -> None:
         """Stop the worker threads used for calls with a timeout.
 
-        Calls still running finish in the background; the expander can be
-        used again afterwards (a new pool starts on the next timed call).
+        Calls already submitted, running or queued, still finish: their
+        callers get their answer. The expander can be used again afterwards
+        (a new pool starts on the next timed call).
         """
         with self._lock:
             pool, self._pool = self._pool, None
@@ -273,7 +274,7 @@ class LLMExpander(BaseExpander):
         if detach is not None:
             detach()
         if pool is not None:
-            _shutdown_pool(pool)
+            _shutdown_pool(pool, cancel=False)
 
     def __enter__(self) -> LLMExpander:
         return self
@@ -294,9 +295,11 @@ class LLMExpander(BaseExpander):
                 # Shut the pool down when the expander is garbage-collected.
                 finalizer = weakref.finalize(self, _shutdown_pool, self._pool)
                 self._detach_pool_finalizer = finalizer.detach
-            pool = self._pool
+            # Submit under the lock: close() cannot shut this pool down
+            # between taking it and submitting to it.
+            future = self._pool.submit(self.generator, prompt)
         try:
-            return pool.submit(self.generator, prompt).result(timeout=self.timeout)
+            return future.result(timeout=self.timeout)
         except concurrent.futures.TimeoutError:
             raise TimeoutError(f"generator did not answer within {self.timeout}s") from None
 

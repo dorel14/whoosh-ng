@@ -401,3 +401,36 @@ def test_pool_is_shut_down_when_expander_is_collected() -> None:
     del expander
     gc.collect()
     assert pool._shutdown
+
+
+def test_close_during_calls_does_not_break_them() -> None:
+    import threading
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow(prompt: str) -> str:
+        started.set()
+        release.wait(5)
+        return "kitten"
+
+    expander = LLMExpander(slow, timeout=5.0, cache_size=0, on_error="raise")
+    results: list[list[str]] = []
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            results.append([t.term for t in expander.expand(["cat"])])
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    threads = [threading.Thread(target=run) for _ in range(6)]  # more than the pool size
+    for t in threads:
+        t.start()
+    started.wait(5)
+    expander.close()
+    release.set()
+    for t in threads:
+        t.join(5)
+    assert errors == []
+    assert results == [["kitten"]] * 6

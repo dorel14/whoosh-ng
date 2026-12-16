@@ -191,7 +191,8 @@ generator logs a warning and adds no term, so search keeps working;
 `(query, max_terms)` (`cache_size=128`, `0` disables it); failures are never
 cached. A timed-out call keeps running in its worker thread; each expander uses at
 most 4 such threads, so slow calls queue instead of piling up. `close()` (or a
-`with` block) stops them; they also stop when the expander is garbage-collected.
+`with` block) stops them once the calls in progress have answered; they also
+stop when the expander is garbage-collected.
 
 From the configuration, reference the generator by import path; it is resolved
 when the application is built, and a path that does not resolve or is not
