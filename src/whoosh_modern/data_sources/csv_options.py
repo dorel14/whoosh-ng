@@ -40,9 +40,9 @@ class CSVOptions:
         on_bad_line: What to do with a row whose number of fields differs
             from the header, that cannot be parsed, or whose value does not
             match its column type. ``"lenient"`` (default, the historical
-            behaviour) keeps rows with the wrong width (missing cells are
-            absent, extra cells dropped) and counts them in the bad-line
-            report; ``"error"`` raises; ``"skip"`` drops the row;
+            behaviour) keeps rows with the wrong width: missing cells are
+            absent and extra cells become ``extra_1``, ``extra_2``... fields.
+            It counts them in the bad-line report; ``"error"`` raises; ``"skip"`` drops the row;
             ``"report"`` drops it and records it. Prefer ``"report"`` or
             ``"error"`` for new pipelines.
         decimal_separator: Decimal mark of numbers: ``"."`` (default),
