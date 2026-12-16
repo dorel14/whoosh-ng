@@ -1,10 +1,10 @@
 """DataSource configuration DSL and factory.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any, Literal
 
 from whoosh_modern.data_sources.fast_csv import FastCSVSource
@@ -12,10 +12,11 @@ from whoosh_modern.data_sources.graphql import GraphQLSource
 from whoosh_modern.data_sources.json import JSONSource
 from whoosh_modern.data_sources.pydantic import PydanticSource
 from whoosh_modern.data_sources.rest import RESTSource
-from whoosh_modern.data_sources.sql import SQLSource
+from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.sql import SQLSource, open_connection
 
 
-@dataclass
+@dataclass(repr=False)
 class DataSourceConfig:
     """Declarative configuration for a DataSource.
 
@@ -40,7 +41,9 @@ class DataSourceConfig:
         url: Endpoint URL (used by REST, GraphQL).
         query: SQL query string (used by SQL, SQLAlchemy).
         connection: Database connection or engine (used by SQL,
-            SQLAlchemy, Peewee).
+            SQLAlchemy, Peewee). For ``sql`` a string is opened: ``sqlite:///file``
+            or a ``.db``/``.sqlite`` path with :mod:`sqlite3`, any other URL
+            with SQLAlchemy.
         models: List of Pydantic model instances (used by Pydantic).
         model: A Pydantic model class or Peewee/Tortoise model class.
         dataframe: A pandas or Polars DataFrame.
@@ -91,6 +94,36 @@ class DataSourceConfig:
     changes_factory: Any = None
     row_mapper: Any = None
 
+    def __repr__(self) -> str:
+        """Return a representation that hides secrets.
+
+        Connection strings, ``auth``, ``headers`` and URLs are masked with
+        :func:`~whoosh_modern.data_sources.secrets.redact`; non-string
+        connections and bulky values (models, dataframes, callables) are
+        shown by type only.
+
+        Returns:
+            A ``DataSourceConfig(...)`` string with only the set fields.
+        """
+        opaque = ("dataframe", "factory", "changes_factory", "row_mapper", "model")
+        parts: list[str] = []
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if value is None or value == f.default or value == []:
+                continue
+            if f.name in opaque or (f.name == "connection" and not isinstance(value, str)):
+                shown: Any = f"<{type(value).__name__}>"
+            elif f.name == "models":
+                shown = f"<{len(value)} models>"
+            elif f.name == "query":
+                shown = redact(str(value)[:50])
+            elif f.name == "auth" and not isinstance(value, dict):
+                shown = "***"
+            else:
+                shown = redact(value)
+            parts.append(f"{f.name}={shown!r}")
+        return f"DataSourceConfig({', '.join(parts)})"
+
     def create(self) -> Any:
         """Create a DataSource instance from this configuration.
 
@@ -108,7 +141,7 @@ class DataSourceConfig:
             if not self.query:
                 raise ValueError("SQLSource requires a 'query' parameter")
             return SQLSource(
-                connection=self.connection,
+                connection=open_connection(self.connection),
                 query=self.query,
                 incremental_field=self.incremental_field,
                 id_field=self.id_field,

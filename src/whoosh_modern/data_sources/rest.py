@@ -1,7 +1,7 @@
 """REST DataSource implementation with pagination and authentication.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 import asyncio
@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.secrets import RedactedDict, redact, redact_url
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -150,7 +151,8 @@ class RESTSource:
         self.method = method
         self.params = params or {}
         self.headers = headers or {}
-        self.auth = auth
+        # RedactedDict compares like a dict but never prints its secrets.
+        self.auth = RedactedDict(auth) if isinstance(auth, Mapping) else auth
         self.pagination = pagination
         self.page_size = page_size
         self.document_path = document_path
@@ -169,7 +171,7 @@ class RESTSource:
         Returns:
             A string in the form ``rest:<url>``.
         """
-        return f"rest:{self.url}"
+        return f"rest:{redact_url(self.url)}"
 
     def discover_schema(self) -> Schema:
         """Discover schema from first page of results.
@@ -307,7 +309,7 @@ class RESTSource:
                 logger.warning(
                     "RESTSource iter_documents hit max_pages=%d limit, stopping pagination for %s",
                     MAX_PAGES,
-                    self.url,
+                    redact_url(self.url),
                 )
                 break
 
@@ -487,6 +489,14 @@ class RESTSource:
         for doc in await asyncio.to_thread(list, self.iter_documents()):
             yield doc
 
+    def __repr__(self) -> str:
+        """Return a representation without credentials.
+
+        Returns:
+            A string such as ``RESTSource(url='https://host/api')``.
+        """
+        return f"RESTSource(url={redact_url(self.url)!r}, auth={redact(self.auth)!r})"
+
     def metadata(self) -> dict[str, Any]:
         """Return metadata about this REST source.
 
@@ -496,7 +506,7 @@ class RESTSource:
         """
         return {
             "type": "rest",
-            "url": self.url,
+            "url": redact_url(self.url),
             "method": self.method,
             "pagination": self.pagination,
             "page_size": self.page_size,

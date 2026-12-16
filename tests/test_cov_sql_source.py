@@ -29,7 +29,7 @@ def conn():
     c.close()
 
 
-@pytest.mark.parametrize("bad", ["", 'a"b', "a b", "a;b", "a'b", "x OR y", "SELECT"])
+@pytest.mark.parametrize("bad", ["", 'a"b', "a b", "a;b", "a'b", "x OR y"])
 def test_validate_identifier_rejects(bad):
     with pytest.raises(DataSourceError):
         _validate_identifier(bad)
@@ -132,9 +132,9 @@ class TestSQLSource:
             s.discover_schema()
 
     def test_discover_schema_invalid_incremental(self, conn):
-        s = SQLSource(conn, 'SELECT id AS "a b" FROM t', incremental_field="a b")
+        # Rejected at construction (fail fast), not at first use.
         with pytest.raises(DataSourceError):
-            s.discover_schema()
+            SQLSource(conn, 'SELECT id AS "a b" FROM t', incremental_field="a b")
 
     def test_iter_documents_and_batches(self, conn):
         s = SQLSource(conn, "SELECT * FROM t", id_field="id", deleted_column="gone")

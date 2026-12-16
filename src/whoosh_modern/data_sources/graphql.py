@@ -1,7 +1,7 @@
 """GraphQL DataSource implementation with pagination support.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 import json
@@ -11,6 +11,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.secrets import RedactedDict, redact, redact_url
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -162,7 +163,8 @@ class GraphQLSource:
         self.query = query
         self.document_path = document_path
         self.headers = headers or {}
-        self.auth = auth
+        # RedactedDict compares like a dict but never prints its secrets.
+        self.auth = RedactedDict(auth) if isinstance(auth, Mapping) else auth
         self.timeout = timeout
         self.sample_size = sample_size
         self.overrides: dict[str, Any] = dict(overrides or {})
@@ -177,7 +179,7 @@ class GraphQLSource:
         Returns:
             A string in the form ``graphql:<url>``.
         """
-        return f"graphql:{self.url}"
+        return f"graphql:{redact_url(self.url)}"
 
     def health_check(self) -> bool:
         """Return True if the GraphQL endpoint is reachable.
@@ -353,6 +355,14 @@ class GraphQLSource:
         """
         return sum(1 for _ in self.iter_documents())
 
+    def __repr__(self) -> str:
+        """Return a representation without credentials.
+
+        Returns:
+            A string such as ``GraphQLSource(url='https://host/graphql')``.
+        """
+        return f"GraphQLSource(url={redact_url(self.url)!r}, auth={redact(self.auth)!r})"
+
     def metadata(self) -> dict[str, Any]:
         """Return metadata about this GraphQL source.
 
@@ -362,7 +372,7 @@ class GraphQLSource:
         """
         return {
             "type": "graphql",
-            "url": self.url,
+            "url": redact_url(self.url),
             "query": self.query,
             "document_path": self.document_path,
             "timeout": self.timeout,
