@@ -110,6 +110,11 @@ try:
                 ``None`` follows the configured default.
             explain: Attach to each hit its full composite explanation
                 (``SearchExplanation.to_dict()``).
+            rerank: ``True`` reranks (400 ``rerank_unavailable`` when the
+                application has no reranker), ``False`` skips the reranker;
+                ``None`` reranks when the application has one.
+            rerank_top_n: Number of fused candidates sent to the reranker.
+            rerank_min_score: Drop the reranked hits scoring below this value.
         """
 
         q: str = Field(min_length=1)
@@ -121,6 +126,9 @@ try:
         group: Literal["and", "or"] = "and"
         expand: bool | None = None
         explain: bool = False
+        rerank: bool | None = None
+        rerank_top_n: int | None = Field(default=None, gt=0)
+        rerank_min_score: float | None = None
 
     class HybridSearchResponse(BaseModel):
         """Response model for the hybrid search endpoint.
@@ -544,7 +552,9 @@ try:
         Auth and validation errors keep FastAPI's ``{"detail": ...}`` shape.
         ``/hybrid-search`` adds 400 ``vector_search_unavailable`` (the
         application has no vector provider) and 400 ``query_vector_required``
-        (no ``query_vector`` and no embedding provider).
+        (no ``query_vector`` and no embedding provider), and 400
+        ``rerank_unavailable`` (``rerank`` is true but the application has no
+        reranker).
 
         Returns:
             A configured FastAPI application with search, autocomplete,
@@ -717,6 +727,12 @@ try:
                         "query_vector_required",
                         "Give query_vector: the application has no embedding provider",
                     )
+                if request.rerank and getattr(application, "reranker", None) is None:
+                    return _error(
+                        400,
+                        "rerank_unavailable",
+                        "Reranking needs a reranker: the application has none",
+                    )
                 try:
                     _check_fields(application.index, request.fields)
                 except RuntimeError:  # index not built yet
@@ -732,6 +748,12 @@ try:
                 }
                 if request.expand is not None:
                     kwargs["expand"] = request.expand
+                if request.rerank is not None:
+                    kwargs["rerank"] = request.rerank
+                if request.rerank_top_n is not None:
+                    kwargs["rerank_top_n"] = request.rerank_top_n
+                if request.rerank_min_score is not None:
+                    kwargs["rerank_min_score"] = request.rerank_min_score
                 try:
                     call = run_sync(_run_hybrid, application, request, kwargs)
                     if search_timeout is None:

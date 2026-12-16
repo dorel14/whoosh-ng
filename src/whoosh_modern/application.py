@@ -67,6 +67,8 @@ class SearchApplication:
         on_schema_change: str = "error",
         vector_provider: Any | None = None,
         plugin_manager: Any | None = None,
+        reranker: Any | None = None,
+        rerank_field: str | None = None,
     ) -> None:
         """Initialize the SearchApplication.
 
@@ -108,6 +110,11 @@ class SearchApplication:
             plugin_manager: Optional :class:`whoosh.plugins.manager.PluginManager`
                 holding the components of this application (vector and
                 embedding providers, middlewares) under the name ``"default"``.
+            reranker: Optional :class:`whoosh_modern.reranking.BaseReranker`
+                applied by :meth:`hybrid_search` after fusion (``rerank=False``
+                turns it off for one call).
+            rerank_field: Stored field holding the text given to the reranker.
+                Defaults to ``config.reranking.field``, then ``"content"``.
         """
         self._source = source
         self._fields = fields
@@ -122,6 +129,8 @@ class SearchApplication:
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
         self._vector_provider = vector_provider
+        self._reranker = reranker
+        self._rerank_field = rerank_field
         # Ids loaded into the vector provider by the last build(), removed on rebuild.
         self._loaded_vector_ids: list[str] = []
         self._plugin_manager = plugin_manager
@@ -195,6 +204,11 @@ class SearchApplication:
     def vector_provider(self) -> Any | None:
         """Return the vector provider used by :meth:`hybrid_search`, if any."""
         return self._vector_provider
+
+    @property
+    def reranker(self) -> Any | None:
+        """The reranker applied by :meth:`hybrid_search`, or ``None``."""
+        return self._reranker
 
     @property
     def plugin_manager(self) -> Any | None:
@@ -379,6 +393,9 @@ class SearchApplication:
                 the text query when a ``query_expansion`` block is configured.
                 ``timelimit=seconds`` gives the search a time budget: the text
                 search stops with ``whoosh.searching.TimeLimit`` once it is spent.
+                With a reranker, ``rerank=False`` skips it for this call,
+                ``rerank_top_n`` and ``rerank_min_score`` override the
+                ``reranking`` block defaults.
 
         Returns:
             The list of ``HybridResult``.
@@ -386,6 +403,7 @@ class SearchApplication:
         Raises:
             RuntimeError: If ``build()`` has not been called, or no vector
                 provider is configured.
+            ValueError: If ``rerank=True`` and no reranker is set.
         """
         hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
         return hybrid.search(query, query_vector=query_vector, **kwargs)
@@ -430,6 +448,7 @@ class SearchApplication:
         from whoosh_modern.searching.hybrid import HybridSearcher
 
         kwargs = dict(kwargs)
+        reranker = self._resolve_reranker(kwargs)
         timelimit = kwargs.pop("timelimit", None)
         searcher: Any = self._current_searcher()
         if timelimit is not None:
@@ -452,8 +471,44 @@ class SearchApplication:
             self._vector_provider,
             id_field=self._id_field(),
             query_expander=expander,
+            reranker=reranker,
+            rerank_field=self._resolved_rerank_field(),
         )
         return hybrid, query_vector, kwargs
+
+    def _reranking_config(self) -> Any | None:
+        """Return the ``reranking`` config block, or ``None``."""
+        return getattr(self._config, "reranking", None)
+
+    def _resolved_rerank_field(self) -> str:
+        """Return the stored field that holds the text given to the reranker."""
+        if self._rerank_field is not None:
+            return self._rerank_field
+        settings = self._reranking_config()
+        return settings.field if settings is not None else "content"
+
+    def _resolve_reranker(self, kwargs: dict[str, Any]) -> Any | None:
+        """Pop the rerank options of one call and return the reranker to use.
+
+        Fills ``rerank_top_n`` and ``rerank_min_score`` with the ``reranking``
+        block defaults when the call gives none.
+        """
+        rerank = kwargs.pop("rerank", None)
+        if rerank and self._reranker is None:
+            raise ValueError(
+                "rerank=True needs a reranker (reranker= argument or 'reranking' block)"
+            )
+        if rerank is False or self._reranker is None:
+            kwargs.pop("rerank_top_n", None)
+            kwargs.pop("rerank_min_score", None)
+            return None
+        settings = self._reranking_config()
+        if settings is not None:
+            if kwargs.get("rerank_top_n") is None and settings.top_n is not None:
+                kwargs["rerank_top_n"] = settings.top_n
+            if kwargs.get("rerank_min_score") is None and settings.min_score is not None:
+                kwargs["rerank_min_score"] = settings.min_score
+        return self._reranker
 
     def _field_overrides(self) -> dict[str, Any] | None:
         """Return the field types that win over schema inference.
