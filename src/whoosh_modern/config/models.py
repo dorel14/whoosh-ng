@@ -155,6 +155,7 @@ class DataSourceConfigModel(BaseModel):
         pagination: Pagination strategy.
         page_size: Items per page.
         timeout: Request timeout in seconds.
+        options: Free-form parameters for third-party connectors.
     """
 
     type: str = "csv"
@@ -172,6 +173,7 @@ class DataSourceConfigModel(BaseModel):
     pagination: str | None = None
     page_size: int = 100
     timeout: int = 30
+    options: dict[str, Any] = Field(default_factory=dict)
 
     def __repr_args__(self) -> Generator[tuple[str | None, Any], None, None]:
         """Yield the ``repr`` arguments with secrets masked.
