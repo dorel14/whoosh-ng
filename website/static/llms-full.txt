@@ -19409,6 +19409,191 @@ values raise a validation error. See [Reranking](./reranking.md).
 - [Data Sources](data-sources.md) — `DataSourceConfigModel` and provider configuration
 
 
+## DOCUMENT: Csv Source
+
+# CSV source: options, types and checkpoints
+
+> **Module:** `whoosh_modern.data_sources.fast_csv` (`FastCSVSource`), `csv_options` (`CSVOptions`), `checkpoint` (`Checkpoint`, `FileCheckpointStore`)
+
+`FastCSVSource` reads delimited files. The defaults behave as before (header on
+the first row, no conversion, every value a string). The options below make it
+fit real-world files: no header, quoting, null markers, typed columns, invalid
+lines, resumable scans and lookups by id.
+
+## Options
+
+```python
+from whoosh_modern.data_sources.csv_options import CSVOptions
+from whoosh_modern.data_sources.fast_csv import FastCSVSource
+
+source = FastCSVSource(
+    "orders.csv",
+    delimiter=";",
+    id_field="id",
+    options=CSVOptions(null_values=("", "NULL"), on_bad_line="report", infer_types=True),
+)
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `delimiter` (source argument) | `","` | One character, or `"auto"` to detect `,` `;` tab or `|`. `.tsv` and `.tab` files default to tab. |
+| `decimal_separator` | `"."` | `","` reads `3,14` as 3.14; `"auto"` means `","` when the delimiter is `;`. |
+| `has_header` | `True` | First row holds the column names. Without it, columns are `column_1`, `column_2`... |
+| `quotechar` | `"` | Quote character (one character). |
+| `escapechar` | `None` | Escape character (one character). |
+| `null_values` | `()` | Cells equal to one of these strings become `None`. |
+| `date_format` | `None` | `strptime` format of dates; `None` means ISO 8601. |
+| `on_bad_line` | `"lenient"` | `"lenient"` keeps uneven rows (extra cells as `extra_N`) and lists them; `"error"` raises; `"skip"` drops the row; `"report"` drops it and lists it. |
+| `infer_types` | `False` | Detect bool, int, float, date and datetime columns and convert them. |
+| `discovery_sample_size` | `None` | Rows used for discovery; `None` uses `sample_size` (5 by default). |
+
+With `DataSourceConfig`, put the same keys in `options`:
+
+```python
+DataSourceConfig(type="csv", path="orders.csv", options={"has_header": False, "on_bad_line": "skip"}).create()
+```
+
+An invalid option raises `ConnectorConfigError` when the source is built.
+
+## French / European CSV files
+
+Files exported in France and much of Europe use `;` as delimiter and `,` as
+decimal mark; English-language files use `,` and `.`.
+
+```python
+source = FastCSVSource(
+    "export.csv",
+    delimiter="auto",            # detects ; here
+    encoding="cp1252",           # Excel "CSV" export; use "utf-8" for UTF-8 files
+    options=CSVOptions(decimal_separator="auto", infer_types=True),  # "3,14" -> 3.14
+)
+source.delimiter_info()
+# {'configured': 'auto', 'delimiter': ';', 'method': 'sniffer', 'ambiguous': False}
+```
+
+- **`delimiter="auto"`** reads the first 64 KB (up to 100 lines) and asks
+  `csv.Sniffer` to choose among `,` `;` tab and `|`. Its answer is kept only if
+  the sample splits into the same number of columns (at least two) on 80 % of
+  lines and no other candidate does as well; otherwise the candidate with the most
+  consistent column count wins. If none is consistent (one-column file, empty
+  file, tie such as `a,b;c`), the source falls back to `,` and
+  `delimiter_info()["ambiguous"]` is `True`: show it to the user and let them
+  set the delimiter. `metadata()` gives `delimiter` (in use),
+  `delimiter_configured` and `delimiter_detected`.
+- The default stays `","` so existing configurations are unchanged; `"auto"` is
+  opt-in. For a `DataSourceConfig`, the default `","` yields to a `.tsv` or `.tab`
+  extension; any other explicit delimiter wins.
+- **TSV:** use a `.tsv` / `.tab` file, `delimiter="\t"`, or `type="tsv"` in a
+  configuration (same class, tab delimiter, same options).
+- **Decimal comma:** with `decimal_separator=","`, `3,14` is a float and a cell
+  containing a dot (`1.5`, `1.234,5`) is not read as a number. Thousands
+  separators are not supported.
+- **Encoding:** Excel's "CSV" export is usually `cp1252`. A UTF-8 byte order
+  mark is skipped transparently with `encoding="utf-8"` (or `"utf-8-sig"`).
+
+## Invalid lines
+
+A row is invalid when its number of fields differs from the header, when it
+cannot be parsed (for example a stray quote), or, with `infer_types`, when a
+value does not fit its column. The default `"lenient"` mode keeps the historical
+behaviour: the header defines the columns. A short row yields only the
+columns present (the others are absent, not empty). A long row is kept in full:
+each cell beyond the header becomes a field `extra_1`, `extra_2`... in order
+(no leading underscore, since Whoosh forbids it). If the header already has a
+column named `extra_1`, the next free number is used, so a real column is never
+overwritten. `get`, `iter_changes` and `discover_schema` (as text, when the
+sample has long rows) include these fields. Nothing is raised, and both kinds of
+row are counted and listed in the report. For new pipelines prefer `"report"` or `"error"`. Blank lines are ignored. After a scan,
+`source.bad_line_report()` gives `rows_read`, `bad_count` and, with
+`on_bad_line="report"` or `"lenient"`, the first 1000 offending rows (`line`, `reason`, `raw`).
+`document_count()`, sampling and the `get` index skip invalid rows silently.
+
+A file that cannot be decoded with `encoding` always raises `DataSourceError`.
+
+## Type discovery
+
+With `infer_types=True`, `discover_schema()` looks at `discovery_sample_size`
+rows (raise it to 100 or more for files whose first rows are not typical) and
+gives each column the narrowest type all its values accept:
+
+| Values | Type | Whoosh field |
+|---|---|---|
+| `true` / `false` | bool | `BOOLEAN` |
+| `12`, `-3` | int | `NUMERIC(int)` |
+| `1.5`, `2e3`, ints and floats mixed | float | `NUMERIC(float)` |
+| `2024-01-02` | date | `DATETIME` |
+| `2024-01-02T10:00:00`, or `date_format` with a time | datetime | `DATETIME` |
+| anything else | text | as before |
+
+Numbers with a leading zero (`007`) stay text, so identifiers and zip codes are
+not corrupted. Empty cells are ignored when inferring and become `None`. Dates
+are returned as `datetime` (midnight for a date). `source.column_types()` returns
+the discovered kind of each column. Columns listed in `overrides` always win
+and are not converted. A value that no longer fits its column further down the
+file is an invalid line.
+
+## Lookup by id
+
+`get(doc_id)` builds, on first use, an index from id to byte offset (one pass,
+memory proportional to the number of ids), then seeks directly to the row.
+The index is rebuilt when the file changes. Ids are compared as strings. For a
+duplicated id the first row wins; `duplicate_ids()` lists them.
+
+## Resumable scans and checkpoints
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+
+store = FileCheckpointStore(".checkpoints")
+for doc in source.scan_from(store=store, key="orders"):
+    writer.add(doc)
+```
+
+A `Checkpoint` holds the byte `offset`, the `line` number, the last incremental
+`cursor`, a `tie_break` and free `extra` data. `FileCheckpointStore` writes one
+JSON file per key atomically (temporary file, flush, `os.replace`), so a crash
+never leaves a half-written file. Implement the `CheckpointStore` protocol
+(`load`, `save`, `delete`) to keep checkpoints elsewhere.
+
+`scan_from` resumes after the stored checkpoint, saves every `save_every`
+documents (1000 by default) and when the generator ends or is closed. The
+checkpoint covers the documents you have finished with: the one being handled
+at a crash is delivered again (at-least-once), so make indexing idempotent, for
+example with `id_field`. A checkpoint is refused with `DataSourceError` if the
+file was replaced (its first line changed) or truncated; appending rows is fine.
+Offsets need an encoding where a newline is one byte (UTF-8, Latin-1... but not
+UTF-16); `capabilities_of` reports `CHECKPOINT` and `GET_BY_ID` accordingly.
+
+## Incremental reads
+
+Set `incremental_field`, then call `iter_changes(since)`. `since` is `None`
+(everything), a value (strictly after it) or a `(value, line)` tuple or a
+`Checkpoint` (strictly after that position). Numbers, ISO dates and
+`date_format` dates compare as such, other values as text. Rows that share the
+same value are ordered by line, so a run that stopped in the middle of a group of
+equal timestamps loses and repeats nothing:
+
+```python
+changes = list(source.iter_changes(None))
+saved = source.checkpoint          # highest (value, line) seen
+later = list(source.iter_changes(saved))
+```
+
+The whole file is read each time and rows need not be sorted. A CSV file cannot
+show deletions, so none are reported. `incremental_field` must be a column
+(`DataSourceError` otherwise) and `validate()` checks it.
+
+## Behaviour notes
+
+- Uneven rows are still tolerated by default (`on_bad_line="lenient"`); long rows
+  now keep their extra cells as `extra_N` fields instead of dropping them.
+- Fixes: blank lines no longer produce empty documents, and `iter_changes`
+  used to yield nothing; it now filters on `incremental_field`. `INCREMENTAL` is
+  only reported when `incremental_field` is set.
+- `FastCSVSource` now implements `get`, so it reports `GET_BY_ID`; ids are
+  strings unless `infer_types` converts them.
+
+
 ## DOCUMENT: Data Source Manager
 
 # Data source contract and connector registry
@@ -45081,6 +45266,207 @@ valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md)
 
 - [Providers de Stockage](storage-providers.md) — Backends configurables via `StorageConfigModel`
 - [Sources de Données](data-sources.md) — `DataSourceConfigModel` et configuration des providers
+
+
+## DOCUMENT (FR): Csv Source
+
+# Source CSV : options, types et points de reprise
+
+> **Module :** `whoosh_modern.data_sources.fast_csv` (`FastCSVSource`), `csv_options` (`CSVOptions`), `checkpoint` (`Checkpoint`, `FileCheckpointStore`)
+
+`FastCSVSource` lit des fichiers délimités. Les valeurs par défaut se comportent
+comme avant (en-tête sur la première ligne, aucune conversion, toutes les
+valeurs en chaînes). Les options ci-dessous adaptent la source aux fichiers
+réels : sans en-tête, guillemets, valeurs nulles, colonnes typées, lignes
+invalides, parcours reprenables et recherche par identifiant.
+
+## Options
+
+```python
+from whoosh_modern.data_sources.csv_options import CSVOptions
+from whoosh_modern.data_sources.fast_csv import FastCSVSource
+
+source = FastCSVSource(
+    "orders.csv",
+    delimiter=";",
+    id_field="id",
+    options=CSVOptions(null_values=("", "NULL"), on_bad_line="report", infer_types=True),
+)
+```
+
+| Option | Défaut | Rôle |
+|---|---|---|
+| `delimiter` (argument de la source) | `","` | Un caractère, ou `"auto"` pour détecter `,` `;` tabulation ou `|`. Les fichiers `.tsv` et `.tab` utilisent la tabulation par défaut. |
+| `decimal_separator` | `"."` | `","` lit `3,14` comme 3.14 ; `"auto"` vaut `","` quand le délimiteur est `;`. |
+| `has_header` | `True` | La première ligne contient les noms de colonnes. Sans elle, les colonnes sont `column_1`, `column_2`... |
+| `quotechar` | `"` | Caractère de guillemet (un seul caractère). |
+| `escapechar` | `None` | Caractère d'échappement (un seul caractère). |
+| `null_values` | `()` | Les cellules égales à l'une de ces chaînes deviennent `None`. |
+| `date_format` | `None` | Format `strptime` des dates ; `None` signifie ISO 8601. |
+| `on_bad_line` | `"lenient"` | `"lenient"` garde les lignes irrégulières (cellules en trop en `extra_N`) et les liste ; `"error"` lève une erreur ; `"skip"` ignore la ligne ; `"report"` l'ignore et la liste. |
+| `infer_types` | `False` | Détecte les colonnes bool, int, float, date et datetime et les convertit. |
+| `discovery_sample_size` | `None` | Lignes utilisées pour la découverte ; `None` reprend `sample_size` (5 par défaut). |
+
+Avec `DataSourceConfig`, mettez les mêmes clés dans `options` :
+
+```python
+DataSourceConfig(type="csv", path="orders.csv", options={"has_header": False, "on_bad_line": "skip"}).create()
+```
+
+Une option invalide lève `ConnectorConfigError` à la construction de la source.
+
+## Fichiers CSV français / européens
+
+Les fichiers exportés en France et dans une grande partie de l'Europe utilisent
+`;` comme délimiteur et `,` comme séparateur décimal ; les fichiers anglo-saxons
+utilisent `,` et `.`.
+
+```python
+source = FastCSVSource(
+    "export.csv",
+    delimiter="auto",            # détecte ; ici
+    encoding="cp1252",           # export « CSV » d'Excel ; "utf-8" pour de l'UTF-8
+    options=CSVOptions(decimal_separator="auto", infer_types=True),  # "3,14" -> 3.14
+)
+source.delimiter_info()
+# {'configured': 'auto', 'delimiter': ';', 'method': 'sniffer', 'ambiguous': False}
+```
+
+- **`delimiter="auto"`** lit les 64 premiers Ko (100 lignes au plus) et demande à
+  `csv.Sniffer` de choisir entre `,` `;` tabulation et `|`. Sa réponse n'est
+  retenue que si l'échantillon se découpe en un même nombre de colonnes (au moins
+  deux) sur 80 % des lignes et qu'aucun autre candidat ne fait aussi bien ; sinon
+  le candidat au nombre de colonnes le plus régulier l'emporte. Si aucun n'est
+  régulier (fichier à une colonne, fichier vide, égalité comme `a,b;c`), la source
+  retombe sur `,` et `delimiter_info()["ambiguous"]` vaut `True` : montrez-le à
+  l'utilisateur et laissez-le fixer le délimiteur. `metadata()` donne `delimiter`
+  (utilisé), `delimiter_configured` et `delimiter_detected`.
+- Le défaut reste `","` pour ne pas changer les configurations existantes ;
+  `"auto"` est optionnel. Avec `DataSourceConfig`, le défaut `","` cède devant une
+  extension `.tsv` ou `.tab` ; tout autre délimiteur explicite l'emporte.
+- **TSV :** utilisez un fichier `.tsv` / `.tab`, `delimiter="\t"`, ou
+  `type="tsv"` dans une configuration (même classe, délimiteur tabulation, mêmes
+  options).
+- **Virgule décimale :** avec `decimal_separator=","`, `3,14` est un flottant et
+  une cellule contenant un point (`1.5`, `1.234,5`) n'est pas lue comme un nombre.
+  Les séparateurs de milliers ne sont pas gérés.
+- **Encodage :** l'export « CSV » d'Excel est le plus souvent en `cp1252`. Une
+  marque d'ordre des octets UTF-8 est ignorée de façon transparente avec
+  `encoding="utf-8"` (ou `"utf-8-sig"`).
+
+## Lignes invalides
+
+Une ligne est invalide quand son nombre de champs diffère de l'en-tête, quand
+elle ne peut pas être analysée (par exemple un guillemet isolé) ou, avec
+`infer_types`, quand une valeur ne correspond pas au type de sa colonne. Le mode par défaut
+`"lenient"` garde les lignes irrégulières : l'en-tête définit les colonnes. Une
+ligne courte ne donne que les colonnes présentes (les autres sont absentes, pas
+vides). Une ligne longue est conservée en entier : chaque cellule au-delà de
+l'en-tête devient un champ `extra_1`, `extra_2`... dans l'ordre (sans
+soulignement initial, Whoosh l'interdit). Si l'en-tête a déjà une colonne
+`extra_1`, le prochain numéro libre est utilisé : une vraie colonne n'est jamais
+écrasée. `get`, `iter_changes` et `discover_schema` (en texte, si l'échantillon
+contient des lignes longues) incluent ces champs. Rien n'est levé, et les deux
+types de lignes sont comptés et listés dans le rapport. Pour les nouveaux
+pipelines, préférez `"report"` ou `"error"`. Les
+lignes vides sont ignorées. Après un parcours, `source.bad_line_report()` donne
+`rows_read`, `bad_count` et, avec `on_bad_line="report"` ou `"lenient"`, les 1000 premières
+lignes en cause (`line`, `reason`, `raw`). `document_count()`, l'échantillonnage
+et l'index de `get` ignorent les lignes invalides sans bruit.
+
+Un fichier qui ne peut pas être décodé avec `encoding` lève toujours
+`DataSourceError`.
+
+## Découverte des types
+
+Avec `infer_types=True`, `discover_schema()` examine `discovery_sample_size`
+lignes (montez à 100 ou plus si les premières lignes ne sont pas représentatives)
+et donne à chaque colonne le type le plus étroit accepté par toutes ses valeurs :
+
+| Valeurs | Type | Champ Whoosh |
+|---|---|---|
+| `true` / `false` | bool | `BOOLEAN` |
+| `12`, `-3` | int | `NUMERIC(int)` |
+| `1.5`, `2e3`, entiers et flottants mêlés | float | `NUMERIC(float)` |
+| `2024-01-02` | date | `DATETIME` |
+| `2024-01-02T10:00:00`, ou `date_format` avec une heure | datetime | `DATETIME` |
+| tout le reste | texte | comme avant |
+
+Les nombres à zéro initial (`007`) restent du texte : identifiants et codes
+postaux ne sont pas altérés. Les cellules vides sont ignorées à l'inférence et
+deviennent `None`. Les dates sont renvoyées en `datetime` (minuit pour une date).
+`source.column_types()` donne le type découvert de chaque colonne. Les colonnes
+de `overrides` l'emportent toujours et ne sont pas converties. Une valeur qui ne
+correspond plus à sa colonne plus loin dans le fichier est une ligne invalide.
+
+## Recherche par identifiant
+
+`get(doc_id)` construit à la première utilisation un index identifiant vers
+décalage en octets (un passage, mémoire proportionnelle au nombre
+d'identifiants), puis se place directement sur la ligne. L'index est reconstruit
+quand le fichier change. Les identifiants sont comparés comme chaînes. Pour un
+identifiant dupliqué, la première ligne l'emporte ; `duplicate_ids()` les liste.
+
+## Parcours reprenables et points de reprise
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+
+store = FileCheckpointStore(".checkpoints")
+for doc in source.scan_from(store=store, key="orders"):
+    writer.add(doc)
+```
+
+Un `Checkpoint` contient le `offset` en octets, le numéro de `line`, le dernier
+`cursor` incrémental, un `tie_break` et des données libres `extra`.
+`FileCheckpointStore` écrit un fichier JSON par clé de façon atomique (fichier
+temporaire, flush, `os.replace`) : un arrêt brutal ne laisse jamais un fichier
+à moitié écrit. Implémentez le protocole `CheckpointStore` (`load`, `save`,
+`delete`) pour stocker les points de reprise ailleurs.
+
+`scan_from` reprend après le point de reprise enregistré, sauvegarde tous les
+`save_every` documents (1000 par défaut) et à la fin ou à la fermeture du
+générateur. Le point de reprise couvre les documents que vous avez terminés : le
+document en cours lors d'un arrêt est livré à nouveau (au moins une fois),
+rendez donc l'indexation idempotente, par exemple avec `id_field`. Un point de
+reprise est refusé par `DataSourceError` si le fichier a été remplacé (sa
+première ligne a changé) ou tronqué ; ajouter des lignes est permis. Les
+décalages demandent un encodage où le saut de ligne tient sur un octet (UTF-8,
+Latin-1... mais pas UTF-16) ; `capabilities_of` signale `CHECKPOINT` et
+`GET_BY_ID` en conséquence.
+
+## Lectures incrémentales
+
+Renseignez `incremental_field`, puis appelez `iter_changes(since)`. `since`
+vaut `None` (tout), une valeur (strictement après) ou un tuple `(valeur, ligne)`
+ou un `Checkpoint` (strictement après cette position). Les nombres, les dates
+ISO et les dates au `date_format` se comparent comme tels, les autres valeurs
+comme du texte. Les lignes qui partagent la même valeur sont ordonnées par
+ligne : un passage interrompu au milieu d'un groupe d'horodatages égaux ne perd
+ni ne répète rien :
+
+```python
+changes = list(source.iter_changes(None))
+saved = source.checkpoint          # plus grand (valeur, ligne) vu
+later = list(source.iter_changes(saved))
+```
+
+Tout le fichier est lu à chaque fois et les lignes n'ont pas besoin d'être
+triées. Un fichier CSV ne montre pas les suppressions : aucune n'est signalée.
+`incremental_field` doit être une colonne (sinon `DataSourceError`) et
+`validate()` le vérifie.
+
+## Notes de comportement
+
+- Les lignes irrégulières restent tolérées par défaut (`on_bad_line="lenient"`) ;
+  les lignes longues gardent maintenant leurs cellules en trop en champs `extra_N`
+  au lieu de les perdre.
+- Corrections : les lignes vides ne produisent plus de documents vides, et
+  `iter_changes` ne renvoyait rien ; il filtre maintenant sur
+  `incremental_field`. `INCREMENTAL` n'est signalé que si `incremental_field` est
+  renseigné.
+- `FastCSVSource` implémente maintenant `get` et signale donc `GET_BY_ID` ; les
+  identifiants sont des chaînes, sauf conversion par `infer_types`.
 
 
 ## DOCUMENT (FR): Data Source Manager
