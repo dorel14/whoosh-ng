@@ -12,6 +12,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.contract import ValidationReport, check_fields, check_file
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -103,6 +104,29 @@ class FastCSVSource:
             ``True`` if the file is readable, ``False`` otherwise.
         """
         return os.path.isfile(self.path) and os.access(self.path, os.R_OK)
+
+    def validate(self) -> ValidationReport:
+        """Check the file, its encoding, its header and the id/incremental fields.
+
+        Reads only the header row.
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        if not check_file(report, self.path, "path"):
+            return report
+        try:
+            with open(self.path, newline="", encoding=self.encoding) as f:
+                headers = next(csv.reader(f, delimiter=self.delimiter), None)
+        except (OSError, UnicodeDecodeError, LookupError, csv.Error) as e:
+            report.add("readable", False, f"Cannot read CSV header: {e}", field="encoding")
+            return report
+        if not report.add("header", bool(headers), "CSV file has no header row", field="path"):
+            return report
+        columns = {_sanitize_field_name(h) for h in headers or []}
+        check_fields(report, columns, id_field=self.id_field, incremental=self.incremental_field)
+        return report
 
     def _open_file(self) -> Any:
         """Open the CSV file for reading.

@@ -707,3 +707,5 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 | `PydanticSource` | Pydantic models | `pydantic` |
 | `IterableSource` | Rows produced by the application | none |
 | `AsyncIterableSource` | Rows produced by the application (asyncio) | none |
+
+For the shared contract (capabilities, `validate()`, `get()`, `close()`), the error codes and the connector registry, including how to publish your own connector, see [Data source contract and connector registry](../modern/data-source-manager.md).

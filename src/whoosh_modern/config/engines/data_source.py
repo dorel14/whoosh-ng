@@ -1,7 +1,7 @@
 """Engine for building a ``DataSource`` from ``WhooshNGConfig.data_source``.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -10,11 +10,9 @@ from typing import Any
 
 from whoosh_modern.config.models import WhooshNGConfig
 from whoosh_modern.data_sources import DataSource
-from whoosh_modern.data_sources.fast_csv import FastCSVSource
-from whoosh_modern.data_sources.json import JSONSource
-from whoosh_modern.data_sources.parquet_ds import ParquetSource
-from whoosh_modern.data_sources.rest import RESTSource
-from whoosh_modern.data_sources.sql import SQLSource, open_connection
+from whoosh_modern.data_sources.config import DataSourceConfig
+from whoosh_modern.data_sources.errors import ConnectorNotFound
+from whoosh_modern.data_sources.registry import get_registry
 
 
 class DataSourceEngine:
@@ -46,6 +44,11 @@ class DataSourceEngine:
     def _build_data_source(self, ds_config: Any) -> DataSource:
         """Build a concrete DataSource from a DataSourceConfigModel.
 
+        The model is turned into a
+        :class:`~whoosh_modern.data_sources.config.DataSourceConfig` and
+        built through the connector registry, so every registered type is
+        supported, including third-party connectors.
+
         Args:
             ds_config: Data source configuration model.
 
@@ -53,48 +56,38 @@ class DataSourceEngine:
             A DataSource instance.
 
         Raises:
-            ValueError: If the configuration is invalid for the chosen source type.
+            ConnectorNotFound: If the type is unknown.
+            ConnectorConfigError: If a parameter required by the type is
+                missing (both subclass :class:`ValueError`).
+            ConnectorUnavailable: If an optional dependency is missing.
         """
         source_type = ds_config.type.lower()
-        if source_type == "csv":
-            path = ds_config.path
-            if not path:
-                raise ValueError("CSV data source requires a non-empty 'path'")
-            return FastCSVSource(
-                path=path,
-                delimiter=ds_config.delimiter,
-                encoding=ds_config.encoding,
+        registry = get_registry()
+        if not registry.has(source_type):
+            available = tuple(registry.ids())
+            raise ConnectorNotFound(
+                f"Unsupported data source type: {source_type}. "
+                f"Supported types: {', '.join(available)}",
+                connector_id=source_type,
+                available=available,
             )
-        if source_type == "json":
-            path = ds_config.path
-            if not path:
-                raise ValueError("JSON data source requires a non-empty 'path'")
-            return JSONSource(path=path)
-        if source_type == "sql":
-            connection = ds_config.connection
-            query = ds_config.query
-            if not connection:
-                raise ValueError("SQL data source requires a non-empty 'connection'")
-            if not query:
-                raise ValueError("SQL data source requires a non-empty 'query'")
-            return SQLSource(
-                connection=open_connection(connection),
-                query=query,
-            )
-        if source_type == "rest":
-            url = ds_config.url
-            if not url:
-                raise ValueError("REST data source requires a non-empty 'url'")
-            return RESTSource(
-                url=url,
-                method=ds_config.method,
-                headers=ds_config.headers or None,
-            )
-        if source_type == "pandas":
-            raise ValueError("Pandas data source requires an explicit dataframe configuration")
-        if source_type == "parquet":
-            path = ds_config.path
-            if not path:
-                raise ValueError("Parquet data source requires a non-empty 'path'")
-            return ParquetSource(path=path)
-        raise ValueError(f"Unsupported data source type: {source_type}")
+        config = DataSourceConfig(
+            type=source_type,
+            path=ds_config.path,
+            url=ds_config.url,
+            query=ds_config.query,
+            connection=ds_config.connection,
+            incremental_field=ds_config.incremental_field,
+            id_field=ds_config.id_field,
+            delimiter=ds_config.delimiter,
+            encoding=ds_config.encoding,
+            document_path=ds_config.document_path,
+            method=ds_config.method,
+            headers=ds_config.headers or None,
+            pagination=ds_config.pagination,
+            page_size=ds_config.page_size,
+            timeout=ds_config.timeout,
+            options=dict(ds_config.options),
+        )
+        source: DataSource = registry.create(config)
+        return source

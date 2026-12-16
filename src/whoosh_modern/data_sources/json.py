@@ -11,12 +11,24 @@ from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.capabilities import (
+    Capability,
+    derive_capabilities,
+)
+from whoosh_modern.data_sources.contract import (
+    ValidationReport,
+    check_fields,
+    check_file,
+    find_by_id,
+)
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
 logger = logging.getLogger(__name__)
 
 Document = Mapping[str, Any]
+
+_VALIDATE_MAX_BYTES = 10 * 1024 * 1024
 
 
 class JSONSource:
@@ -78,6 +90,74 @@ class JSONSource:
             ``True`` if the file is readable, ``False`` otherwise.
         """
         return os.path.isfile(self.path) and os.access(self.path, os.R_OK)
+
+    def capabilities(self) -> frozenset[Capability]:
+        """Return the capabilities of this source.
+
+        ``iter_changes`` exists for protocol compatibility but yields
+        nothing, so ``INCREMENTAL`` is not claimed.
+
+        Returns:
+            The derived capabilities minus ``INCREMENTAL``.
+        """
+        return derive_capabilities(self) - {Capability.INCREMENTAL}
+
+    def get(self, doc_id: Any) -> Document | None:
+        """Return the document whose ``id_field`` equals ``doc_id``.
+
+        Args:
+            doc_id: Identifier value.
+
+        Returns:
+            The document, or ``None`` if there is none.
+
+        Raises:
+            DataSourceError: If ``id_field`` is not set.
+        """
+        return find_by_id(self.iter_documents(), self.id_field, doc_id, source=self.name)
+
+    def validate(self) -> ValidationReport:
+        """Check the file, its syntax and the id/incremental fields.
+
+        JSON Lines files are checked on their first line only. A JSON
+        document is parsed in full when it is at most 10 MB, otherwise only
+        its first character is checked.
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        if not check_file(report, self.path, "path"):
+            return report
+        sample: dict[str, Any] | None = None
+        try:
+            if self._is_jsonl():
+                with open(self.path, encoding=self.encoding) as f:
+                    first = next((ln for ln in f if ln.strip()), "{}")
+                parsed = json.loads(first)
+                sample = parsed if isinstance(parsed, dict) else None
+            elif os.path.getsize(self.path) <= _VALIDATE_MAX_BYTES:
+                docs = self._extract_documents(self._read_file())
+                if not report.add(
+                    "has_documents", bool(docs), "No documents found", level="warning"
+                ):
+                    return report
+                sample = docs[0]
+            else:
+                with open(self.path, encoding=self.encoding) as f:
+                    report.add("syntax", f.read(1) in "[{", "File does not start with [ or {")
+        except (
+            OSError,
+            UnicodeDecodeError,
+            LookupError,
+            json.JSONDecodeError,
+            DataSourceError,
+        ) as e:
+            report.add("syntax", False, f"Cannot read JSON: {e}")
+            return report
+        if sample is not None:
+            check_fields(report, sample, id_field=self.id_field, incremental=self.incremental_field)
+        return report
 
     def _read_file(self) -> Any:
         """Read and parse the JSON file.

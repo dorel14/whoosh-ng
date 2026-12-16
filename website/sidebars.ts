@@ -80,6 +80,7 @@ const sidebars: SidebarsConfig = {
       'modern/embeddings',
       'modern/cache',
       'modern/data-sources-async',
+      'modern/data-source-manager',
       'modern/provider-integration',
       'modern/configuration-engine',
     ],

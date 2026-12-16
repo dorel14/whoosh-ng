@@ -594,3 +594,5 @@ source = config.create_source()
 | `PydanticSource` | Modèles Pydantic | `pydantic` |
 | `IterableSource` | Lignes produites par l'application | aucune |
 | `AsyncIterableSource` | Lignes produites par l'application (asyncio) | aucune |
+
+Pour le contrat commun (capacités, `validate()`, `get()`, `close()`), les codes d'erreur et le registre de connecteurs, dont la publication de votre propre connecteur, voir [Contrat des sources et registre de connecteurs](../modern/data-source-manager.md).
