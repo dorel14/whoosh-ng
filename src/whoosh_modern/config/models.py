@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
@@ -241,6 +241,46 @@ class EmbeddingConfig(BaseModel):
     preferred_quantization: str | None = None
 
 
+class LLMExpansionConfig(BaseModel):
+    """LLM expander settings (``query_expansion.llm:`` block).
+
+    Attributes:
+        generator: Import path ``"package.module:callable"`` of a function
+            ``prompt -> text``, resolved when the application is built.
+        max_terms: Max terms added.
+        weight: Weight of the added terms, in ``(0, 1]``.
+        prompt: Optional template with ``{query}`` and ``{max_terms}``.
+        on_error: ``"ignore"`` (log and add nothing) or ``"raise"``.
+        cache_size: LRU cache size of the answers (``0`` = off).
+        timeout: Seconds to wait for the generator, ``None`` for no limit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    generator: str
+    max_terms: int = Field(default=5, ge=1)
+    weight: float = Field(default=0.3, gt=0, le=1)
+    prompt: str | None = None
+    on_error: Literal["ignore", "raise"] = "ignore"
+    cache_size: int = Field(default=128, ge=0)
+    timeout: float | None = Field(default=None, gt=0)
+
+    @field_validator("generator")
+    @classmethod
+    def _generator_path(cls, value: str) -> str:
+        module, _, attr = value.partition(":")
+        if not module or not attr:
+            raise ValueError("generator must look like 'package.module:callable'")
+        return value
+
+    @field_validator("prompt")
+    @classmethod
+    def _prompt_has_query(cls, value: str | None) -> str | None:
+        if value is not None and "{query}" not in value:
+            raise ValueError("prompt must contain the {query} placeholder")
+        return value
+
+
 class QueryExpansionConfig(BaseModel):
     """Query expansion configuration (``query_expansion:`` block).
 
@@ -255,6 +295,8 @@ class QueryExpansionConfig(BaseModel):
         synonyms: Optional ``{word: [synonyms]}`` dictionary. Required by the
             ``semantic`` preset.
         default: Expand the searches that do not pass ``expand``.
+        llm: Optional :class:`LLMExpansionConfig`; its terms are merged with
+            those of the preset.
     """
 
     enabled: bool = False
@@ -262,6 +304,7 @@ class QueryExpansionConfig(BaseModel):
     field: str | None = None
     synonyms: dict[str, list[str]] | None = None
     default: bool = False
+    llm: LLMExpansionConfig | None = None
 
     @model_validator(mode="after")
     def _semantic_needs_synonyms(self) -> QueryExpansionConfig:
@@ -395,6 +438,7 @@ __all__ = [
     "EmbeddingConfig",
     "FieldConfig",
     "FuzzyConfig",
+    "LLMExpansionConfig",
     "QueryExpansionConfig",
     "RankingConfig",
     "RerankChunkConfig",

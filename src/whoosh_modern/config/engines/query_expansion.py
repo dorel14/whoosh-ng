@@ -62,6 +62,30 @@ class QueryExpansionEngine:
             raise ValueError(f"query_expansion.field {fieldname!r} must be a TEXT field")
         preset = getattr(QueryExpansionPresets, settings.preset)
         expander = preset(fieldname, settings.synonyms)
+        if settings.llm is not None:
+            from whoosh_modern.query_expansion import (
+                DEFAULT_PROMPT,
+                LLMExpander,
+                MultiSourceExpander,
+                QueryExpander,
+                resolve_generator,
+            )
+
+            llm = settings.llm
+            llm_expander = LLMExpander(
+                resolve_generator(llm.generator),
+                max_terms=llm.max_terms,
+                weight=llm.weight,
+                prompt=llm.prompt or DEFAULT_PROMPT,
+                on_error=llm.on_error,
+                cache_size=llm.cache_size,
+                timeout=llm.timeout,
+            )
+            expander = QueryExpander(
+                MultiSourceExpander([expander.expander, llm_expander]),
+                expander.fieldname,
+                original_boost=expander.original_boost,
+            )
         return QueryExpansionMiddleware(expander, default=settings.default)
 
 
