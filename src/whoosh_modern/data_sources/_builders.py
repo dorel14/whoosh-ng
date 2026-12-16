@@ -79,17 +79,40 @@ def build_rest(cfg: Any) -> Any:
 
 def build_csv(cfg: Any) -> Any:
     """Build a :class:`FastCSVSource`."""
-    from whoosh_modern.data_sources.fast_csv import FastCSVSource
+    from whoosh_modern.data_sources.csv_options import CSVOptions
+    from whoosh_modern.data_sources.fast_csv import FastCSVSource, delimiter_for_path
 
     _need(cfg, "path", "CSVSource requires a 'path' parameter")
+    options = cfg.options or {}
+    # ``delimiter`` in ``options`` wins; the config default "," yields to a
+    # .tsv/.tab extension.
+    delimiter = options.get("delimiter") or delimiter_for_path(cfg.path, cfg.delimiter)
     return FastCSVSource(
+        options=CSVOptions.from_mapping(options),
         path=cfg.path,
-        delimiter=cfg.delimiter,
+        delimiter=delimiter,
         encoding=cfg.encoding,
         incremental_field=cfg.incremental_field,
         id_field=cfg.id_field,
         sample_size=cfg.sample_size,
     )
+
+
+def build_tsv(cfg: Any) -> Any:
+    """Build a :class:`FastCSVSource` reading tab-separated values."""
+    options = dict(cfg.options or {})
+    options.setdefault("delimiter", "\t" if cfg.delimiter == "," else cfg.delimiter)
+    cfg = _with_options(cfg, options)
+    return build_csv(cfg)
+
+
+def _with_options(cfg: Any, options: dict[str, Any]) -> Any:
+    """Return a shallow copy of ``cfg`` with other ``options``."""
+    import copy
+
+    clone = copy.copy(cfg)
+    clone.options = options
+    return clone
 
 
 def build_json(cfg: Any) -> Any:
@@ -229,6 +252,7 @@ BUILDERS = {
     "sql": build_sql,
     "rest": build_rest,
     "csv": build_csv,
+    "tsv": build_tsv,
     "json": build_json,
     "graphql": build_graphql,
     "pydantic": build_pydantic,
