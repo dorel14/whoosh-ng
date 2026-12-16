@@ -103,8 +103,10 @@ peuvent pas le faire à bas coût ne la définissent pas et ne déclarent pas
 `ClosableDataSource.close()` libère connexions et handles et peut être appelée
 deux fois sans risque. `close_source(source)` l'appelle si elle existe et ne fait
 rien sinon ; `await aclose_source(source)` préfère `aclose()`.
-`SQLSource.close()` ferme ses connexions du pool, y compris celle que vous avez
-fournie.
+`SQLSource.close()` ferme les connexions supplémentaires créées par son pool. La
+connexion que vous fournissez reste ouverte : c'est à vous de la fermer. Une
+connexion ouverte par la source elle-même (à partir d'une chaîne de connexion
+dans une configuration, `owns_connection=True`) est fermée aussi.
 
 ## Erreurs
 
@@ -225,5 +227,6 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   `parquet` et ignorait `id_field`, `incremental_field`, `document_path` et les
   réglages de pagination. Il gère désormais tous les types enregistrés et les
   applique.
-- `SQLSource.close()` est nouvelle et ferme aussi la connexion que vous avez
-  passée.
+- `SQLSource.close()` est nouvelle. Elle ne ferme jamais une connexion que vous
+  avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
+  connexion de configuration.

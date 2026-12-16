@@ -52,6 +52,7 @@ def build_sql(cfg: Any) -> Any:
     _need(cfg, "query", "SQLSource requires a 'query' parameter")
     return SQLSource(
         connection=open_connection(cfg.connection),
+        owns_connection=isinstance(cfg.connection, str),
         query=cfg.query,
         incremental_field=cfg.incremental_field,
         id_field=cfg.id_field,

@@ -96,7 +96,9 @@ do it cheaply do not define it, and do not report `GET_BY_ID`.
 `ClosableDataSource.close()` releases connections and handles and is safe to
 call twice. `close_source(source)` calls it when it exists and does nothing
 otherwise; `await aclose_source(source)` prefers `aclose()`. `SQLSource.close()`
-closes its pooled connections, including the one you gave it.
+closes the extra connections its pool created. The connection you pass in stays
+open: it is yours to close. A connection the source opened itself (from a
+connection string in a configuration, `owns_connection=True`) is closed too.
 
 ## Errors
 
@@ -213,4 +215,5 @@ You can also register in code: `get_registry().register(info)`.
 - `DataSourceEngine` used to build only `csv`, `json`, `sql`, `rest` and
   `parquet` and ignored `id_field`, `incremental_field`, `document_path` and the
   pagination settings. It now supports every registered type and applies them.
-- `SQLSource.close()` is new and also closes the connection you passed in.
+- `SQLSource.close()` is new. It never closes a connection you passed in; it
+  closes the one it opened from a configuration connection string.

@@ -329,12 +329,38 @@ def test_close_source_without_method_is_noop() -> None:
     asyncio.run(aclose_source(object()))
 
 
-def test_sql_close_closes_connection() -> None:
+def test_sql_close_keeps_a_caller_connection_open() -> None:
     src = _sql(Path("."))
+    list(src.iter_documents())  # creates the pool
+    src.close()
+    src.connection.cursor().execute("SELECT 1")  # still usable: the caller owns it
+    src.close()
+
+
+def test_sql_close_closes_an_owned_connection() -> None:
+    src = _sql(Path("."))
+    src.owns_connection = True
+    list(src.iter_documents())
     src.close()
     with pytest.raises(sqlite3.ProgrammingError):
         src.connection.cursor()
     src.close()
+
+
+def test_sql_source_from_config_string_owns_its_connection(tmp_path: Path) -> None:
+    from whoosh_modern.data_sources.config import DataSourceConfig
+
+    db = tmp_path / "t.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE t (id INTEGER, title TEXT)")
+    conn.execute("INSERT INTO t VALUES (1, 'a')")
+    conn.commit()
+    conn.close()
+    src = DataSourceConfig(type="sql", connection=str(db), query="SELECT * FROM t").create()
+    assert src.owns_connection
+    src.close()
+    with pytest.raises(sqlite3.ProgrammingError):
+        src.connection.cursor()
 
 
 def test_aclose_source_awaits_aclose() -> None:

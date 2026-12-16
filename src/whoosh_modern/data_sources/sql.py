@@ -190,14 +190,18 @@ class _ConnectionPool:
         if len(self._available) < self._max_size:
             self._available.append(connection)
 
-    def close_all(self) -> None:
+    def close_all(self, *, keep_base: bool = False) -> None:
         """Close all pooled connections.
 
-        Iterates through and closes every connection currently held in
-        the pool.
+        Args:
+            keep_base: Leave the base connection given to the pool open
+                (it belongs to the caller); only the connections the pool
+                created are closed.
         """
         while self._available:
             conn = self._available.pop()
+            if keep_base and conn is self._connection:
+                continue
             if hasattr(conn, "close"):
                 conn.close()
 
@@ -218,6 +222,9 @@ class SQLSource:
         id_field: Optional column name that uniquely identifies a
             document.
         pool_size: Maximum number of connections in the internal pool.
+        owns_connection: Whether the source opened ``connection`` itself;
+            only then does :meth:`close` close it. A connection passed in by
+            the caller stays open.
         deleted_column: Optional soft-delete column (a flag or a
             ``deleted_at`` timestamp). Rows where it is truthy are skipped
             by :meth:`iter_documents`, :meth:`stream_batches` and
@@ -232,6 +239,7 @@ class SQLSource:
         incremental_field: str | None = None,
         id_field: str | None = None,
         pool_size: int = 5,
+        owns_connection: bool = False,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
         deleted_column: str | None = None,
@@ -254,6 +262,9 @@ class SQLSource:
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.pool_size = pool_size
+        # True when the source opened ``connection`` itself (from a
+        # connection string): only then does close() close it.
+        self.owns_connection = owns_connection
         self.overrides: dict[str, Any] = dict(overrides or {})
         self.exclude: tuple[str, ...] = tuple(exclude or ())
         self.last_sync_value: Any = None
@@ -351,13 +362,19 @@ class SQLSource:
         return None if self._is_deleted(doc) else doc
 
     def close(self) -> None:
-        """Close the pooled connections, including ``connection``.
+        """Close the connections the source opened.
 
-        Safe to call more than once; the source cannot be read afterwards.
+        The extra connections created by the pool are always closed.
+        ``connection`` is closed only when the source opened it
+        (``owns_connection=True``, as when a configuration gives a
+        connection string); a connection passed in by the caller stays
+        open and remains the caller's to close. Safe to call more than once.
         """
         if self._pool is not None:
-            self._pool.close_all()
+            self._pool.close_all(keep_base=not self.owns_connection)
             self._pool = None
+        if not self.owns_connection:
+            return
         close = getattr(self.connection, "close", None)
         if callable(close):
             try:
