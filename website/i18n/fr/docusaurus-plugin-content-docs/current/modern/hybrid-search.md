@@ -51,7 +51,7 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
-Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication.hybrid_search()` ne configure pas de reranker elle-même.
+Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
 ### Expliquer les résultats
 
@@ -82,6 +82,9 @@ La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` 
 | `group` | `"and"` ou `"or"` | `"and"` | |
 | `expand` | booléen ou null | null | Null suit la valeur par défaut configurée. |
 | `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
+| `rerank` | booléen ou null | null | Null rerank si l'application a un reranker ; `false` l'ignore ; `true` en exige un. |
+| `rerank_top_n` | entier | `top_n` de la config | Supérieur à 0. Candidats fusionnés envoyés au reranker. |
+| `rerank_min_score` | flottant | `min_score` de la config | Écarte les résultats reranqués dont le score est inférieur. |
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/hybrid-search \
@@ -126,7 +129,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
 }
 ```
 
-`score` est le score fusionné et `rank` commence à 0. Un résultat trouvé par une seule liste a un score de 0 et aucun rang (`null`) dans l'explication de l'autre liste. En mode `"weighted"`, `fusion` donne aussi `lexical_norm`, `vector_norm`, et dans `params` la valeur d'`alpha` et les bornes de normalisation. `rerank` vaut `null` tant qu'aucun reranker n'a tourné.
+`score` est le score fusionné et `rank` commence à 0. Un résultat trouvé par une seule liste a un score de 0 et aucun rang (`null`) dans l'explication de l'autre liste. En mode `"weighted"`, `fusion` donne aussi `lexical_norm`, `vector_norm`, et dans `params` la valeur d'`alpha` et les bornes de normalisation. `rerank` vaut `null` tant qu'aucun reranker n'a tourné ; sinon il indique si le résultat a été reranqué, son rang et son score fusionnés, et le score final du reranker. Voir [Reranking](./reranking.md).
 
 ### Erreurs
 
@@ -134,8 +137,9 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 
 | Statut | Code | Cause |
 |---|---|---|
-| 422 | (detail) | `q` vide, `method` invalide, `alpha` hors de `[0, 1]`, `group` invalide, `limit` hors de `1..max_limit`, `query_vector` ou `fields` vide, champ inconnu ou non indexé. |
+| 422 | (detail) | `q` vide, `method` invalide, `rerank_top_n` inférieur ou égal à 0, `rerank` non booléen, `alpha` hors de `[0, 1]`, `group` invalide, `limit` hors de `1..max_limit`, `query_vector` ou `fields` vide, champ inconnu ou non indexé. |
 | 400 | `vector_search_unavailable` | L'application n'a pas de fournisseur de vecteurs. |
+| 400 | `rerank_unavailable` | `rerank` vaut true et l'application n'a pas de reranker. |
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |

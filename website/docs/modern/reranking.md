@@ -168,6 +168,56 @@ results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_s
 
 `HybridSearcher.search()` and `explain()` also take `group="or"` and `fields=[...]` for string queries (default: `"and"` over every `TEXT` field).
 
+## Reranking from `SearchApplication`
+
+`SearchApplication` accepts any `BaseReranker` and applies it in `hybrid_search()` and `hybrid_search_explained()`:
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+app = SearchApplication(
+    source=source,
+    storage=storage,
+    vector_provider=vector_provider,
+    embedding_provider=embedder,
+    reranker=LibEmbeddingReranker("BAAI/bge-reranker-base"),
+    rerank_field="content",   # stored field given to the reranker (default "content")
+)
+app.build()
+
+app.hybrid_search("bread", limit=10, rerank_top_n=30, rerank_min_score=0.0)
+app.hybrid_search("bread", rerank=False)   # skip the reranker for this call
+print(app.reranker)                        # read-only property
+```
+
+`rerank=True` raises `ValueError` when the application has no reranker. The `SearchExplanation` of each hit carries the rerank stage (`explanation.rerank`: reranked or not, fused rank and score, final score).
+
+### The `reranking:` config block
+
+With `ConfigEngine`, a `reranking` block builds the reranker (needs `pip install whoosh-ng[libembedding]`; the build raises an `ImportError` naming that extra otherwise). The model loads on the first search.
+
+```yaml
+reranking:
+  provider: libembedding          # only provider for now
+  model: BAAI/bge-reranker-base
+  batch_size: 16                  # optional
+  max_length: 512                 # optional
+  quantization: int8              # optional, forwarded to libembedding
+  field: content                  # stored field given to the reranker
+  top_n: 30                       # default rerank_top_n
+  min_score: 0.0                  # default rerank_min_score
+  cache: true                     # CachingReranker, backend of the `cache:` block (memory if none)
+  chunk:                          # ChunkedReranker for long documents
+    max_words: 256
+    overlap: 32
+    aggregate: max                # max | mean
+```
+
+Unknown keys and out-of-range values are rejected by the configuration validation. A call can override `top_n` and `min_score` with `rerank_top_n=` and `rerank_min_score=`. When both `cache` and `chunk` are set, the window scores are cached.
+
+Over HTTP, `POST /hybrid-search` takes `rerank`, `rerank_top_n` and `rerank_min_score`; see [Hybrid Search](./hybrid-search.md).
+
 ## Writing Your Own Reranker
 
 Subclass `BaseReranker` and implement `score()`. It receives the query and a sequence of document texts, and must return one float per document, in the same order as the input. Higher means more relevant.

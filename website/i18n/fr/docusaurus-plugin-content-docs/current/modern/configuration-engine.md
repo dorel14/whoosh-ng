@@ -310,6 +310,7 @@ results = app.search("python")
 | `vector` | `VectorEngine` | `app.vector_provider`, rempli avec les embeddings stockés au `build()` ; utilisé par `app.hybrid_search()` |
 | `search.searcher` | `SearcherEngine` | modèle de pondération de chaque searcher |
 | `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` et `hybrid_search(..., expand=True)` |
+| `reranking` | `RerankingEngine` | `app.reranker`, appliqué par `hybrid_search()` (voir plus bas) |
 | (aucun) | `PluginEngine` | `app.plugin_manager`, avec les providers vectoriel et d'embedding enregistrés sous `"default"` |
 | `language_detection` | `LanguageEngine` | détecteur de langue |
 
@@ -363,6 +364,28 @@ Le cache stocke les vecteurs d'embedding : un texte n'est calculé qu'une fois.
 Le backend `redis` nécessite `pip install whoosh-ng[redis]` et lève sinon une
 `ImportError` qui nomme cet extra. `embedding.cache` (taille du cache mémoire
 propre au provider) reste inchangé et indépendant.
+
+## Bloc reranking
+
+```yaml
+reranking:
+  provider: libembedding       # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16               # optionnel
+  max_length: 512              # optionnel
+  quantization: int8           # optionnel
+  field: content               # champ stocké donné au reranker
+  top_n: 30                    # rerank_top_n par défaut
+  min_score: 0.0               # rerank_min_score par défaut
+  cache: true                  # scores en cache dans le backend de `cache:` (mémoire sinon)
+  chunk: {max_words: 256, overlap: 32, aggregate: max}
+```
+
+Le bloc construit un `LibEmbeddingReranker` (enveloppé par `CachingReranker` et
+`ChunkedReranker` si demandé) et le passe à `SearchApplication` ; le modèle
+se charge à la première recherche. Il demande `pip install whoosh-ng[libembedding]`
+et lève sinon une `ImportError` qui nomme cet extra. Une clé inconnue ou une
+valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md).
 
 ## Référence des modules
 

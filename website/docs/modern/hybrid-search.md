@@ -51,7 +51,7 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
-To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication.hybrid_search()` does not configure a reranker by itself.
+To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
 ### Explaining the hits
 
@@ -82,6 +82,9 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `group` | `"and"` or `"or"` | `"and"` | |
 | `expand` | bool or null | null | Null follows the configured default. |
 | `explain` | bool | false | Attach the full explanation to each hit. |
+| `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
+| `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/hybrid-search \
@@ -126,7 +129,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
 }
 ```
 
-`score` is the fused score and `rank` is 0-based. A hit found by one list only has a score of 0 and no rank (`null`) in the explanation of the other list. With `"weighted"`, `fusion` also gives `lexical_norm`, `vector_norm`, and in `params` the `alpha` and the score ranges used for normalization. `rerank` is `null` unless a reranker ran.
+`score` is the fused score and `rank` is 0-based. A hit found by one list only has a score of 0 and no rank (`null`) in the explanation of the other list. With `"weighted"`, `fusion` also gives `lexical_norm`, `vector_norm`, and in `params` the `alpha` and the score ranges used for normalization. `rerank` is `null` unless a reranker ran; with one, it shows whether the hit was reranked, its fused rank and score, and the final reranker score. See [Reranking](./reranking.md).
 
 ### Errors
 
@@ -134,8 +137,9 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 
 | Status | Code | Cause |
 |---|---|---|
-| 422 | (detail) | Empty `q`, bad `method`, `alpha` outside `[0, 1]`, bad `group`, `limit` outside `1..max_limit`, empty `query_vector` or `fields`, unknown or non-indexed field. |
+| 422 | (detail) | Empty `q`, bad `method`, `rerank_top_n` of 0 or less, non-boolean `rerank`, `alpha` outside `[0, 1]`, bad `group`, `limit` outside `1..max_limit`, empty `query_vector` or `fields`, unknown or non-indexed field. |
 | 400 | `vector_search_unavailable` | The application has no vector provider. |
+| 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
 | 503 | `index_unavailable` | The application is not built. |
