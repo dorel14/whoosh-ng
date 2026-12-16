@@ -19298,6 +19298,7 @@ piece is effective, not only constructed:
 | `vector` | `VectorEngine` | `app.vector_provider`, filled with the stored embeddings at `build()`; used by `app.hybrid_search()` |
 | `search.searcher` | `SearcherEngine` | weighting model of every searcher |
 | `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` and `hybrid_search(..., expand=True)` |
+| `reranking` | `RerankingEngine` | `app.reranker`, applied by `hybrid_search()` (see below) |
 | (none) | `PluginEngine` | `app.plugin_manager`, with the vector and embedding providers registered as `"default"` |
 | `language_detection` | `LanguageEngine` | language detector |
 
@@ -19351,6 +19352,28 @@ The cache stores the embedding vectors, so a text is embedded once. The
 `redis` backend needs `pip install whoosh-ng[redis]` and raises an
 `ImportError` naming that extra otherwise. `embedding.cache` (a size for the
 provider's own in-memory cache) is unchanged and independent.
+
+## Reranking block
+
+```yaml
+reranking:
+  provider: libembedding       # only provider for now
+  model: BAAI/bge-reranker-base
+  batch_size: 16               # optional
+  max_length: 512              # optional
+  quantization: int8           # optional
+  field: content               # stored field given to the reranker
+  top_n: 30                    # default rerank_top_n
+  min_score: 0.0               # default rerank_min_score
+  cache: true                  # cache the scores in the `cache:` backend (memory if none)
+  chunk: {max_words: 256, overlap: 32, aggregate: max}
+```
+
+The block builds a `LibEmbeddingReranker` (wrapped by `CachingReranker` and
+`ChunkedReranker` when asked) and passes it to `SearchApplication`; the
+model loads on the first search. It needs `pip install whoosh-ng[libembedding]`
+and raises an `ImportError` naming that extra otherwise. Unknown keys and bad
+values raise a validation error. See [Reranking](./reranking.md).
 
 ## Module reference
 
@@ -20702,7 +20725,7 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
-To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication.hybrid_search()` does not configure a reranker by itself.
+To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
 ### Explaining the hits
 
@@ -20733,6 +20756,9 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `group` | `"and"` or `"or"` | `"and"` | |
 | `expand` | bool or null | null | Null follows the configured default. |
 | `explain` | bool | false | Attach the full explanation to each hit. |
+| `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
+| `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/hybrid-search \
@@ -20777,7 +20803,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
 }
 ```
 
-`score` is the fused score and `rank` is 0-based. A hit found by one list only has a score of 0 and no rank (`null`) in the explanation of the other list. With `"weighted"`, `fusion` also gives `lexical_norm`, `vector_norm`, and in `params` the `alpha` and the score ranges used for normalization. `rerank` is `null` unless a reranker ran.
+`score` is the fused score and `rank` is 0-based. A hit found by one list only has a score of 0 and no rank (`null`) in the explanation of the other list. With `"weighted"`, `fusion` also gives `lexical_norm`, `vector_norm`, and in `params` the `alpha` and the score ranges used for normalization. `rerank` is `null` unless a reranker ran; with one, it shows whether the hit was reranked, its fused rank and score, and the final reranker score. See [Reranking](./reranking.md).
 
 ### Errors
 
@@ -20785,8 +20811,9 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 
 | Status | Code | Cause |
 |---|---|---|
-| 422 | (detail) | Empty `q`, bad `method`, `alpha` outside `[0, 1]`, bad `group`, `limit` outside `1..max_limit`, empty `query_vector` or `fields`, unknown or non-indexed field. |
+| 422 | (detail) | Empty `q`, bad `method`, `rerank_top_n` of 0 or less, non-boolean `rerank`, `alpha` outside `[0, 1]`, bad `group`, `limit` outside `1..max_limit`, empty `query_vector` or `fields`, unknown or non-indexed field. |
 | 400 | `vector_search_unavailable` | The application has no vector provider. |
+| 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
 | 503 | `index_unavailable` | The application is not built. |
@@ -24167,6 +24194,56 @@ results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_s
 ```
 
 `HybridSearcher.search()` and `explain()` also take `group="or"` and `fields=[...]` for string queries (default: `"and"` over every `TEXT` field).
+
+## Reranking from `SearchApplication`
+
+`SearchApplication` accepts any `BaseReranker` and applies it in `hybrid_search()` and `hybrid_search_explained()`:
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+app = SearchApplication(
+    source=source,
+    storage=storage,
+    vector_provider=vector_provider,
+    embedding_provider=embedder,
+    reranker=LibEmbeddingReranker("BAAI/bge-reranker-base"),
+    rerank_field="content",   # stored field given to the reranker (default "content")
+)
+app.build()
+
+app.hybrid_search("bread", limit=10, rerank_top_n=30, rerank_min_score=0.0)
+app.hybrid_search("bread", rerank=False)   # skip the reranker for this call
+print(app.reranker)                        # read-only property
+```
+
+`rerank=True` raises `ValueError` when the application has no reranker. The `SearchExplanation` of each hit carries the rerank stage (`explanation.rerank`: reranked or not, fused rank and score, final score).
+
+### The `reranking:` config block
+
+With `ConfigEngine`, a `reranking` block builds the reranker (needs `pip install whoosh-ng[libembedding]`; the build raises an `ImportError` naming that extra otherwise). The model loads on the first search.
+
+```yaml
+reranking:
+  provider: libembedding          # only provider for now
+  model: BAAI/bge-reranker-base
+  batch_size: 16                  # optional
+  max_length: 512                 # optional
+  quantization: int8              # optional, forwarded to libembedding
+  field: content                  # stored field given to the reranker
+  top_n: 30                       # default rerank_top_n
+  min_score: 0.0                  # default rerank_min_score
+  cache: true                     # CachingReranker, backend of the `cache:` block (memory if none)
+  chunk:                          # ChunkedReranker for long documents
+    max_words: 256
+    overlap: 32
+    aggregate: max                # max | mean
+```
+
+Unknown keys and out-of-range values are rejected by the configuration validation. A call can override `top_n` and `min_score` with `rerank_top_n=` and `rerank_min_score=`. When both `cache` and `chunk` are set, the window scores are cached.
+
+Over HTTP, `POST /hybrid-search` takes `rerank`, `rerank_top_n` and `rerank_min_score`; see [Hybrid Search](./hybrid-search.md).
 
 ## Writing Your Own Reranker
 
@@ -44587,6 +44664,7 @@ results = app.search("python")
 | `vector` | `VectorEngine` | `app.vector_provider`, rempli avec les embeddings stockés au `build()` ; utilisé par `app.hybrid_search()` |
 | `search.searcher` | `SearcherEngine` | modèle de pondération de chaque searcher |
 | `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` et `hybrid_search(..., expand=True)` |
+| `reranking` | `RerankingEngine` | `app.reranker`, appliqué par `hybrid_search()` (voir plus bas) |
 | (aucun) | `PluginEngine` | `app.plugin_manager`, avec les providers vectoriel et d'embedding enregistrés sous `"default"` |
 | `language_detection` | `LanguageEngine` | détecteur de langue |
 
@@ -44640,6 +44718,28 @@ Le cache stocke les vecteurs d'embedding : un texte n'est calculé qu'une fois.
 Le backend `redis` nécessite `pip install whoosh-ng[redis]` et lève sinon une
 `ImportError` qui nomme cet extra. `embedding.cache` (taille du cache mémoire
 propre au provider) reste inchangé et indépendant.
+
+## Bloc reranking
+
+```yaml
+reranking:
+  provider: libembedding       # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16               # optionnel
+  max_length: 512              # optionnel
+  quantization: int8           # optionnel
+  field: content               # champ stocké donné au reranker
+  top_n: 30                    # rerank_top_n par défaut
+  min_score: 0.0               # rerank_min_score par défaut
+  cache: true                  # scores en cache dans le backend de `cache:` (mémoire sinon)
+  chunk: {max_words: 256, overlap: 32, aggregate: max}
+```
+
+Le bloc construit un `LibEmbeddingReranker` (enveloppé par `CachingReranker` et
+`ChunkedReranker` si demandé) et le passe à `SearchApplication` ; le modèle
+se charge à la première recherche. Il demande `pip install whoosh-ng[libembedding]`
+et lève sinon une `ImportError` qui nomme cet extra. Une clé inconnue ou une
+valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md).
 
 ## Référence des modules
 
@@ -45991,7 +46091,7 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
-Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication.hybrid_search()` ne configure pas de reranker elle-même.
+Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
 ### Expliquer les résultats
 
@@ -46022,6 +46122,9 @@ La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` 
 | `group` | `"and"` ou `"or"` | `"and"` | |
 | `expand` | booléen ou null | null | Null suit la valeur par défaut configurée. |
 | `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
+| `rerank` | booléen ou null | null | Null rerank si l'application a un reranker ; `false` l'ignore ; `true` en exige un. |
+| `rerank_top_n` | entier | `top_n` de la config | Supérieur à 0. Candidats fusionnés envoyés au reranker. |
+| `rerank_min_score` | flottant | `min_score` de la config | Écarte les résultats reranqués dont le score est inférieur. |
 
 ```bash
 curl -X POST http://localhost:8000/api/v1/hybrid-search \
@@ -46066,7 +46169,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
 }
 ```
 
-`score` est le score fusionné et `rank` commence à 0. Un résultat trouvé par une seule liste a un score de 0 et aucun rang (`null`) dans l'explication de l'autre liste. En mode `"weighted"`, `fusion` donne aussi `lexical_norm`, `vector_norm`, et dans `params` la valeur d'`alpha` et les bornes de normalisation. `rerank` vaut `null` tant qu'aucun reranker n'a tourné.
+`score` est le score fusionné et `rank` commence à 0. Un résultat trouvé par une seule liste a un score de 0 et aucun rang (`null`) dans l'explication de l'autre liste. En mode `"weighted"`, `fusion` donne aussi `lexical_norm`, `vector_norm`, et dans `params` la valeur d'`alpha` et les bornes de normalisation. `rerank` vaut `null` tant qu'aucun reranker n'a tourné ; sinon il indique si le résultat a été reranqué, son rang et son score fusionnés, et le score final du reranker. Voir [Reranking](./reranking.md).
 
 ### Erreurs
 
@@ -46074,8 +46177,9 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 
 | Statut | Code | Cause |
 |---|---|---|
-| 422 | (detail) | `q` vide, `method` invalide, `alpha` hors de `[0, 1]`, `group` invalide, `limit` hors de `1..max_limit`, `query_vector` ou `fields` vide, champ inconnu ou non indexé. |
+| 422 | (detail) | `q` vide, `method` invalide, `rerank_top_n` inférieur ou égal à 0, `rerank` non booléen, `alpha` hors de `[0, 1]`, `group` invalide, `limit` hors de `1..max_limit`, `query_vector` ou `fields` vide, champ inconnu ou non indexé. |
 | 400 | `vector_search_unavailable` | L'application n'a pas de fournisseur de vecteurs. |
+| 400 | `rerank_unavailable` | `rerank` vaut true et l'application n'a pas de reranker. |
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |
@@ -49264,6 +49368,56 @@ results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_s
 ```
 
 `HybridSearcher.search()` et `explain()` acceptent aussi `group="or"` et `fields=[...]` pour les requêtes texte (défaut : `"and"` sur tous les champs `TEXT`).
+
+## Reranking depuis `SearchApplication`
+
+`SearchApplication` accepte n'importe quel `BaseReranker` et l'applique dans `hybrid_search()` et `hybrid_search_explained()` :
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+app = SearchApplication(
+    source=source,
+    storage=storage,
+    vector_provider=vector_provider,
+    embedding_provider=embedder,
+    reranker=LibEmbeddingReranker("BAAI/bge-reranker-base"),
+    rerank_field="content",   # champ stocké donné au reranker (défaut "content")
+)
+app.build()
+
+app.hybrid_search("bread", limit=10, rerank_top_n=30, rerank_min_score=0.0)
+app.hybrid_search("bread", rerank=False)   # ignore le reranker pour cet appel
+print(app.reranker)                        # propriété en lecture seule
+```
+
+`rerank=True` lève `ValueError` si l'application n'a pas de reranker. Le `SearchExplanation` de chaque résultat porte l'étape de rerank (`explanation.rerank` : reranqué ou non, rang et score fusionnés, score final).
+
+### Le bloc de configuration `reranking:`
+
+Avec `ConfigEngine`, un bloc `reranking` construit le reranker (demande `pip install whoosh-ng[libembedding]` ; sinon la construction lève une `ImportError` qui nomme cet extra). Le modèle se charge à la première recherche.
+
+```yaml
+reranking:
+  provider: libembedding          # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16                  # optionnel
+  max_length: 512                 # optionnel
+  quantization: int8              # optionnel, transmis à libembedding
+  field: content                  # champ stocké donné au reranker
+  top_n: 30                       # rerank_top_n par défaut
+  min_score: 0.0                  # rerank_min_score par défaut
+  cache: true                     # CachingReranker, backend du bloc `cache:` (mémoire sinon)
+  chunk:                          # ChunkedReranker pour les documents longs
+    max_words: 256
+    overlap: 32
+    aggregate: max                # max | mean
+```
+
+Les clés inconnues et les valeurs hors limites sont rejetées par la validation de la configuration. Un appel peut surcharger `top_n` et `min_score` avec `rerank_top_n=` et `rerank_min_score=`. Avec `cache` et `chunk` ensemble, ce sont les scores des fenêtres qui sont mis en cache.
+
+Par HTTP, `POST /hybrid-search` accepte `rerank`, `rerank_top_n` et `rerank_min_score` ; voir [Recherche hybride](./hybrid-search.md).
 
 ## Écrire votre propre reranker
 
