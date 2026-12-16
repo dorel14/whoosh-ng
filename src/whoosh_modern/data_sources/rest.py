@@ -10,8 +10,10 @@ import logging
 import urllib.request
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.contract import ValidationReport
 from whoosh_modern.data_sources.secrets import RedactedDict, redact, redact_url
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30
 MAX_PAGES = 1000
+_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
 
 Document = Mapping[str, Any]
 
@@ -456,6 +459,42 @@ class RESTSource:
             if count >= MAX_PAGES * self.page_size:
                 break
         return count
+
+    def validate(self, *, check_connection: bool = False) -> ValidationReport:
+        """Check the URL, method, pagination and timeouts without any request.
+
+        Args:
+            check_connection: Also fetch the first page (see
+                :meth:`health_check`).
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        parts = urlsplit(self.url or "")
+        report.add(
+            "url",
+            parts.scheme in ("http", "https") and bool(parts.netloc),
+            "'url' must be an absolute http(s) URL",
+            field="url",
+        )
+        report.add(
+            "method",
+            str(self.method).upper() in _HTTP_METHODS,
+            f"Unsupported HTTP method {self.method!r}",
+            field="method",
+        )
+        report.add(
+            "pagination",
+            self.pagination in (None, "page", "offset", "cursor"),
+            f"Unknown pagination {self.pagination!r} (use page, offset or cursor)",
+            field="pagination",
+        )
+        report.add("page_size", self.page_size >= 1, "'page_size' must be >= 1", field="page_size")
+        report.add("timeout", self.timeout > 0, "'timeout' must be > 0", field="timeout")
+        if check_connection and report.ok:
+            report.add("reachable", self.health_check(), f"Cannot fetch {self.name}")
+        return report
 
     def health_check(self) -> bool:
         """Return True if the REST endpoint is reachable.

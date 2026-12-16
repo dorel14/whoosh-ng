@@ -9,6 +9,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.contract import find_by_id
 from whoosh_modern.exceptions import DataSourceError
 
 logger = logging.getLogger(__name__)
@@ -224,6 +225,20 @@ class PandasSource:
                 source="pandas",
             )
         return len(self._dataframe)
+
+    def get(self, doc_id: Any) -> Document | None:
+        """Return the document whose ``id_field`` equals ``doc_id``.
+
+        Args:
+            doc_id: Identifier value.
+
+        Returns:
+            The document, or ``None`` if there is none.
+
+        Raises:
+            DataSourceError: If ``id_field`` is not set.
+        """
+        return find_by_id(self.iter_documents(), self.id_field, doc_id, source=self.name)
 
     def metadata(self) -> dict[str, Any]:
         """Return metadata about this Pandas source.

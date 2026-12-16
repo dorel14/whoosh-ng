@@ -15,6 +15,7 @@ from typing import Any
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
+from whoosh_modern.data_sources.contract import ValidationReport, check_fields
 from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -285,6 +286,84 @@ class SQLSource:
             return True
         except Exception:
             return False
+
+    def validate(self) -> ValidationReport:
+        """Check the query, the connection and the id/incremental columns.
+
+        Runs the query once with ``LIMIT 0``: no row is read.
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        if not report.add("query_set", bool(self.query and self.query.strip()), "'query' is empty"):
+            return report
+        if not report.add("connection", self.connection is not None, "'connection' is required"):
+            return report
+        try:
+            _validate_query_is_select(self.query)
+        except DataSourceError as e:
+            report.add("query_select", False, str(e), field="query")
+            return report
+        try:
+            cursor = self.connection.cursor()
+            cursor.execute(self._append_limit_zero(self.query))
+            columns = [d[0] for d in cursor.description] if cursor.description else []
+        except Exception as e:
+            report.add("query_runs", False, f"Query failed: {e}", field="query")
+            return report
+        report.add("query_runs", True)
+        check_fields(
+            report,
+            columns,
+            id_field=self.id_field,
+            incremental=self.incremental_field,
+        )
+        if self.deleted_column is not None:
+            check_fields(report, columns, id_field=self.deleted_column)
+        return report
+
+    def get(self, doc_id: Any) -> Document | None:
+        """Return the row whose ``id_field`` equals ``doc_id``.
+
+        Wraps the query in a subquery filtered on ``<id_field> = ?``.
+
+        Args:
+            doc_id: Identifier value.
+
+        Returns:
+            The row as a document, or ``None`` if there is none (or it is
+            soft-deleted).
+
+        Raises:
+            DataSourceError: If ``id_field`` is not set.
+        """
+        if not self.id_field:
+            raise DataSourceError("get() requires id_field to be set", source=self.name)
+        base = self.query.strip().rstrip(";")
+        column = quote_identifier(self.id_field, _dbapi_dialect_name(self.connection))
+        cursor = self.connection.cursor()
+        cursor.execute(f"SELECT * FROM ({base}) AS _whoosh_get WHERE {column} = ?", (doc_id,))
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        doc = dict(zip(self._cursor_columns(cursor), row, strict=True))
+        return None if self._is_deleted(doc) else doc
+
+    def close(self) -> None:
+        """Close the pooled connections, including ``connection``.
+
+        Safe to call more than once; the source cannot be read afterwards.
+        """
+        if self._pool is not None:
+            self._pool.close_all()
+            self._pool = None
+        close = getattr(self.connection, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                logger.debug("SQLSource.close: connection already closed", exc_info=True)
 
     def _get_connection(self) -> Any:
         """Get a connection, using the pool if available.
