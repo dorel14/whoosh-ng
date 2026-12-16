@@ -307,6 +307,7 @@ piece is effective, not only constructed:
 | `vector` | `VectorEngine` | `app.vector_provider`, filled with the stored embeddings at `build()`; used by `app.hybrid_search()` |
 | `search.searcher` | `SearcherEngine` | weighting model of every searcher |
 | `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` and `hybrid_search(..., expand=True)` |
+| `reranking` | `RerankingEngine` | `app.reranker`, applied by `hybrid_search()` (see below) |
 | (none) | `PluginEngine` | `app.plugin_manager`, with the vector and embedding providers registered as `"default"` |
 | `language_detection` | `LanguageEngine` | language detector |
 
@@ -360,6 +361,28 @@ The cache stores the embedding vectors, so a text is embedded once. The
 `redis` backend needs `pip install whoosh-ng[redis]` and raises an
 `ImportError` naming that extra otherwise. `embedding.cache` (a size for the
 provider's own in-memory cache) is unchanged and independent.
+
+## Reranking block
+
+```yaml
+reranking:
+  provider: libembedding       # only provider for now
+  model: BAAI/bge-reranker-base
+  batch_size: 16               # optional
+  max_length: 512              # optional
+  quantization: int8           # optional
+  field: content               # stored field given to the reranker
+  top_n: 30                    # default rerank_top_n
+  min_score: 0.0               # default rerank_min_score
+  cache: true                  # cache the scores in the `cache:` backend (memory if none)
+  chunk: {max_words: 256, overlap: 32, aggregate: max}
+```
+
+The block builds a `LibEmbeddingReranker` (wrapped by `CachingReranker` and
+`ChunkedReranker` when asked) and passes it to `SearchApplication`; the
+model loads on the first search. It needs `pip install whoosh-ng[libembedding]`
+and raises an `ImportError` naming that extra otherwise. Unknown keys and bad
+values raise a validation error. See [Reranking](./reranking.md).
 
 ## Module reference
 

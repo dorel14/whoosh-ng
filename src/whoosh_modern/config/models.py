@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
@@ -294,6 +294,63 @@ class CacheConfig(BaseModel):
     namespace: str | None = None
 
 
+class RerankChunkConfig(BaseModel):
+    """Chunking options of the ``reranking.chunk`` block.
+
+    Long documents are split into overlapping windows scored one by one
+    (:class:`whoosh_modern.reranking.ChunkedReranker`).
+
+    Attributes:
+        max_words: Words per window.
+        overlap: Words shared by two consecutive windows.
+        aggregate: ``"max"`` or ``"mean"`` of the window scores.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_words: int = Field(default=256, gt=0)
+    overlap: int = Field(default=32, ge=0)
+    aggregate: Literal["max", "mean"] = "max"
+
+    @model_validator(mode="after")
+    def _overlap_below_window(self) -> RerankChunkConfig:
+        if self.overlap >= self.max_words:
+            raise ValueError("overlap must be lower than max_words")
+        return self
+
+
+class RerankingConfig(BaseModel):
+    """Reranking configuration (``reranking:`` block).
+
+    Attributes:
+        provider: Reranker backend; only ``"libembedding"`` for now (needs
+            ``pip install whoosh-ng[libembedding]``).
+        model: Reranker model name.
+        batch_size: Pairs scored per model call.
+        max_length: Maximum tokens per (query, document) pair.
+        quantization: Optional quantization mode forwarded to libembedding.
+        field: Stored field holding the text given to the reranker.
+        top_n: Default number of fused candidates sent to the reranker.
+        min_score: Default minimum reranker score of a kept result.
+        cache: Cache the (query, document) scores in the ``cache:`` backend
+            (in memory when there is no ``cache`` block).
+        chunk: Score long documents by windows (see :class:`RerankChunkConfig`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["libembedding"] = "libembedding"
+    model: str = "BAAI/bge-reranker-base"
+    batch_size: int | None = Field(default=None, gt=0)
+    max_length: int | None = Field(default=None, gt=0)
+    quantization: str | None = None
+    field: str = "content"
+    top_n: int | None = Field(default=None, gt=0)
+    min_score: float | None = None
+    cache: bool = False
+    chunk: RerankChunkConfig | None = None
+
+
 class WhooshNGConfig(BaseModel):
     """Top-level Whoosh-NG application configuration.
 
@@ -313,6 +370,8 @@ class WhooshNGConfig(BaseModel):
             default) leaves ``search(..., expand=...)`` unavailable.
         cache: Optional cache configuration for the embedding vectors. ``None``
             (the default) adds no cache layer.
+        reranking: Optional reranker configuration. ``None`` (the default)
+            leaves ``hybrid_search`` without a reranking stage.
     """
 
     index: str = "default"
@@ -326,6 +385,7 @@ class WhooshNGConfig(BaseModel):
     language_detection: dict[str, Any] = Field(default_factory=dict)
     query_expansion: QueryExpansionConfig | None = None
     cache: CacheConfig | None = None
+    reranking: RerankingConfig | None = None
 
 
 __all__ = [
@@ -337,6 +397,8 @@ __all__ = [
     "FuzzyConfig",
     "QueryExpansionConfig",
     "RankingConfig",
+    "RerankChunkConfig",
+    "RerankingConfig",
     "SearcherConfig",
     "SearchConfig",
     "StorageConfigModel",

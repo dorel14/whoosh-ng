@@ -168,6 +168,56 @@ results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_s
 
 `HybridSearcher.search()` et `explain()` acceptent aussi `group="or"` et `fields=[...]` pour les requêtes texte (défaut : `"and"` sur tous les champs `TEXT`).
 
+## Reranking depuis `SearchApplication`
+
+`SearchApplication` accepte n'importe quel `BaseReranker` et l'applique dans `hybrid_search()` et `hybrid_search_explained()` :
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+app = SearchApplication(
+    source=source,
+    storage=storage,
+    vector_provider=vector_provider,
+    embedding_provider=embedder,
+    reranker=LibEmbeddingReranker("BAAI/bge-reranker-base"),
+    rerank_field="content",   # champ stocké donné au reranker (défaut "content")
+)
+app.build()
+
+app.hybrid_search("bread", limit=10, rerank_top_n=30, rerank_min_score=0.0)
+app.hybrid_search("bread", rerank=False)   # ignore le reranker pour cet appel
+print(app.reranker)                        # propriété en lecture seule
+```
+
+`rerank=True` lève `ValueError` si l'application n'a pas de reranker. Le `SearchExplanation` de chaque résultat porte l'étape de rerank (`explanation.rerank` : reranqué ou non, rang et score fusionnés, score final).
+
+### Le bloc de configuration `reranking:`
+
+Avec `ConfigEngine`, un bloc `reranking` construit le reranker (demande `pip install whoosh-ng[libembedding]` ; sinon la construction lève une `ImportError` qui nomme cet extra). Le modèle se charge à la première recherche.
+
+```yaml
+reranking:
+  provider: libembedding          # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16                  # optionnel
+  max_length: 512                 # optionnel
+  quantization: int8              # optionnel, transmis à libembedding
+  field: content                  # champ stocké donné au reranker
+  top_n: 30                       # rerank_top_n par défaut
+  min_score: 0.0                  # rerank_min_score par défaut
+  cache: true                     # CachingReranker, backend du bloc `cache:` (mémoire sinon)
+  chunk:                          # ChunkedReranker pour les documents longs
+    max_words: 256
+    overlap: 32
+    aggregate: max                # max | mean
+```
+
+Les clés inconnues et les valeurs hors limites sont rejetées par la validation de la configuration. Un appel peut surcharger `top_n` et `min_score` avec `rerank_top_n=` et `rerank_min_score=`. Avec `cache` et `chunk` ensemble, ce sont les scores des fenêtres qui sont mis en cache.
+
+Par HTTP, `POST /hybrid-search` accepte `rerank`, `rerank_top_n` et `rerank_min_score` ; voir [Recherche hybride](./hybrid-search.md).
+
 ## Écrire votre propre reranker
 
 Héritez de `BaseReranker` et implémentez `score()`. Cette méthode reçoit la requête et une séquence de textes de documents, et doit renvoyer un float par document, dans le même ordre que l'entrée. Plus la valeur est élevée, plus le document est pertinent.
