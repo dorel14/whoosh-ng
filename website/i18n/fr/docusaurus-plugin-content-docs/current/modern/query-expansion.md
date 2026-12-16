@@ -194,7 +194,8 @@ générateur journalise un avertissement et n'ajoute aucun terme, la recherche
 continue ; `on_error="raise"` la propage. Les réponses sont gardées dans un
 cache LRU indexé par `(query, max_terms)` (`cache_size=128`, `0` le
 désactive) ; les échecs ne sont jamais mis en cache. Un appel expiré continue
-de tourner dans son thread.
+de tourner dans son thread ; chaque expandeur utilise au plus 4 de ces threads,
+les appels lents attendent leur tour au lieu de s'accumuler.
 
 Depuis la configuration, référencez le générateur par son chemin d'import ; il
 est résolu à la construction de l'application, et un chemin non résolu ou non

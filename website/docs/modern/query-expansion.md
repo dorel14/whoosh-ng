@@ -189,7 +189,8 @@ Safety: with `on_error="ignore"` (default), an exception or a `timeout` in the
 generator logs a warning and adds no term, so search keeps working;
 `on_error="raise"` propagates it. Answers are kept in an LRU cache keyed by
 `(query, max_terms)` (`cache_size=128`, `0` disables it); failures are never
-cached. A timed-out call keeps running in its worker thread.
+cached. A timed-out call keeps running in its worker thread; each expander uses at
+most 4 such threads, so slow calls queue instead of piling up.
 
 From the configuration, reference the generator by import path; it is resolved
 when the application is built, and a path that does not resolve or is not

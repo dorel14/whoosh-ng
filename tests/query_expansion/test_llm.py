@@ -320,3 +320,60 @@ class TestConfig:
     def test_invalid_block(self, llm: dict[str, Any]) -> None:
         with pytest.raises(ValidationError):
             ConfigEngine().merge({"query_expansion": {"enabled": True, "llm": llm}})
+
+
+def test_placeholder_text_in_query_is_sent_verbatim() -> None:
+    prompts: list[str] = []
+
+    def gen(prompt: str) -> str:
+        prompts.append(prompt)
+        return "x"
+
+    LLMExpander(gen, prompt="Q={query} N={max_terms}", max_terms=3).expand(["{max_terms}"])
+    assert prompts == ["Q={max_terms} N=3"]
+
+
+def test_parse_terms_stops_at_limit() -> None:
+    assert parse_terms("a, b, c, d, a", limit=2) == ["a", "b"]
+
+
+def test_verbose_answer_is_bounded() -> None:
+    answer = ", ".join(f"w{i}" for i in range(10_000))
+    expander = LLMExpander(lambda prompt: answer, max_terms=3)
+    assert [t.term for t in expander.expand(["cat"])] == ["w0", "w1", "w2"]
+    assert len(expander._cache[("cat", 3)]) == 4  # max_terms + query words
+
+
+def test_bytes_answer_is_decoded() -> None:
+    assert parse_terms(b"kitten, feline") == ["kitten", "feline"]
+
+
+def test_sequence_keeps_only_text_items() -> None:
+    assert parse_terms(["kitten", None, 3, "feline"]) == ["kitten", "feline"]  # type: ignore[list-item]
+
+
+def test_resolve_generator_wraps_import_time_errors(tmp_path, monkeypatch) -> None:
+    (tmp_path / "broken_gen_mod.py").write_text("raise RuntimeError('boom')\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(ValueError, match="cannot resolve"):
+        resolve_generator("broken_gen_mod:gen")
+
+
+def test_timeout_calls_share_one_bounded_pool() -> None:
+    import threading
+
+    release = threading.Event()
+
+    def slow(prompt: str) -> str:
+        release.wait(5)
+        return "x"
+
+    expander = LLMExpander(slow, timeout=0.05, cache_size=0)
+    try:
+        for word in ("a", "b", "c", "d", "e", "f"):
+            assert expander.expand([word]) == []
+        pool = expander._pool
+        assert pool is not None
+        assert len(pool._threads) <= 4
+    finally:
+        release.set()

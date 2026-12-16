@@ -57,6 +57,9 @@ _BULLET = re.compile(r"^\s*(?:[-*•]+|\d+\s*[.):])\s+")
 _FENCE = re.compile(r"^```[a-zA-Z]*\s*|\s*```$")
 _INVALID = object()
 _PUNCT = " \t\"'`.,;:!?()[]{}<>"
+_PLACEHOLDER = re.compile(r"\{(query|max_terms)\}")
+#: Worker threads per expander for calls with a timeout.
+_MAX_PENDING_CALLS = 4
 
 
 @runtime_checkable
@@ -80,10 +83,13 @@ class ExpansionGenerator(Protocol):
         ...
 
 
-def _items(answer: str | Sequence[str]) -> list[str]:
+def _items(answer: str | bytes | Sequence[str]) -> list[str]:
     """Split a raw answer into candidate items."""
+    if isinstance(answer, bytes | bytearray):
+        answer = bytes(answer).decode("utf-8", "replace")
     if not isinstance(answer, str):
-        return [str(x) for x in answer]
+        # Only text items: None, numbers or nested data are not terms.
+        return [x for x in answer if isinstance(x, str)]
     text = _FENCE.sub("", answer.strip()).strip()
     if text[:1] in "[{":
         try:
@@ -107,7 +113,11 @@ def _items(answer: str | Sequence[str]) -> list[str]:
 
 
 def parse_terms(
-    answer: str | Sequence[str], *, lowercase: bool = True, max_length: int = 40
+    answer: str | bytes | Sequence[str],
+    *,
+    lowercase: bool = True,
+    max_length: int = 40,
+    limit: int | None = None,
 ) -> list[str]:
     """Parse a generator answer into distinct single-word terms.
 
@@ -118,18 +128,24 @@ def parse_terms(
             bulleted) or a sequence of strings.
         lowercase: Lowercase the terms.
         max_length: Drop words longer than this.
+        limit: Stop once this many terms are collected (``None``: no limit),
+            so a verbose answer costs no more than needed.
 
     Returns:
         Terms in answer order, without duplicates or empty items.
     """
     out: list[str] = []
+    seen: set[str] = set()
     for item in _items(answer):
         for word in item.split():
             word = word.strip(_PUNCT)
             if lowercase:
                 word = word.lower()
-            if word and len(word) <= max_length and word not in out:
+            if word and len(word) <= max_length and word not in seen:
+                seen.add(word)
                 out.append(word)
+                if limit is not None and len(out) >= limit:
+                    return out
     return out
 
 
@@ -153,7 +169,7 @@ def resolve_generator(path: str) -> ExpansionGenerator:
         target = importlib.import_module(module_name)
         for part in attr.split("."):
             target = getattr(target, part)
-    except (ImportError, AttributeError) as exc:
+    except Exception as exc:  # import-time code can raise anything
         raise ValueError(f"cannot resolve generator {path!r}: {exc}") from exc
     if not callable(target):
         raise ValueError(f"generator {path!r} is not callable")
@@ -222,6 +238,7 @@ class LLMExpander(BaseExpander):
         self.max_term_length = max_term_length
         self._cache: OrderedDict[tuple[str, int], list[str]] = OrderedDict()
         self._lock = threading.Lock()
+        self._pool: concurrent.futures.ThreadPoolExecutor | None = None
 
     def build_prompt(self, query: str) -> str:
         """Fill the prompt template.
@@ -232,18 +249,25 @@ class LLMExpander(BaseExpander):
         Returns:
             The prompt sent to the generator.
         """
-        return self.prompt.replace("{query}", query).replace("{max_terms}", str(self.max_terms))
+        # One pass: placeholder-like text inside the query is sent verbatim.
+        values = {"query": query, "max_terms": str(self.max_terms)}
+        return _PLACEHOLDER.sub(lambda m: values[m.group(1)], self.prompt)
 
     def _call(self, prompt: str) -> str | Sequence[str]:
         if self.timeout is None:
             return self.generator(prompt)
-        pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        with self._lock:
+            if self._pool is None:
+                # One bounded pool per expander: calls that time out keep
+                # running, but never more than _MAX_PENDING_CALLS at once.
+                self._pool = concurrent.futures.ThreadPoolExecutor(
+                    max_workers=_MAX_PENDING_CALLS, thread_name_prefix="llm-expander"
+                )
+            pool = self._pool
         try:
             return pool.submit(self.generator, prompt).result(timeout=self.timeout)
         except concurrent.futures.TimeoutError:
             raise TimeoutError(f"generator did not answer within {self.timeout}s") from None
-        finally:
-            pool.shutdown(wait=False)
 
     def _suggest(self, query: str) -> list[str]:
         key = (query, self.max_terms)
@@ -254,8 +278,12 @@ class LLMExpander(BaseExpander):
                 return hit
         try:
             answer = self._call(self.build_prompt(query))
+            # Enough terms to keep max_terms after the original words go.
             suggested = parse_terms(
-                answer, lowercase=self.lowercase, max_length=self.max_term_length
+                answer,
+                lowercase=self.lowercase,
+                max_length=self.max_term_length,
+                limit=self.max_terms + len(query.split()),
             )
         except Exception as exc:
             if self.on_error == "raise":
