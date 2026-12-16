@@ -29,8 +29,8 @@ import re
 import threading
 import weakref
 from collections import OrderedDict
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from collections.abc import Callable, Sequence
+from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
 
 from .base import BaseExpander
 from .explain import ExpandedTerm
@@ -245,7 +245,8 @@ class LLMExpander(BaseExpander):
         self._cache: OrderedDict[tuple[str, int], list[str]] = OrderedDict()
         self._lock = threading.Lock()
         self._pool: concurrent.futures.ThreadPoolExecutor | None = None
-        self._pool_finalizer: weakref.finalize[Any, Any] | None = None
+        # detach() of the finalizer that shuts the pool down on collection.
+        self._detach_pool_finalizer: Callable[[], object] | None = None
 
     def build_prompt(self, query: str) -> str:
         """Fill the prompt template.
@@ -268,9 +269,9 @@ class LLMExpander(BaseExpander):
         """
         with self._lock:
             pool, self._pool = self._pool, None
-            finalizer, self._pool_finalizer = self._pool_finalizer, None
-        if finalizer is not None:
-            finalizer.detach()
+            detach, self._detach_pool_finalizer = self._detach_pool_finalizer, None
+        if detach is not None:
+            detach()
         if pool is not None:
             _shutdown_pool(pool)
 
@@ -291,7 +292,8 @@ class LLMExpander(BaseExpander):
                     max_workers=_MAX_PENDING_CALLS, thread_name_prefix="llm-expander"
                 )
                 # Shut the pool down when the expander is garbage-collected.
-                self._pool_finalizer = weakref.finalize(self, _shutdown_pool, self._pool)
+                finalizer = weakref.finalize(self, _shutdown_pool, self._pool)
+                self._detach_pool_finalizer = finalizer.detach
             pool = self._pool
         try:
             return pool.submit(self.generator, prompt).result(timeout=self.timeout)
