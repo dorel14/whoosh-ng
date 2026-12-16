@@ -1,7 +1,7 @@
 """SQLAlchemy DataSource implementation (optional backend).
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 import asyncio
@@ -11,8 +11,10 @@ from typing import Any
 
 from whoosh.fields import TEXT, Schema
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
+from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
+    quote_identifier,
 )
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -69,13 +71,18 @@ class SQLAlchemySource:
         exclude: Iterable[str] | None = None,
         deleted_column: str | None = None,
     ) -> None:
-        if deleted_column is not None:
-            _validate_identifier(deleted_column)
-            if id_field is None:
-                raise DataSourceError(
-                    "deleted_column requires id_field to identify deleted documents",
-                    field=deleted_column,
-                )
+        for kind, column in (
+            ("incremental_field", incremental_field),
+            ("id_field", id_field),
+            ("deleted_column", deleted_column),
+        ):
+            if column is not None:
+                _validate_identifier(column, kind=kind)
+        if deleted_column is not None and id_field is None:
+            raise DataSourceError(
+                "deleted_column requires id_field to identify deleted documents",
+                field=deleted_column,
+            )
         self.deleted_column = deleted_column
         self._engine = engine
         self.query = query
@@ -94,7 +101,7 @@ class SQLAlchemySource:
         Returns:
             A string in the form ``sqlalchemy:<query_prefix>``.
         """
-        return f"sqlalchemy:{self.query[:50]}"
+        return f"sqlalchemy:{redact(self.query[:50])}"
 
     def health_check(self) -> bool:
         """Return True if the database connection is healthy.
@@ -440,7 +447,8 @@ class SQLAlchemySource:
         _validate_identifier(self.incremental_field)
 
         base = self.query.strip().rstrip(";")
-        query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {self.incremental_field} > :since"
+        column = quote_identifier(self.incremental_field, getattr(self._engine, "dialect", None))
+        query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > :since"
 
         with self._engine.connect() as conn:
             stmt = text(query)
@@ -486,12 +494,20 @@ class SQLAlchemySource:
         """
         return {
             "type": "sqlalchemy",
-            "query": self.query,
+            "query": redact(self.query),
             "incremental_field": self.incremental_field,
             "id_field": self.id_field,
             "dialect": getattr(self._engine.dialect, "name", "unknown"),
             "sample_size": self.sample_size,
         }
+
+    def __repr__(self) -> str:
+        """Return a representation without the query text or credentials.
+
+        Returns:
+            A string such as ``SQLAlchemySource(name='sqlalchemy:SELECT ...')``.
+        """
+        return f"SQLAlchemySource(name={self.name!r})"
 
     async def adiscover_schema(self) -> Schema:
         """Async equivalent of :meth:`discover_schema` via ``asyncio.to_thread``.

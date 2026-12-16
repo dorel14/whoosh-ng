@@ -28,13 +28,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import TYPE_CHECKING, Any
 
 from whoosh.fields import TEXT, Schema
+from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
+    quote_identifier,
 )
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -47,9 +48,6 @@ __all__ = ["AsyncSQLAlchemySource"]
 logger = logging.getLogger(__name__)
 
 _SUBQUERY_ALIAS = "_whoosh_src"
-
-
-_PLAIN_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def _sql_text(sql: str) -> Any:
@@ -171,14 +169,9 @@ class AsyncSQLAlchemySource:
             raise ValueError(f"fetch_size must be >= 1, got {fetch_size}")
         if sample_size < 1:
             raise ValueError(f"sample_size must be >= 1, got {sample_size}")
-        for column in (incremental_field, id_field):
+        for kind, column in (("incremental_field", incremental_field), ("id_field", id_field)):
             if column is not None:
-                _validate_identifier(column)
-                if not _PLAIN_IDENTIFIER.match(column):
-                    raise DataSourceError(
-                        f"Invalid column name {column!r}: use letters, digits and underscores",
-                        source="sqlalchemy_async",
-                    )
+                _validate_identifier(column, kind=kind)
         self.query = query.strip().rstrip(";")
         self.incremental_field = incremental_field
         self.id_field = id_field
@@ -209,7 +202,27 @@ class AsyncSQLAlchemySource:
         Returns:
             ``sqlalchemy_async:`` followed by the start of the query.
         """
-        return f"sqlalchemy_async:{self.query[:50]}"
+        return f"sqlalchemy_async:{redact(self.query[:50])}"
+
+    def __repr__(self) -> str:
+        """Return a representation without the query text or credentials.
+
+        Returns:
+            A string such as ``AsyncSQLAlchemySource(name='sqlalchemy_async:...')``.
+        """
+        return f"AsyncSQLAlchemySource(name={self.name!r})"
+
+    def _dialect_hint(self) -> Any:
+        """Return the engine dialect, or the backend name parsed from the URL.
+
+        Returns:
+            A SQLAlchemy dialect, a backend name string, or ``None``.
+        """
+        if self._engine is not None:
+            return getattr(self._engine, "dialect", None)
+        if self._url:
+            return self._url.split(":", 1)[0].split("+", 1)[0]
+        return None
 
     @property
     def owns_engine(self) -> bool:
@@ -337,15 +350,18 @@ class AsyncSQLAlchemySource:
         params = dict(self.params)
         params["_whoosh_since"] = since
         alias = _SUBQUERY_ALIAS
+        dialect = self._dialect_hint()
+        inc_sql = f"{alias}.{quote_identifier(inc, dialect)}"
+        id_sql = f"{alias}.{quote_identifier(self.id_field, dialect)}" if self.id_field else ""
         if since_id is not None:
             params["_whoosh_since_id"] = since_id
             where = (
-                f"{alias}.{inc} > :_whoosh_since OR "
-                f"({alias}.{inc} = :_whoosh_since AND {alias}.{self.id_field} > :_whoosh_since_id)"
+                f"{inc_sql} > :_whoosh_since OR "
+                f"({inc_sql} = :_whoosh_since AND {id_sql} > :_whoosh_since_id)"
             )
         else:
-            where = f"{alias}.{inc} > :_whoosh_since"
-        order = f"{alias}.{inc}" + (f", {alias}.{self.id_field}" if self.id_field else "")
+            where = f"{inc_sql} > :_whoosh_since"
+        order = inc_sql + (f", {id_sql}" if id_sql else "")
         sql = f"SELECT * FROM ({self.query}) AS {alias} WHERE {where} ORDER BY {order}"
 
         inc_key: str | None = None
@@ -456,7 +472,7 @@ class AsyncSQLAlchemySource:
         """
         return {
             "name": self.name,
-            "query": self.query,
+            "query": redact(self.query),
             "incremental_field": self.incremental_field,
             "id_field": self.id_field,
             "fetch_size": self.fetch_size,
