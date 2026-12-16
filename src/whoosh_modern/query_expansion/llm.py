@@ -99,7 +99,7 @@ def _items(answer: str | bytes | Sequence[str]) -> list[str]:
         if isinstance(data, dict):
             data = next((v for v in data.values() if isinstance(v, list)), None)
         if isinstance(data, list):
-            return [str(x) for x in data if isinstance(x, (str, int, float))]
+            return [str(x) for x in data if isinstance(x, str | int | float)]
         if data is not _INVALID:
             return []  # valid JSON without a list of terms
     items: list[str] = []
