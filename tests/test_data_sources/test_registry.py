@@ -48,6 +48,7 @@ BUILTIN_IDS = {
     "sqlalchemy",
     "sqlalchemy_async",
     "tortoise",
+    "tsv",
 }
 
 

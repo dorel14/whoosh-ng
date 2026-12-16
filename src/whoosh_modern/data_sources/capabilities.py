@@ -32,6 +32,7 @@ class Capability(StrEnum):
     HEALTH_CHECK = "health_check"
     CLOSE = "close"
     ASYNC = "async"
+    CHECKPOINT = "checkpoint"
 
 
 # Capability -> methods, any of which proves it.
@@ -47,6 +48,7 @@ _METHODS: dict[Capability, tuple[str, ...]] = {
     Capability.HEALTH_CHECK: ("health_check",),
     Capability.CLOSE: ("close", "aclose"),
     Capability.ASYNC: ("aiter_documents",),
+    Capability.CHECKPOINT: ("scan_from",),
 }
 
 

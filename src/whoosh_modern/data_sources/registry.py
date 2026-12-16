@@ -172,15 +172,40 @@ def _builtins() -> list[ConnectorInfo]:
         p("incremental_field", description="Field used for incremental syncs"),
         p("id_field", description="Unique identifier field"),
     )
+    csv_params = (
+        p("path", True, "CSV file"),
+        p("delimiter", description="Column delimiter, or auto to detect , ; tab |"),
+        p("encoding"),
+        *inc,
+        p("sample_size"),
+        p("has_header", description="First row holds column names (default true)"),
+        p("quotechar", description="Quote character"),
+        p("escapechar", description="Escape character"),
+        p("null_values", description="Strings read as null"),
+        p("date_format", description="strptime format of dates (default ISO 8601)"),
+        p("on_bad_line", description="error, skip or report invalid rows"),
+        p("decimal_separator", description="Decimal mark: . , or auto"),
+        p("infer_types", description="Detect and convert bool/int/float/date columns"),
+        p("discovery_sample_size", description="Rows sampled to discover types"),
+    )
     return [
         info(
             "csv",
             "CSV file",
             "fast_csv:FastCSVSource",
             "file",
-            (p("path", True, "CSV file"), p("delimiter"), p("encoding"), *inc, p("sample_size")),
-            (*_FILE, "incremental", "validate"),
+            csv_params,
+            (*_FILE, "incremental", "get_by_id", "checkpoint", "validate"),
             "Delimited text file read with csv.reader.",
+        ),
+        info(
+            "tsv",
+            "TSV file",
+            "fast_csv:FastCSVSource",
+            "file",
+            csv_params,
+            (*_FILE, "incremental", "get_by_id", "checkpoint", "validate"),
+            "Tab-separated text file read like a CSV file with delimiter tab.",
         ),
         info(
             "json",

@@ -42,7 +42,7 @@ def _csv(tmp: Path) -> Any:
 
     path = tmp / "a.csv"
     path.write_text("id,title\n1,Hello\n2,World\n", encoding="utf-8")
-    return FastCSVSource(str(path), id_field="id")
+    return FastCSVSource(str(path), id_field="id", incremental_field="id")
 
 
 def _json(tmp: Path) -> Any:
@@ -210,7 +210,7 @@ def test_get_when_declared(source: Any) -> None:
     assert isinstance(source, LookupDataSource)
     doc = source.get(2)
     assert doc is not None
-    assert doc["id"] == 2
+    assert str(doc["id"]) == "2"
     assert source.get("2") is not None
     assert source.get(999) is None
 
