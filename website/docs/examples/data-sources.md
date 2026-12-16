@@ -136,6 +136,23 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
     print(doc["id"], doc["updated_at"])
 ```
 
+### Security
+
+- **Identifiers are allowlisted.** `incremental_field`, `id_field` and `deleted_column`
+  must match `[A-Za-z_][A-Za-z0-9_]*` (ASCII letters, digits, underscores). They are checked
+  in the constructor and quoted wherever SQL is generated. `"id)--"`, `"a;b"`, `"x/**/y"`,
+  `"a b"` and non-ASCII names raise `DataSourceError`. Keywords such as `select` are valid
+  column names (they are quoted).
+- **Queries are trusted input.** The `query` is executed as written: never build it from user
+  input. Pass values through the driver's parameters instead.
+- **Secrets are masked.** `repr()`, `name`, `metadata()` and log messages of the sources and of
+  `DataSourceConfig` / `DataSourceConfigModel` replace passwords, tokens, API keys and URL
+  credentials with `***` (`postgresql://bob:***@host/db`). Use
+  `whoosh_modern.data_sources.secrets.redact()` for your own logs.
+- **Connection strings.** In a config file, `connection` may be `sqlite:///path/to.db` or a
+  `.db` / `.sqlite` path (opened with `sqlite3`), or any other SQLAlchemy URL (requires
+  SQLAlchemy, `pip install "whoosh-ng[models]"`).
+
 ### SQLAlchemySource
 
 For SQLAlchemy users, use `SQLAlchemySource` which supports engine-based connection management:
