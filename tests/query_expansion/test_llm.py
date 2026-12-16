@@ -377,3 +377,27 @@ def test_timeout_calls_share_one_bounded_pool() -> None:
         assert len(pool._threads) <= 4
     finally:
         release.set()
+
+
+def test_close_stops_the_pool_and_allows_reuse() -> None:
+    expander = LLMExpander(lambda prompt: "kitten", timeout=1.0, cache_size=0)
+    with expander:
+        assert [t.term for t in expander.expand(["cat"])] == ["kitten"]
+        pool = expander._pool
+        assert pool is not None
+    assert expander._pool is None
+    assert pool._shutdown
+    assert [t.term for t in expander.expand(["cat"])] == ["kitten"]  # new pool
+    expander.close()
+
+
+def test_pool_is_shut_down_when_expander_is_collected() -> None:
+    import gc
+
+    expander = LLMExpander(lambda prompt: "kitten", timeout=1.0, cache_size=0)
+    expander.expand(["cat"])
+    pool = expander._pool
+    assert pool is not None
+    del expander
+    gc.collect()
+    assert pool._shutdown

@@ -27,9 +27,10 @@ import json
 import logging
 import re
 import threading
+import weakref
 from collections import OrderedDict
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
 
 from .base import BaseExpander
 from .explain import ExpandedTerm
@@ -149,6 +150,11 @@ def parse_terms(
     return out
 
 
+def _shutdown_pool(pool: concurrent.futures.ThreadPoolExecutor) -> None:
+    """Shut ``pool`` down without waiting, dropping queued calls."""
+    pool.shutdown(wait=False, cancel_futures=True)
+
+
 def resolve_generator(path: str) -> ExpansionGenerator:
     """Import a generator from a ``"package.module:callable"`` path.
 
@@ -239,6 +245,7 @@ class LLMExpander(BaseExpander):
         self._cache: OrderedDict[tuple[str, int], list[str]] = OrderedDict()
         self._lock = threading.Lock()
         self._pool: concurrent.futures.ThreadPoolExecutor | None = None
+        self._pool_finalizer: weakref.finalize[Any, Any] | None = None
 
     def build_prompt(self, query: str) -> str:
         """Fill the prompt template.
@@ -253,6 +260,26 @@ class LLMExpander(BaseExpander):
         values = {"query": query, "max_terms": str(self.max_terms)}
         return _PLACEHOLDER.sub(lambda m: values[m.group(1)], self.prompt)
 
+    def close(self) -> None:
+        """Stop the worker threads used for calls with a timeout.
+
+        Calls still running finish in the background; the expander can be
+        used again afterwards (a new pool starts on the next timed call).
+        """
+        with self._lock:
+            pool, self._pool = self._pool, None
+            finalizer, self._pool_finalizer = self._pool_finalizer, None
+        if finalizer is not None:
+            finalizer.detach()
+        if pool is not None:
+            _shutdown_pool(pool)
+
+    def __enter__(self) -> LLMExpander:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
     def _call(self, prompt: str) -> str | Sequence[str]:
         if self.timeout is None:
             return self.generator(prompt)
@@ -263,6 +290,8 @@ class LLMExpander(BaseExpander):
                 self._pool = concurrent.futures.ThreadPoolExecutor(
                     max_workers=_MAX_PENDING_CALLS, thread_name_prefix="llm-expander"
                 )
+                # Shut the pool down when the expander is garbage-collected.
+                self._pool_finalizer = weakref.finalize(self, _shutdown_pool, self._pool)
             pool = self._pool
         try:
             return pool.submit(self.generator, prompt).result(timeout=self.timeout)
