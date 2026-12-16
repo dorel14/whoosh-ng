@@ -4,15 +4,17 @@ These models define the schema for ``whoosh-ng.yml`` / ``whoosh-ng.json``
 configuration files, enabling validation, IDE support, and hierarchical merging.
 
 Author: dorel14
-Version: 3.1.0
+Version: 3.2.0
 """
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
 
@@ -140,7 +142,9 @@ class DataSourceConfigModel(BaseModel):
         path: Filesystem path (for file-based sources).
         url: Endpoint URL (for REST/GraphQL sources).
         query: Query string (for SQL sources).
-        connection: Database connection string or engine.
+        connection: Database connection string: ``sqlite:///file``, a
+            ``.db``/``.sqlite`` path (opened with :mod:`sqlite3`) or any
+            SQLAlchemy URL. Masked in ``repr``.
         incremental_field: Field used for incremental syncs.
         id_field: Unique identifier field.
         delimiter: CSV delimiter.
@@ -168,6 +172,20 @@ class DataSourceConfigModel(BaseModel):
     pagination: str | None = None
     page_size: int = 100
     timeout: int = 30
+
+    def __repr_args__(self) -> Generator[tuple[str | None, Any], None, None]:
+        """Yield the ``repr`` arguments with secrets masked.
+
+        Yields:
+            ``(name, value)`` pairs where URLs, connection strings, queries
+            and headers have credentials replaced by ``***``.
+        """
+        for name, value in super().__repr_args__():
+            if name == "query" and isinstance(value, str):
+                value = redact(value[:50])
+            elif isinstance(value, (str, dict)):
+                value = redact(value)
+            yield name, value
 
 
 class StorageConfigModel(BaseModel):

@@ -14,7 +14,7 @@ from whoosh_modern.data_sources.fast_csv import FastCSVSource
 from whoosh_modern.data_sources.json import JSONSource
 from whoosh_modern.data_sources.parquet_ds import ParquetSource
 from whoosh_modern.data_sources.rest import RESTSource
-from whoosh_modern.data_sources.sql import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource, open_connection
 
 
 class DataSourceEngine:
@@ -78,7 +78,7 @@ class DataSourceEngine:
             if not query:
                 raise ValueError("SQL data source requires a non-empty 'query'")
             return SQLSource(
-                connection=connection,
+                connection=open_connection(connection),
                 query=query,
             )
         if source_type == "rest":
