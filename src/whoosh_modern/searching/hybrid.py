@@ -60,6 +60,23 @@ _UNIT: tuple[float, float] = (0.0, 1.0)
 _ABSENT: tuple[float, int] = (0.0, -1)
 
 
+def _query_terms_text(query: Any) -> str:
+    """Return the text terms of a parsed query, in order, joined by spaces.
+
+    Used as the reranker query when :meth:`HybridSearcher.search` receives a
+    Query object and no ``rerank_query``. ``str(query)`` would give the query
+    syntax (``(content:a OR content:b)``), which a cross-encoder cannot read.
+    """
+    try:
+        words = dict.fromkeys(
+            text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+            for _field, text in query.iter_all_terms(phrases=True)
+        )
+    except (AttributeError, TypeError):
+        return str(query)
+    return " ".join(words) or str(query)
+
+
 @dataclass(frozen=True)
 class _Options:
     """Search settings shared by :meth:`HybridSearcher.search` and ``explain``."""
@@ -77,6 +94,7 @@ class _Options:
     fields: Sequence[str] | None = None
     group: Literal["and", "or"] = "and"
     rerank_min_score: float | None = None
+    rerank_query: str | None = None
 
 
 @dataclass
@@ -218,6 +236,7 @@ class HybridSearcher:
         fields: Sequence[str] | None = None,
         group: Literal["and", "or"] = "and",
         rerank_min_score: float | None = None,
+        rerank_query: str | None = None,
         **kwargs: Any,
     ) -> list[HybridResult]:
         """Run a hybrid search and return fused results.
@@ -258,6 +277,11 @@ class HybridSearcher:
                 score is below this value (only when a reranker is set).
                 Candidates that were not reranked (no text in
                 ``rerank_field``, or beyond ``rerank_top_n``) are kept.
+            rerank_query: Text given to the reranker. Defaults to ``query``
+                when it is a string. When ``query`` is a parsed Query object,
+                pass the user's original text here: otherwise the reranker
+                receives the query's terms joined by spaces, which loses
+                stopwords, word order and stemming.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``.
 
@@ -284,6 +308,7 @@ class HybridSearcher:
             fields,
             group,
             rerank_min_score,
+            rerank_query,
         )
         return self._run(query, query_vector, options, kwargs).results
 
@@ -306,6 +331,7 @@ class HybridSearcher:
         fields: Sequence[str] | None = None,
         group: Literal["and", "or"] = "and",
         rerank_min_score: float | None = None,
+        rerank_query: str | None = None,
         **kwargs: Any,
     ) -> SearchExplanation:
         """Explain how one document scores and ranks in :meth:`search`.
@@ -334,6 +360,7 @@ class HybridSearcher:
             fields: Same as :meth:`search`.
             group: Same as :meth:`search`.
             rerank_min_score: Same as :meth:`search`.
+            rerank_query: Same as :meth:`search`.
             **kwargs: Same as :meth:`search`.
 
         Returns:
@@ -364,6 +391,7 @@ class HybridSearcher:
             fields,
             group,
             rerank_min_score,
+            rerank_query,
         )
         trace = self._run(query, query_vector, options, kwargs)
         return self._explain_doc(query, doc_id, docnum, trace, options)
@@ -386,6 +414,7 @@ class HybridSearcher:
         fields: Sequence[str] | None = None,
         group: Literal["and", "or"] = "and",
         rerank_min_score: float | None = None,
+        rerank_query: str | None = None,
         **kwargs: Any,
     ) -> list[tuple[HybridResult, SearchExplanation]]:
         """Run :meth:`search` once and explain every returned result.
@@ -413,6 +442,7 @@ class HybridSearcher:
             fields,
             group,
             rerank_min_score,
+            rerank_query,
         )
         trace = self._run(query, query_vector, options, kwargs)
         pairs: list[tuple[HybridResult, SearchExplanation]] = []
@@ -552,7 +582,12 @@ class HybridSearcher:
             results=fused_results,
         )
         if self._reranker is not None:
-            query_text = query if isinstance(query, str) else str(query)
+            if options.rerank_query is not None:
+                query_text = options.rerank_query
+            elif isinstance(query, str):
+                query_text = query
+            else:
+                query_text = _query_terms_text(query)
             trace.results = self._apply_rerank(
                 query_text,
                 fused_results,

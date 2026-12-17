@@ -53,6 +53,8 @@ for r in results:
 
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
+The reranker reads the query as text. When you pass `HybridSearcher.search()` a parsed `Query` object, also pass the user's original text as `rerank_query=`. Without it, the reranker gets the query's terms joined by spaces, which loses stopwords, word order and stemming.
+
 ### Explaining the hits
 
 `app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
