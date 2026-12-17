@@ -66,6 +66,7 @@ const sidebars: SidebarsConfig = {
       'modern/sparse-retrieval',
       'modern/reranking',
       'modern/evaluation',
+      'modern/benchmarks-relevance',
       'modern/modern-indexing',
       'modern/monitoring',
       'modern/performance',

@@ -1,0 +1,150 @@
+{
+  "dataset": "BEIR SciFact (test qrels)",
+  "depth": 100,
+  "docs": 5183,
+  "queries": 300,
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "rerank_model": "BAAI/bge-reranker-base",
+  "rerank_top_n": 50,
+  "fusion": {
+    "alpha": 0.5,
+    "rrf_k": 60,
+    "vector_k": 100
+  },
+  "bootstrap": {
+    "samples": 10000,
+    "confidence": 0.95,
+    "seed": 0
+  },
+  "encode_seconds": 460.16613620000135,
+  "encode_docs_per_second": 11.263323378814038,
+  "index_seconds": 8.16285809999681,
+  "hardware": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 126 Stepping 5, GenuineIntel",
+    "cpu_count": 8,
+    "python": "3.12.10"
+  },
+  "systems": {
+    "bm25": {
+      "ndcg@10": 0.6496038348725597,
+      "mrr@10": 0.6168518518518518,
+      "recall@100": 0.8758888888888888,
+      "queries": 300,
+      "latency_p50_ms": 17.698099996778183,
+      "latency_p95_ms": 32.16019000319649,
+      "latency_mean_ms": 17.982869000261417
+    },
+    "dense": {
+      "ndcg@10": 0.7077000909250936,
+      "mrr@10": 0.6765529100529101,
+      "recall@100": 0.9466666666666667,
+      "queries": 300,
+      "latency_p50_ms": 8.028949996514712,
+      "latency_p95_ms": 11.349594997591339,
+      "latency_mean_ms": 8.37311799977518,
+      "vs_bm25": {
+        "win": 83,
+        "tie": 167,
+        "loss": 50,
+        "delta": 0.058096256052533865,
+        "ci_low": 0.02244164516613856,
+        "ci_high": 0.09506242057124557,
+        "p_not_better": 0.001
+      }
+    },
+    "hybrid rrf": {
+      "ndcg@10": 0.6963027709811626,
+      "mrr@10": 0.6631044973544974,
+      "recall@100": 0.965,
+      "queries": 300,
+      "latency_p50_ms": 33.00524999940535,
+      "latency_p95_ms": 54.91680998893571,
+      "latency_mean_ms": 34.624620333537074,
+      "vs_bm25": {
+        "win": 75,
+        "tie": 197,
+        "loss": 28,
+        "delta": 0.046698936108602936,
+        "ci_low": 0.024314853311472394,
+        "ci_high": 0.06962382964888028,
+        "p_not_better": 0.0001
+      }
+    },
+    "hybrid weighted": {
+      "ndcg@10": 0.7169361099137349,
+      "mrr@10": 0.6900132275132275,
+      "recall@100": 0.9466666666666667,
+      "queries": 300,
+      "latency_p50_ms": 36.19494999293238,
+      "latency_p95_ms": 56.573259995639134,
+      "latency_mean_ms": 36.18986899979063,
+      "vs_bm25": {
+        "win": 77,
+        "tie": 204,
+        "loss": 19,
+        "delta": 0.0673322750411753,
+        "ci_low": 0.043323053150974025,
+        "ci_high": 0.09103542580117331,
+        "p_not_better": 0.0
+      }
+    },
+    "hybrid weighted + rerank": {
+      "ndcg@10": 0.7140529606683211,
+      "mrr@10": 0.6802843915343916,
+      "recall@100": 0.9466666666666667,
+      "queries": 300,
+      "latency_p50_ms": 26278.820049999922,
+      "latency_p95_ms": 35885.25796998948,
+      "latency_mean_ms": 27203.72480399994,
+      "vs_bm25": {
+        "win": 78,
+        "tie": 186,
+        "loss": 36,
+        "delta": 0.06444912579576151,
+        "ci_low": 0.03407987094162653,
+        "ci_high": 0.09634881541804383,
+        "p_not_better": 0.0
+      }
+    }
+  },
+  "splade": {
+    "source": "sparse_scifact.json",
+    "model": "prithivida/Splade_PP_en_v1",
+    "best_system": "splade",
+    "encode_seconds": 3335.7033125999733,
+    "index_seconds": 26.019711899978574,
+    "systems": {
+      "splade": {
+        "ndcg@10": 0.7092815899317066,
+        "mrr@10": 0.6811296296296296,
+        "recall@100": 0.9236666666666667,
+        "queries": 300.0,
+        "latency_mean_ms": 163.29409533277308,
+        "latency_p50_ms": 156.06244999798946,
+        "latency_p95_ms": 251.23966998944525,
+        "latency_max_ms": 318.91400000313297
+      },
+      "bm25+splade rrf": {
+        "ndcg@10": 0.6978346223567882,
+        "mrr@10": 0.668526455026455,
+        "recall@100": 0.9203333333333334,
+        "queries": 300.0,
+        "latency_mean_ms": 209.54926199861802,
+        "latency_p50_ms": 194.02174997958355,
+        "latency_p95_ms": 346.4956850075396,
+        "latency_max_ms": 699.5303999865428
+      },
+      "bm25+splade weighted": {
+        "ndcg@10": 0.702549791733138,
+        "mrr@10": 0.674170634920635,
+        "recall@100": 0.917,
+        "queries": 300.0,
+        "latency_mean_ms": 204.90180699814422,
+        "latency_p50_ms": 192.73455001530237,
+        "latency_p95_ms": 317.9934199637501,
+        "latency_max_ms": 721.022300014738
+      }
+    }
+  }
+}
