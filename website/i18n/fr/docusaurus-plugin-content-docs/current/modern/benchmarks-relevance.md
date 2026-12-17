@@ -27,8 +27,8 @@ Coût de l'indexation, sur la même machine :
 
 | Étape | Dense (bge-small-en-v1.5) | SPLADE++ (ONNX) |
 |---|---|---|
-| Encodage des 5 183 documents | 367 s (14 docs/s) | 3 336 s (1,6 docs/s) |
-| Écriture de l'index Whoosh | 6 s | 26 s |
+| Encodage des 5 183 documents | 460 s (11 docs/s) | 3 336 s (1,6 docs/s) |
+| Écriture de l'index Whoosh | 8 s | 26 s |
 
 Lecture du tableau :
 

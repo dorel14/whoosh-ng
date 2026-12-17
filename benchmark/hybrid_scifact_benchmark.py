@@ -320,7 +320,10 @@ def load_splade(path: Path) -> dict[str, Any] | None:
     if not path.exists():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    run = data["models"].get("onnx") or next(iter(data["models"].values()))
+    models = data.get("models") or {}
+    run = models.get("onnx") or next(iter(models.values()), None)
+    if run is None:
+        return None
     systems = {n: s for n, s in run["systems"].items() if n != "bm25"}
     best = max(systems, key=lambda n: systems[n]["ndcg@10"])
     return {
@@ -357,6 +360,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     judgments = load_qrels(args.dataset_dir / "qrels" / "test.tsv")
     if args.limit_docs is not None:  # keep only judgments on indexed documents
         judgments = {q: {d: g for d, g in rel.items() if d in docs} for q, rel in judgments.items()}
+        # A query whose relevant documents were all cut has nothing to find.
+        judgments = {q: rel for q, rel in judgments.items() if rel}
     all_queries = load_queries(args.dataset_dir / "queries.jsonl")
     queries = {q: all_queries[q] for q in judgments if q in all_queries}
     print(f"{len(docs)} docs, {len(queries)} judged queries", flush=True)

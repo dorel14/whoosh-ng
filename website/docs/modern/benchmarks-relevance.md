@@ -27,8 +27,8 @@ Cost of indexing, on the same machine:
 
 | Step | Dense (bge-small-en-v1.5) | SPLADE++ (ONNX) |
 |---|---|---|
-| Encoding the 5,183 documents | 367 s (14 docs/s) | 3,336 s (1.6 docs/s) |
-| Writing the Whoosh index | 6 s | 26 s |
+| Encoding the 5,183 documents | 460 s (11 docs/s) | 3,336 s (1.6 docs/s) |
+| Writing the Whoosh index | 8 s | 26 s |
 
 Reading the table:
 
