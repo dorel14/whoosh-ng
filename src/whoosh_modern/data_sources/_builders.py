@@ -47,16 +47,39 @@ def _common(cfg: Any) -> dict[str, Any]:
 def build_sql(cfg: Any) -> Any:
     """Build a :class:`SQLSource`."""
     from whoosh_modern.data_sources.sql import SQLSource, open_connection
+    from whoosh_modern.data_sources.sql_safety import SQLSafety
 
     _need(cfg, "connection", "SQLSource requires a 'connection' parameter")
     _need(cfg, "query", "SQLSource requires a 'query' parameter")
+    safety = SQLSafety.from_options(cfg.options)
     return SQLSource(
-        connection=open_connection(cfg.connection),
+        # A connection opened from a string is read-only with the configured
+        # timeouts; one passed in as an object is left untouched.
+        connection=open_connection(cfg.connection, safety),
         owns_connection=isinstance(cfg.connection, str),
         query=cfg.query,
         incremental_field=cfg.incremental_field,
         id_field=cfg.id_field,
+        safety=safety if isinstance(cfg.connection, str) or _wants_safety(cfg) else None,
+        allow_free_query=safety.allow_free_query,
     )
+
+
+def _safety_kwargs(cfg: Any) -> dict[str, Any]:
+    """Return the ``safety`` and ``allow_free_query`` arguments read from ``options``."""
+    from whoosh_modern.data_sources.sql_safety import SQLSafety
+
+    safety = SQLSafety.from_options(cfg.options)
+    return {
+        "safety": safety if _wants_safety(cfg) else None,
+        "allow_free_query": safety.allow_free_query,
+    }
+
+
+def _wants_safety(cfg: Any) -> bool:
+    """Return whether ``options`` asks for safety settings on a given connection."""
+    keys = ("read_only", "statement_timeout_ms", "busy_timeout_ms", "preview_limit")
+    return any(k in (cfg.options or {}) for k in keys)
 
 
 def build_rest(cfg: Any) -> Any:
@@ -164,7 +187,7 @@ def build_sqlalchemy(cfg: Any) -> Any:
         "SQLAlchemySource requires sqlalchemy to be installed",
         "models",
     )
-    return cls(engine=cfg.connection, query=cfg.query or "", **_common(cfg))
+    return cls(engine=cfg.connection, query=cfg.query or "", **_common(cfg), **_safety_kwargs(cfg))
 
 
 def build_sqlalchemy_async(cfg: Any) -> Any:
@@ -172,7 +195,9 @@ def build_sqlalchemy_async(cfg: Any) -> Any:
     _need(cfg, "connection", "AsyncSQLAlchemySource requires a 'connection' (AsyncEngine or URL)")
     from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
 
-    return AsyncSQLAlchemySource(engine=cfg.connection, query=cfg.query or "", **_common(cfg))
+    return AsyncSQLAlchemySource(
+        engine=cfg.connection, query=cfg.query or "", **_common(cfg), **_safety_kwargs(cfg)
+    )
 
 
 def _build_iterable(cfg: Any, class_name: str) -> Any:

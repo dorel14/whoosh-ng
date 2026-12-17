@@ -230,3 +230,91 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
 - `SQLSource.close()` est nouvelle. Elle ne ferme jamais une connexion que vous
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
+
+## Sécurité SQL
+
+> **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)
+
+Une requête SQL saisie dans une interface ou une API est une entrée non fiable. Les sources SQL
+ont désormais trois couches de défense.
+
+### Validateur SELECT seul
+
+`validate_select_only(sql, dialect=None)` analyse le texte avec `sqlglot` (jamais une
+expression régulière : `'a;b'` et `/* ; DROP TABLE t */` sont traités correctement) et accepte
+uniquement :
+
+- une seule instruction ;
+- un `SELECT`, un `WITH ... SELECT` ou une opération ensembliste (`UNION`, ...) de selects.
+
+Il refuse tout nœud DML ou DDL, où qu'il soit (CTE modifiantes, `SELECT INTO`,
+`INTO OUTFILE`, `COPY`, `ATTACH`, `PRAGMA`, `SET`, `FOR UPDATE`) et tout appel d'une fonction de
+`FORBIDDEN_FUNCTIONS` (`pg_read_file`, `lo_import`, `dblink`, `load_extension`, `LOAD_FILE`,
+`pg_sleep`, ...). Il lève `UnsafeQueryError` (`code = "unsafe_sql"`, un `DataSourceError`).
+Sans `sqlglot`, il lève une `ImportError` qui donne la commande d'installation.
+
+L'ancien contrôle était `query.startswith("SELECT")` : il refusait une requête `WITH` valide et
+laissait passer `SELECT 1; DROP TABLE x` avec les pilotes qui acceptent plusieurs instructions.
+
+### Sessions en lecture seule
+
+`SQLSafety(read_only=True)` s'applique à chaque connexion que la source ouvre (une chaîne de
+connexion dans une configuration, une URL donnée à `AsyncSQLAlchemySource`, un moteur que vous
+passez avec `safety=`) :
+
+| Base | Réglage |
+|---|---|
+| SQLite | `PRAGMA query_only = ON` |
+| PostgreSQL | `SET default_transaction_read_only = on` |
+| MySQL / MariaDB | `SET SESSION TRANSACTION READ ONLY` |
+
+Un objet connexion que vous passez vous-même n'est pas modifié, sauf si vous donnez `safety=`.
+
+### Délais et aperçu
+
+| Base | Limite de durée d'une instruction |
+|---|---|
+| SQLite | `busy_timeout` et un gestionnaire de progression qui interrompt l'instruction |
+| PostgreSQL | `statement_timeout` |
+| MySQL / MariaDB | `max_execution_time` (`max_statement_time` sur MariaDB) |
+
+`preview(limit=None)` ne renvoie que les premières lignes, plafonnées par `preview_limit`
+(100 par défaut). Sur les moteurs SQLite asynchrones, seul `busy_timeout` s'applique.
+
+### Configuration
+
+Tous les réglages se trouvent dans `DataSourceConfig.options` (ou `options:` dans la
+configuration YAML/JSON lue par `ConfigEngine`) :
+
+```python
+from whoosh_modern.data_sources.config import DataSourceConfig
+
+source = DataSourceConfig(
+    type="sql",
+    connection="sqlite:///shop.db",
+    query="SELECT * FROM products",
+    options={
+        "read_only": True,            # défaut
+        "statement_timeout_ms": 30000,  # défaut : aucune limite
+        "busy_timeout_ms": 5000,      # SQLite seulement
+        "preview_limit": 100,
+        "allow_free_query": True,
+    },
+).create()
+```
+
+### Les requêtes libres sont dépréciées
+
+Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la politique :
+
+- `None` (défaut en usage Python direct) : la requête s'exécute, avec un `DeprecationWarning`
+  qui annonce que les requêtes libres exigeront `allow_free_query=True`. Une requête
+  manifestement dangereuse est refusée. Sans `sqlglot`, la requête n'est pas validée (un message
+  de journal le signale).
+- `True` : autorisée et validée (exige `sqlglot`).
+- `False` : refusée avec `DataSourceSecurityError` (`code = "security_violation"`). C'est le
+  réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes
+  libres.
+
+Après une version mineure, le défaut deviendra le refus. Le mode table (SQL généré à partir
+d'une table et de colonnes) est le chemin normal et arrive au prochain sprint.

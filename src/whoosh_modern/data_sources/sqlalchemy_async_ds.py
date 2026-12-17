@@ -37,6 +37,12 @@ from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
     quote_identifier,
 )
+from whoosh_modern.data_sources.sql_safety import (
+    DEFAULT_PREVIEW_LIMIT,
+    SQLSafety,
+    check_query,
+    install_engine_safety,
+)
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -134,6 +140,15 @@ class AsyncSQLAlchemySource:
         exclude: Field names dropped from the discovered schema.
         engine_options: Extra keyword arguments for
             ``create_async_engine`` when ``engine`` is a URL.
+        safety: :class:`~whoosh_modern.data_sources.sql_safety.SQLSafety`
+            (read-only mode, timeouts, preview cap). An engine the source
+            creates from a URL is always read-only (default settings when
+            ``None``); an ``AsyncEngine`` passed in is only changed when
+            ``safety`` is given. SQLite statement time limits are not
+            enforced on async engines (``busy_timeout`` is).
+        allow_free_query: ``None`` (default) warns with ``DeprecationWarning``
+            that free queries will need ``True``; ``False`` refuses them;
+            ``True`` allows them.
 
     Attributes:
         watermark: ``(incremental value, id value)`` of the last row
@@ -160,6 +175,8 @@ class AsyncSQLAlchemySource:
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
         engine_options: Mapping[str, Any] | None = None,
+        safety: SQLSafety | None = None,
+        allow_free_query: bool | None = None,
     ) -> None:
         if not query or not query.strip():
             raise DataSourceError(
@@ -173,6 +190,14 @@ class AsyncSQLAlchemySource:
             if column is not None:
                 _validate_identifier(column, kind=kind)
         self.query = query.strip().rstrip(";")
+        policy = allow_free_query
+        if policy is None and safety is not None:
+            policy = safety.allow_free_query
+        hint = (
+            engine.split(":", 1)[0] if isinstance(engine, str) else getattr(engine, "dialect", None)
+        )
+        check_query(self.query, hint, allow_free_query=policy, source="sqlalchemy_async")
+        self.safety = safety
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.params: dict[str, Any] = dict(params or {})
@@ -190,6 +215,8 @@ class AsyncSQLAlchemySource:
             self._url = None
             self._engine = engine
             self._engine_options = {}
+            if safety is not None:
+                install_engine_safety(engine, safety)
 
     # ------------------------------------------------------------------
     # Engine lifecycle
@@ -241,7 +268,31 @@ class AsyncSQLAlchemySource:
         """
         if self._engine is None:
             self._engine = _sqlalchemy().create_async_engine(self._url, **self._engine_options)
+            install_engine_safety(self._engine, self.safety or SQLSafety())
         return self._engine
+
+    async def apreview(self, limit: int | None = None) -> list[dict[str, Any]]:
+        """Return the first rows of the query, never more than ``preview_limit``.
+
+        Args:
+            limit: Rows wanted; defaults to and is capped by
+                ``safety.preview_limit`` (100 without safety settings).
+
+        Returns:
+            Up to ``limit`` rows as documents.
+
+        Raises:
+            ValueError: If ``limit`` is lower than 1.
+        """
+        cap = self.safety.preview_limit if self.safety else DEFAULT_PREVIEW_LIMIT
+        count = cap if limit is None else min(limit, cap)
+        if count < 1:
+            raise ValueError("preview limit must be >= 1")
+        sql = f"SELECT * FROM ({self.query}) AS {_SUBQUERY_ALIAS} LIMIT {int(count)}"
+        async with self._get_engine().connect() as conn:
+            result = await conn.execute(_sql_text(sql), self.params)
+            columns = list(result.keys())
+            return [dict(zip(columns, row, strict=True)) for row in result.fetchall()]
 
     async def aclose(self) -> None:
         """Dispose of the engine if the source created it."""

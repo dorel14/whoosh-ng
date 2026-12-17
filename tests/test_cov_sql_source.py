@@ -11,8 +11,8 @@ from whoosh_modern.data_sources.sql import (
     SQLSource,
     _ConnectionPool,  # pyright: ignore[reportPrivateUsage]
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
-    _validate_query_is_select,  # pyright: ignore[reportPrivateUsage]
 )
+from whoosh_modern.data_sources.sql_safety import validate_select_only
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 
 
@@ -40,9 +40,9 @@ def test_validate_identifier_ok():
 
 
 def test_validate_query_is_select():
-    _validate_query_is_select("  (SELECT 1)")
+    validate_select_only("  (SELECT 1)")
     with pytest.raises(DataSourceError):
-        _validate_query_is_select("DELETE FROM t")
+        validate_select_only("DELETE FROM t")
 
 
 class TestPool:
@@ -104,7 +104,7 @@ class TestSQLSource:
     def test_get_columns_no_description(self):
         c = MagicMock()
         c.cursor.return_value.description = None
-        assert SQLSource(c, "x")._get_columns() == []  # pyright: ignore[reportPrivateUsage]
+        assert SQLSource(c, "SELECT 1")._get_columns() == []  # pyright: ignore[reportPrivateUsage]
 
     def test_discover_schema(self, conn):
         s = SQLSource(conn, "SELECT * FROM t;", incremental_field="updated")

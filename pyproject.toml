@@ -83,6 +83,11 @@ sqlalchemy-async = [
 async = []
 # Kept for backward compatibility: sqlite3 is in the stdlib.
 sqlite = []
+# SQL sources: query validation (sqlglot) and SQLAlchemy 2.
+sql = [
+  "sqlalchemy>=2",
+  "sqlglot>=25",
+]
 s3 = [
   "boto3",
 ]
@@ -130,6 +135,7 @@ dev = [
   "pydoctor>=25.5",
   "sqlalchemy[asyncio]>=2",
   "aiosqlite",
+  "sqlglot>=25",
   "asyncpg",
 ]
 benchmark = [
