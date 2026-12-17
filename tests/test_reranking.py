@@ -202,15 +202,42 @@ class TestHybridRerank:
         assert sorted(rr.calls[0][1]) == ["doc1", "doc2", "doc3", "doc4"]
         assert len(out) == 4
 
-    def test_non_str_query_uses_str(self, tmp_path: Any) -> None:
+    def test_query_object_gives_its_terms_not_its_syntax(self, tmp_path: Any) -> None:
+        from whoosh.query import Or, Term
+
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        query = Or([Term("body", "python"), Term("body", "gold"), Term("content", "python")])
+        HybridSearcher(searcher, provider, reranker=rr).search(query, [1.0, 0.0], limit=4)
+        assert rr.calls[0][0] == "python gold"
+
+    def test_rerank_query_overrides_the_query(self, tmp_path: Any) -> None:
         from whoosh.query import Term
 
         searcher, provider = _build(tmp_path)
         rr = KeywordReranker()
-        HybridSearcher(searcher, provider, reranker=rr).search(
-            Term("body", "python"), [1.0, 0.0], limit=4
-        )
-        assert rr.calls[0][0] == str(Term("body", "python"))
+        hs = HybridSearcher(searcher, provider, reranker=rr)
+        hs.search(Term("body", "python"), [1.0, 0.0], limit=4, rerank_query="Python and gold?")
+        hs.search("python", [1.0, 0.0], limit=4, rerank_query="original text")
+        assert [call[0] for call in rr.calls] == ["Python and gold?", "original text"]
+
+    def test_rerank_query_reaches_explain(self, tmp_path: Any) -> None:
+        from whoosh.query import Term
+
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        hs = HybridSearcher(searcher, provider, reranker=rr)
+        hs.search_explained(Term("body", "python"), [1.0, 0.0], limit=4, rerank_query="gold")
+        hs.explain(Term("body", "python"), "doc3", [1.0, 0.0], limit=4, rerank_query="gold")
+        assert [call[0] for call in rr.calls] == ["gold", "gold"]
+
+    def test_query_without_terms_falls_back_to_str(self, tmp_path: Any) -> None:
+        from whoosh.query import Every
+
+        searcher, provider = _build(tmp_path)
+        rr = KeywordReranker()
+        HybridSearcher(searcher, provider, reranker=rr).search(Every(), [1.0, 0.0], limit=4)
+        assert rr.calls[0][0] == str(Every())
 
     def test_out_of_range_indexes_are_ignored(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
