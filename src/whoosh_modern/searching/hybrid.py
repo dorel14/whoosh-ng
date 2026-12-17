@@ -67,15 +67,14 @@ def _query_terms_text(query: Any) -> str:
     Query object and no ``rerank_query``. ``str(query)`` would give the query
     syntax (``(content:a OR content:b)``), which a cross-encoder cannot read.
     """
-    words: dict[str, None] = {}
     try:
-        terms = query.iter_all_terms(phrases=True)
+        words = dict.fromkeys(
+            text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
+            for _field, text in query.iter_all_terms(phrases=True)
+        )
     except (AttributeError, TypeError):
         return str(query)
-    for _field, text in terms:
-        word = text.decode("utf-8", "replace") if isinstance(text, bytes) else str(text)
-        words.setdefault(word, None)
-    return " ".join(words) if words else str(query)
+    return " ".join(words) or str(query)
 
 
 @dataclass(frozen=True)
