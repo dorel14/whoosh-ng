@@ -97,6 +97,26 @@ curl http://localhost:8000/api/v1/documents/doc1
 curl "http://localhost:8000/api/v1/autocomplete?q=py"
 ```
 
+### Pagination et explication du score
+
+`POST /search` accepte aussi `offset` (résultats à ignorer, de `0` à `10000`, sinon HTTP 422 ; `0` par défaut) et `explain` (`false` par défaut). Avec `explain: true`, chaque résultat reçoit une clé `explanation` qui contient `SearchExplanation.to_dict()` : termes de la requête après analyse, arbre de score BM25F et rang. Une page profonde coûte `offset + limit` résultats.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python recherche", "limit": 5, "offset": 5, "explain": true}'
+```
+
+### Combinaison des termes et champs cherchés
+
+`POST /search` accepte aussi `group` (`"and"` par défaut : tous les termes doivent correspondre ; `"or"` : un seul terme suffit, plus de termes correspondants donnent un meilleur score) et `fields` (champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`). Un `group` invalide ou un champ absent du schéma renvoie HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Indexation en lot
 
 ```python
@@ -112,12 +132,40 @@ async def index_docs(docs: list[dict]):
     return {"indexed": len(docs)}
 ```
 
+## 6b. Facettes et agrégations dans le corps de recherche
+
+`POST /search` accepte quatre clés optionnelles. Sans `facets`, `filters` ni
+`aggs`, la réponse est la réponse simple, avec `facets` et `aggregations` à
+`null`.
+
+| Clé | Comportement |
+|---|---|
+| `facets` | Liste de noms de facettes à compter : champs du schéma, ou facette découverte selon le type du champ (les champs numériques donnent des plages de 100 de 0 à 1000) |
+| `filters` | Nom de facette -> valeur sélectionnée ou liste de valeurs (OU). Une tranche de plage est désignée par sa clé dans la réponse, comme `"0..100"` |
+| `disjunctive` | `true` par défaut : une facette filtrée est comptée sans son propre filtre |
+| `aggs` | Agrégations en JSON, voir [Agrégations](../modern/aggregations.md#depuis-json). Calculées sur la requête et tous les filtres |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "laptop", "limit": 2, "facets": ["brand"],
+       "filters": {"brand": "acme"},
+       "aggs": {"price": {"stats": {"field": "price"}}}}'
+```
+
+La réponse ajoute `facets` (nom -> valeur -> compte) et `aggregations`.
+`offset` ne concerne que les résultats. Un nom de facette ou de filtre inconnu,
+un filtre qui n'est pas une tranche, ou une agrégation invalide répond
+`400 {"error": {"code": "invalid_facets", "message": ...}}`. Voir
+l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
+
 ## Points clés
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.
 - Tous les appels bloquants s'exécutent hors boucle d'événements via `run_sync`.
 - Chaque thread de travail garde un searcher ouvert (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposé dans `app.state.searchers`), rafraîchi quand l'index change et fermé à l'arrêt. Un searcher n'est pas thread-safe, il n'est donc jamais partagé entre threads. Sous Windows, appelez `app.state.searchers.close()` avant de supprimer le dossier de l'index si l'application n'est pas arrêtée ; après `close()`, l'application ne peut plus chercher (`RuntimeError`).
 - Utilisez `BufferedWriter` pour l'indexation en masse.
+- `create_app(index, application=app)` monte aussi `POST /hybrid-search` (fusion BM25 + vecteurs avec explication par résultat) ; voir [Recherche hybride](/modern/hybrid-search).
 - `WhooshFastAPI` classe offre une enregistrement par endpoint pour les intégrations personnalisées.
 
 ## Sécurité

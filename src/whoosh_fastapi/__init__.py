@@ -1,6 +1,6 @@
 """FastAPI plugin for Whoosh-NG.
 
-Provides HTTP endpoints for search, autocomplete, suggest, health, and metrics,
+Provides HTTP endpoints for search, hybrid search, autocomplete, suggest, health, and metrics,
 and (:func:`create_hub_app`) a multi-index search over a
 :class:`~whoosh_modern.searching.hub.SearchHub`.
 All blocking core calls are executed off the event loop via
@@ -13,7 +13,7 @@ message pointing to ``pip install whoosh-ng[api]``. This keeps the core
 ``whoosh``/``whoosh_modern`` packages free of mandatory ASG/HTTP dependencies.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from typing import Any, Literal
 
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
+from whoosh.middleware.context import MiddlewareContext
 from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh.util.async_utils import run_sync
 
@@ -33,7 +34,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from fastapi import Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-    from fastapi.responses import JSONResponse
+    from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 
     class SearchRequest(BaseModel):
@@ -43,11 +44,33 @@ try:
             q: The search query string.
             limit: Maximum number of hits to return.
             offset: Number of initial hits to skip.
+            facets: Facet names to count (fields, or facets of the index's
+                configuration).
+            filters: Facet name -> selected value or list of values. A
+                range bucket is named by its key in the response, such as
+                ``"0..100"``.
+            disjunctive: Count a filtered facet without its own filter.
+            aggs: Aggregations, as accepted by
+                :func:`whoosh_modern.searching.aggregations.aggregations_from_dict`.
+            explain: Attach to each hit the explanation of its score and
+                rank (``SearchExplanation.to_dict()``); ignored when facets,
+                filters or aggregations are asked.
+            fields: Fields searched by the unprefixed terms of ``q``; default
+                every TEXT field. Each must be a field of the schema.
+            group: ``"and"`` (default, every term must match) or ``"or"``
+                (any term matches).
         """
 
         q: str
         limit: int = 10
         offset: int = 0
+        facets: list[str] = Field(default_factory=list)
+        filters: dict[str, Any] = Field(default_factory=dict)
+        disjunctive: bool = True
+        aggs: dict[str, Any] = Field(default_factory=dict)
+        explain: bool = False
+        fields: list[str] | None = None
+        group: Literal["and", "or"] = "and"
 
     class SearchResponse(BaseModel):
         """Response model for search endpoint.
@@ -57,12 +80,72 @@ try:
             total: Total number of matching documents.
             limit: Maximum number of hits requested.
             offset: Number of hits skipped.
+            facets: Facet name -> value -> count, when facets were asked.
+            aggregations: Aggregation results, when aggregations were asked.
         """
 
         hits: list[dict[str, Any]]
         total: int
         limit: int
         offset: int
+        facets: dict[str, dict[str, int]] | None = None
+        aggregations: dict[str, Any] | None = None
+
+    class HybridSearchRequest(BaseModel):
+        """Request model for the hybrid search endpoint.
+
+        Attributes:
+            q: The query text (required, not empty). It is also embedded to
+                get the query vector when ``query_vector`` is not given.
+            query_vector: Vector of the query; needed when the application has
+                no embedding provider.
+            limit: Maximum number of hits.
+            alpha: Weight of the text score in ``"weighted"`` fusion, in
+                ``[0, 1]``.
+            method: Fusion method, ``"weighted"`` or ``"rrf"``.
+            fields: Fields searched by the unprefixed terms of ``q``; each
+                must be an indexed field of the schema.
+            group: ``"and"`` (every term must match) or ``"or"``.
+            expand: Expand the text query (needs a ``query_expansion`` block);
+                ``None`` follows the configured default.
+            explain: Attach to each hit its full composite explanation
+                (``SearchExplanation.to_dict()``).
+            rerank: ``True`` reranks (400 ``rerank_unavailable`` when the
+                application has no reranker), ``False`` skips the reranker;
+                ``None`` reranks when the application has one.
+            rerank_top_n: Number of fused candidates sent to the reranker.
+            rerank_min_score: Drop the reranked hits scoring below this value.
+        """
+
+        q: str = Field(min_length=1)
+        query_vector: list[float] | None = Field(default=None, min_length=1)
+        limit: int = 10
+        alpha: float = Field(default=0.5, ge=0.0, le=1.0)
+        method: Literal["weighted", "rrf"] = "weighted"
+        fields: list[str] | None = None
+        group: Literal["and", "or"] = "and"
+        expand: bool | None = None
+        explain: bool = False
+        rerank: bool | None = None
+        rerank_top_n: int | None = Field(default=None, gt=0)
+        rerank_min_score: float | None = None
+
+    class HybridSearchResponse(BaseModel):
+        """Response model for the hybrid search endpoint.
+
+        Attributes:
+            hits: Hits, best first: ``id``, ``score`` (fused), ``rank``
+                (0-based), ``bm25_score``, ``vector_score``, ``fields`` and,
+                with ``explain``, ``explanation``.
+            total: Number of hits returned.
+            limit: Maximum number of hits requested.
+            method: The fusion method used.
+        """
+
+        hits: list[dict[str, Any]]
+        total: int
+        limit: int
+        method: str
 
     class MultiSearchRequest(BaseModel):
         """Request model for the multi-index search endpoint.
@@ -144,6 +227,11 @@ try:
         query: str,
         timelimit: float | None = None,
         searchers: ThreadLocalSearchers | None = None,
+        *,
+        offset: int = 0,
+        explain: bool = False,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
         **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
@@ -155,9 +243,14 @@ try:
                 collector stops the search and ``whoosh.searching.TimeLimit``
                 is raised (partial results are discarded).
             **kwargs: Additional keyword arguments forwarded to the searcher
-                (e.g. ``limit``, ``offset``).
+                (e.g. ``limit``).
             searchers: Optional per-thread searchers to reuse; without it a
                 searcher is opened and closed for this call.
+            offset: Number of top hits to skip.
+            explain: Add an ``explanation`` key to each hit
+                (``SearchExplanation.to_dict()``).
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -168,7 +261,10 @@ try:
 
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
-            parsed_query = parse_query(query, index.schema)
+            parsed_query = parse_query(query, index.schema, fields=fields, group=group)
+            if offset:
+                # The searcher has no offset: collect offset + limit and skip.
+                kwargs["limit"] = kwargs.get("limit", 10) + offset
             if timelimit is None:
                 results = searcher.search(parsed_query, **kwargs)
             else:
@@ -181,10 +277,39 @@ try:
                 )
                 searcher.search_with_collector(parsed_query, collector)
                 results = collector.results()
-            hits = [
-                {"docnum": hit.docnum, "score": hit.score, "fields": dict(hit)} for hit in results
-            ]
+            hits: list[dict[str, Any]] = []
+            for rank, hit in enumerate(results):
+                if rank < offset:
+                    continue
+                entry: dict[str, Any] = {
+                    "docnum": hit.docnum,
+                    "score": hit.score,
+                    "fields": dict(hit),
+                }
+                if explain:
+                    entry["explanation"] = _explain_hit(searcher, query, parsed_query, hit, rank)
+                hits.append(entry)
             return hits, len(results)
+
+    def _explain_hit(searcher: Any, query: str, parsed: Any, hit: Any, rank: int) -> dict[str, Any]:
+        """Return the JSON explanation of one search hit."""
+        from whoosh_modern.searching.explanation import (
+            SearchExplanation,
+            StageScore,
+            query_terms,
+        )
+
+        tree = searcher.explain(parsed, hit.docnum)
+        return SearchExplanation(
+            query=query,
+            parsed_query=str(parsed),
+            terms=query_terms(parsed),
+            doc_id=str(hit.docnum),
+            score=hit.score,
+            rank=rank,
+            lexical=StageScore(score=tree.score, rank=rank),
+            lexical_tree=tree,
+        ).to_dict()
 
     #: Maximum accepted length of a query string.
     MAX_QUERY_LENGTH = 1000
@@ -196,6 +321,42 @@ try:
                 status_code=422, detail=f"Query too long (max {MAX_QUERY_LENGTH} characters)"
             )
 
+    def _check_fields(index: Index, fields: list[str] | None) -> None:
+        """Reject an empty ``fields`` list, or one naming a field that cannot be searched.
+
+        A field must exist in the schema (dynamic fields included) and be
+        indexed: a ``STORED`` field has no postings to search.
+        """
+        if fields is None:
+            return
+        if not fields:
+            raise HTTPException(status_code=422, detail="fields must not be empty")
+        schema = index.schema
+        invalid = []
+        for name in fields:
+            try:
+                field_type = schema[name]
+            except KeyError:
+                invalid.append(name)
+                continue
+            if not getattr(field_type, "indexed", True):
+                invalid.append(name)
+        if invalid:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Unknown or non-searchable field(s): {', '.join(invalid)}",
+            )
+
+    #: Largest accepted ``offset`` (deep pages cost offset + limit hits).
+    MAX_OFFSET = 10_000
+
+    def _check_offset(offset: int) -> None:
+        """Reject an ``offset`` outside ``0..MAX_OFFSET`` with HTTP 422."""
+        if offset < 0 or offset > MAX_OFFSET:
+            raise HTTPException(
+                status_code=422, detail=f"offset must be between 0 and {MAX_OFFSET}"
+            )
+
     def _check_limit(limit: int, max_limit: int) -> None:
         """Reject a ``limit`` outside ``1..max_limit`` with HTTP 422."""
         if limit < 1 or limit > max_limit:
@@ -205,12 +366,91 @@ try:
     #: collector-level ``TimeLimit`` normally fires first.
     _TIMEOUT_GRACE = 1.0
 
+    class InvalidFacetRequestError(ValueError):
+        """A facet, filter or aggregation of a search request is invalid."""
+
+    def _run_faceted(
+        index: Index,
+        query: str,
+        searchers: ThreadLocalSearchers | None = None,
+        *,
+        limit: int = 10,
+        facets: list[str] | None = None,
+        filters: dict[str, Any] | None = None,
+        disjunctive: bool = True,
+        aggs: dict[str, Any] | None = None,
+        timelimit: float | None = None,
+        fields: list[str] | None = None,
+        group: Literal["and", "or"] = "and",
+    ) -> dict[str, Any]:
+        """Run a search with facet counts and aggregations.
+
+        Args:
+            index: The index to search.
+            query: The query string.
+            searchers: Optional per-thread searchers to reuse.
+            limit: Maximum number of hits.
+            facets: Facet names to count.
+            filters: Facet name -> selected values.
+            disjunctive: Count a filtered facet without its own filter.
+            aggs: Aggregations as plain data.
+            timelimit: Optional time budget in seconds. The main search runs
+                under a ``TimeLimitCollector``; the facet recounts and the
+                aggregations check the deadline before they start, so the
+                worker stops at the next step once it has passed.
+            fields: Fields searched by the unprefixed query terms.
+            group: ``"and"`` or ``"or"`` combination of the query terms.
+
+        Returns:
+            ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
+            ``filters`` and ``aggregations``.
+
+        Raises:
+            InvalidFacetRequestError: If a facet, filter or aggregation is invalid.
+            whoosh.searching.TimeLimit: If ``timelimit`` runs out.
+        """
+        import time
+
+        from whoosh.searching import TimeLimit
+        from whoosh_modern.facets import FacetManager
+        from whoosh_modern.searching.aggregations import aggregations_from_dict
+        from whoosh_modern.searching.faceted import faceted_search
+        from whoosh_modern.searching.parsing import parse_query
+
+        try:
+            built = aggregations_from_dict(aggs or {})
+        except ValueError as exc:
+            raise InvalidFacetRequestError(str(exc)) from None
+        deadline = None if timelimit is None else time.monotonic() + timelimit
+        opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        with opened as searcher:
+            if deadline is not None:
+                searcher = _DeadlineSearcher(searcher, deadline, TimeLimit)
+            try:
+                results = faceted_search(
+                    searcher,
+                    parse_query(query, index.schema, fields=fields, group=group),
+                    facets=facets or [],
+                    filters=filters,
+                    facet_manager=FacetManager(index.schema),
+                    disjunctive=disjunctive,
+                    limit=limit,
+                    aggs=built,
+                )
+            except (ValueError, TypeError) as exc:
+                raise InvalidFacetRequestError(str(exc)) from None
+            return results.to_dict()
+
+    from whoosh_modern.searching.deadline import DeadlineSearcher as _DeadlineSearcher
+
     def _error_code(exc: BaseException) -> tuple[int, str, str]:
         """Return the HTTP status, code and public message of a core exception."""
         from whoosh.fields import UnknownFieldError
         from whoosh.qparser.common import QueryParserError
         from whoosh.searching import TimeLimit
 
+        if isinstance(exc, InvalidFacetRequestError):
+            return 400, "invalid_facets", str(exc)
         if isinstance(exc, TimeLimit | TimeoutError):
             return 504, "search_timeout", "Search timed out"
         if isinstance(exc, QueryParserError | UnknownFieldError):
@@ -236,6 +476,29 @@ try:
             logger.error("%s: %s", message, exc)
         return _error(status, code, message)
 
+    def _run_hybrid(
+        application: Any, request: HybridSearchRequest, kwargs: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Run a hybrid search and return JSON-ready hits (with explanations if asked)."""
+        if request.explain:
+            pairs = application.hybrid_search_explained(request.q, **kwargs)
+        else:
+            pairs = [(r, None) for r in application.hybrid_search(request.q, **kwargs)]
+        hits: list[dict[str, Any]] = []
+        for result, explanation in pairs:
+            hit: dict[str, Any] = {
+                "id": result.doc_id,
+                "score": result.score,
+                "rank": result.rank,
+                "bm25_score": result.bm25_score,
+                "vector_score": result.vector_score,
+                "fields": result.fields,
+            }
+            if explanation is not None:
+                hit["explanation"] = explanation.to_dict()
+            hits.append(hit)
+        return hits
+
     def create_app(
         index: Index,
         *,
@@ -244,6 +507,9 @@ try:
         auth: Callable[..., Any] | None = None,
         max_limit: int = 100,
         search_timeout: float | None = 10.0,
+        metrics: bool = False,
+        metrics_registry: Any = None,
+        application: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -262,12 +528,33 @@ try:
                 whoosh ``TimeLimitCollector`` and an outer ``asyncio`` timeout.
                 On expiry the response is HTTP 504 ``search_timeout``; partial
                 results are never returned.
+            metrics: Expose Prometheus metrics at ``GET /metrics`` (root of
+                the app, not under ``prefix``; guarded by ``auth``) and count
+                the successful searches (``whoosh_searches_total``,
+                ``whoosh_search_duration_seconds``). Needs
+                ``pip install whoosh-ng[metrics]``.
+            metrics_registry: Prometheus registry to use; default the
+                ``prometheus_client`` global registry.
+            application: Optional built
+                :class:`~whoosh_modern.application.SearchApplication`. When
+                given, ``POST {prefix}/hybrid-search`` is mounted (same
+                ``auth``, ``max_limit``, ``search_timeout`` and ``metrics``
+                as ``/search``). Without it the route does not exist (404).
+
+        Raises:
+            ImportError: If ``metrics`` is true and ``prometheus_client`` is
+                not installed.
 
         Search and suggest errors use the shape
         ``{"error": {"code": ..., "message": ...}}``: 400 ``invalid_query``,
         503 ``index_unavailable`` / ``index_locked``, 504 ``search_timeout``,
         500 ``internal_error`` (details are logged, never returned).
         Auth and validation errors keep FastAPI's ``{"detail": ...}`` shape.
+        ``/hybrid-search`` adds 400 ``vector_search_unavailable`` (the
+        application has no vector provider) and 400 ``query_vector_required``
+        (no ``query_vector`` and no embedding provider), and 400
+        ``rerank_unavailable`` (``rerank`` is true but the application has no
+        reranker).
 
         Returns:
             A configured FastAPI application with search, autocomplete,
@@ -288,6 +575,26 @@ try:
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
+        metrics_mw: Any = None
+        if metrics:
+            try:
+                from prometheus_client import CONTENT_TYPE_LATEST, REGISTRY, generate_latest
+            except ImportError as exc:
+                raise ImportError(
+                    "create_app(metrics=True) requires prometheus-client. "
+                    "Install with: pip install whoosh-ng[metrics]"
+                ) from exc
+            from whoosh.middleware.metrics import PrometheusMiddleware
+
+            registry = REGISTRY if metrics_registry is None else metrics_registry
+            # Raises ImportError naming the ``metrics`` extra when missing.
+            metrics_mw = PrometheusMiddleware(registry)
+
+            @app.get("/metrics", include_in_schema=False, dependencies=guard)
+            async def metrics_endpoint() -> Response:
+                """Prometheus text exposition of the registry."""
+                return Response(generate_latest(registry), media_type=CONTENT_TYPE_LATEST)
+
         @app.get(f"{prefix}/health", response_model=HealthResponse)
         async def health_check() -> dict[str, str]:
             """Health check endpoint.
@@ -305,9 +612,30 @@ try:
             description: Executes a search query against the configured Whoosh-NG
                 index and returns matching documents with scores and total count.
             """
+            if metrics_mw is None:
+                return await _search(request)
+            context = MiddlewareContext("search")
+            context = metrics_mw.before_search(context)
+            result = await _search(request)
+            if not isinstance(result, JSONResponse):  # error responses are not counted
+                metrics_mw.after_search(context)
+            return result
+
+        async def _search(request: SearchRequest) -> Any:
+            """Validate and run a search request."""
             _check_query(request.q)
             _check_limit(request.limit, max_limit)
-            kwargs: dict[str, Any] = {"limit": request.limit}
+            _check_offset(request.offset)
+            _check_fields(index, request.fields)
+            if request.facets or request.filters or request.aggs:
+                return await _faceted_endpoint(request)
+            kwargs: dict[str, Any] = {
+                "limit": request.limit,
+                "offset": request.offset,
+                "explain": request.explain,
+                "fields": request.fields,
+                "group": request.group,
+            }
             try:
                 if search_timeout is None:
                     hits, total = await run_sync(
@@ -328,6 +656,125 @@ try:
             except Exception as exc:
                 return _map_exception(exc)
             return {"hits": hits, "total": total, "limit": request.limit, "offset": request.offset}
+
+        async def _faceted_endpoint(request: SearchRequest) -> Any:
+            """Answer a search request that asks for facets or aggregations."""
+            call = run_sync(
+                _run_faceted,
+                index,
+                request.q,
+                searchers,
+                limit=request.limit + request.offset,
+                facets=request.facets,
+                filters=request.filters,
+                disjunctive=request.disjunctive,
+                aggs=request.aggs,
+                timelimit=search_timeout,
+                fields=request.fields,
+                group=request.group,
+            )
+            try:
+                if search_timeout is None:
+                    out = await call
+                else:
+                    out = await asyncio.wait_for(call, timeout=search_timeout + _TIMEOUT_GRACE)
+            except Exception as exc:
+                return _map_exception(exc)
+            return {
+                "hits": out["hits"][request.offset :],
+                "total": out["total"],
+                "limit": request.limit,
+                "offset": request.offset,
+                "facets": out["facets"],
+                "aggregations": out["aggregations"],
+            }
+
+        if application is not None:
+
+            @app.post(
+                f"{prefix}/hybrid-search", response_model=HybridSearchResponse, dependencies=guard
+            )
+            async def hybrid_search_endpoint(request: HybridSearchRequest) -> Any:
+                """Hybrid search endpoint.
+
+                summary: Hybrid search
+                description: Fuses the text (BM25) and vector rankings of the
+                    SearchApplication, optionally with the full explanation of
+                    each hit.
+                """
+                if metrics_mw is None:
+                    return await _hybrid(request)
+                context = MiddlewareContext("search")
+                context = metrics_mw.before_search(context)
+                result = await _hybrid(request)
+                if not isinstance(result, JSONResponse):  # error responses are not counted
+                    metrics_mw.after_search(context)
+                return result
+
+            async def _hybrid(request: HybridSearchRequest) -> Any:
+                """Validate and run a hybrid search request."""
+                _check_query(request.q)
+                _check_limit(request.limit, max_limit)
+                if application.vector_provider is None:
+                    return _error(
+                        400,
+                        "vector_search_unavailable",
+                        "Hybrid search needs a vector provider",
+                    )
+                if request.query_vector is None and not application.can_embed:
+                    return _error(
+                        400,
+                        "query_vector_required",
+                        "Give query_vector: the application has no embedding provider",
+                    )
+                if request.rerank and getattr(application, "reranker", None) is None:
+                    return _error(
+                        400,
+                        "rerank_unavailable",
+                        "Reranking needs a reranker: the application has none",
+                    )
+                try:
+                    _check_fields(application.index, request.fields)
+                except RuntimeError:  # index not built yet
+                    return _error(503, "index_unavailable", "Index unavailable")
+                kwargs: dict[str, Any] = {
+                    "timelimit": search_timeout,
+                    "query_vector": request.query_vector,
+                    "limit": request.limit,
+                    "alpha": request.alpha,
+                    "method": request.method,
+                    "fields": request.fields,
+                    "group": request.group,
+                }
+                if request.expand is not None:
+                    kwargs["expand"] = request.expand
+                if request.rerank is not None:
+                    kwargs["rerank"] = request.rerank
+                if request.rerank_top_n is not None:
+                    kwargs["rerank_top_n"] = request.rerank_top_n
+                if request.rerank_min_score is not None:
+                    kwargs["rerank_min_score"] = request.rerank_min_score
+                try:
+                    call = run_sync(_run_hybrid, application, request, kwargs)
+                    if search_timeout is None:
+                        hits = await call
+                    else:
+                        # The inner deadline (timelimit) normally stops the worker
+                        # first; the grace keeps the outer timeout as a backstop.
+                        hits = await asyncio.wait_for(call, timeout=search_timeout + _TIMEOUT_GRACE)
+                except ValueError as exc:  # e.g. a query_vector of the wrong size
+                    logger.info("Invalid hybrid search request: %s", exc)
+                    return _error(400, "invalid_request", "Invalid request")
+                except RuntimeError:
+                    return _error(503, "index_unavailable", "Index unavailable")
+                except Exception as exc:
+                    return _map_exception(exc)
+                return {
+                    "hits": hits,
+                    "total": len(hits),
+                    "limit": request.limit,
+                    "method": request.method,
+                }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
         async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
@@ -563,6 +1010,8 @@ __all__ = [
     "MultiSearchRequest",
     "MultiSearchResponse",
     "IndexesResponse",
+    "HybridSearchRequest",
+    "HybridSearchResponse",
     "SearchRequest",
     "SearchResponse",
     "AutocompleteResponse",

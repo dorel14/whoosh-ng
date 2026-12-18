@@ -1,7 +1,7 @@
 """REST DataSource implementation with pagination and authentication.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 import asyncio
@@ -10,8 +10,11 @@ import logging
 import urllib.request
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.contract import ValidationReport
+from whoosh_modern.data_sources.secrets import RedactedDict, redact, redact_url
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -19,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT = 30
 MAX_PAGES = 1000
+_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
 
 Document = Mapping[str, Any]
 
@@ -150,7 +154,8 @@ class RESTSource:
         self.method = method
         self.params = params or {}
         self.headers = headers or {}
-        self.auth = auth
+        # RedactedDict compares like a dict but never prints its secrets.
+        self.auth = RedactedDict(auth) if isinstance(auth, Mapping) else auth
         self.pagination = pagination
         self.page_size = page_size
         self.document_path = document_path
@@ -169,7 +174,7 @@ class RESTSource:
         Returns:
             A string in the form ``rest:<url>``.
         """
-        return f"rest:{self.url}"
+        return f"rest:{redact_url(self.url)}"
 
     def discover_schema(self) -> Schema:
         """Discover schema from first page of results.
@@ -307,7 +312,7 @@ class RESTSource:
                 logger.warning(
                     "RESTSource iter_documents hit max_pages=%d limit, stopping pagination for %s",
                     MAX_PAGES,
-                    self.url,
+                    redact_url(self.url),
                 )
                 break
 
@@ -455,6 +460,42 @@ class RESTSource:
                 break
         return count
 
+    def validate(self, *, check_connection: bool = False) -> ValidationReport:
+        """Check the URL, method, pagination and timeouts without any request.
+
+        Args:
+            check_connection: Also fetch the first page (see
+                :meth:`health_check`).
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        parts = urlsplit(self.url or "")
+        report.add(
+            "url",
+            parts.scheme in ("http", "https") and bool(parts.netloc),
+            "'url' must be an absolute http(s) URL",
+            field="url",
+        )
+        report.add(
+            "method",
+            str(self.method).upper() in _HTTP_METHODS,
+            f"Unsupported HTTP method {self.method!r}",
+            field="method",
+        )
+        report.add(
+            "pagination",
+            self.pagination in (None, "page", "offset", "cursor"),
+            f"Unknown pagination {self.pagination!r} (use page, offset or cursor)",
+            field="pagination",
+        )
+        report.add("page_size", self.page_size >= 1, "'page_size' must be >= 1", field="page_size")
+        report.add("timeout", self.timeout > 0, "'timeout' must be > 0", field="timeout")
+        if check_connection and report.ok:
+            report.add("reachable", self.health_check(), f"Cannot fetch {self.name}")
+        return report
+
     def health_check(self) -> bool:
         """Return True if the REST endpoint is reachable.
 
@@ -487,6 +528,14 @@ class RESTSource:
         for doc in await asyncio.to_thread(list, self.iter_documents()):
             yield doc
 
+    def __repr__(self) -> str:
+        """Return a representation without credentials.
+
+        Returns:
+            A string such as ``RESTSource(url='https://host/api')``.
+        """
+        return f"RESTSource(url={redact_url(self.url)!r}, auth={redact(self.auth)!r})"
+
     def metadata(self) -> dict[str, Any]:
         """Return metadata about this REST source.
 
@@ -496,7 +545,7 @@ class RESTSource:
         """
         return {
             "type": "rest",
-            "url": self.url,
+            "url": redact_url(self.url),
             "method": self.method,
             "pagination": self.pagination,
             "page_size": self.page_size,

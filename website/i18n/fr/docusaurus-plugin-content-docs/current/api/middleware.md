@@ -89,6 +89,12 @@ class whoosh.middleware.base.Skip(metadata)
 
 Exception pour sauter une opération tout en la commitant.
 
+### CacheMiddleware (déprécié)
+
+:::warning Déprécié
+Construire `CacheMiddleware` émet un `DeprecationWarning`. Utilisez plutôt les backends de cache de `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`). Le comportement reste inchangé jusqu'à la suppression.
+:::
+
 ## Intégration
 
 ### apply_middleware_to_writer

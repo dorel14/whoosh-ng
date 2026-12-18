@@ -146,6 +146,25 @@ class TestFacetEngine:
         manager = engine.build()
         assert manager is not None
 
+    def test_faceted_fields_get_their_facet_type(self) -> None:
+        from whoosh.sorting import RangeFacet
+        from whoosh_modern.facets.terms import TermsFacet
+
+        config = WhooshNGConfig(
+            fields={
+                "brand": FieldConfig(type="keyword", faceted=True),
+                "price": FieldConfig(type="numeric", faceted=True),
+                "title": FieldConfig(type="text"),
+            }
+        )
+        schema = SchemaEngine(config).build()
+        manager = FacetEngine(config, schema).build()
+        assert manager.get_facet_config("brand") == {"type": "terms"}
+        assert manager.get_facet_config("price") == {"type": "range"}
+        assert manager.get_facet_config("title") is None
+        assert isinstance(manager.get_facets()["brand"], TermsFacet)
+        assert isinstance(manager.get_facets()["price"], RangeFacet)
+
     def test_no_faceted_fields(self) -> None:
         config = WhooshNGConfig(fields={"title": FieldConfig(type="text", faceted=False)})
         schema = SchemaEngine(config).build()

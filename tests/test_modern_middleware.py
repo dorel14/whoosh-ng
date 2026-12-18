@@ -9,6 +9,8 @@ from whoosh_modern.middleware import (
     RetryMiddleware,
 )
 
+pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
+
 
 class TestRetryMiddleware:
     def test_succeeds_on_first_attempt(self):

@@ -116,6 +116,8 @@ class HybridSearchBenchmark(WhooshLikeSpec):
         self._auto_ground_truth = bool(getattr(options, "auto_ground_truth", False))
         self._batch_size = int(getattr(options, "batch_size", 0))
         self._no_vector = bool(getattr(options, "no_vector", False))
+        self._reranker_model: str | None = getattr(options, "reranker", None)
+        self._reranker: Any = None
         self._embedding_cache = getattr(options, "embedding_cache", None)
         self._pool_size = int(getattr(options, "pool_size", 4))  #  ProviderPool
         self._no_pool = bool(getattr(options, "no_pool", False))  #  fallback to single provider
@@ -398,6 +400,16 @@ class HybridSearchBenchmark(WhooshLikeSpec):
         search_ms = (time.perf_counter() - t1) * 1000
         return [(hit.doc_id, hit.score) for hit in hits], embed_ms, search_ms
 
+    def _ensure_reranker(self) -> Any:
+        """Return the ``--reranker`` model (loaded once, lazily), or None."""
+        if self._reranker_model is None:
+            return None
+        if self._reranker is None:
+            from whoosh_modern.reranking import LibEmbeddingReranker
+
+            self._reranker = LibEmbeddingReranker(self._reranker_model)
+        return self._reranker
+
     def _run_hybrid(
         self,
         searcher: Any,
@@ -411,7 +423,13 @@ class HybridSearchBenchmark(WhooshLikeSpec):
         parser = QueryParser(self.main_field, schema=searcher.schema)
         q = parser.parse(query_text)
         id_field = "doc_id" if self._dataset == "reuters" else "Customer_Id"
-        hs = HybridSearcher(searcher, provider, id_field=id_field)
+        hs = HybridSearcher(
+            searcher,
+            provider,
+            id_field=id_field,
+            reranker=self._ensure_reranker(),
+            rerank_field=self.main_field,
+        )
         t0 = time.perf_counter()
         results = hs.search(q, limit=limit, method=method, alpha=alpha, vector_k=vector_k)
         latency = (time.perf_counter() - t0) * 1000
@@ -959,6 +977,13 @@ def main() -> int:
         help="Disable vector and hybrid search (BM25 only)",
     )
     parser.add_argument(
+        "--reranker",
+        default=None,
+        metavar="MODEL",
+        help="Rerank the hybrid results with this libembedding-ng reranker model "
+        "(optional dependency: pip install whoosh-ng[libembedding])",
+    )
+    parser.add_argument(
         "--embedding-cache",
         default=None,
         help="Path to numpy npz cache for embeddings",
@@ -1002,6 +1027,7 @@ def main() -> int:
             auto_ground_truth=args.auto_ground_truth,
             batch_size=args.batch_size,
             no_vector=args.no_vector,
+            reranker=args.reranker,
             embedding_cache=args.embedding_cache,
             #  New options
             pool_size=args.pool_size,

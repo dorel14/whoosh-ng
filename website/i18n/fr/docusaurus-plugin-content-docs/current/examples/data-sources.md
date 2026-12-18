@@ -117,6 +117,24 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
     print(doc["id"], doc["updated_at"])
 ```
 
+### Sécurité
+
+- **Les identifiants sont filtrés par liste blanche.** `incremental_field`, `id_field` et
+  `deleted_column` doivent respecter `[A-Za-z_][A-Za-z0-9_]*` (lettres ASCII, chiffres,
+  tirets bas). Ils sont vérifiés dans le constructeur et quotés partout où du SQL est généré.
+  `"id)--"`, `"a;b"`, `"x/**/y"`, `"a b"` et les noms non ASCII lèvent `DataSourceError`.
+  Les mots-clés comme `select` restent des noms de colonne valides (ils sont quotés).
+- **Les requêtes sont une entrée de confiance.** La `query` est exécutée telle quelle : ne la
+  construisez jamais à partir d'une saisie utilisateur. Passez les valeurs par les paramètres
+  du pilote.
+- **Les secrets sont masqués.** `repr()`, `name`, `metadata()` et les messages de log des
+  sources, de `DataSourceConfig` et de `DataSourceConfigModel` remplacent mots de passe,
+  jetons, clés d'API et identifiants d'URL par `***` (`postgresql://bob:***@host/db`).
+  Utilisez `whoosh_modern.data_sources.secrets.redact()` pour vos propres logs.
+- **Chaînes de connexion.** Dans un fichier de configuration, `connection` peut être
+  `sqlite:///chemin/base.db` ou un chemin `.db` / `.sqlite` (ouvert avec `sqlite3`), ou toute
+  autre URL SQLAlchemy (SQLAlchemy requis, `pip install "whoosh-ng[models]"`).
+
 ### SQLAlchemySource
 
 ```python
@@ -199,6 +217,10 @@ source = AsyncSQLAlchemySource(
     params={"lang": "fr"},
 )
 ```
+
+Voir [Source SQLAlchemy asynchrone](../modern/data-sources-async.md) pour le
+streaming et la pagination par clé, la contre-pression et les chiffres du
+benchmark.
 
 ### Indexer une source async avec `aindex`
 
@@ -572,3 +594,5 @@ source = config.create_source()
 | `PydanticSource` | Modèles Pydantic | `pydantic` |
 | `IterableSource` | Lignes produites par l'application | aucune |
 | `AsyncIterableSource` | Lignes produites par l'application (asyncio) | aucune |
+
+Pour le contrat commun (capacités, `validate()`, `get()`, `close()`), les codes d'erreur et le registre de connecteurs, dont la publication de votre propre connecteur, voir [Contrat des sources et registre de connecteurs](../modern/data-source-manager.md).

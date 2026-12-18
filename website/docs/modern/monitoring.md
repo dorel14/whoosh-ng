@@ -35,6 +35,16 @@ pip install whoosh-ng[metrics]
 | `whoosh_search_duration_seconds` | Histogram | Search latency |
 | `whoosh_index_size_bytes` | Gauge | Current index size |
 
+### `/metrics` route of the REST API
+
+`create_app(index, metrics=True)` mounts `GET /metrics` (Prometheus text format, at the root of the app, not under the API prefix) and counts each successful `POST /search` in `whoosh_searches_total` and `whoosh_search_duration_seconds`. The route is off by default and follows the `auth` dependency. Without `prometheus-client`, `create_app(..., metrics=True)` raises an `ImportError` that names the `metrics` extra. Pass `metrics_registry=` to use your own registry.
+
+```python
+from whoosh_fastapi import create_app
+
+app = create_app(ix, metrics=True, auth=require_token)
+```
+
 ## Best practices
 
 1. Add `MetricsMiddleware` early in your base chain.

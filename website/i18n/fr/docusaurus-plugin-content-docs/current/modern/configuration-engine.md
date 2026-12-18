@@ -296,6 +296,97 @@ for doc in app._source.iter_documents():
 results = app.search("python")
 ```
 
+## Ce que `build()` câble
+
+`ConfigEngine.build()` assemble l'application à partir des moteurs. Chaque
+élément est effectif, pas seulement construit :
+
+| Bloc de config | Moteur | Effet sur la `SearchApplication` construite |
+|---|---|---|
+| `data_source`, `storage` | `DataSourceEngine`, `StorageEngine` | source des documents, emplacement de l'index |
+| `fields` | `SchemaEngine`, `AnalyzerEngine`, `FacetEngine` | types et analyseurs de champs à l'indexation, facettes (utilisés par l'application elle-même) |
+| `embedding` | `EmbeddingEngine` | calcule les embeddings à l'indexation |
+| `cache` | `CacheEngine` | le provider d'embeddings est enveloppé dans un `CachingEmbeddingProvider` |
+| `vector` | `VectorEngine` | `app.vector_provider`, rempli avec les embeddings stockés au `build()` ; utilisé par `app.hybrid_search()` |
+| `search.searcher` | `SearcherEngine` | modèle de pondération de chaque searcher |
+| `query_expansion` | `QueryExpansionEngine` | `app.search(..., expand=True)` et `hybrid_search(..., expand=True)` |
+| `reranking` | `RerankingEngine` | `app.reranker`, appliqué par `hybrid_search()` (voir plus bas) |
+| (aucun) | `PluginEngine` | `app.plugin_manager`, avec les providers vectoriel et d'embedding enregistrés sous `"default"` |
+| `language_detection` | `LanguageEngine` | détecteur de langue |
+
+`ConfigEngine.build_api(**options)` construit l'application et son index puis
+renvoie une app FastAPI (via `APIEngine`) qui la sert ; `options` va à
+`whoosh_fastapi.create_app` (`auth`, `max_limit`, ...). L'application est
+disponible dans `api.state.search_application`. Nécessite l'extra `api`.
+
+`SearchModelEngine` n'est pas câblé : il décrit seulement le bloc `fields`
+sous forme de dictionnaire, que `SchemaEngine` transforme déjà en vrai schéma.
+
+La recherche hybride exige un champ id stocké (`data_source.id_field`, `id`
+par défaut) et un bloc `embedding` :
+
+```python
+app = engine.build().build()
+results = app.hybrid_search("chat", limit=5, alpha=0.5)
+```
+
+## Bloc query_expansion
+
+```yaml
+query_expansion:
+  enabled: true
+  preset: precise        # fast | precise | semantic | aggressive
+  field: content         # défaut : le premier champ TEXT
+  synonyms:              # optionnel ; requis par "semantic"
+    chat: [félin]
+  default: false         # true : étendre même sans expand=True
+```
+
+```python
+app.search("chat", expand=True).expansion   # explication des termes ajoutés
+```
+
+Le champ doit être stocké ou vectorisé (le retour de pertinence le lit). Sans
+le bloc, `search()` n'accepte pas `expand`.
+
+## Bloc cache
+
+```yaml
+cache:
+  backend: redis                       # memory (défaut) | redis
+  redis_url: redis://localhost:6379/0
+  maxsize: 8192                        # memory uniquement
+  ttl: 86400                           # secondes ; absent = sans expiration
+  namespace: mon-app                   # aussi le préfixe des clés Redis
+```
+
+Le cache stocke les vecteurs d'embedding : un texte n'est calculé qu'une fois.
+Le backend `redis` nécessite `pip install whoosh-ng[redis]` et lève sinon une
+`ImportError` qui nomme cet extra. `embedding.cache` (taille du cache mémoire
+propre au provider) reste inchangé et indépendant.
+
+## Bloc reranking
+
+```yaml
+reranking:
+  provider: libembedding       # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16               # optionnel
+  max_length: 512              # optionnel
+  quantization: int8           # optionnel
+  field: content               # champ stocké donné au reranker
+  top_n: 30                    # rerank_top_n par défaut
+  min_score: 0.0               # rerank_min_score par défaut
+  cache: true                  # scores en cache dans le backend de `cache:` (mémoire sinon)
+  chunk: {max_words: 256, overlap: 32, aggregate: max}
+```
+
+Le bloc construit un `LibEmbeddingReranker` (enveloppé par `CachingReranker` et
+`ChunkedReranker` si demandé) et le passe à `SearchApplication` ; le modèle
+se charge à la première recherche. Il demande `pip install whoosh-ng[libembedding]`
+et lève sinon une `ImportError` qui nomme cet extra. Une clé inconnue ou une
+valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md).
+
 ## Référence des modules
 
 | Module | Rôle |

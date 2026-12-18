@@ -143,10 +143,14 @@ Lève `ValueError` si aucune source de données n'a été fournie.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Recherche dans l'index.
+
+- `group` (requêtes texte) : `"and"` (défaut) exige que tous les termes correspondent ; `"or"` accepte n'importe quel terme et classe plus haut les documents qui en contiennent davantage.
+- `fields` (requêtes texte) : les champs où cherchent les termes sans préfixe ; par défaut tous les champs `TEXT`.
 
 - Si `query` est une chaîne, elle est analysée en utilisant `QueryParser` avec le premier champ du schéma comme champ par défaut.
 - Lorsqu'une configuration `searcher` a été fournie lors de la construction ou via `config`, l'index est ouvert avec le modèle de pondération configuré. Sinon, le searcher Whoosh par défaut est utilisé.
@@ -155,6 +159,21 @@ Recherche dans l'index.
 Retourne les résultats de recherche du searcher Whoosh. L'application garde ce searcher ouvert et le réutilise tant que l'index ne change pas ; quand l'index change, le `search()` suivant le rafraîchit. Les résultats restent lisibles (hits, champs stockés, `len()`, surlignage) jusqu'à ce rafraîchissement ou jusqu'à `close()`, qui ferme aussi le searcher.
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
+
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explique comment un document obtient son score et son rang pour une requête. `query` est analysée comme dans `search()`. Le résultat contient les termes de la requête après analyse, l'arbre de score BM25F et le rang de `docnum` parmi les `limit` premiers résultats (`None` classe sur tous les résultats ; `rank` vaut `None` si le document n'est pas renvoyé). Lève `RuntimeError` si `build()` n'a pas été appelé, `ValueError` si `docnum` n'est pas dans l'index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
 
 ### Avec configuration du searcher
 
@@ -280,6 +299,23 @@ app = SearchApplication(
 app.build()
 ```
 
+Les `fields` de la configuration façonnent désormais l'index : type, `stored`,
+`sortable` et, pour les champs texte, `language`, `stopwords`, `stemming` et
+`dictionary_stem_overrides` (voir [Linguistique](./linguistics.md)). Les
+champs passés avec `fields=` l'emportent sur ceux de la configuration. Les
+remplacements ne concernent que les champs configurés avec `stemming: true`.
+
+:::warning Mise à jour d'un index existant
+
+Avant ce changement, les `fields` de la configuration étaient ignorés sans
+message lors de la construction du schéma. Si vous avez construit un index à
+partir d'une configuration qui contient un bloc `fields`, le schéma diffère
+désormais et `build()` lève `SchemaMismatchError` avec la valeur par défaut
+`on_schema_change="error"`. Reconstruisez l'index une fois, en supprimant
+son répertoire ou avec `SearchApplication(..., on_schema_change="rebuild")`.
+
+:::
+
 ## SearchApplication vs SearchView
 
 `SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
@@ -329,11 +365,13 @@ with app.index.searcher() as searcher:
         "programmation Python",
         query_vector=query_vector,
         method="weighted",   # ou "rrf" pour Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 uniquement, 1.0 = vector uniquement
+        alpha=0.5,           # 1.0 = BM25 uniquement, 0.0 = vecteur uniquement
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` prend les mêmes arguments que `search()` et explique un document : scores lexical et vectoriel, fusion et reranking. Voir [Recherche vectorielle](./vector.md).
 
 ## Embedding parallèle avec ProviderPool
 
@@ -362,6 +400,7 @@ Amélioration attendue : throughput parallèle vs provider unique (à mesurer su
 
 - [SearchView](/examples/search-view) — Vue de bas niveau avec rafraîchissement, réindexation et validation
 - [Fournisseurs de stockage](/modern/storage-providers) — Backends de stockage enfichables
+- [Recherche hybride](./hybrid-search.md) — Options de `hybrid_search()` et route `POST /hybrid-search`
 - [Pipeline de middleware](/modern/middleware-pipeline) — Hooks d'indexation et de recherche transverses
 - [Linguistique](/modern/linguistics) — Détection de langue et expansion de synonymes
 - [Intégration des providers](/modern/provider-integration) — Guide de pipeline de bout en bout

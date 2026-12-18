@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
+import decimal as _decimal
 import hashlib
 import json
 from collections import Counter
@@ -124,6 +125,70 @@ def coerce_for_field(value: Any, field_type: Any, field_name: str | None = None)
     return value
 
 
+def _digest(values: Any) -> str:
+    """Return a short, order-independent sha256 digest of a collection."""
+    if isinstance(values, Mapping):
+        items = sorted((str(k), str(v)) for k, v in values.items())
+    else:
+        items = sorted(str(v) for v in values)
+    payload = json.dumps(items, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
+
+
+#: Scalar analyzer settings that change the indexed terms.
+_SCALAR_SETTINGS = (
+    "min",
+    "max",
+    "lang",
+    "renumber",
+    "delims",
+    "splitting",
+    "mergewords",
+    "mergenums",
+)
+#: Collection settings, compared through an order-independent digest.
+_COLLECTION_SETTINGS = ("stops", "ignore", "overrides", "charmap")
+
+
+def _describe_component(component: Any) -> dict[str, Any]:
+    """Describe one analyzer component by the settings that change its output.
+
+    Only an allowlist of attributes is read (tokenizer pattern, stop words,
+    stemming language and function, ignored words, stem overrides, charset
+    maps, intra-word splitting flags), so that
+    bookkeeping attributes (caches, ``snowball_version`` on old pickles) never
+    turn an unchanged analyzer into a schema change.
+    """
+    desc: dict[str, Any] = {"class": type(component).__name__}
+    attrs = vars(component) if hasattr(component, "__dict__") else {}
+    expression = attrs.get("expression")
+    if expression is not None:
+        desc["expression"] = getattr(expression, "pattern", str(expression))
+        desc["gaps"] = bool(attrs.get("gaps", False))
+    for name in _SCALAR_SETTINGS:
+        if name in attrs and isinstance(attrs[name], str | int | float | bool | type(None)):
+            desc[name] = attrs[name]
+    stemfn = attrs.get("stemfn")
+    if stemfn is not None:
+        desc["stemfn"] = (
+            f"{getattr(stemfn, '__module__', '')}.{getattr(stemfn, '__qualname__', '')}"
+        )
+    for name in _COLLECTION_SETTINGS:
+        value = attrs.get(name)
+        if isinstance(value, Mapping | set | frozenset | list | tuple):
+            desc[name] = _digest(value)
+    return desc
+
+
+def _describe_analyzer(analyzer: Any) -> list[dict[str, Any]] | None:
+    """Describe an analyzer as the ordered list of its components."""
+    if analyzer is None:
+        return None
+    items = getattr(analyzer, "items", None)
+    components = list(items) if isinstance(items, list | tuple) else [analyzer]
+    return [_describe_component(c) for c in components]
+
+
 def _describe_field(f: Any) -> dict[str, Any]:
     """Return the contract-relevant options of a field as JSON-safe values."""
     cls = type(f)
@@ -134,6 +199,7 @@ def _describe_field(f: Any) -> dict[str, Any]:
         "stored": bool(getattr(f, "stored", False)),
         "unique": bool(getattr(f, "unique", False)),
         "analyzer": type(analyzer).__name__ if analyzer is not None else None,
+        "analysis": _describe_analyzer(analyzer),
         "numtype": getattr(numtype, "__name__", None) if numtype is not None else None,
         "bits": getattr(f, "bits", None),
         "scorable": bool(getattr(f, "scorable", False)),
@@ -389,6 +455,7 @@ class SchemaDiscovery:
                 else:
                     most_common = Counter(types).most_common(1)[0][0]
                     fields[field_name] = most_common
+            SchemaDiscovery._refine_numeric_fields(fields, sample)
             return SchemaDiscovery.apply_contract(Schema(**fields), overrides, exclude)
 
         options = SearchOptions(stored=stored)
@@ -412,7 +479,51 @@ class SchemaDiscovery:
                 text_analyzer=text_analyzer,
                 keyword_options=keyword_options,
             )
+        SchemaDiscovery._refine_numeric_fields(built, sample)
         return SchemaDiscovery.apply_contract(Schema(**built), overrides, exclude)
+
+    @staticmethod
+    def _refine_numeric_fields(fields: dict[str, Any], sample: Sequence[Mapping[str, Any]]) -> None:
+        """Fit integer ``NUMERIC`` fields to the sampled values.
+
+        A field inferred as an integer ``NUMERIC`` (32 bits by default)
+        becomes ``NUMERIC(float)`` when a sampled value has a fraction
+        (``float`` or ``Decimal``), so ``1.5`` is not truncated to ``1``, and
+        ``NUMERIC(int, bits=64)`` when a sampled int does not fit in 32 bits
+        (a PostgreSQL ``bigint``). Only the sampled values are known, so a
+        column whose first such value comes later still needs an override.
+
+        Args:
+            fields: Inferred fields by name, edited in place.
+            sample: The sampled documents (at most ``sample_size``).
+        """
+        for name, field in list(fields.items()):
+            is_int_numeric = field is NUMERIC or (
+                isinstance(field, NUMERIC)
+                and not isinstance(field, DATETIME)
+                and getattr(field, "numtype", None) is int
+            )
+            if not is_int_numeric:
+                continue
+            fractional = wide = False
+            for doc in sample:
+                value = doc.get(name)
+                if isinstance(value, float | _decimal.Decimal):
+                    fractional = True
+                    break
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and not -(2**31) <= value < 2**31
+                ):
+                    wide = True
+            stored = bool(getattr(field, "stored", False))
+            if fractional:
+                fields[name] = NUMERIC(
+                    cast(Any, float), stored=stored
+                )  # numtype is inferred as type[int]
+            elif wide and getattr(field, "bits", 32) < 64:
+                fields[name] = NUMERIC(int, bits=64, stored=stored)
 
     @staticmethod
     def _configure_field(

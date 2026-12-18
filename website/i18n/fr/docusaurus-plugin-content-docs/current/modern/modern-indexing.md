@@ -99,6 +99,18 @@ with BatchIndexWriter(ix, unique_field="id") as writer:
 
 Une `ValueError` est levée si aucun champ unique valide n'est disponible lors d'une mise à jour ou suppression.
 
+## Supprimer par terme ou par requête
+
+`delete_by_term(field, value)` et `delete_by_query(query)` suppriment tous les documents correspondants et renvoient leur nombre. `query` est un `whoosh.query.Query` ou une chaîne de requête (analysée selon le schéma, cherchée dans tous les champs `TEXT`, tous les termes requis). Aucune des deux ne demande de champ unique. Les documents ajoutés plus tôt par le même writer sont d'abord validés (commit) pour pouvoir correspondre.
+
+```python
+with BatchIndexWriter(ix) as writer:
+    n = writer.delete_by_term("tag", "obsolete")
+    m = writer.delete_by_query("red shoes")
+```
+
+Le writer asynchrone propose `adelete_by_term` et `adelete_by_query`.
+
 ## Valider sans fermer
 
 `writer.commit()` écrit les documents en tampon et les valide : les nouveaux searchers les voient, et un `cancel()` ultérieur les conserve. Le writer reste ouvert et garde ses compteurs.

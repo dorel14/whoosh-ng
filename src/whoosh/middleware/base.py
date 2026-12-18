@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import threading
+import warnings
 import weakref
 from collections.abc import Callable, Hashable
 from typing import Any
@@ -159,11 +160,21 @@ class CacheMiddleware(Middleware):
 
     Raises:
         ValueError: If ``maxsize`` is not positive.
+
+    .. deprecated:: 7.1
+        Use :class:`whoosh_modern.cache.CacheBackend` implementations such as
+        :class:`whoosh_modern.cache.MemoryCacheBackend` instead.
     """
 
     def __init__(self, maxsize: int = 128) -> None:
         if maxsize <= 0:
             raise ValueError("maxsize must be positive")
+        warnings.warn(
+            "CacheMiddleware is deprecated; use whoosh_modern.cache "
+            "(CacheBackend, MemoryCacheBackend) instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
         self._lock = threading.RLock()
         # key -> (weak reference to the searcher or None, value)
         self._cache: dict[Hashable, tuple[weakref.ref[Any] | None, Any]] = {}

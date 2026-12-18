@@ -15,13 +15,19 @@ Version: 3.1.0
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 from typing import Any
 
 from whoosh_modern.config.engines import (
+    APIEngine,
+    CacheEngine,
     DataSourceEngine,
     EmbeddingEngine,
     LanguageEngine,
+    PluginEngine,
+    RerankingEngine,
+    SearcherEngine,
     StorageEngine,
     VectorEngine,
 )
@@ -53,6 +59,7 @@ class ConfigEngine:
         self._config: WhooshNGConfig = WhooshNGConfig()
         self._layers: list[tuple[str, dict[str, Any]]] = []
         self._app_cache: Any = None
+        self._build_lock = threading.Lock()
 
     def load(self, path: str | Path, priority: str = "application") -> None:
         """Load a configuration file and merge it into the current config.
@@ -120,24 +127,67 @@ class ConfigEngine:
             ValueError: If the configuration cannot be resolved into a valid
                 application (e.g. unsupported data source or storage type).
         """
-        if self._app_cache is not None:
+        with self._build_lock:  # concurrent callers share one application
+            if self._app_cache is None:
+                self._app_cache = self._build_application()
             return self._app_cache
+
+    def _build_application(self) -> Any:
+        """Build the application from the engines (called once, under the lock)."""
         source = DataSourceEngine(self._config).build()
         storage = StorageEngine(self._config).build()
-        _vector_provider = VectorEngine(self._config).build()
-        embedding_provider = EmbeddingEngine(self._config).build()
+        vector_provider = VectorEngine(self._config).build()
+        embedding_provider = CacheEngine(self._config).wrap_embedding(
+            EmbeddingEngine(self._config).build()
+        )
         language_detector = LanguageEngine(self._config).build()
+        plugin_manager = PluginEngine(self._config).build()
+        if plugin_manager is not None:
+            if vector_provider is not None:
+                plugin_manager.register_vector_provider("default", vector_provider)
+            if embedding_provider is not None:
+                plugin_manager.register_embedding("default", embedding_provider)
         from whoosh_modern.application import SearchApplication
 
-        self._app_cache = SearchApplication(
+        return SearchApplication(
             source=source,
             storage=storage,
             wiktionary_indexer=None,
             language_detector=language_detector,
             embedding_provider=embedding_provider,
+            vector_provider=vector_provider,
+            reranker=RerankingEngine(self._config).build(),
+            plugin_manager=plugin_manager,
+            searcher=SearcherEngine(self._config).build(),
             config=self._config,
         )
-        return self._app_cache
+
+    def build_api(self, **options: Any) -> Any:
+        """Build the application, its index, and a FastAPI app serving it.
+
+        The application is built with :meth:`build`; its index is created with
+        :meth:`whoosh_modern.application.SearchApplication.build` if that has
+        not been done yet.
+
+        Args:
+            **options: Passed on to ``whoosh_fastapi.create_app`` (``auth``,
+                ``autocomplete``, ``max_limit``, ``metrics``, ...).
+
+        Returns:
+            A FastAPI application. The ``SearchApplication`` is available as
+            ``app.state.search_application``.
+
+        Raises:
+            ImportError: If FastAPI is not installed.
+        """
+        application = self.build()
+        try:
+            index = application.index
+        except RuntimeError:
+            index = application.build().index
+        api = APIEngine(self._config).build(index, **options)
+        api.state.search_application = application
+        return api
 
     def reset(self) -> None:
         """Reset the configuration engine to its default state."""

@@ -4,15 +4,17 @@ These models define the schema for ``whoosh-ng.yml`` / ``whoosh-ng.json``
 configuration files, enabling validation, IDE support, and hierarchical merging.
 
 Author: dorel14
-Version: 3.1.0
+Version: 3.2.0
 """
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Generator
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
 
@@ -140,7 +142,9 @@ class DataSourceConfigModel(BaseModel):
         path: Filesystem path (for file-based sources).
         url: Endpoint URL (for REST/GraphQL sources).
         query: Query string (for SQL sources).
-        connection: Database connection string or engine.
+        connection: Database connection string: ``sqlite:///file``, a
+            ``.db``/``.sqlite`` path (opened with :mod:`sqlite3`) or any
+            SQLAlchemy URL. Masked in ``repr``.
         incremental_field: Field used for incremental syncs.
         id_field: Unique identifier field.
         delimiter: CSV delimiter.
@@ -151,6 +155,7 @@ class DataSourceConfigModel(BaseModel):
         pagination: Pagination strategy.
         page_size: Items per page.
         timeout: Request timeout in seconds.
+        options: Free-form parameters for third-party connectors.
     """
 
     type: str = "csv"
@@ -168,6 +173,21 @@ class DataSourceConfigModel(BaseModel):
     pagination: str | None = None
     page_size: int = 100
     timeout: int = 30
+    options: dict[str, Any] = Field(default_factory=dict)
+
+    def __repr_args__(self) -> Generator[tuple[str | None, Any], None, None]:
+        """Yield the ``repr`` arguments with secrets masked.
+
+        Yields:
+            ``(name, value)`` pairs where URLs, connection strings, queries
+            and headers have credentials replaced by ``***``.
+        """
+        for name, value in super().__repr_args__():
+            if name == "query" and isinstance(value, str):
+                value = redact(value[:50])
+            elif isinstance(value, str | dict):
+                value = redact(value)
+            yield name, value
 
 
 class StorageConfigModel(BaseModel):
@@ -241,6 +261,159 @@ class EmbeddingConfig(BaseModel):
     preferred_quantization: str | None = None
 
 
+class LLMExpansionConfig(BaseModel):
+    """LLM expander settings (``query_expansion.llm:`` block).
+
+    Attributes:
+        generator: Import path ``"package.module:callable"`` of a function
+            ``prompt -> text``, resolved when the application is built.
+        max_terms: Max terms added.
+        weight: Weight of the added terms, in ``(0, 1]``.
+        prompt: Optional template with ``{query}`` and ``{max_terms}``.
+        on_error: ``"ignore"`` (log and add nothing) or ``"raise"``.
+        cache_size: LRU cache size of the answers (``0`` = off).
+        timeout: Seconds to wait for the generator, ``None`` for no limit.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    generator: str
+    max_terms: int = Field(default=5, ge=1)
+    weight: float = Field(default=0.3, gt=0, le=1)
+    prompt: str | None = None
+    on_error: Literal["ignore", "raise"] = "ignore"
+    cache_size: int = Field(default=128, ge=0)
+    timeout: float | None = Field(default=None, gt=0)
+
+    @field_validator("generator")
+    @classmethod
+    def _generator_path(cls, value: str) -> str:
+        module, _, attr = value.partition(":")
+        if not module or not attr:
+            raise ValueError("generator must look like 'package.module:callable'")
+        return value
+
+    @field_validator("prompt")
+    @classmethod
+    def _prompt_has_query(cls, value: str | None) -> str | None:
+        if value is not None and "{query}" not in value:
+            raise ValueError("prompt must contain the {query} placeholder")
+        return value
+
+
+class QueryExpansionConfig(BaseModel):
+    """Query expansion configuration (``query_expansion:`` block).
+
+    With ``enabled: true``, ``SearchApplication.search(query, expand=True)``
+    expands the query with the chosen
+    :class:`whoosh_modern.query_expansion.QueryExpansionPresets` preset.
+
+    Attributes:
+        enabled: Whether query expansion is available.
+        preset: ``"fast"``, ``"precise"``, ``"semantic"`` or ``"aggressive"``.
+        field: Field to expand; default the first TEXT field of the index.
+        synonyms: Optional ``{word: [synonyms]}`` dictionary. Required by the
+            ``semantic`` preset.
+        default: Expand the searches that do not pass ``expand``.
+        llm: Optional :class:`LLMExpansionConfig`; its terms are merged with
+            those of the preset.
+    """
+
+    enabled: bool = False
+    preset: Literal["fast", "precise", "semantic", "aggressive"] = "fast"
+    field: str | None = None
+    synonyms: dict[str, list[str]] | None = None
+    default: bool = False
+    llm: LLMExpansionConfig | None = None
+
+    @model_validator(mode="after")
+    def _semantic_needs_synonyms(self) -> QueryExpansionConfig:
+        if self.enabled and self.preset == "semantic" and not self.synonyms:
+            raise ValueError("the semantic preset needs a non-empty 'synonyms' dictionary")
+        return self
+
+
+class CacheConfig(BaseModel):
+    """Cache configuration (``cache:`` block).
+
+    The cache holds the embedding vectors, so a text is embedded once, also
+    across runs and processes with the ``redis`` backend.
+
+    Attributes:
+        backend: ``"memory"`` (in-process LRU) or ``"redis"`` (needs the
+            ``redis`` extra: ``pip install whoosh-ng[redis]``).
+        redis_url: Redis URL (``redis`` backend only).
+        maxsize: Maximum number of entries (``memory`` backend only).
+        ttl: Seconds before an entry expires; ``None`` for no expiry.
+        namespace: Key namespace; default the embedding model name. With the
+            ``redis`` backend it is also the key prefix (default ``whoosh:``),
+            so apps sharing one Redis should use distinct namespaces.
+    """
+
+    backend: Literal["memory", "redis"] = "memory"
+    redis_url: str = "redis://localhost:6379/0"
+    maxsize: int = Field(default=8192, gt=0)
+    ttl: float | None = Field(default=None, gt=0)
+    namespace: str | None = None
+
+
+class RerankChunkConfig(BaseModel):
+    """Chunking options of the ``reranking.chunk`` block.
+
+    Long documents are split into overlapping windows scored one by one
+    (:class:`whoosh_modern.reranking.ChunkedReranker`).
+
+    Attributes:
+        max_words: Words per window.
+        overlap: Words shared by two consecutive windows.
+        aggregate: ``"max"`` or ``"mean"`` of the window scores.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    max_words: int = Field(default=256, gt=0)
+    overlap: int = Field(default=32, ge=0)
+    aggregate: Literal["max", "mean"] = "max"
+
+    @model_validator(mode="after")
+    def _overlap_below_window(self) -> RerankChunkConfig:
+        if self.overlap >= self.max_words:
+            raise ValueError("overlap must be lower than max_words")
+        return self
+
+
+class RerankingConfig(BaseModel):
+    """Reranking configuration (``reranking:`` block).
+
+    Attributes:
+        provider: Reranker backend; only ``"libembedding"`` for now (needs
+            ``pip install whoosh-ng[libembedding]``).
+        model: Reranker model name.
+        batch_size: Pairs scored per model call.
+        max_length: Maximum tokens per (query, document) pair.
+        quantization: Optional quantization mode forwarded to libembedding.
+        field: Stored field holding the text given to the reranker.
+        top_n: Default number of fused candidates sent to the reranker.
+        min_score: Default minimum reranker score of a kept result.
+        cache: Cache the (query, document) scores in the ``cache:`` backend
+            (in memory when there is no ``cache`` block).
+        chunk: Score long documents by windows (see :class:`RerankChunkConfig`).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: Literal["libembedding"] = "libembedding"
+    model: str = "BAAI/bge-reranker-base"
+    batch_size: int | None = Field(default=None, gt=0)
+    max_length: int | None = Field(default=None, gt=0)
+    quantization: str | None = None
+    field: str = "content"
+    top_n: int | None = Field(default=None, gt=0)
+    min_score: float | None = None
+    cache: bool = False
+    chunk: RerankChunkConfig | None = None
+
+
 class WhooshNGConfig(BaseModel):
     """Top-level Whoosh-NG application configuration.
 
@@ -256,6 +429,12 @@ class WhooshNGConfig(BaseModel):
             default) disables embeddings, so building an application never
             downloads a model unless an ``embedding`` section is given.
         language_detection: Optional language detection configuration.
+        query_expansion: Optional query expansion configuration. ``None`` (the
+            default) leaves ``search(..., expand=...)`` unavailable.
+        cache: Optional cache configuration for the embedding vectors. ``None``
+            (the default) adds no cache layer.
+        reranking: Optional reranker configuration. ``None`` (the default)
+            leaves ``hybrid_search`` without a reranking stage.
     """
 
     index: str = "default"
@@ -267,15 +446,23 @@ class WhooshNGConfig(BaseModel):
     vector: dict[str, Any] = Field(default_factory=dict)
     embedding: EmbeddingConfig | None = None
     language_detection: dict[str, Any] = Field(default_factory=dict)
+    query_expansion: QueryExpansionConfig | None = None
+    cache: CacheConfig | None = None
+    reranking: RerankingConfig | None = None
 
 
 __all__ = [
+    "CacheConfig",
     "AIConfig",
     "DataSourceConfigModel",
     "EmbeddingConfig",
     "FieldConfig",
     "FuzzyConfig",
+    "LLMExpansionConfig",
+    "QueryExpansionConfig",
     "RankingConfig",
+    "RerankChunkConfig",
+    "RerankingConfig",
     "SearcherConfig",
     "SearchConfig",
     "StorageConfigModel",

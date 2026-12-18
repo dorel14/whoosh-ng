@@ -35,6 +35,8 @@ from contextlib import closing
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources.capabilities import Capability, derive_capabilities
+from whoosh_modern.data_sources.contract import find_by_id
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -170,6 +172,36 @@ class IterableSource(_IterableSourceBase):
 
     def _has_changes(self) -> bool:
         return self.changes_factory is not None
+
+    def capabilities(self) -> frozenset[Capability]:
+        """Return the capabilities of this source.
+
+        ``INCREMENTAL`` is claimed only when a ``changes_factory`` is set.
+
+        Returns:
+            The derived capabilities, adjusted for ``changes_factory``.
+        """
+        caps = derive_capabilities(self)
+        return caps if self.changes_factory is not None else caps - {Capability.INCREMENTAL}
+
+    def get(self, doc_id: Any) -> dict[str, Any] | None:
+        """Return the document whose ``id_field`` equals ``doc_id``.
+
+        Calls the factory and scans it; fine for in-memory data, costly for
+        a large remote source.
+
+        Args:
+            doc_id: Identifier value.
+
+        Returns:
+            The document, or ``None`` if there is none.
+
+        Raises:
+            DataSourceError: If ``id_field`` is not set.
+        """
+        with closing(self.iter_documents()) as documents:
+            found = find_by_id(documents, self.id_field, doc_id, source=self.name)
+        return dict(found) if found is not None else None
 
     def _documents(
         self, rows: Iterable[Mapping[str, Any]]

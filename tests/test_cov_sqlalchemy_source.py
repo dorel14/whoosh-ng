@@ -226,9 +226,8 @@ def test_iter_change_events_without_deleted(engine):
 
 
 def test_invalid_incremental_field(engine):
-    s = SQLAlchemySource(engine, "SELECT * FROM articles", incremental_field="a b")
     with pytest.raises(DataSourceError):
-        list(s.iter_changes(0))
+        SQLAlchemySource(engine, "SELECT * FROM articles", incremental_field="a b")
 
 
 def test_document_count(engine):

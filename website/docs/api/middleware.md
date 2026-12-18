@@ -231,6 +231,10 @@ class whoosh.middleware.base.CacheMiddleware
 
 In-memory search cache.
 
+:::warning Deprecated
+Constructing `CacheMiddleware` emits a `DeprecationWarning`. Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead. The behaviour is unchanged until removal.
+:::
+
 #### Methods
 
 ##### `before_search()`

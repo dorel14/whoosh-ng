@@ -103,6 +103,26 @@ curl -X POST http://localhost:8000/api/v1/search \
 curl http://localhost:8000/api/v1/documents/doc1
 ```
 
+### Paging and score explanation
+
+`POST /search` also accepts `offset` (hits to skip, `0` to `10000`, HTTP 422 otherwise; default `0`) and `explain` (default `false`). With `explain: true`, each hit gets an `explanation` key holding `SearchExplanation.to_dict()`: query terms after analysis, the BM25F score tree and the rank. Deep pages cost `offset + limit` hits.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "python search", "limit": 5, "offset": 5, "explain": true}'
+```
+
+### Term combination and searched fields
+
+`POST /search` also accepts `group` (`"and"` by default: every term must match; `"or"`: any term matches, more matching terms score higher) and `fields` (fields searched by unprefixed terms; default every `TEXT` field). An invalid `group` or a field absent from the schema returns HTTP 422.
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "red shoes", "group": "or", "fields": ["title"]}'
+```
+
 ## 6. Bulk Indexing Endpoint
 
 ```python
@@ -139,12 +159,40 @@ api.register_search_endpoint("/search", "content")
 api.register_index_endpoint("/documents", schema)
 ```
 
+## 6b. Facets and aggregations in the search body
+
+`POST /search` accepts four optional keys. Without any of `facets`, `filters`
+or `aggs`, the answer is the plain one, with `facets` and `aggregations` set
+to `null`.
+
+| Key | Behaviour |
+|---|---|
+| `facets` | List of facet names to count: schema fields, or the facet auto-discovered from the field type (numeric fields give ranges of 100 from 0 to 1000) |
+| `filters` | Facet name -> selected value or list of values (ORed). A range bucket is named by its key in the response, such as `"0..100"` |
+| `disjunctive` | Default `true`: a filtered facet is counted without its own filter |
+| `aggs` | Aggregations as JSON, see [Aggregations](../modern/aggregations.md#from-json). Computed over the query and all filters |
+
+```bash
+curl -X POST http://localhost:8000/api/v1/search \
+  -H "Content-Type: application/json" \
+  -d '{"q": "laptop", "limit": 2, "facets": ["brand"],
+       "filters": {"brand": "acme"},
+       "aggs": {"price": {"stats": {"field": "price"}}}}'
+```
+
+The response adds `facets` (name -> value -> count) and `aggregations`.
+`offset` applies to the hits only. An unknown facet or filter name, a filter
+that is not a bucket, or an invalid aggregation answers
+`400 {"error": {"code": "invalid_facets", "message": ...}}`. See the
+[e-commerce example](ecommerce-search.md) for a complete case.
+
 ## Key points
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
 - All blocking calls run off the event loop via `run_sync`.
 - Each worker thread keeps one open searcher (`whoosh.searching.thread_local.ThreadLocalSearchers`, exposed as `app.state.searchers`), refreshed when the index changes and closed at shutdown. Searchers are not thread-safe, so they are never shared between threads. On Windows, call `app.state.searchers.close()` before deleting the index directory if the app is not shut down; after `close()` the app can no longer search (`RuntimeError`).
 - Use `BufferedWriter` for high-throughput indexing via POST.
+- `create_app(index, application=app)` also mounts `POST /hybrid-search` (BM25 + vector fusion with per-hit explanation); see [Hybrid Search](/modern/hybrid-search).
 - `WhooshFastAPI` class offers per-endpoint registration for custom integrations.
 
 ## WebSocket autocomplete

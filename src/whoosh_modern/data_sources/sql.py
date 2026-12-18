@@ -2,18 +2,21 @@
 and connection pooling.
 
 Author: dorel14
-Version: 3.0.0
+Version: 3.1.0
 """
 
 import asyncio
 import logging
 import re
+import sqlite3
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from datetime import datetime
 from typing import Any
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
+from whoosh_modern.data_sources.contract import ValidationReport, check_fields
+from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -21,36 +24,127 @@ logger = logging.getLogger(__name__)
 
 Document = Mapping[str, Any]
 
-_SQL_KEYWORD_PATTERN = re.compile(
-    r"\b(SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|TRUNCATE"
-    r"|UNION|EXEC|EXECUTE|OR|AND|--|;)\b",
-    re.IGNORECASE,
-)
+_IDENTIFIER_PART = r"[A-Za-z_][A-Za-z0-9_]*"
+# Allowlist, not a blacklist: only plain ASCII names (optionally schema.table) can
+# reach generated SQL. Unicode is refused on purpose (homoglyph tricks); re.ASCII
+# plus fullmatch also rejects a trailing newline.
+_IDENTIFIER_RE = re.compile(_IDENTIFIER_PART, re.ASCII)
+_QUALIFIED_RE = re.compile(rf"{_IDENTIFIER_PART}\.{_IDENTIFIER_PART}", re.ASCII)
 
 
-def _validate_identifier(name: str) -> None:
-    """Validate that an identifier name is safe for SQL interpolation.
+def _validate_identifier(
+    name: str, *, allow_schema: bool = False, kind: str = "identifier"
+) -> None:
+    """Validate that an identifier is safe for SQL interpolation.
 
-    Ensures the given identifier does not contain characters or
-    keywords that could be used for SQL injection.
+    Only ``[A-Za-z_][A-Za-z0-9_]*`` is accepted, or two such parts joined by
+    a dot (``schema.table``) when ``allow_schema`` is true. Everything else
+    (spaces, quotes, comments, semicolons, parentheses, unicode, empty
+    strings) is rejected.
 
     Args:
         name: The identifier to validate.
+        allow_schema: Accept ``schema.table`` in addition to a plain name.
+        kind: What the identifier designates, used in the error message.
 
     Raises:
-        DataSourceError: If the identifier is empty or contains
-            disallowed characters or SQL keywords.
+        DataSourceError: If the identifier is not a string or not allowed.
     """
-    if not name:
-        raise DataSourceError("Incremental field name cannot be empty")
-    if '"' in name or " " in name or ";" in name or "'" in name:
+    if not isinstance(name, str) or not name:
+        raise DataSourceError(f"Invalid {kind}: {name!r} (empty or not a string)")
+    if _IDENTIFIER_RE.fullmatch(name):
+        return
+    if allow_schema and _QUALIFIED_RE.fullmatch(name):
+        return
+    raise DataSourceError(
+        f"Invalid {kind}: {name[:80]!r}; use letters, digits and underscores"
+        + (" (optionally schema.table)" if allow_schema else ""),
+        field=name[:80],
+    )
+
+
+def quote_identifier(name: str, dialect: Any = None) -> str:
+    """Validate then quote an identifier (or ``schema.table``) for SQL.
+
+    With a SQLAlchemy dialect the dialect's own quoting rules apply
+    (quotes only when needed: reserved words, mixed case). Without one,
+    each part is wrapped in standard double quotes, or backticks for MySQL
+    dialect names.
+
+    Args:
+        name: Plain identifier or ``schema.table``.
+        dialect: Optional SQLAlchemy dialect, or a dialect name string.
+
+    Returns:
+        The quoted identifier, safe to interpolate.
+
+    Raises:
+        DataSourceError: If ``name`` is not an allowed identifier.
+    """
+    _validate_identifier(name, allow_schema=True)
+    preparer = getattr(dialect, "identifier_preparer", None)
+    if preparer is not None:
+        return ".".join(preparer.quote(part) for part in name.split("."))
+    dialect_name = dialect if isinstance(dialect, str) else getattr(dialect, "name", "")
+    quote = "`" if str(dialect_name).startswith(("mysql", "mariadb")) else '"'
+    return ".".join(f"{quote}{part}{quote}" for part in name.split("."))
+
+
+def _dbapi_dialect_name(connection: Any) -> str:
+    """Guess the SQL dialect name of a DB-API connection from its module.
+
+    Args:
+        connection: A DB-API connection or engine.
+
+    Returns:
+        ``"mysql"`` for MySQL drivers, otherwise an empty string.
+    """
+    module = type(connection).__module__.lower()
+    return "mysql" if any(m in module for m in ("mysql", "mariadb")) else ""
+
+
+def open_connection(connection: Any) -> Any:
+    """Turn a connection string into a DB-API connection.
+
+    Non-string values are returned unchanged. ``sqlite:///path``, a bare
+    ``:memory:`` and plain paths ending in ``.db``, ``.sqlite`` or
+    ``.sqlite3`` are opened with :mod:`sqlite3` (shareable between threads,
+    as :class:`SQLSource` reads from worker threads). Any other URL goes
+    through SQLAlchemy ``create_engine(url).raw_connection()``.
+
+    Args:
+        connection: A DB-API connection, an engine, or a string.
+
+    Returns:
+        An object exposing ``cursor()``.
+
+    Raises:
+        DataSourceError: If the string is empty or SQLAlchemy is missing
+            for a non-SQLite URL.
+    """
+    if not isinstance(connection, str):
+        return connection
+    target = connection.strip()
+    if not target:
+        raise DataSourceError("SQL connection string is empty")
+    lowered = target.lower()
+    if lowered.startswith("sqlite:"):
+        path = target[len("sqlite:") :]
+        if path.startswith("//"):
+            path = path[2:]
+            # sqlite:///rel.db -> "rel.db"; sqlite:////abs.db -> "/abs.db"
+            path = path[1:] if path.startswith("/") else path
+        return sqlite3.connect(path or ":memory:", check_same_thread=False)
+    if target == ":memory:" or lowered.endswith((".db", ".sqlite", ".sqlite3")):
+        return sqlite3.connect(target, check_same_thread=False)
+    try:
+        from sqlalchemy import create_engine
+    except ImportError as exc:
         raise DataSourceError(
-            f"Invalid incremental field name: {name!r}",
-        )
-    if _SQL_KEYWORD_PATTERN.search(name):
-        raise DataSourceError(
-            f"Incremental field name {name!r} contains SQL keywords",
-        )
+            "Opening a non-SQLite connection URL requires SQLAlchemy: "
+            "pip install 'whoosh-ng[models]' (or pip install sqlalchemy)"
+        ) from exc
+    return create_engine(target).raw_connection()
 
 
 class _ConnectionPool:
@@ -96,14 +190,18 @@ class _ConnectionPool:
         if len(self._available) < self._max_size:
             self._available.append(connection)
 
-    def close_all(self) -> None:
+    def close_all(self, *, keep_base: bool = False) -> None:
         """Close all pooled connections.
 
-        Iterates through and closes every connection currently held in
-        the pool.
+        Args:
+            keep_base: Leave the base connection given to the pool open
+                (it belongs to the caller); only the connections the pool
+                created are closed.
         """
         while self._available:
             conn = self._available.pop()
+            if keep_base and conn is self._connection:
+                continue
             if hasattr(conn, "close"):
                 conn.close()
 
@@ -124,6 +222,9 @@ class SQLSource:
         id_field: Optional column name that uniquely identifies a
             document.
         pool_size: Maximum number of connections in the internal pool.
+        owns_connection: Whether the source opened ``connection`` itself;
+            only then does :meth:`close` close it. A connection passed in by
+            the caller stays open.
         deleted_column: Optional soft-delete column (a flag or a
             ``deleted_at`` timestamp). Rows where it is truthy are skipped
             by :meth:`iter_documents`, :meth:`stream_batches` and
@@ -138,23 +239,32 @@ class SQLSource:
         incremental_field: str | None = None,
         id_field: str | None = None,
         pool_size: int = 5,
+        owns_connection: bool = False,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
         deleted_column: str | None = None,
     ) -> None:
-        if deleted_column is not None:
-            _validate_identifier(deleted_column)
-            if id_field is None:
-                raise DataSourceError(
-                    "deleted_column requires id_field to identify deleted documents",
-                    field=deleted_column,
-                )
+        for kind, column in (
+            ("incremental_field", incremental_field),
+            ("id_field", id_field),
+            ("deleted_column", deleted_column),
+        ):
+            if column is not None:
+                _validate_identifier(column, kind=kind)
+        if deleted_column is not None and id_field is None:
+            raise DataSourceError(
+                "deleted_column requires id_field to identify deleted documents",
+                field=deleted_column,
+            )
         self.deleted_column = deleted_column
         self.connection = connection
         self.query = query
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.pool_size = pool_size
+        # True when the source opened ``connection`` itself (from a
+        # connection string): only then does close() close it.
+        self.owns_connection = owns_connection
         self.overrides: dict[str, Any] = dict(overrides or {})
         self.exclude: tuple[str, ...] = tuple(exclude or ())
         self.last_sync_value: Any = None
@@ -168,9 +278,10 @@ class SQLSource:
         """Return the data source name.
 
         Returns:
-            A string in the form ``sql:<query_prefix>``.
+            ``sql:`` followed by the first 50 characters of the query, with
+            secrets masked.
         """
-        return f"sql:{self.query[:50]}"
+        return f"sql:{redact(self.query[:50])}"
 
     def health_check(self) -> bool:
         """Return True if the database connection is healthy.
@@ -186,6 +297,90 @@ class SQLSource:
             return True
         except Exception:
             return False
+
+    def validate(self) -> ValidationReport:
+        """Check the query, the connection and the id/incremental columns.
+
+        Runs the query once with ``LIMIT 0``: no row is read.
+
+        Returns:
+            The :class:`ValidationReport`; it never raises.
+        """
+        report = ValidationReport(self.name)
+        if not report.add("query_set", bool(self.query and self.query.strip()), "'query' is empty"):
+            return report
+        if not report.add("connection", self.connection is not None, "'connection' is required"):
+            return report
+        try:
+            _validate_query_is_select(self.query)
+        except DataSourceError as e:
+            report.add("query_select", False, str(e), field="query")
+            return report
+        try:
+            cursor = self.connection.cursor()
+            cursor.execute(self._append_limit_zero(self.query))
+            columns = [d[0] for d in cursor.description] if cursor.description else []
+        except Exception as e:
+            report.add("query_runs", False, f"Query failed: {e}", field="query")
+            return report
+        report.add("query_runs", True)
+        check_fields(
+            report,
+            columns,
+            id_field=self.id_field,
+            incremental=self.incremental_field,
+        )
+        if self.deleted_column is not None:
+            check_fields(report, columns, id_field=self.deleted_column)
+        return report
+
+    def get(self, doc_id: Any) -> Document | None:
+        """Return the row whose ``id_field`` equals ``doc_id``.
+
+        Wraps the query in a subquery filtered on ``<id_field> = ?``.
+
+        Args:
+            doc_id: Identifier value.
+
+        Returns:
+            The row as a document, or ``None`` if there is none (or it is
+            soft-deleted).
+
+        Raises:
+            DataSourceError: If ``id_field`` is not set.
+        """
+        if not self.id_field:
+            raise DataSourceError("get() requires id_field to be set", source=self.name)
+        base = self.query.strip().rstrip(";")
+        column = quote_identifier(self.id_field, _dbapi_dialect_name(self.connection))
+        cursor = self.connection.cursor()
+        cursor.execute(f"SELECT * FROM ({base}) AS _whoosh_get WHERE {column} = ?", (doc_id,))
+        row = cursor.fetchone()
+        if row is None:
+            return None
+        doc = dict(zip(self._cursor_columns(cursor), row, strict=True))
+        return None if self._is_deleted(doc) else doc
+
+    def close(self) -> None:
+        """Close the connections the source opened.
+
+        The extra connections created by the pool are always closed.
+        ``connection`` is closed only when the source opened it
+        (``owns_connection=True``, as when a configuration gives a
+        connection string); a connection passed in by the caller stays
+        open and remains the caller's to close. Safe to call more than once.
+        """
+        if self._pool is not None:
+            self._pool.close_all(keep_base=not self.owns_connection)
+            self._pool = None
+        if not self.owns_connection:
+            return
+        close = getattr(self.connection, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                logger.debug("SQLSource.close: connection already closed", exc_info=True)
 
     def _get_connection(self) -> Any:
         """Get a connection, using the pool if available.
@@ -448,10 +643,8 @@ class SQLSource:
         cursor = self.connection.cursor()
         placeholder = "?"
         base = self.query.strip().rstrip(";")
-        query = (
-            f"SELECT * FROM ({base}) AS _whoosh_changes "
-            f"WHERE {self.incremental_field} > {placeholder}"
-        )
+        column = quote_identifier(self.incremental_field, _dbapi_dialect_name(self.connection))
+        query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > {placeholder}"
         if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
             since = since.isoformat(" ")  # type: ignore[assignment]
@@ -506,11 +699,19 @@ class SQLSource:
         """
         return {
             "type": "sql",
-            "query": self.query,
+            "query": redact(self.query),
             "incremental_field": self.incremental_field,
             "id_field": self.id_field,
             "pool_size": self.pool_size,
         }
+
+    def __repr__(self) -> str:
+        """Return a representation without the query text or credentials.
+
+        Returns:
+            A string such as ``SQLSource(name='sql:ab12...')``.
+        """
+        return f"SQLSource(name={self.name!r}, incremental_field={self.incremental_field!r})"
 
 
 def _validate_query_is_select(query: str) -> None:

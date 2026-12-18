@@ -143,10 +143,14 @@ Raises `ValueError` if no data source was provided.
 ### `search()`
 
 ```python
-def search(self, query: Any, **kwargs: Any) -> Any
+def search(self, query: Any, *, fields: Sequence[str] | None = None,
+           group: Literal["and", "or"] = "and", **kwargs: Any) -> Any
 ```
 
 Search the index.
+
+- `group` (string queries): `"and"` (default) requires every term to match; `"or"` matches any term and ranks documents with more matching terms higher.
+- `fields` (string queries): the fields searched by unprefixed terms; default every `TEXT` field.
 
 - If `query` is a string, it is parsed using `QueryParser` with the first schema field as the default field.
 - When a `searcher` configuration was provided at construction time or via `config`, the index is opened with the configured `weighting` model. Otherwise the default Whoosh searcher is used.
@@ -155,6 +159,21 @@ Search the index.
 Returns search results from the Whoosh searcher. The application keeps that searcher open and reuses it while the index is unchanged; when the index changes, the next `search()` refreshes it. Results stay readable (hits, stored fields, `len()`, highlights) until that refresh or until `close()`, which also closes the searcher.
 
 Raises `RuntimeError` if `build()` has not been called yet.
+
+### `explain()`
+
+```python
+def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> SearchExplanation
+```
+
+Explain how a document scores and ranks for a query. `query` is parsed as in `search()`. The result holds the analyzed query terms, the BM25F score tree and the rank of `docnum` among the first `limit` results (`None` ranks over all matches; `rank` is `None` when the document is not returned). Raises `RuntimeError` if `build()` has not been called, `ValueError` if `docnum` is not in the index.
+
+```python
+hit = app.search("python")[0]
+print(app.explain("python", hit.docnum))
+```
+
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
 
 ### With Searcher Config
 
@@ -280,6 +299,23 @@ app = SearchApplication(
 app.build()
 ```
 
+The configuration's `fields` now shape the index: type, `stored`, `sortable`,
+and for text fields `language`, `stopwords`, `stemming` and
+`dictionary_stem_overrides` (see [Linguistics](./linguistics.md)). Fields
+passed with `fields=` win over the configured ones. The overrides only affect
+fields configured with `stemming: true`.
+
+:::warning Upgrading an existing index
+
+Before this change, the configuration's `fields` were silently ignored when
+building the schema. If you built an index from a configuration that has a
+`fields` block, the schema now differs, and `build()` raises
+`SchemaMismatchError` with the default `on_schema_change="error"`. Rebuild
+the index once, either by deleting its directory or with
+`SearchApplication(..., on_schema_change="rebuild")`.
+
+:::
+
 ## SearchApplication vs SearchView
 
 `SearchApplication` is a simplified wrapper around `SearchView`. Use `SearchApplication` for most production use cases. Use `SearchView` directly when you need fine-grained control over the indexing lifecycle.
@@ -329,11 +365,13 @@ with app.index.searcher() as searcher:
         "Python programming",
         query_vector=query_vector,
         method="weighted",   # or "rrf" for Reciprocal Rank Fusion
-        alpha=0.5,           # 0.0 = BM25 only, 1.0 = vector only
+        alpha=0.5,           # 1.0 = BM25 only, 0.0 = vector only
     )
     for r in results:
         print(r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
+
+`hs.explain("Python programming", "doc-7", query_vector=query_vector)` takes the same arguments as `search()` and explains one document: lexical and vector scores, fusion and reranking. See [Vector Search](./vector.md).
 
 ## Parallel Embedding with ProviderPool
 
@@ -365,4 +403,5 @@ Expected improvement: parallel throughput vs single provider (benchmark on your 
 - [Middleware Pipeline](/modern/middleware-pipeline) — Cross-cutting indexing and search hooks
 - [Linguistics](/modern/linguistics) — Language detection and synonym expansion
 - [Provider Integration](/modern/provider-integration) — End-to-end pipeline guide
+- [Hybrid Search](./hybrid-search.md) — `hybrid_search()` options and the `POST /hybrid-search` endpoint
 - [Auto-Indexing](/modern/auto-indexing) — Schema discovery and data-source driven indexing

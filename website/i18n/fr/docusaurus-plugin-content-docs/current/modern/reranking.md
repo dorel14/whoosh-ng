@@ -158,6 +158,66 @@ with ix.searcher() as searcher, LibEmbeddingReranker() as reranker:
 
 Réglez `rerank_top_n` au nombre de candidats que le reranker doit lire. Les résultats au-delà ne sont pas reclassés.
 
+### Écarter les candidats faibles
+
+Passez `rerank_min_score=<float>` à `search()` ou `explain()` pour écarter les candidats reclassés dont le score du reranker est inférieur à cette valeur. Les candidats non reclassés (sans texte dans `rerank_field`, ou au-delà de `rerank_top_n`) sont conservés. L'échelle des scores dépend du modèle : choisissez le seuil d'après des scores réels.
+
+```python
+results = hybrid.search("bread", vector, limit=10, rerank_top_n=30, rerank_min_score=0.0)
+```
+
+`HybridSearcher.search()` et `explain()` acceptent aussi `group="or"` et `fields=[...]` pour les requêtes texte (défaut : `"and"` sur tous les champs `TEXT`).
+
+## Reranking depuis `SearchApplication`
+
+`SearchApplication` accepte n'importe quel `BaseReranker` et l'applique dans `hybrid_search()` et `hybrid_search_explained()` :
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.reranking import LibEmbeddingReranker
+
+app = SearchApplication(
+    source=source,
+    storage=storage,
+    vector_provider=vector_provider,
+    embedding_provider=embedder,
+    reranker=LibEmbeddingReranker("BAAI/bge-reranker-base"),
+    rerank_field="content",   # champ stocké donné au reranker (défaut "content")
+)
+app.build()
+
+app.hybrid_search("bread", limit=10, rerank_top_n=30, rerank_min_score=0.0)
+app.hybrid_search("bread", rerank=False)   # ignore le reranker pour cet appel
+print(app.reranker)                        # propriété en lecture seule
+```
+
+`rerank=True` lève `ValueError` si l'application n'a pas de reranker. Le `SearchExplanation` de chaque résultat porte l'étape de rerank (`explanation.rerank` : reranqué ou non, rang et score fusionnés, score final).
+
+### Le bloc de configuration `reranking:`
+
+Avec `ConfigEngine`, un bloc `reranking` construit le reranker (demande `pip install whoosh-ng[libembedding]` ; sinon la construction lève une `ImportError` qui nomme cet extra). Le modèle se charge à la première recherche.
+
+```yaml
+reranking:
+  provider: libembedding          # seul fournisseur pour l'instant
+  model: BAAI/bge-reranker-base
+  batch_size: 16                  # optionnel
+  max_length: 512                 # optionnel
+  quantization: int8              # optionnel, transmis à libembedding
+  field: content                  # champ stocké donné au reranker
+  top_n: 30                       # rerank_top_n par défaut
+  min_score: 0.0                  # rerank_min_score par défaut
+  cache: true                     # CachingReranker, backend du bloc `cache:` (mémoire sinon)
+  chunk:                          # ChunkedReranker pour les documents longs
+    max_words: 256
+    overlap: 32
+    aggregate: max                # max | mean
+```
+
+Les clés inconnues et les valeurs hors limites sont rejetées par la validation de la configuration. Un appel peut surcharger `top_n` et `min_score` avec `rerank_top_n=` et `rerank_min_score=`. Avec `cache` et `chunk` ensemble, ce sont les scores des fenêtres qui sont mis en cache.
+
+Par HTTP, `POST /hybrid-search` accepte `rerank`, `rerank_top_n` et `rerank_min_score` ; voir [Recherche hybride](./hybrid-search.md).
+
 ## Écrire votre propre reranker
 
 Héritez de `BaseReranker` et implémentez `score()`. Cette méthode reçoit la requête et une séquence de textes de documents, et doit renvoyer un float par document, dans le même ordre que l'entrée. Plus la valeur est élevée, plus le document est pertinent.
@@ -211,6 +271,49 @@ Passez votre reranker à `HybridSearcher` exactement comme `LibEmbeddingReranker
 hs = HybridSearcher(searcher, provider, id_field="id", reranker=KeywordOverlapReranker())
 ```
 
+## Traitement par lots
+
+`LibEmbeddingReranker.score()` envoie tous les documents au modèle en un seul appel natif `rerank`, jamais un appel par document. Le modèle les regroupe en interne : l'argument `batch_size` (256 par défaut) est transmis à `libembedding.Reranker`. Les scores d'un appel groupé correspondent à ceux d'appels document par document (tolérance 1e-4), donc le groupement ne change jamais le classement.
+
+## Mettre les scores en cache entre workers
+
+`libembedding` propose une option native `cache_size`, mais ce cache vit dans un seul processus. `CachingReranker` enveloppe n'importe quel reranker et stocke le score de chaque paire `(requête, document)` dans un `CacheBackend`. Utilisez-le pour partager les scores entre processus (avec `RedisCacheBackend`) ou pour les faire expirer avec un TTL.
+
+```python
+from whoosh_modern.cache.memory import MemoryCacheBackend
+from whoosh_modern.reranking import CachingReranker, LibEmbeddingReranker
+
+reranker = CachingReranker(
+    LibEmbeddingReranker(),
+    MemoryCacheBackend(),
+    namespace="rerank:bge-base:",  # incluez le nom du modèle
+    ttl=3600,
+)
+```
+
+La clé est le namespace suivi de `sha256(requête + "\0" + document)`. Les scores sont lus en un seul lot (`get_many` si le backend le propose). Seuls les manquants sont envoyés au reranker enveloppé, en un seul appel, puis stockés. Les scores sont rendus dans l'ordre d'entrée. `close()` ferme le reranker enveloppé, pas le backend.
+
+## Documents longs
+
+Un cross-encoder tronque son entrée à une longueur fixe : un passage pertinent à la fin d'un long document peut être manqué. `ChunkedReranker` découpe chaque document en fenêtres de mots qui se recouvrent, score toutes les fenêtres de tous les documents en un seul appel au reranker enveloppé, puis combine les scores par document.
+
+```python
+from whoosh_modern.reranking import ChunkedReranker, LibEmbeddingReranker
+
+reranker = ChunkedReranker(LibEmbeddingReranker(), max_words=256, overlap=32, aggregate="max")
+```
+
+- `max_words` est la taille de fenêtre en mots. `overlap` est le nombre de mots partagés par deux fenêtres ; il doit être inférieur à `max_words`.
+- `aggregate="max"` garde la meilleure fenêtre, adapté à « un passage répond à la requête ». `"mean"` fait la moyenne des fenêtres.
+- Un document d'au plus `max_words` mots est scoré tel quel.
+- Le coût est une passe du modèle par fenêtre : gardez `rerank_top_n` petit.
+
+Les deux enveloppes se combinent : `CachingReranker(ChunkedReranker(...), ...)` met en cache les scores de documents entiers.
+
+## Pool de threads : inutile
+
+Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcul. Avec `BAAI/bge-reranker-base` sur une machine à 8 CPU, 50 documents d'environ 200 mots ont pris 22,1 à 23,5 s en un appel, 22,8 à 27,0 s répartis en 2 lots sur un `ThreadPoolExecutor`, et 22,5 à 24,0 s en 4 lots. L'appel natif utilise déjà les threads CPU (`threads`) : un pool Python n'apporte rien, donc cette option n'existe pas. Pour utiliser plus de CPU, augmentez `threads` ; pour passer à l'échelle, lancez plusieurs processus et partagez les scores avec `CachingReranker`.
+
 ## Conseils de performance
 
 - **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
@@ -232,4 +335,6 @@ reranker = LibEmbeddingReranker(cache_dir="/opt/models/libembedding", offline=Tr
 ## Voir aussi
 
 - [Recherche vectorielle](./vector.md) — Providers vectoriels et recherche hybride
+- [Recherche hybride](./hybrid-search.md) — La route `/hybrid-search` et les explications par résultat
 - [Embeddings](./embeddings.md) — Providers et modèles d'embeddings
+- [Évaluation de la pertinence](./evaluation.md) — Mesurer nDCG, MRR et latence avec et sans reranker
