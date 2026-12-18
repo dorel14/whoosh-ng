@@ -64,11 +64,13 @@ jobs:
             echo "$CHANGED"
           fi
 
+      # Only the subject line counts: a merge commit whose body mentions
+      # "chore(release):" (such as the dev -> master PR) is not a release commit.
       - name: Skip if release commit
         id: skip
         run: |
-          LAST_MSG=$(git log -1 --pretty=%B)
-          if echo "$LAST_MSG" | grep -qE '^chore\(release\):'; then
+          LAST_SUBJECT=$(git log -1 --pretty=%s)
+          if echo "$LAST_SUBJECT" | grep -qE '^chore\(release\):'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "Skipping: latest commit is a release commit"
           else
