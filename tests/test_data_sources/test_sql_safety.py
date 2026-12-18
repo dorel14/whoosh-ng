@@ -61,6 +61,10 @@ ATTACKS = [
     "SELECT pg_read_file('/etc/passwd')",
     "SELECT PG_READ_FILE ( '/etc/passwd' )",
     "SELECT pg_catalog.pg_read_file('/etc/passwd')",
+    "SELECT PG_CATALOG.PG_READ_FILE('/etc/passwd')",
+    "SELECT db.pg_catalog.pg_read_file('/etc/passwd')",
+    'SELECT "pg_catalog"."pg_read_file"(\'/etc/passwd\')',
+    "SELECT main.load_extension('x')",
     "SELECT pg_read_binary_file('/etc/passwd')",
     "SELECT pg_ls_dir('/')",
     "SELECT lo_import('/etc/passwd')",
@@ -222,10 +226,15 @@ def test_unsafe_query_refused_at_construction() -> None:
         legacy.document_count()
 
 
-def test_unparsable_legacy_query_only_warns() -> None:
+def test_unparsable_legacy_query_fails_closed() -> None:
     conn = sqlite3.connect(":memory:")
     with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        SQLSource(conn, "SELECT FROM WHERE")
+        src = SQLSource(conn, "SELECT FROM WHERE")
+    with pytest.raises(UnsafeQueryError):
+        list(src.iter_documents())
+    # Checked once per source: a second call fails the same way, not silently.
+    with pytest.raises(UnsafeQueryError):
+        src.document_count()
 
 
 def test_config_default_is_legacy_and_options_can_refuse(tmp_path: Any) -> None:
@@ -304,7 +313,7 @@ def test_sqlite_statement_timeout_interrupts(db_file: str) -> None:
     start = time.monotonic()
     with pytest.raises(sqlite3.OperationalError, match="interrupted"):
         conn.execute(_SLOW).fetchall()
-    assert time.monotonic() - start < 10
+    assert time.monotonic() - start < 2
     # The connection stays usable and the next statement gets a fresh budget.
     assert conn.execute("SELECT COUNT(*) FROM t").fetchone()[0] == 10
     conn.close()
@@ -439,9 +448,11 @@ def test_mariadb_falls_back_to_max_statement_time() -> None:
     assert "SET SESSION max_statement_time = 1.5" in conn.log
 
 
-def test_mysql_timeout_failure_only_logs() -> None:
+def test_mysql_timeout_failure_only_logs(caplog: pytest.LogCaptureFixture) -> None:
     conn = _FakeConn(fail={"max_execution_time", "max_statement_time"})
-    configure_connection(conn, "mysql", SQLSafety(statement_timeout_ms=10))
+    with caplog.at_level("WARNING"):
+        configure_connection(conn, "mysql", SQLSafety(statement_timeout_ms=10))
+    assert "statement timeout" in caplog.text
 
 
 def test_read_only_failure_is_an_error() -> None:
@@ -450,6 +461,36 @@ def test_read_only_failure_is_an_error() -> None:
     with pytest.raises(DataSourceSecurityError):
         configure_connection(_FakeConn(), "oracle", SQLSafety())
     configure_connection(_FakeConn(), "oracle", SQLSafety(read_only=False))
+
+
+@pytest.mark.parametrize("value", [0.5, 1, 1.2, 250])
+def test_timeout_never_rounds_down_to_zero(value: float) -> None:
+    got = SQLSafety(statement_timeout_ms=value).statement_timeout_ms  # type: ignore[arg-type]
+    assert isinstance(got, int)
+    assert got >= 1
+
+
+@pytest.mark.parametrize("value", [0, -5, True, "10"])
+def test_timeout_rejects_bad_types(value: Any) -> None:
+    with pytest.raises(ValueError, match="statement_timeout_ms"):
+        SQLSafety(statement_timeout_ms=value)
+
+
+def test_aiosqlite_module_is_recognised_as_sqlite() -> None:
+    cls = type(
+        "AsyncAdapt_aiosqlite_connection", (), {"__module__": "sqlalchemy.dialects.aiosqlite"}
+    )
+    assert dbapi_dialect(cls()) == "sqlite"
+
+
+def test_sqlite_deadline_skipped_on_async_adapter(caplog: pytest.LogCaptureFixture) -> None:
+    class Adapter:
+        def cursor(self) -> Any:
+            return _FakeCursor([], set())
+
+    with caplog.at_level("WARNING"):
+        configure_connection(Adapter(), "sqlite", SQLSafety(statement_timeout_ms=100))
+    assert "not enforced" in caplog.text
 
 
 def test_dbapi_dialect_guess(db_file: str) -> None:
@@ -509,6 +550,40 @@ async def test_async_source_is_read_only_and_previews(db_file: str) -> None:
         async with src._get_engine().connect() as c:  # pyright: ignore[reportPrivateUsage]
             with pytest.raises(sa.exc.OperationalError, match="readonly"):
                 await c.execute(sa.text("DELETE FROM t"))
+
+
+@pytest.mark.asyncio
+async def test_async_legacy_query_is_checked_on_first_use() -> None:
+    pytest.importorskip("aiosqlite")
+    from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+    with pytest.warns(DeprecationWarning, match="allow_free_query"):
+        src = AsyncSQLAlchemySource("sqlite+aiosqlite://", "DELETE FROM t")
+    assert await src.ahealth_check() is True
+    with pytest.raises(UnsafeQueryError):
+        [d async for d in src.aiter_documents()]
+    await src.aclose()
+
+
+@pytest.mark.asyncio
+async def test_async_sqlite_read_only_with_timeout_configured(db_file: str) -> None:
+    pytest.importorskip("aiosqlite")
+    import sqlalchemy as sa
+
+    from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
+
+    async with (
+        AsyncSQLAlchemySource(
+            f"sqlite+aiosqlite:///{db_file}",
+            "SELECT * FROM t",
+            allow_free_query=True,
+            safety=SQLSafety(statement_timeout_ms=500),
+        ) as src,
+        src._get_engine().connect() as c,
+    ):  # pyright: ignore[reportPrivateUsage]
+        assert (await c.execute(sa.text("SELECT COUNT(*) FROM t"))).scalar() == 10
+        with pytest.raises(sa.exc.OperationalError, match="readonly"):
+            await c.execute(sa.text("DELETE FROM t"))
 
 
 def test_async_source_free_query_policy() -> None:

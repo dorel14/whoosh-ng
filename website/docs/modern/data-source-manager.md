@@ -264,8 +264,17 @@ A connection object you pass in yourself is left untouched unless you give `safe
 | PostgreSQL | `statement_timeout` |
 | MySQL / MariaDB | `max_execution_time` (`max_statement_time` on MariaDB) |
 
-`preview(limit=None)` returns the first rows only, capped by `preview_limit` (default 100). On
-async SQLite engines only `busy_timeout` applies.
+`statement_timeout_ms` is a whole number of milliseconds, at least 1 (a fraction is rounded up,
+so it never becomes 0, which means "no limit").
+
+`preview(limit=None)` returns the first rows only, capped by `preview_limit` (default 100).
+
+On async SQLite engines (`aiosqlite`) the session is read-only and `busy_timeout` applies, but
+the statement time limit is not enforced: a warning is logged. Use PostgreSQL or MySQL, or a
+sync SQLite source, when you need a hard limit.
+
+The SQLite time limit counts only the time the statement runs, per thread, so a slow consumer
+between two fetches does not use up the budget.
 
 ### Configuration
 
@@ -281,10 +290,10 @@ source = DataSourceConfig(
     query="SELECT * FROM products",
     options={
         "read_only": True,            # default
-        "statement_timeout_ms": 30000,  # default: no limit
+        # "statement_timeout_ms": 30000,  # opt-in, e.g. 30000; default: no limit
         "busy_timeout_ms": 5000,      # SQLite only
         "preview_limit": 100,
-        "allow_free_query": True,
+        "allow_free_query": True,     # opt in; default None: allowed with a DeprecationWarning
     },
 ).create()
 ```
@@ -294,8 +303,10 @@ source = DataSourceConfig(
 A free `query` is the riskiest input. `allow_free_query` sets the policy:
 
 - `None` (default for direct Python use): the query still runs, with a `DeprecationWarning`
-  saying that free queries will need `allow_free_query=True`. A plainly unsafe query is refused.
-  If `sqlglot` is not installed the query is not validated (a log message says so).
+  saying that free queries will need `allow_free_query=True`. The query is validated on first
+  use and fails closed: an unsafe, empty or unparsable query raises `UnsafeQueryError`. The only
+  leniency is a missing `sqlglot`: the query then runs unvalidated, with the warning and a log
+  message, so installs without the `sql` extra keep working.
 - `True`: allowed, and validated (requires `sqlglot`).
 - `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
   setting for Studio and API paths, where only administrators may enable free queries.

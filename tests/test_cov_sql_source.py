@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from whoosh_modern.data_sources.errors import UnsafeQueryError
 from whoosh_modern.data_sources.sql import (
     SQLSource,
     _ConnectionPool,  # pyright: ignore[reportPrivateUsage]
@@ -41,8 +42,9 @@ def test_validate_identifier_ok():
 
 def test_validate_query_is_select():
     validate_select_only("  (SELECT 1)")
-    with pytest.raises(DataSourceError):
+    with pytest.raises(UnsafeQueryError) as info:
         validate_select_only("DELETE FROM t")
+    assert info.value.code == "unsafe_sql"
 
 
 class TestPool:
@@ -111,9 +113,9 @@ class TestSQLSource:
         assert "title" in s.discover_schema().names()
 
     def test_discover_schema_trailing_limit(self, conn):
-        # query ending with LIMIT is left alone; sqlite rejects it, driver error propagates
+        # An unparsable query (dangling LIMIT) fails closed before reaching the driver.
         s = SQLSource(conn, "SELECT * FROM t LIMIT")
-        with pytest.raises(sqlite3.Error):
+        with pytest.raises(UnsafeQueryError):
             s.discover_schema()
 
     def test_discover_schema_no_description(self):

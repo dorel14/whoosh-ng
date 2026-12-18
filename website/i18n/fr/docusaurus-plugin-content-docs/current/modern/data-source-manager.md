@@ -278,8 +278,19 @@ Un objet connexion que vous passez vous-même n'est pas modifié, sauf si vous d
 | PostgreSQL | `statement_timeout` |
 | MySQL / MariaDB | `max_execution_time` (`max_statement_time` sur MariaDB) |
 
+`statement_timeout_ms` est un nombre entier de millisecondes, au moins 1 (une fraction est
+arrondie au supérieur, donc jamais 0, qui signifie « aucune limite »).
+
 `preview(limit=None)` ne renvoie que les premières lignes, plafonnées par `preview_limit`
-(100 par défaut). Sur les moteurs SQLite asynchrones, seul `busy_timeout` s'applique.
+(100 par défaut).
+
+Sur les moteurs SQLite asynchrones (`aiosqlite`), la session est en lecture seule et
+`busy_timeout` s'applique, mais la limite de durée d'instruction n'est pas appliquée : un
+avertissement est journalisé. Utilisez PostgreSQL, MySQL ou une source SQLite synchrone si vous
+avez besoin d'une limite stricte.
+
+La limite SQLite ne compte que le temps d'exécution de l'instruction, par thread : un
+consommateur lent entre deux lectures n'épuise pas le budget.
 
 ### Configuration
 
@@ -295,10 +306,10 @@ source = DataSourceConfig(
     query="SELECT * FROM products",
     options={
         "read_only": True,            # défaut
-        "statement_timeout_ms": 30000,  # défaut : aucune limite
+        # "statement_timeout_ms": 30000,  # optionnel, ex. 30000 ; défaut : aucune limite
         "busy_timeout_ms": 5000,      # SQLite seulement
         "preview_limit": 100,
-        "allow_free_query": True,
+        "allow_free_query": True,     # opt-in ; défaut None : autorisé avec un DeprecationWarning
     },
 ).create()
 ```
@@ -308,9 +319,11 @@ source = DataSourceConfig(
 Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la politique :
 
 - `None` (défaut en usage Python direct) : la requête s'exécute, avec un `DeprecationWarning`
-  qui annonce que les requêtes libres exigeront `allow_free_query=True`. Une requête
-  manifestement dangereuse est refusée. Sans `sqlglot`, la requête n'est pas validée (un message
-  de journal le signale).
+  qui annonce que les requêtes libres exigeront `allow_free_query=True`. La requête est validée
+  à la première utilisation et échoue de façon sûre : une requête dangereuse, vide ou illisible
+  lève `UnsafeQueryError`. Seule exception : sans `sqlglot`, la requête s'exécute sans
+  validation, avec l'avertissement et un message de journal, pour que les installations sans
+  l'extra `sql` continuent de fonctionner.
 - `True` : autorisée et validée (exige `sqlglot`).
 - `False` : refusée avec `DataSourceSecurityError` (`code = "security_violation"`). C'est le
   réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes

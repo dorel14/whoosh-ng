@@ -23,6 +23,8 @@ Version: 1.0.0
 from __future__ import annotations
 
 import logging
+import math
+import threading
 import time
 import warnings
 from collections.abc import Mapping
@@ -228,7 +230,7 @@ def dbapi_dialect(connection: Any) -> str:
             break
         seen.add(id(current))
         module = type(current).__module__.lower()
-        if module.startswith("sqlite3"):
+        if "sqlite" in module:
             return "sqlite"
         if any(m in module for m in ("psycopg", "asyncpg", "pg8000")):
             return "postgres"
@@ -308,7 +310,8 @@ def validate_select_only(sql: str, dialect: Any = None) -> None:
             )
         if isinstance(node, exp.Func):
             fname = node.name if isinstance(node, exp.Anonymous) else node.sql_name()
-            fname = str(fname).lower()
+            # Last component of a qualified name, case-folded: pg_catalog.PG_READ_FILE.
+            fname = str(fname).rsplit(".", 1)[-1].strip('"`[] ').casefold()
             if fname in FORBIDDEN_FUNCTIONS:
                 raise UnsafeQueryError(f"The function {fname}() is not allowed")
     for token in tokens:
@@ -350,8 +353,14 @@ class SQLSafety:
         Raises:
             ValueError: If a duration is negative or ``preview_limit`` is lower than 1.
         """
-        if self.statement_timeout_ms is not None and self.statement_timeout_ms <= 0:
-            raise ValueError("statement_timeout_ms must be positive (or None for no limit)")
+        timeout = self.statement_timeout_ms
+        if timeout is not None:
+            if isinstance(timeout, bool) or not isinstance(timeout, int | float):
+                raise ValueError("statement_timeout_ms must be a number (or None for no limit)")
+            if timeout <= 0:
+                raise ValueError("statement_timeout_ms must be positive (or None for no limit)")
+            # Round up: 0.5 must never become 0, which means "no limit".
+            object.__setattr__(self, "statement_timeout_ms", math.ceil(timeout))
         if self.busy_timeout_ms < 0:
             raise ValueError("busy_timeout_ms must be >= 0")
         if self.preview_limit < 1:
@@ -407,8 +416,9 @@ def check_query(
     * ``True``: validate; a missing sqlglot raises ``ImportError``.
     * ``None`` (legacy direct use): warn with ``DeprecationWarning`` (unless
       ``warn`` is false) that free queries will need ``allow_free_query=True``.
-      A query that is plainly unsafe still raises; a missing sqlglot or a
-      query sqlglot cannot parse only logs, so existing installs keep working.
+      The query is validated and fails closed: anything unsafe, empty or that
+      cannot be parsed raises. The one leniency is a missing sqlglot, which
+      only logs, so existing installs without the ``sql`` extra keep working.
 
     Args:
         query: The SQL text.
@@ -433,11 +443,8 @@ def check_query(
         try:
             validate_select_only(query, dialect)
         except ImportError:
+            # The only legacy leniency: without sqlglot nothing can be checked.
             logger.warning("%s; the query was not validated", _SQLGLOT_HINT)
-        except UnsafeQueryError as exc:
-            if "cannot be parsed" not in str(exc) and "is empty" not in str(exc):
-                raise
-            logger.warning("Query not validated: %s", exc)
         return
     validate_select_only(query, dialect)
 
@@ -460,20 +467,27 @@ def _install_sqlite_deadline(connection: Any, timeout_ms: int) -> None:
     interrupts it once the budget is spent. Time spent waiting for the caller
     between two fetches is not counted (gaps over a second are ignored).
     """
+    if not hasattr(connection, "set_progress_handler"):
+        # Async adapters (aiosqlite) cannot run the handler in their worker thread.
+        logger.warning("SQLite statement timeout is not enforced on %s", type(connection).__name__)
+        return
     budget = timeout_ms / 1000.0
-    state = {"spent": 0.0, "last": time.monotonic()}
+    # Per thread: the connection is shared (check_same_thread=False) and the
+    # async bridge runs statements in worker threads, so two threads can
+    # execute on it at once. Both callbacks run in the executing thread.
+    local = threading.local()
 
     def on_statement(_sql: str) -> None:
-        state["spent"] = 0.0
-        state["last"] = time.monotonic()
+        local.spent = 0.0
+        local.last = time.monotonic()
 
     def on_progress() -> int:
         now = time.monotonic()
-        gap = now - state["last"]
-        state["last"] = now
+        gap = now - getattr(local, "last", now)
+        local.last = now
         if gap < 1.0:
-            state["spent"] += gap
-        return 1 if state["spent"] > budget else 0
+            local.spent = getattr(local, "spent", 0.0) + gap
+        return 1 if getattr(local, "spent", 0.0) > budget else 0
 
     connection.set_trace_callback(on_statement)
     connection.set_progress_handler(on_progress, 1000)

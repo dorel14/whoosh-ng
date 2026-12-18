@@ -175,7 +175,7 @@ class TestSchemaAndReading:
 
     async def test_health_check_times_out(self) -> None:
         assert PG_URL is not None
-        async with AsyncSQLAlchemySource(PG_URL, "SELECT pg_sleep(5)") as source:
+        async with AsyncSQLAlchemySource(PG_URL, "SELECT 1") as source:
             ok = await source.ahealth_check(timeout=0.2)
         assert ok is True  # SELECT 1 is fast: the timeout only trips on a slow server
         async with AsyncSQLAlchemySource(
@@ -187,7 +187,7 @@ class TestSchemaAndReading:
         assert PG_URL is not None
         source = AsyncSQLAlchemySource(
             PG_URL,
-            "SELECT pg_sleep(5)",
+            "SELECT count(*) FROM generate_series(1, 2000000000)",
             engine_options={"connect_args": {"server_settings": {"statement_timeout": "200"}}},
         )
         async with source:

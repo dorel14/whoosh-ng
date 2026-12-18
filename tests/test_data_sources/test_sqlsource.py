@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+from whoosh_modern.data_sources.errors import UnsafeQueryError
 from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 
@@ -159,7 +160,8 @@ class TestSQLSource:
     def test_invalid_query_raises(self):
         conn = _create_test_db()
         source = SQLSource(connection=conn, query="INVALID SQL STATEMENT")
-        with pytest.raises(sqlite3.OperationalError, match="syntax error"):
+        # Legacy queries fail closed: an unparsable text is refused before the driver sees it.
+        with pytest.raises(UnsafeQueryError, match="cannot be parsed"):
             source.discover_schema()
         conn.close()
 
