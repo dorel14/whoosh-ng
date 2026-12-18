@@ -9211,6 +9211,48 @@ otherwise the number of segments will tend to increase forever!
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v7.0.1 (2026-12-14)
+**Tag**: `v7.0.1`
+
+## v7.0.1 (2026-12-14)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **search**: Import HybridSearcher and VectorSearcher lazily ([`0a7b0b0`](https://github.com/dorel14/whoosh-ng/commit/0a7b0b084a7dc809dd30993ff6d9e0d4b0cc009f))
+
+### Documentation
+
+- Update changelog and API docs [skip ci] ([`63694ed`](https://github.com/dorel14/whoosh-ng/commit/63694eda7c3465b5c8efbef20c4697789423dded))
+
+---
+
+**Detailed Changes**: [v7.0.0...v7.0.1](https://github.com/dorel14/whoosh-ng/compare/v7.0.0...v7.0.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- v7.0.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+
+### Bug Fixes
+
+- import HybridSearcher and VectorSearcher lazily
+
+### Other
+
+- Merge pull request #542 from dorel14/fix/searching-lazy-imports
+- Merge pull request #543 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.0.1)
+
 ## v7.0.0 (2026-12-14)
 **Tag**: `v7.0.0`
 
@@ -34741,6 +34783,48 @@ otherwise the number of segments will tend to increase forever!
 # Historique des modifications
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
+
+## v7.0.1 (2026-12-14)
+**Tag**: `v7.0.1`
+
+## v7.0.1 (2026-12-14)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **search**: Import HybridSearcher and VectorSearcher lazily ([`0a7b0b0`](https://github.com/dorel14/whoosh-ng/commit/0a7b0b084a7dc809dd30993ff6d9e0d4b0cc009f))
+
+### Documentation
+
+- Update changelog and API docs [skip ci] ([`63694ed`](https://github.com/dorel14/whoosh-ng/commit/63694eda7c3465b5c8efbef20c4697789423dded))
+
+---
+
+**Detailed Changes**: [v7.0.0...v7.0.1](https://github.com/dorel14/whoosh-ng/compare/v7.0.0...v7.0.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- v7.0.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+
+### Bug Fixes
+
+- import HybridSearcher and VectorSearcher lazily
+
+### Other
+
+- Merge pull request #542 from dorel14/fix/searching-lazy-imports
+- Merge pull request #543 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.0.1)
 
 ## v7.0.0 (2026-12-14)
 **Tag**: `v7.0.0`
