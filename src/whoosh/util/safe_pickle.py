@@ -87,7 +87,9 @@ _SAFE_GLOBALS: dict[str, frozenset[str]] = {
     # build ndarray/dtype objects (same allowlist as PyTorch ``weights_only``);
     # object-dtype contents are still unpickled through this restricted loader.
     # numpy 1.x pickles reference ``numpy.core``, numpy 2.x ``numpy._core``.
-    "numpy": frozenset({"ndarray", "dtype"}),
+    # float32/float16 are scalar type constructors with no side effects;
+    # VectorColumn of whoosh-ng 7.0.x pickled them in the schema (#572).
+    "numpy": frozenset({"ndarray", "dtype", "float32", "float16"}),
     "numpy.core.multiarray": frozenset({"_reconstruct", "scalar"}),
     "numpy._core.multiarray": frozenset({"_reconstruct", "scalar"}),
     "numpy.core.numeric": frozenset({"_frombuffer"}),
@@ -140,10 +142,11 @@ def check_global(module: str, name: str) -> None:
     Raises:
         UnsafePickleError: If the global is not allowlisted.
     """
-    if module in _SAFE_GLOBALS:
-        if name in _SAFE_GLOBALS[module]:
-            return
-    elif _module_trusted(module) and "." not in name:
+    if module in _SAFE_GLOBALS and name in _SAFE_GLOBALS[module]:
+        return
+    # A module trusted with register_safe_module() is trusted even when the
+    # allowlist already names some of its globals (e.g. "numpy").
+    if _module_trusted(module) and "." not in name:
         return
     raise UnsafePickleError(
         f"Refusing to unpickle {module}.{name}: not in the safe allowlist. "

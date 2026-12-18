@@ -26,6 +26,8 @@ To fall back to the standard unpickler, set `WHOOSH_NG_UNSAFE_PICKLE=1` (also `t
 ### Limits
 
 - Stored values of your own types (objects of a class from your package in a `STORED` field) raise `UnsafePickleError` on read until you call `register_safe_module` for that package.
+- `register_safe_module` also widens a package the allowlist already covers in part: `register_safe_module("numpy")` trusts all of NumPy, not only its array and scalar reconstructors.
+- Indexes with a `VECTOR` field created by whoosh-ng 7.0.x stored `numpy.float32` or `numpy.float16` in their schema. Both are allowlisted, so these indexes open with the default checks. Newer versions no longer pickle them.
 - The allowlist blocks code execution through `find_class`. It does not bound memory use: a crafted index can still exhaust memory. Keep treating index directories as trusted input.
 - `externalsort` and `multiproc` use plain pickle for temporary files the same process writes; they never read index files.
 

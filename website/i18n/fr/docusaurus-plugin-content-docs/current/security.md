@@ -26,6 +26,8 @@ Pour revenir au désérialiseur standard, définissez `WHOOSH_NG_UNSAFE_PICKLE=1
 ### Limites
 
 - Les valeurs stockées de vos propres types (objets d'une classe de votre paquet dans un champ `STORED`) lèvent `UnsafePickleError` à la lecture tant que vous n'appelez pas `register_safe_module` pour ce paquet.
+- `register_safe_module` élargit aussi un paquet que la liste blanche couvre déjà en partie : `register_safe_module("numpy")` fait confiance à tout NumPy, pas seulement à ses reconstructeurs de tableaux et de scalaires.
+- Les index avec un champ `VECTOR` créés par whoosh-ng 7.0.x contiennent `numpy.float32` ou `numpy.float16` dans leur schéma. Les deux sont dans la liste blanche, donc ces index s'ouvrent avec les vérifications par défaut. Les versions suivantes ne les picklent plus.
 - La liste blanche bloque l'exécution de code via `find_class`. Elle ne borne pas la mémoire : un index forgé peut encore l'épuiser. Continuez à traiter les répertoires d'index comme des entrées de confiance.
 - `externalsort` et `multiproc` utilisent pickle standard pour des fichiers temporaires écrits par le même processus ; ils ne lisent jamais de fichiers d'index.
 
