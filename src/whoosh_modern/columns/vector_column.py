@@ -60,7 +60,12 @@ class VectorColumn(Column):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
-        self._np_dtype = np.float32 if self.dtype == "float32" else np.float16
+        if self.dtype == "float32":
+            self._np_dtype = np.float32
+        elif self.dtype == "float16":
+            self._np_dtype = np.float16
+        else:
+            raise ValueError(f"Unsupported vector column dtype: {self.dtype!r}")
 
     def writer(self, dbfile):
         return self.Writer(

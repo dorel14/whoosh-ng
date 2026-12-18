@@ -66,3 +66,12 @@ def test_register_safe_module_trusts_an_allowlisted_package(
         safe_loads(data)
     register_safe_module("numpy")
     assert safe_loads(data) is np.float64
+
+
+def test_unknown_dtype_in_pickle_is_refused() -> None:
+    column = VectorColumn(dimension=4)
+    state = column.__getstate__()
+    state["dtype"] = "float64"
+    restored = VectorColumn.__new__(VectorColumn)
+    with pytest.raises(ValueError, match="float64"):
+        restored.__setstate__(state)
