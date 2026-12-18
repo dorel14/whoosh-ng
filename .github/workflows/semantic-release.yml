@@ -102,8 +102,21 @@ jobs:
       - name: Determine release version
         id: version
         if: steps.skip.outputs.skip != 'true' && steps.skip_src.outputs.skip != 'true'
+        env:
+          # Repository variable: set to patch, minor or major to override the
+          # bump computed from commit messages (e.g. keep a release minor when
+          # a merged commit carries a BREAKING CHANGE footer). Unset it after
+          # the release.
+          FORCE_LEVEL: ${{ vars.RELEASE_FORCE_LEVEL }}
         run: |
-          VERSION="$(python -m semantic_release version --print)"
+          FORCE=""
+          case "${FORCE_LEVEL}" in
+            "") ;;
+            patch|minor|major) FORCE="--${FORCE_LEVEL}"; echo "Forcing a ${FORCE_LEVEL} release" ;;
+            *) echo "::error::RELEASE_FORCE_LEVEL must be patch, minor or major, not '${FORCE_LEVEL}'"; exit 1 ;;
+          esac
+          echo "force=${FORCE}" >> "$GITHUB_OUTPUT"
+          VERSION="$(python -m semantic_release version --print ${FORCE})"
           if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
             echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
             echo "Detected version: ${VERSION}"
@@ -151,7 +164,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
           # Lance la release VCS (commit + tag)
-          python -m semantic_release version --vcs-release
+          python -m semantic_release version --vcs-release ${{ steps.version.outputs.force }}
 
       - name: Publish to PyPI
         if: steps.should_release.outputs.should_release == 'true'

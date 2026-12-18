@@ -9,7 +9,7 @@ Version: 1.0.0
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -49,6 +49,23 @@ class VectorColumn(Column):
         self._np_dtype = np.float32 if dtype == "float32" else np.float16
         self.itemsize = int(dimension * np.dtype(self._np_dtype).itemsize)
         self._default = emptybytes * self.itemsize
+
+    def __getstate__(self) -> dict[str, Any]:
+        # The numpy scalar class is rebuilt from ``dtype`` on load: pickling
+        # it put ``numpy.float32`` in the index TOC, which the safe unpickler
+        # refused (#572).
+        state = self.__dict__.copy()
+        state.pop("_np_dtype", None)
+        return state
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        self.__dict__.update(state)
+        if self.dtype == "float32":
+            self._np_dtype = np.float32
+        elif self.dtype == "float16":
+            self._np_dtype = np.float16
+        else:
+            raise ValueError(f"Unsupported vector column dtype: {self.dtype!r}")
 
     def writer(self, dbfile):
         return self.Writer(
