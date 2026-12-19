@@ -23,7 +23,9 @@ __all__ = [
     "ConnectorError",
     "ConnectorNotFound",
     "ConnectorUnavailable",
+    "DataSourceSecurityError",
     "SourceValidationError",
+    "UnsafeQueryError",
 ]
 
 
@@ -127,3 +129,15 @@ class SourceValidationError(ConnectorError):
         """
         super().__init__(message, source=source)
         self.report = report
+
+
+class DataSourceSecurityError(ConnectorError):
+    """An operation was refused for security reasons (policy, read-only mode)."""
+
+    code = "security_violation"
+
+
+class UnsafeQueryError(DataSourceSecurityError):
+    """A SQL query is not a single read-only SELECT (see ``sql_safety``)."""
+
+    code = "unsafe_sql"

@@ -143,8 +143,10 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
   in the constructor and quoted wherever SQL is generated. `"id)--"`, `"a;b"`, `"x/**/y"`,
   `"a b"` and non-ASCII names raise `DataSourceError`. Keywords such as `select` are valid
   column names (they are quoted).
-- **Queries are trusted input.** The `query` is executed as written: never build it from user
-  input. Pass values through the driver's parameters instead.
+- **Queries are checked.** The `query` must be a single read-only `SELECT` (validated with
+  `sqlglot`, extra `sql`), connections opened from a configuration are read-only, and statement
+  timeouts can be set. A free `query` is deprecated: pass `allow_free_query=True` to accept it.
+  Never build it from user input. See [SQL safety](../modern/data-source-manager.md#sql-safety).
 - **Secrets are masked.** `repr()`, `name`, `metadata()` and log messages of the sources and of
   `DataSourceConfig` / `DataSourceConfigModel` replace passwords, tokens, API keys and URL
   credentials with `***` (`postgresql://bob:***@host/db`). Use

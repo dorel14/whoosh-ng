@@ -124,9 +124,11 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
   tirets bas). Ils sont vérifiés dans le constructeur et quotés partout où du SQL est généré.
   `"id)--"`, `"a;b"`, `"x/**/y"`, `"a b"` et les noms non ASCII lèvent `DataSourceError`.
   Les mots-clés comme `select` restent des noms de colonne valides (ils sont quotés).
-- **Les requêtes sont une entrée de confiance.** La `query` est exécutée telle quelle : ne la
-  construisez jamais à partir d'une saisie utilisateur. Passez les valeurs par les paramètres
-  du pilote.
+- **Les requêtes sont vérifiées.** La `query` doit être un seul `SELECT` en lecture seule
+  (validé avec `sqlglot`, extra `sql`), les connexions ouvertes depuis une configuration sont en
+  lecture seule, et des délais d'instruction peuvent être fixés. Une `query` libre est
+  dépréciée : passez `allow_free_query=True` pour l'accepter. Ne la construisez jamais à partir
+  d'une saisie utilisateur. Voir [Sécurité SQL](../modern/data-source-manager.md#sécurité-sql).
 - **Les secrets sont masqués.** `repr()`, `name`, `metadata()` et les messages de log des
   sources, de `DataSourceConfig` et de `DataSourceConfigModel` remplacent mots de passe,
   jetons, clés d'API et identifiants d'URL par `***` (`postgresql://bob:***@host/db`).
