@@ -6,7 +6,7 @@ permalink: /en/
 
 # Whoosh-NG Documentation
 
-> **Latest release**: v7.0.1 | [View releases on GitHub](https://github.com/dorel14/whoosh-ng/releases) | Last updated: 2026-12-14
+> **Latest release**: v7.1.0 | [View releases on GitHub](https://github.com/dorel14/whoosh-ng/releases) | Last updated: 2026-12-20
 
 Welcome to the official documentation for **Whoosh-NG**, a pure-Python full-text indexing and search library modernized for 2025+.
 
