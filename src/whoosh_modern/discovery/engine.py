@@ -83,9 +83,9 @@ def _kind(value: Any) -> str:
         return "datetime"
     if isinstance(value, date):
         return "date"
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, bytes | bytearray | memoryview):
         return "binary"
-    if isinstance(value, (Mapping, list, tuple, set, frozenset)):
+    if isinstance(value, Mapping | list | tuple | set | frozenset):
         return "json"
     if isinstance(value, str):
         text = value.strip()
@@ -103,7 +103,7 @@ def _kind(value: Any) -> str:
 
 def _example(value: Any) -> str:
     """Render a value as a short, redacted example string."""
-    if isinstance(value, (bytes, bytearray, memoryview)):
+    if isinstance(value, bytes | bytearray | memoryview):
         return f"<binary {len(value)} bytes>"
     text = str(value)
     if len(text) > MAX_EXAMPLE_LENGTH:
