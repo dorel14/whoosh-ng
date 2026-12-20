@@ -1,0 +1,74 @@
+{
+  "sidebar.docs.category.Core": {
+    "message": "Core",
+    "description": "The label for category Core in sidebar docs"
+  },
+  "sidebar.docs.category.Overview": {
+    "message": "Vue d'ensemble",
+    "description": "The label for category Overview in sidebar docs"
+  },
+  "sidebar.docs.category.Classic Features": {
+    "message": "Fonctionnalités classiques",
+    "description": "The label for category Classic Features in sidebar docs"
+  },
+  "sidebar.docs.category.Reference": {
+    "message": "Référence",
+    "description": "The label for category Reference in sidebar docs"
+  },
+  "sidebar.docs.category.Migration & Project": {
+    "message": "Migration et projet",
+    "description": "The label for category Migration & Project in sidebar docs"
+  },
+  "sidebar.docs.category.Modern": {
+    "message": "Modern",
+    "description": "The label for category Modern in sidebar docs"
+  },
+  "sidebar.docs.category.Indexing": {
+    "message": "Indexer",
+    "description": "The label for category Indexing in sidebar docs"
+  },
+  "sidebar.docs.category.Searching": {
+    "message": "Rechercher",
+    "description": "The label for category Searching in sidebar docs"
+  },
+  "sidebar.docs.category.Language": {
+    "message": "Langue",
+    "description": "The label for category Language in sidebar docs"
+  },
+  "sidebar.docs.category.AI": {
+    "message": "IA",
+    "description": "The label for category AI in sidebar docs"
+  },
+  "sidebar.docs.category.Extending": {
+    "message": "Étendre",
+    "description": "The label for category Extending in sidebar docs"
+  },
+  "sidebar.docs.category.Operations": {
+    "message": "Exploitation",
+    "description": "The label for category Operations in sidebar docs"
+  },
+  "sidebar.docs.category.Performance & Benchmarks": {
+    "message": "Performances et benchmarks",
+    "description": "The label for category Performance & Benchmarks in sidebar docs"
+  },
+  "sidebar.changelogSidebar.category.Changelog": {
+    "message": "Changelog",
+    "description": "The label for category Changelog in sidebar changelogSidebar"
+  },
+  "sidebar.apiSidebar.category.API Reference": {
+    "message": "Référence de l'API",
+    "description": "The label for category API Reference in sidebar apiSidebar"
+  },
+  "sidebar.apiSidebar.category.Core API": {
+    "message": "API Core",
+    "description": "The label for category Core API in sidebar apiSidebar"
+  },
+  "sidebar.apiSidebar.category.Modern API": {
+    "message": "API Modern",
+    "description": "The label for category Modern API in sidebar apiSidebar"
+  },
+  "sidebar.examplesSidebar.category.Examples": {
+    "message": "Exemples",
+    "description": "The label for category Examples in sidebar examplesSidebar"
+  }
+}

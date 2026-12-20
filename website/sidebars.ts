@@ -46,7 +46,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Migration et projet',
+        label: 'Migration & Project',
         items: ['core/migration', 'core/changelog', 'core/legacy-cleanup'],
       },
     ],
@@ -54,7 +54,7 @@ const sidebars: SidebarsConfig = {
       {type: 'doc', id: 'modern/index', label: 'Modern'},
       {
         type: 'category',
-        label: 'Indexer',
+        label: 'Indexing',
         items: [
           'modern/auto-indexing',
           'modern/modern-indexing',
@@ -67,7 +67,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Rechercher',
+        label: 'Searching',
         items: [
           'modern/search-application',
           'modern/multi-index-search',
@@ -77,7 +77,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Langue',
+        label: 'Language',
         items: [
           'modern/linguistics',
           'modern/stemming-providers',
@@ -86,7 +86,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'IA',
+        label: 'AI',
         items: [
           'modern/embeddings',
           'modern/models',
@@ -100,7 +100,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Étendre',
+        label: 'Extending',
         items: [
           'modern/middleware',
           'modern/middleware-pipeline',
@@ -112,7 +112,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Opérations',
+        label: 'Operations',
         items: [
           'modern/storage-providers',
           'modern/cache',
@@ -122,7 +122,7 @@ const sidebars: SidebarsConfig = {
       },
       {
         type: 'category',
-        label: 'Performances et benchmarks',
+        label: 'Performance & Benchmarks',
         items: [
           'modern/performance',
           'modern/benchmarks-performance',
