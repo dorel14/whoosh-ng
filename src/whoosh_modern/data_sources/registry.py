@@ -251,6 +251,32 @@ def _builtins() -> list[ConnectorInfo]:
             extra="models",
         ),
         info(
+            "sql_table",
+            "SQL table (table mode)",
+            "sql_table:SQLTableSource",
+            "database",
+            (
+                p(
+                    "connection",
+                    True,
+                    "SQLAlchemy URL or engine; env:VAR / ${keyring:svc/user} refs",
+                ),
+                p("table", True, "Table name (in options)"),
+                p("schema", description="Schema name (in options)"),
+                p("columns", description="Columns to read (in options); default all"),
+                p("batch_size", description="Rows per page (in options)"),
+                p("statement_timeout_ms", description="Statement time limit (in options)"),
+                *inc,
+            ),
+            (*_FILE, "incremental", "get_by_id", "checkpoint", "validate", "close"),
+            "Rows of one table, scanned with keyset pagination from generated SQL.",
+            extra="sql",
+            limitations=(
+                "Needs a primary key or a unique non-null column.",
+                "Incremental reads skip rows whose incremental field is NULL.",
+            ),
+        ),
+        info(
             "sqlalchemy_async",
             "SQLAlchemy async engine",
             "sqlalchemy_async_ds:AsyncSQLAlchemySource",

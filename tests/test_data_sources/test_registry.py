@@ -47,6 +47,7 @@ BUILTIN_IDS = {
     "sql",
     "sqlalchemy",
     "sqlalchemy_async",
+    "sql_table",
     "tortoise",
     "tsv",
 }
@@ -109,6 +110,7 @@ def test_builtin_listing() -> None:
         "sql",
         "sqlalchemy",
         "sqlalchemy_async",
+        "sql_table",
     }
 
 

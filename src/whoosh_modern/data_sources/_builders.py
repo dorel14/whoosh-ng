@@ -190,6 +190,38 @@ def build_sqlalchemy(cfg: Any) -> Any:
     return cls(engine=cfg.connection, query=cfg.query or "", **_common(cfg), **_safety_kwargs(cfg))
 
 
+def build_sql_table(cfg: Any) -> Any:
+    """Build a :class:`SQLTableSource` (table mode)."""
+    from whoosh_modern.data_sources.sql_safety import SQLSafety
+
+    _need(cfg, "connection", "SQLTableSource requires a 'connection' (URL, secret ref or engine)")
+    options = cfg.options or {}
+    table = options.get("table")
+    if not table:
+        raise ConnectorConfigError(
+            "SQLTableSource requires options['table']", source=cfg.type, field="table"
+        )
+    cls = _cls(
+        "sql_table",
+        "SQLTableSource",
+        "SQLTableSource requires sqlalchemy to be installed",
+        "sql",
+    )
+    kwargs: dict[str, Any] = {}
+    if options.get("batch_size") is not None:
+        kwargs["batch_size"] = options["batch_size"]
+    return cls(
+        cfg.connection,
+        table,
+        schema=options.get("schema"),
+        columns=options.get("columns"),
+        id_field=cfg.id_field,
+        incremental_field=cfg.incremental_field,
+        safety=SQLSafety.from_options(options),
+        **kwargs,
+    )
+
+
 def build_sqlalchemy_async(cfg: Any) -> Any:
     """Build an :class:`AsyncSQLAlchemySource`."""
     _need(cfg, "connection", "AsyncSQLAlchemySource requires a 'connection' (AsyncEngine or URL)")
@@ -282,6 +314,7 @@ BUILDERS = {
     "graphql": build_graphql,
     "pydantic": build_pydantic,
     "sqlalchemy": build_sqlalchemy,
+    "sql_table": build_sql_table,
     "sqlalchemy_async": build_sqlalchemy_async,
     "iterable": build_iterable,
     "async_iterable": build_async_iterable,

@@ -83,6 +83,10 @@ sqlalchemy-async = [
 async = []
 # Kept for backward compatibility: sqlite3 is in the stdlib.
 sqlite = []
+# Secret references keyring:service/user (secrets.py).
+keyring = [
+  "keyring",
+]
 # SQL sources: query validation (sqlglot) and SQLAlchemy 2.
 sql = [
   "sqlalchemy>=2",

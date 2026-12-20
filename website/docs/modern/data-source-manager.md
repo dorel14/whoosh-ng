@@ -311,5 +311,101 @@ A free `query` is the riskiest input. `allow_free_query` sets the policy:
 - `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
   setting for Studio and API paths, where only administrators may enable free queries.
 
-After one minor version the default will change to refusal. The table mode (SQL generated from
-a table and columns) is the normal path and arrives with the next sprint.
+After one minor version the default will change to refusal. The table mode below (SQL
+generated from a table and columns) is the normal path.
+
+## SQL table mode
+
+> **Modules:** `whoosh_modern.data_sources.sql_table`, `sql_introspection`, `secrets`
+> (extra `sql`: `pip install "whoosh-ng[sql]"`)
+
+`SQLTableSource` reads one table without any SQL text from the user. Statements are built with
+SQLAlchemy `select()` on the reflected table: names are quoted by the dialect, values are bound
+parameters, and table, schema and column names must also match `[A-Za-z_][A-Za-z0-9_]*`
+(anything else, such as `a; DROP TABLE x`, is refused before any connection). Sessions are
+read-only and use the same statement timeout as the query mode.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.data_sources.sql_table import SQLTableSource
+
+source = SQLTableSource(
+    "postgresql://app:${env:DB_PASSWORD}@db/shop",
+    table="articles",
+    schema="public",                  # optional
+    columns=["id", "title", "updated_at"],  # optional subset; must include the key
+    incremental_field="updated_at",   # optional
+    batch_size=1000,
+)
+for doc in source.scan_from(store=FileCheckpointStore(".checkpoints")):
+    ...
+```
+
+The same source through the registry: `DataSourceConfig(type="sql_table", connection=url,
+id_field=..., incremental_field=..., options={"table": "articles", "schema": ..., "columns":
+[...], "batch_size": 500, "statement_timeout_ms": 30000}).create()`.
+
+### Keyset pagination and the key
+
+A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
+cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
+primary key or a non-null unique column), the primary key (a composite key is fine), or the
+first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
+(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+
+`scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
+`Checkpoint` (the key of the last finished row). With a store, progress is saved every
+`save_every` rows and when the scan ends or is closed, so an interrupted scan restarts where
+it stopped (at-least-once: the row being handled is delivered again). A checkpoint written for
+another table or key is refused.
+
+`iter_changes(since)` orders by `(incremental_field, key)`: rows that share the last value of
+the previous run are neither lost nor repeated. Rows whose incremental value is `NULL` are not
+returned (use a full scan); deletions are not detected. `since` is `None`, a scalar, a
+`(value, key)` tuple or a `Checkpoint`; `source.checkpoint` holds the position to pass next
+time. Values are compared as the database stores them, so SQLite dates kept as text work.
+
+`get(id)` needs a single-column key; `document_count()`, `discover_schema()` (Whoosh types from
+the column types), `validate()` and `health_check()` are available as for other sources.
+
+### Discovering tables and columns
+
+`sql_introspection` asks the database catalog through `sqlalchemy.inspect`, on SQLite,
+PostgreSQL and MySQL alike:
+
+```python
+from sqlalchemy import create_engine
+from whoosh_modern.data_sources.sql_introspection import describe_table, list_tables
+
+engine = create_engine("sqlite:///shop.db")
+list_tables(engine)                       # ('articles', 'tags')  (views excluded)
+info = describe_table(engine, "articles")
+info.primary_key                          # ('id',)
+info.columns[1]                           # ColumnInfo(name='slug', type='VARCHAR(40)', nullable=False, ...)
+info.unique_keys, info.single_column_keys()
+```
+
+`list_schemas`, `list_tables(bind, schema=None)` and `describe_table(bind, table, schema=None)`
+return frozen dataclasses (`TableInfo`, `ColumnInfo`, `UniqueKey`); `alist_tables`,
+`alist_schemas` and `adescribe_table` do the same on an `AsyncEngine`.
+
+### Secret references
+
+whoosh-NG never stores a secret. A connection string can hold a reference instead, resolved
+only when the first connection opens:
+
+| Form | Meaning |
+|---|---|
+| `env:DB_URL` (whole value) | the environment variable `DB_URL` |
+| `keyring:whoosh/db` (whole value) | the keyring entry service `whoosh`, user `db` |
+| `postgresql://u:${env:DB_PASSWORD}@db/app` | inline, percent-encoded into the URL |
+
+`keyring` is optional (`pip install "whoosh-ng[keyring]"`); without it a `keyring:` reference
+raises `ConnectorUnavailable` naming the extra. A missing variable or entry raises
+`SecretResolutionError` (`code = "secret_unresolved"`) that names the reference, never a
+value. `repr()`, `metadata()`, `name` and error messages show the reference or the redacted
+URL (`user:***@host`), never the password. `SecretRef("env:VAR").resolve()` and
+`resolve_secrets(text)` are available for your own code.
+
+Table mode is tested on SQLite; PostgreSQL has an opt-in test (`WHOOSH_NG_POSTGRES_URL` plus a
+sync driver) and MySQL is not tested in CI.
