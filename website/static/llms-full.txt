@@ -6132,6 +6132,13 @@ def apply_middleware_to_searcher(
 ) -> MiddlewareSearcher
 ```
 
+## See also
+
+- [Middleware](../modern/middleware.md) — concepts and usage
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware Examples](../examples/middleware.md) — practical patterns
+- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
+
 
 ## DOCUMENT: Modern
 
@@ -6804,6 +6811,10 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("my_vector", object(), "my_app")
 print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
+
+## See also
+
+- [Plugin Development](../examples/plugin-dev.md) — step-by-step tutorial
 
 
 ## DOCUMENT: Query
@@ -15476,6 +15487,11 @@ async def suggest(q: str, limit: int = 5):
 - The `InvertedIndexAutocomplete` provider supports prefix matching with scoring.
 - Each result is an `AutocompleteHit` with `text` and `score` attributes.
 
+## See also
+
+- [Autocomplete](../modern/autocomplete.md) — overview and pipeline integration
+- [Autocomplete Providers](../modern/autocomplete-providers.md) — available providers
+
 
 ## DOCUMENT: Basic Indexing
 
@@ -16329,6 +16345,11 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 
 For the shared contract (capabilities, `validate()`, `get()`, `close()`), the error codes and the connector registry, including how to publish your own connector, see [Data source contract and connector registry](../modern/data-source-manager.md).
 
+## See also
+
+- [CSV source](../modern/csv-source.md) — options, types and checkpoints
+- [Provider Integration](../modern/provider-integration.md) — pipeline guide for all providers
+
 
 ## DOCUMENT: Ecommerce Search
 
@@ -17082,6 +17103,13 @@ class TimingMiddleware(Middleware):
         return wrapped
 ```
 
+## See also
+
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware Examples](./middleware.md) — practical patterns
+- [Middleware API](../api/middleware.md) — full API reference
+- [Middleware](../modern/middleware.md) — concepts and usage
+
 
 ## DOCUMENT: Middleware
 
@@ -17196,6 +17224,13 @@ class LifecycleMiddleware(Middleware):
 | `after_search` | Search | After results returned |
 | `on_error` | Error | When exception occurs |
 | `on_commit` | Commit | After writer.commit() |
+
+## See also
+
+- [Middleware](../modern/middleware.md) — concepts and usage
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware API](../api/middleware.md) — full API reference
+- [Middleware Pipeline](./middleware-pipeline.md) — pipeline example with cache middleware
 
 
 ## DOCUMENT: Movie Search
@@ -17490,6 +17525,13 @@ from whoosh_modern.vector.plugin import VectorPlugin
 manager = PluginManager()
 manager.register(VectorPlugin())
 ```
+
+## See also
+
+- [Plugins](../modern/plugins.md) — usage guide
+- [Plugin System](../modern/plugins-advanced.md) — registration and discovery
+- [Plugins & Registry](../api/plugins.md) — full API reference
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline hooks
 
 
 ## DOCUMENT: Schema Discovery
@@ -18990,6 +19032,8 @@ pip install whoosh-ng[fuzzy]
 - [Middleware Guide](middleware-pipeline.md) — Middleware pipeline integration
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [API: Modern](../api/modern.md) — Full API reference for autocomplete extensions
+- [Autocomplete](./autocomplete.md) — overview and pipeline integration
+- [Autocomplete examples](../examples/autocomplete.md) — examples
 
 
 ## DOCUMENT: Autocomplete
@@ -19170,6 +19214,13 @@ def suggest(query: str, limit: int = 5):
     hits = provider.search(query, limit=limit)
     return {"suggestions": [hit.text for hit in hits]}
 ```
+
+## See also
+
+- [Autocomplete Providers](./autocomplete-providers.md) — available providers
+- [Autocomplete](../examples/autocomplete.md) — examples
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline integration
+- [Modern API](../api/modern.md) — API reference
 
 
 ## DOCUMENT: Backup
@@ -20029,6 +20080,12 @@ show deletions, so none are reported. `incremental_field` must be a column
 - `FastCSVSource` now implements `get`, so it reports `GET_BY_ID`; ids are
   strings unless `infer_types` converts them.
 
+## See also
+
+- [Data source contract and connector registry](./data-source-manager.md) — contract shared by all sources
+- [Async SQLAlchemy source](./data-sources-async.md) — async database source
+- [Data Sources](../examples/data-sources.md) — examples for every source
+
 
 ## DOCUMENT: Data Source Manager
 
@@ -20548,6 +20605,14 @@ manager.history("books")                    # latest runs, newest first
   `manager.due()` lists the jobs due and `manager.run_due()` runs them (trigger `scheduled`).
   The manager starts no thread: call `run_due()` from cron, APScheduler or a simple loop.
 
+## See also
+
+- [CSV source](./csv-source.md) — options, types and checkpoints
+- [Async SQLAlchemy source](./data-sources-async.md) — async database source
+- [Provider Integration](./provider-integration.md) — pipeline guide for all providers
+- [Configuration Engine](./configuration-engine.md) — configuration layer
+- [Data Sources](../examples/data-sources.md) — examples for every source
+
 
 ## DOCUMENT: Data Sources Async
 
@@ -20765,6 +20830,8 @@ writes helps most.
 - [SearchView](../examples/search-view.md#async-sources): `abuild`, `arefresh`,
   `areindex`.
 - [Modern indexing](modern-indexing.md): `AsyncBatchIndexWriter`.
+- [Data source contract and connector registry](./data-source-manager.md) — source contract
+- [CSV source](./csv-source.md) — options, types and checkpoints
 
 
 ## DOCUMENT: Embeddings
@@ -22933,6 +23000,8 @@ chain = manager.get_middleware_chain()
 - [Middleware Examples](../examples/middleware.md) — Practical middleware patterns
 - [API: Middleware](../api/middleware.md) — Full API reference
 - [API: Middleware Pipeline (modern)](../api/modern.md) — Modern middleware extensions
+- [Middleware](./middleware.md) — concepts and usage
+- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
 
 
 ## DOCUMENT: Middleware
@@ -23331,6 +23400,13 @@ handles the lifecycle integration (when and how to apply the provider).
 ## Modern Middleware (Whoosh-NG 2.0)
 
 Whoosh-NG 2.0 adds a modern middleware package (`whoosh_modern.middleware`) with wrap-style resilience middleware (retry, caching, logging) and hook-based middleware for storage, search, and analysis. For full details on the modern middleware architecture, plugin integration, and deployment, see the [Middleware & Plugin Pipeline Guide](middleware-pipeline.md).
+
+## See also
+
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline and plugin hooks
+- [Plugin System](./plugins-advanced.md) — plugin registration
+- [Middleware Examples](../examples/middleware.md) — practical patterns
+- [Middleware API](../api/middleware.md) — full API reference
 
 
 ## DOCUMENT: Models
@@ -24361,6 +24437,7 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [Plugin Development Example](../examples/plugin-dev.md) — Step-by-step plugin tutorial
 - [API: Plugins](../api/plugins.md) — Full API reference
+- [Plugins](./plugins.md) — usage guide
 
 
 ## DOCUMENT: Plugins
@@ -24477,6 +24554,13 @@ class MyPlugin(Plugin):
 ## Plugin System Guide
 
 The `PluginManager` has registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
+
+## See also
+
+- [Plugin System](./plugins-advanced.md) — registration and discovery
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline hooks
+- [Plugin Development](../examples/plugin-dev.md) — step-by-step tutorial
+- [Plugins & Registry](../api/plugins.md) — full API reference
 
 
 ## DOCUMENT: Provider Integration
@@ -33038,6 +33122,13 @@ class StopOperation(Exception)
 class SkipOperation(Skip)
 ```
 
+## Voir aussi
+
+- [Middleware](../modern/middleware.md) — concepts et utilisation
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [Exemples Middleware](../examples/middleware.md) — patterns pratiques
+- [Pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware
+
 
 ## DOCUMENT (FR): Modern
 
@@ -33474,6 +33565,10 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("my_vector", object(), "mon_app")
 print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
+
+## Voir aussi
+
+- [Développement de Plugins](../examples/plugin-dev.md) — tutoriel pas à pas
 
 
 ## DOCUMENT (FR): Query
@@ -41453,6 +41548,11 @@ print(suggestions)  # ['python', 'programming']
 - Enregistrez `AutocompletePlugin` pour activer les suggestions.
 - Le provider inverted supporte les correspondances floues (`maxdist`).
 
+## Voir aussi
+
+- [Autocomplétion](../modern/autocomplete.md) — vue d'ensemble et intégration au pipeline
+- [Providers d'Autocomplétion](../modern/autocomplete-providers.md) — providers disponibles
+
 
 ## DOCUMENT (FR): Basic Indexing
 
@@ -42176,6 +42276,11 @@ source = config.create_source()
 
 Pour le contrat commun (capacités, `validate()`, `get()`, `close()`), les codes d'erreur et le registre de connecteurs, dont la publication de votre propre connecteur, voir [Contrat des sources et registre de connecteurs](../modern/data-source-manager.md).
 
+## Voir aussi
+
+- [Source CSV](../modern/csv-source.md) — options, types et points de reprise
+- [Intégration des providers](../modern/provider-integration.md) — guide du pipeline pour tous les providers
+
 
 ## DOCUMENT (FR): Ecommerce Search
 
@@ -42801,6 +42906,13 @@ def tracked():
     return fetch_data()
 ```
 
+## Voir aussi
+
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [Exemples Middleware](./middleware.md) — patterns pratiques
+- [API Middleware](../api/middleware.md) — référence complète de l'API
+- [Middleware](../modern/middleware.md) — concepts et utilisation
+
 
 ## DOCUMENT (FR): Middleware
 
@@ -42898,6 +43010,13 @@ with ix.searcher() as base_searcher:
 | `after_search` | Recherche | Après le retour des résultats |
 | `on_error` | Erreur | En cas d'exception |
 | `on_commit` | Commit | Après writer.commit() |
+
+## Voir aussi
+
+- [Middleware](../modern/middleware.md) — concepts et utilisation
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [API Middleware](../api/middleware.md) — référence complète de l'API
+- [Pipeline de middleware](./middleware-pipeline.md) — exemple de pipeline avec cache
 
 
 ## DOCUMENT (FR): Movie Search
@@ -43171,6 +43290,13 @@ from whoosh_modern.vector.plugin import VectorPlugin
 manager = PluginManager()
 manager.register(VectorPlugin())
 ```
+
+## Voir aussi
+
+- [Plugins](../modern/plugins.md) — guide d'utilisation
+- [Système de Plugins](../modern/plugins-advanced.md) — enregistrement et découverte
+- [API Plugins](../api/plugins.md) — référence complète de l'API
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — hooks du pipeline
 
 
 ## DOCUMENT (FR): Schema Discovery
@@ -44539,6 +44665,8 @@ pip install whoosh-ng[fuzzy]
 - [Guide du Middleware](middleware-pipeline.md) — Intégration du pipeline de middleware
 - [Guide d'Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [API : Linguistique](../api/modern.md) — Référence complète de l'API pour les extensions d'autocomplétion
+- [Autocomplétion](./autocomplete.md) — vue d'ensemble et intégration au pipeline
+- [Exemples d'autocomplétion](../examples/autocomplete.md) — exemples
 
 
 ## DOCUMENT (FR): Autocomplete
@@ -44577,6 +44705,13 @@ provider = AutocompleteProvider(ix, "query")
 suggestions = provider.suggest("de", limit=5)
 print(suggestions)  # ["demarrage python", ...]
 ```
+
+## Voir aussi
+
+- [Providers d'Autocomplétion](./autocomplete-providers.md) — providers disponibles
+- [Autocomplétion](../examples/autocomplete.md) — exemples
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — intégration au pipeline
+- [API moderne](../api/modern.md) — référence de l'API
 
 
 ## DOCUMENT (FR): Backup
@@ -45459,6 +45594,12 @@ triées. Un fichier CSV ne montre pas les suppressions : aucune n'est signalée.
 - `FastCSVSource` implémente maintenant `get` et signale donc `GET_BY_ID` ; les
   identifiants sont des chaînes, sauf conversion par `infer_types`.
 
+## Voir aussi
+
+- [Contrat des sources et registre de connecteurs](./data-source-manager.md) — contrat commun à toutes les sources
+- [Source SQLAlchemy asynchrone](./data-sources-async.md) — source base de données asynchrone
+- [Sources de données](../examples/data-sources.md) — exemples pour chaque source
+
 
 ## DOCUMENT (FR): Data Source Manager
 
@@ -46006,6 +46147,14 @@ manager.history("books")                    # dernières exécutions, la plus r�
   `scheduled`). Le manager ne démarre aucun thread : appelez `run_due()` depuis cron, APScheduler
   ou une simple boucle.
 
+## Voir aussi
+
+- [Source CSV](./csv-source.md) — options, types et points de reprise
+- [Source SQLAlchemy asynchrone](./data-sources-async.md) — source base de données asynchrone
+- [Intégration des providers](./provider-integration.md) — guide du pipeline pour tous les providers
+- [Configuration Engine](./configuration-engine.md) — couche de configuration
+- [Sources de données](../examples/data-sources.md) — exemples pour chaque source
+
 
 ## DOCUMENT (FR): Data Sources Async
 
@@ -46231,6 +46380,8 @@ recouvrement lecture/écriture aide le plus.
 - [SearchView](../examples/search-view.md#sources-asynchrones) : `abuild`, `arefresh`,
   `areindex`.
 - [Indexation moderne](modern-indexing.md) : `AsyncBatchIndexWriter`.
+- [Contrat des sources et registre de connecteurs](./data-source-manager.md) — contrat des sources
+- [Source CSV](./csv-source.md) — options, types et points de reprise
 
 
 ## DOCUMENT (FR): Embeddings
@@ -48406,6 +48557,8 @@ chain = manager.get_middleware_chain()
 - [Exemples: Middleware](../examples/middleware.md) — Patterns de middleware pratiques
 - [API: Middleware](../api/middleware.md) — Référence complète de l'API
 - [API: Middleware Pipeline (moderne)](../api/modern.md) — Extensions middleware modernes
+- [Middleware](./middleware.md) — concepts et utilisation
+- [Exemples du pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware
 
 
 ## DOCUMENT (FR): Middleware
@@ -48787,6 +48940,13 @@ Cette séparation garde les providers simples (responsabilité unique) tandis qu
 ## Middleware Moderne (Whoosh-NG 2.0)
 
 Whoosh-NG 2.0 ajoute un package middleware moderne (`whoosh_modern.middleware`) avec un middleware de résilience de type wrapper (réessaissance, cache, journalisation) et un middleware basé sur des hooks pour le stockage, la recherche et l'analyse. Pour plus de détails sur l'architecture moderne du middleware, l'intégration de plugins et le déploiement, consultez le [Guide Middleware & Pipeline de Plugins](middleware-pipeline.md).
+
+## Voir aussi
+
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — pipeline et hooks des plugins
+- [Système de Plugins](./plugins-advanced.md) — enregistrement des plugins
+- [Exemples Middleware](../examples/middleware.md) — patterns pratiques
+- [API Middleware](../api/middleware.md) — référence complète de l'API
 
 
 ## DOCUMENT (FR): Models
@@ -49829,6 +49989,7 @@ instanciées par chemin pointé.
 - [Guide d'Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [Exemple de Développement de Plugin](../examples/plugin-dev.md) — Tutoriel pas à pas d'un plugin
 - [API : Plugins](../api/plugins.md) — Référence complète de l'API
+- [Plugins](./plugins.md) — guide d'utilisation
 
 
 ## DOCUMENT (FR): Plugins
@@ -49943,6 +50104,13 @@ class MonPlugin(Plugin):
 ## Guide Système de Plugins
 
 Le `PluginManager` gère des registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et les middlewares. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-advanced.md).
+
+## Voir aussi
+
+- [Système de Plugins](./plugins-advanced.md) — enregistrement et découverte
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — hooks du pipeline
+- [Développement de Plugins](../examples/plugin-dev.md) — tutoriel pas à pas
+- [API Plugins](../api/plugins.md) — référence complète de l'API
 
 
 ## DOCUMENT (FR): Provider Integration
