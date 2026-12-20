@@ -131,7 +131,7 @@ jobs:
       - name: Install deps
         run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
       - name: Run PostgreSQL integration tests
-        run: uv run pytest tests/test_data_sources/test_sqlalchemy_async_postgres.py -p no:cacheprovider --no-cov -rs
+        run: uv run pytest tests/test_data_sources/test_sqlalchemy_async_postgres.py tests/test_data_sources/test_sql_safety_postgres.py -p no:cacheprovider --no-cov -rs
 
   quality:
     name: Quality (ruff, pyright, build)

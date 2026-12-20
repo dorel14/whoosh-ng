@@ -217,3 +217,99 @@ You can also register in code: `get_registry().register(info)`.
   pagination settings. It now supports every registered type and applies them.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
+
+## SQL safety
+
+> **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
+
+A SQL query typed into a user interface or an API is untrusted input. SQL sources now have
+three layers of defence.
+
+### SELECT-only validator
+
+`validate_select_only(sql, dialect=None)` parses the text with `sqlglot` (never a regular
+expression, so `'a;b'` and `/* ; DROP TABLE t */` are handled correctly) and accepts only:
+
+- exactly one statement;
+- a `SELECT`, `WITH ... SELECT` or a set operation (`UNION`, ...) of selects.
+
+It refuses any DML or DDL node anywhere (modifying CTEs, `SELECT INTO`, `INTO OUTFILE`,
+`COPY`, `ATTACH`, `PRAGMA`, `SET`, `FOR UPDATE`) and any call to a function of
+`FORBIDDEN_FUNCTIONS` (`pg_read_file`, `lo_import`, `dblink`, `load_extension`, `LOAD_FILE`,
+`pg_sleep`, ...). It raises `UnsafeQueryError` (`code = "unsafe_sql"`, a `DataSourceError`).
+Without `sqlglot` it raises an `ImportError` that names the install command.
+
+The former check was `query.startswith("SELECT")`: it refused a valid `WITH` query and let
+`SELECT 1; DROP TABLE x` through on drivers that accept several statements.
+
+### Read-only sessions
+
+`SQLSafety(read_only=True)` is applied to every connection the source opens (a connection
+string in a configuration, a URL given to `AsyncSQLAlchemySource`, an engine you pass with
+`safety=`):
+
+| Database | Setting |
+|---|---|
+| SQLite | `PRAGMA query_only = ON` |
+| PostgreSQL | `SET default_transaction_read_only = on` |
+| MySQL / MariaDB | `SET SESSION TRANSACTION READ ONLY` |
+
+A connection object you pass in yourself is left untouched unless you give `safety=`.
+
+### Timeouts and preview
+
+| Database | Statement time limit |
+|---|---|
+| SQLite | `busy_timeout` plus a progress handler that interrupts the statement |
+| PostgreSQL | `statement_timeout` |
+| MySQL / MariaDB | `max_execution_time` (`max_statement_time` on MariaDB) |
+
+`statement_timeout_ms` is a whole number of milliseconds, at least 1 (a fraction is rounded up,
+so it never becomes 0, which means "no limit").
+
+`preview(limit=None)` returns the first rows only, capped by `preview_limit` (default 100).
+
+On async SQLite engines (`aiosqlite`) the session is read-only and `busy_timeout` applies, but
+the statement time limit is not enforced: a warning is logged. Use PostgreSQL or MySQL, or a
+sync SQLite source, when you need a hard limit.
+
+The SQLite time limit counts only the time the statement runs, per thread, so a slow consumer
+between two fetches does not use up the budget.
+
+### Configuration
+
+All settings live in `DataSourceConfig.options` (or `options:` in the YAML/JSON configuration
+read by `ConfigEngine`):
+
+```python
+from whoosh_modern.data_sources.config import DataSourceConfig
+
+source = DataSourceConfig(
+    type="sql",
+    connection="sqlite:///shop.db",
+    query="SELECT * FROM products",
+    options={
+        "read_only": True,            # default
+        # "statement_timeout_ms": 30000,  # opt-in, e.g. 30000; default: no limit
+        "busy_timeout_ms": 5000,      # SQLite only
+        "preview_limit": 100,
+        "allow_free_query": True,     # opt in; default None: allowed with a DeprecationWarning
+    },
+).create()
+```
+
+### Free queries are deprecated
+
+A free `query` is the riskiest input. `allow_free_query` sets the policy:
+
+- `None` (default for direct Python use): the query still runs, with a `DeprecationWarning`
+  saying that free queries will need `allow_free_query=True`. The query is validated on first
+  use and fails closed: an unsafe, empty or unparsable query raises `UnsafeQueryError`. The only
+  leniency is a missing `sqlglot`: the query then runs unvalidated, with the warning and a log
+  message, so installs without the `sql` extra keep working.
+- `True`: allowed, and validated (requires `sqlglot`).
+- `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
+  setting for Studio and API paths, where only administrators may enable free queries.
+
+After one minor version the default will change to refusal. The table mode (SQL generated from
+a table and columns) is the normal path and arrives with the next sprint.
