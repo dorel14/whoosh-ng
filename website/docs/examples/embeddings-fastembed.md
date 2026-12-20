@@ -17,15 +17,13 @@ pip install "whoosh-ng[embeddings]"
 
 ```python
 from whoosh.fields import Schema, TEXT
-from whoosh.index import create_in
 from whoosh_modern import SearchApplication
-from whoosh_modern.data_sources.in_memory import InMemorySource
-from whoosh_modern.embeddings import FastEmbedProvider
-from whoosh_modern.middleware.embedding import EmbeddingMiddleware
+from whoosh_modern.data_sources.iterable import IterableSource
+from whoosh_modern.embeddings.fastembed_provider import FastEmbedProvider
 
 provider = FastEmbedProvider(model_name="BAAI/bge-small-en-v1.5")
-source = InMemorySource(
-    documents=[
+source = IterableSource(
+    lambda: [
         {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
         {"title": "FastEmbed", "body": "Lightweight embedding models."},
     ],
@@ -35,17 +33,15 @@ source = InMemorySource(
 app = SearchApplication(
     source=source,
     embedding_provider=provider,
-    source_field="body",
-    target_field="body_vector",
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 3. Multi-Field Vectorization
 
-When `embedding_fields` is provided, the root-level `source_field` /
-`target_field` defaults are ignored — each mapping is processed
-independently. Omit the root-level fields to avoid confusion:
+Each entry of `embedding_fields` is processed independently, so you can
+vectorize several fields in the same run:
 
 ```python
 app = SearchApplication(
@@ -56,7 +52,7 @@ app = SearchApplication(
         {"source_field": "body", "target_field": "body_vector"},
     ],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 4. Inspect Stored Vectors
