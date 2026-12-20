@@ -6715,45 +6715,34 @@ schema = Schema(
 
 # Plugins & Registry
 
-Extend Whoosh-NG through the plugin system and registries.
+Extend Whoosh-NG through the plugin system and registries. See [Plugins](../modern/plugins.md) and the [Plugin System guide](../modern/plugins-advanced.md) for usage.
 
 ## Plugin System
 
-### BasePlugin
+### Plugin
 
 ```python
-class whoosh.plugins.base.BasePlugin
+class whoosh.plugins.manager.Plugin(ABC)
 ```
 
-All plugins inherit from this class.
+Base class of every plugin. Specialised bases: `AnalyzerPlugin` and `QueryRewritePlugin` (`rewrite(query, searcher)`).
 
 #### Attributes
 
-- `name (str)`: Plugin name.
+- `name (str)`: Unique plugin name.
 - `version (str)`: Plugin version.
-- `dependencies (list[str])`: Required plugins.
+- `depends_on (list[str])`: Names of required plugins (declarative).
+- `conflicts_with (list[str])`: Names of conflicting plugins, read by `detect_conflicts()`.
+- `priority (int)`: Declared priority (informational).
+- `middleware (list[str])`: Dotted paths of middleware classes, used by `get_middleware_chain()`.
 
 #### Methods
 
-##### `setup()`
-
 ```python
-def setup(self, registry) -> None:
-    """Called when the plugin is enabled."""
-```
-
-##### `teardown()`
-
-```python
-def teardown(self, registry) -> None:
-    """Called when the plugin is disabled."""
-```
-
-##### `middleware()`
-
-```python
-def middleware(self) -> list[Middleware]:
-    """Return middleware instances."""
+@classmethod
+def is_available(cls) -> bool: ...        # False skips the plugin (missing extra)
+def register(self, manager: PluginManager) -> None: ...   # may be async
+def register_hooks(self) -> None: ...
 ```
 
 ---
@@ -6764,77 +6753,26 @@ def middleware(self) -> list[Middleware]:
 class whoosh.plugins.manager.PluginManager
 ```
 
-Manages plugin lifecycle.
+Manages plugin registration. `load_plugins()` is a classmethod that fills the shared `PluginManager.default` instance; every other method is an instance method.
 
-#### Methods
-
-##### `load_plugins()`
+| Method | Description |
+|--------|-------------|
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group, plus the deprecated legacy `whoosh.*` groups |
+| `register(plugin)` | Register a `Plugin` instance (calls `register()` then `register_hooks()`); raises `ValueError` on a duplicate name |
+| `enable(name)` / `disable(name)` | Toggle the name in `list_enabled()` |
+| `get(name)` | Return the plugin, or raise `KeyError` |
+| `list_plugins()` / `list_enabled()` | Registered / enabled plugin names |
+| `validate_version(name, required)` | Compare the plugin version to a minimum |
+| `detect_conflicts(name1, name2)` | `True` if `name1` declares `conflicts_with` `name2` |
+| `get_middleware_chain()` | Build a `MiddlewareChain` from the plugins' `middleware` paths |
+| `register_analyzer`, `register_datasource`, `register_vector_provider`, `register_middleware`, `register_embedding`, `register_query_rewriter` | Named registrations, with matching `get_*` and `list_*` methods |
 
 ```python
+from whoosh.plugins.manager import PluginManager
+
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
-
-Auto-discover plugins from entry points.
-
----
-
-##### `register()`
-
-```python
-PluginManager.register(name: str, plugin: BasePlugin)
-```
-
-Register a plugin manually.
-
----
-
-##### `enable()`
-
-```python
-PluginManager.enable(name: str)
-```
-
-Enable a registered plugin.
-
----
-
-##### `disable()`
-
-```python
-PluginManager.disable(name: str)
-```
-
-Disable a plugin.
-
----
-
-##### `get()`
-
-```python
-plugin = PluginManager.get(name: str)
-```
-
-Get a plugin instance.
-
----
-
-##### `list_plugins()`
-
-```python
-plugins = PluginManager.list_plugins()
-```
-
-List all registered plugins.
-
----
-
-##### `get_middleware_chain()`
-
-```python
-chain = PluginManager.get_middleware_chain()
-```
-
-Get the combined middleware chain from all plugins.
 
 ---
 
@@ -6842,31 +6780,30 @@ Get the combined middleware chain from all plugins.
 
 Registries provide centralized object management.
 
-### Registry Base
+### Registry
 
 ```python
-class whoosh.registry.base.Registry
+class whoosh.registry.base.Registry(name: str = "")
 ```
 
 Generic registry.
 
-#### Methods
+| Method | Description |
+|--------|-------------|
+| `register(key, item, owner="")` | Register an item; raises `KeyError` if `key` already exists |
+| `get(key)` | Return the item, or raise `KeyError` |
+| `unregister(key)` | Remove an item (no error if absent) |
+| `list_keys()` | Registered keys |
+| `owner(key)` | Owner recorded at registration |
 
-##### `register()`
+Ready-made instances in `whoosh.registry`: `StorageRegistry`, `AnalyzerRegistry`, `RankingRegistry`, `SuggestRegistry`, `VectorRegistry`, `AutocompleteRegistry`, `BackendRegistry`.
 
 ```python
-Registry.register(
-    key: str,
-    value: Any,
-    owner: str = None
-)
+from whoosh.registry import VectorRegistry
+
+VectorRegistry.register("my_vector", object(), "my_app")
+print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
-
-Register a value.
-
----
-
-##### `un
 
 
 ## DOCUMENT: Query
@@ -8973,93 +8910,75 @@ objects.
 # Backends
 
 :::caution Experimental
-`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it (they go through `whoosh.filedb.filestore`), and `SQLiteBackend` is incomplete: some of its methods raise `NotImplementedError`. The API may change without a deprecation period (see [Stability](../stability.md)).
 :::
 
-Whoosh-NG supports pluggable storage backends through the Provider Architecture. The default backend stores data as files on disk, but you can use SQLite, PostgreSQL, S3, and more.
+`whoosh.backends` defines an abstract `Backend` class and a few implementations, registered by name in `BackendRegistry`. They are not yet connected to `whoosh.index`: to index and search today, use `create_in` / `open_dir`, which store the index as files on disk.
 
 ## Built-in Backends
 
-| Backend | Class | Description |
+| Registry name | Class | Description |
 |---------|-------|-------------|
-| File (default) | `FileBackend` | Stores index as files on disk |
-| SQLite | `SQLiteBackend` | Stores index in SQLite database |
-| Memory | `MemoryBackend` | In-memory backend (testing only) |
+| `file` | `FileBackend` | Stores the index as files on disk (same storage as `create_in`) |
+| `sqlite` (once `whoosh.backends.sqlite` is imported) | `SQLiteBackend` | Stores the index in a SQLite database. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError` |
+| `lmdb` | `LmdbBackend` | LMDB-based backend (needs the `lmdb` extra) |
+
+`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies a pluggable cipher; it is not a `Backend`. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
 
 ## File Backend (Default)
 
 ```python
+from whoosh.fields import Schema, TEXT, ID
 from whoosh.index import create_in
 
-# Uses FileBackend by default
+schema = Schema(id=ID(stored=True), body=TEXT)
+
+# create_in stores the index as files, like FileBackend
 ix = create_in("indexdir", schema)
 ```
 
-### Configuration
+`FileBackend` wraps the same storage:
 
 ```python
-from whoosh.backends.file import FileBackend
+from whoosh.backends import FileBackend
 
-backend = FileBackend(
-    storage=FileStorage("indexdir"),
-    compound=True  # Use compound files
-)
+backend = FileBackend("indexdir", readonly=False)
+ix = backend.create(schema)   # or backend.open() for an existing index
+print(backend.exists())
 ```
 
 ## SQLite Backend
 
 ```python
 from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
 
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
+backend = SQLiteBackend("index.db")   # a path, or ":memory:"
+ix = backend.create(schema)
 ```
 
-### Advantages
-
-- Single file index
-- Better for transactional workloads
-- Easier backups
-- Supports concurrent reads
-
-### Disadvantages
-
-- Slower for large indexes
-- Limited by SQLite performance
-
-## Memory Backend
-
-```python
-from whoosh.backends.memory import MemoryBackend
-
-backend = MemoryBackend()
-# Useful for testing
-```
+Because it is incomplete, do not use it in production.
 
 ## Custom Backend
 
-Create a custom backend by subclassing `Backend`:
+Create a custom backend by subclassing `Backend`. The abstract methods are `create(schema)`, `open(schema=None)` and `exists()`; `startup()` and `shutdown()` are optional async hooks:
 
 ```python
-from whoosh.backends.abc import Backend
+from whoosh.backends import Backend
 
 class MyBackend(Backend):
-    def create(self):
-        """Create a new segment."""
-        pass
+    name = "my_backend"
 
-    def open(self):
-        """Open existing segment."""
-        pass
+    def create(self, schema):
+        """Create a new index and return an Index."""
+        ...
 
-    def close(self):
-        """Close the backend."""
-        pass
+    def open(self, schema=None):
+        """Open an existing index and return an Index."""
+        ...
 
-    def commit(self):
-        """Commit changes."""
-        pass
+    def exists(self) -> bool:
+        """Tell whether an index already exists."""
+        ...
 ```
 
 ## Registering a Backend
@@ -9068,27 +8987,22 @@ class MyBackend(Backend):
 from whoosh.registry import BackendRegistry
 
 BackendRegistry.register("my_backend", MyBackend, "my_package")
+print(BackendRegistry.list_keys())
 ```
 
 ## Backend Selection
 
-Choose a backend based on your use case:
-
-| Use Case | Recommended Backend |
+| Use Case | Recommended |
 |----------|---------------------|
-| Small to medium indexes | File (default) |
-| Single-file deployment | SQLite |
-| Testing | Memory |
-| Distributed systems | Object storage (S3, MinIO) |
-| High concurrency | SQLite or custom |
+| Any production use | `create_in` / `open_dir` (file storage) |
+| Tests | `RamStorage` |
+| Distributed systems | `whoosh_modern.storage` (S3, hybrid; experimental) |
 
 ## Best Practices
 
-1. **File backend for production**: Most battle-tested
-2. **SQLite for single-file**: Easier deployment
-3. **Memory for tests**: Fast, no cleanup needed
-4. **Compound files**: Enable for reduced file count
-5. **Backup strategy**: File backend = copy directory; SQLite = copy file
+1. **File storage for production**: the only path wired into `whoosh.index`
+2. **Treat `whoosh.backends` as a preview**: pin the minor version if you experiment with it
+3. **Backup strategy**: copy the index directory while no writer is active
 
 
 ## DOCUMENT: Batch
@@ -9210,6 +9124,452 @@ otherwise the number of segments will tend to increase forever!
 # Changelog
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
+
+## v7.1.0 (2026-12-20)
+**Tag**: `v7.1.0`
+
+## v7.1.0 (2026-12-20)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- Blank lines no longer yield empty documents. ([`38d51da`](https://github.com/dorel14/whoosh-ng/commit/38d51dab0330be9355983a3d0c30c6c088276173))
+
+- **api**: Bound faceted searches by the timeout and harden aggregation input ([`2a60eb1`](https://github.com/dorel14/whoosh-ng/commit/2a60eb1be50330752cd4bb5bfebc32111681b57b))
+
+- **api**: Reject non-object aggs and infinite histogram intervals ([`300c4de`](https://github.com/dorel14/whoosh-ng/commit/300c4defd601f948a15dbbcc1be34291eba54f92))
+
+- **benchmark**: Guard empty SPLADE results and judgment-less queries; sync indexing costs ([`246a1d6`](https://github.com/dorel14/whoosh-ng/commit/246a1d6acaf3c210e6e8254be31c5e7ac06c6c81))
+
+- **columns**: Keep every invalid sparse value a SparseVectorError ([`92ded9e`](https://github.com/dorel14/whoosh-ng/commit/92ded9ea3e897cf3b59913667a3c25f4fc6fd740))
+
+- **config**: Address review findings on engine wiring ([`8bbdf7e`](https://github.com/dorel14/whoosh-ng/commit/8bbdf7e7d923cb3e7bba58ee813bf5128183d5b4))
+
+- **config**: Apply the configured fields and dictionary stem overrides ([`7720cc3`](https://github.com/dorel14/whoosh-ng/commit/7720cc36a51aad5c7e5993786d49d454c8d1dcf5))
+
+- **config**: Open SQL connection strings and mask config secrets ([`8f438bf`](https://github.com/dorel14/whoosh-ng/commit/8f438bfc11dbb4429770b60af1a6b2c599893ee3))
+
+- **data_sources**: Allowlist SQL identifiers and mask secrets ([`46babce`](https://github.com/dorel14/whoosh-ng/commit/46babce879b347c6d5dd7c7fbca1fc87eb4a2076))
+
+- **data_sources**: Close only the connections a SQLSource opened ([`e67a306`](https://github.com/dorel14/whoosh-ng/commit/e67a306452b29be7ab001b2b8b863f51e6ef39ab))
+
+- **data_sources**: Name the right parameter and wrap factory import errors ([`565cebc`](https://github.com/dorel14/whoosh-ng/commit/565cebc3b351f32c88441b7ab412827c02ac0772))
+
+- **evaluation**: Load_qrels now reads BEIR 3-column qrels files and skips ([`afb42ae`](https://github.com/dorel14/whoosh-ng/commit/afb42ae3f0c8c7f433fc5d8d32e2bd7afc3f0781))
+
+- **evaluation**: Only skip a recognised BEIR header line in load_qrels ([`7927774`](https://github.com/dorel14/whoosh-ng/commit/79277748c87964fdcac0571f4204460c71f2494e))
+
+- **facets**: Address review of faceted search ([`32accbe`](https://github.com/dorel14/whoosh-ng/commit/32accbe8bd13a82253858b441e07c9f094c048af))
+
+- **facets**: JSON scores, QueryFacet errors and facet maptypes ([`3501c8d`](https://github.com/dorel14/whoosh-ng/commit/3501c8d1bfb2c0431b091961fde756cef9870cdf))
+
+- **fastapi**: Stop timed-out hybrid searches and keep stale vector hits ([`c81d2f3`](https://github.com/dorel14/whoosh-ng/commit/c81d2f308041a46daeff08559cd8f62afb2d1819))
+
+- **hybrid**: Give the reranker the query text, not the query syntax ([`e764394`](https://github.com/dorel14/whoosh-ng/commit/e76439485e1bf54f0089223c45557a1ad31c0152))
+
+- **index**: Re-read the TOC when a concurrent commit deleted it ([`e8cf62b`](https://github.com/dorel14/whoosh-ng/commit/e8cf62b09d6f8346c792f37a146b9820b2350610))
+
+- **query-expansion**: Harden LLMExpander prompt, parsing and timeouts ([`e27da11`](https://github.com/dorel14/whoosh-ng/commit/e27da11ac129b8795d85c7f1a8dc6cdaa5a97145))
+
+- **query-expansion**: Keep the finalizer annotation valid on older pyright ([`b30f716`](https://github.com/dorel14/whoosh-ng/commit/b30f7168c4bda57fbdc342b027032dba230acf55))
+
+- **query-expansion**: Let calls in flight finish when LLMExpander closes ([`bcb53db`](https://github.com/dorel14/whoosh-ng/commit/bcb53dbcb670df7b776fc950be65dc975193aeef))
+
+- **query-expansion**: Shut down the LLMExpander worker pool ([`b6de94c`](https://github.com/dorel14/whoosh-ng/commit/b6de94c1ff4b4c9ce66a2c1dbfa8fef2b73ae5a7))
+
+- **reranking**: Collision-free cache keys and tolerant cache reads ([`7769e88`](https://github.com/dorel14/whoosh-ng/commit/7769e88e2af7c2b8ab17ced71b4fd1ed9cbfbbc3))
+
+- **reranking**: Narrow optional backend methods without callable() ([`62e7f17`](https://github.com/dorel14/whoosh-ng/commit/62e7f17e79c7ce2f09f7965c47afbc2180feb159))
+
+- **reranking**: Silence pyright warning in CachingReranker ([`010383e`](https://github.com/dorel14/whoosh-ng/commit/010383eedc9b5d16e18ad4bf4e33c0857223ccc7))
+
+- **reranking**: Type the cached values in CachingReranker ([`0dba94a`](https://github.com/dorel14/whoosh-ng/commit/0dba94a591c91a9080a8354a3bb96c846473ef61))
+
+- **schema**: Compare more analyzer settings that change indexed terms ([`fd7d001`](https://github.com/dorel14/whoosh-ng/commit/fd7d001da714109b16882a4881c54b7fb2accc5e))
+
+- **schema**: Detect analyzer-only changes when comparing schemas ([`6167378`](https://github.com/dorel14/whoosh-ng/commit/61673785eeb0fca2ecec6e01a77696b593990baf))
+
+- **schema**: Infer float NUMERIC for columns with fractional values ([`af2f6ed`](https://github.com/dorel14/whoosh-ng/commit/af2f6ed75c272eb4b7382dcbbcf5a14a19a2388e))
+
+- **schema**: Silence the numtype type warning on float NUMERIC fields ([`14d43a5`](https://github.com/dorel14/whoosh-ng/commit/14d43a5ac522e5ce6c7f17f1790ff336d6366755))
+
+- **search**: Reject non-searchable and empty search fields ([`8680a1b`](https://github.com/dorel14/whoosh-ng/commit/8680a1bbbbc074bf08d6a08331e21783eefb2d6e))
+
+- **search**: Render a reranked document cut by the limit ([`1fe758b`](https://github.com/dorel14/whoosh-ng/commit/1fe758b41e4a6ea1004a2d2505fc3ce303b1d6db))
+
+- **studio**: Escape-safe aria labels, combobox ARIA and keyboard fixes ([`809cdf5`](https://github.com/dorel14/whoosh-ng/commit/809cdf5eae0b97c63ef5d6aa394d1248d19271c6))
+
+- **vector**: Refuse an unknown dtype when unpickling a VectorColumn ([`4067708`](https://github.com/dorel14/whoosh-ng/commit/4067708c9db19ced425630345a241fabf340937a))
+
+- **vector**: Reopen indexes with a VECTOR field under the safe unpickler ([`20df4a7`](https://github.com/dorel14/whoosh-ng/commit/20df4a783ea584d4d1b3e9d7a79a382b029f3fa8))
+
+- **views**: Drop old segments on rebuild and serialise application builds ([`54de495`](https://github.com/dorel14/whoosh-ng/commit/54de4954341dc764519c2ddb0c4b4d726e593a91))
+
+- **views**: Replace the index content on a full build or reindex ([`d3c3851`](https://github.com/dorel14/whoosh-ng/commit/d3c3851821ec4ce38d06b9929a9b432c9ac4b5b8))
+
+### Documentation
+
+- Add the async SQLAlchemy source page (EN and FR) ([`4827dda`](https://github.com/dorel14/whoosh-ng/commit/4827ddaaf2f46bd6989e2855843025065ccd6d83))
+
+- Auto-update llms context files [skip ci] ([`1a56652`](https://github.com/dorel14/whoosh-ng/commit/1a566520ba5ade36e3f782231c444cca879ab2cc))
+
+- Auto-update llms context files [skip ci] ([`077343a`](https://github.com/dorel14/whoosh-ng/commit/077343a0b6969a78251965ed02ff07718d9ac026))
+
+- Auto-update llms context files [skip ci] ([`b800b02`](https://github.com/dorel14/whoosh-ng/commit/b800b02e8f237d063af78db3a9b537831a5405e8))
+
+- Auto-update llms context files [skip ci] ([`ff327c4`](https://github.com/dorel14/whoosh-ng/commit/ff327c4b150d47c66643abd1c63a702dd8c7d299))
+
+- Auto-update llms context files [skip ci] ([`a16cf2d`](https://github.com/dorel14/whoosh-ng/commit/a16cf2d01429ad1e7e6617c6b4a5b5343d8c2492))
+
+- Auto-update llms context files [skip ci] ([`a1fb9e4`](https://github.com/dorel14/whoosh-ng/commit/a1fb9e491aee2ff2817e60c2d1452a2f830a4898))
+
+- Auto-update llms context files [skip ci] ([`48406c5`](https://github.com/dorel14/whoosh-ng/commit/48406c5eae45e509a251e79c3abead5e86038326))
+
+- Auto-update llms context files [skip ci] ([`6aedc6f`](https://github.com/dorel14/whoosh-ng/commit/6aedc6f332c9d7a91011504ff70fe8fa6f171b80))
+
+- Auto-update llms context files [skip ci] ([`0d44823`](https://github.com/dorel14/whoosh-ng/commit/0d448234a57eacd10d4355075bb1e2bdd4611e3f))
+
+- Auto-update llms context files [skip ci] ([`e648d0d`](https://github.com/dorel14/whoosh-ng/commit/e648d0dff3732eee2eb923c32fd5181ef9c98b4e))
+
+- Auto-update llms context files [skip ci] ([`9fa07b1`](https://github.com/dorel14/whoosh-ng/commit/9fa07b1b51936f792e3c1183f44789c69cb57e98))
+
+- Auto-update llms context files [skip ci] ([`19fedff`](https://github.com/dorel14/whoosh-ng/commit/19fedff2da2eb2e7f7a628b0ae7ce7e79e6bf7a5))
+
+- Auto-update llms context files [skip ci] ([`211ad06`](https://github.com/dorel14/whoosh-ng/commit/211ad06d093119de4f7b2c2e7de7c6123e9fd3a9))
+
+- Auto-update llms context files [skip ci] ([`e3875d1`](https://github.com/dorel14/whoosh-ng/commit/e3875d1c3cc0ffd4c0239ad13b718db23c768540))
+
+- Auto-update llms context files [skip ci] ([`286fe57`](https://github.com/dorel14/whoosh-ng/commit/286fe5769d1472ce0863d2a0aa88cd7b1b12a4ed))
+
+- Auto-update llms context files [skip ci] ([`1ea706a`](https://github.com/dorel14/whoosh-ng/commit/1ea706a971cc0ab060262e67f19d660adf4bd878))
+
+- Auto-update llms context files [skip ci] ([`34b55c3`](https://github.com/dorel14/whoosh-ng/commit/34b55c355deb32632a1c10eb216d658a4b0a9774))
+
+- Auto-update llms context files [skip ci] ([`eaa997d`](https://github.com/dorel14/whoosh-ng/commit/eaa997d3620b5859f2cc3f1cebdd8c622c060d94))
+
+- Auto-update llms context files [skip ci] ([`60b46eb`](https://github.com/dorel14/whoosh-ng/commit/60b46ebd6cc810124d9d93b40e6eda0b83e9a0e3))
+
+- Auto-update llms context files [skip ci] ([`9da907f`](https://github.com/dorel14/whoosh-ng/commit/9da907f4b7c141a61dea3b53321d43f4a0ff5634))
+
+- Auto-update llms context files [skip ci] ([`f92029e`](https://github.com/dorel14/whoosh-ng/commit/f92029ebe7a4f60452d46ed782b71bc422a864f8))
+
+- Auto-update llms context files [skip ci] ([`c5774b8`](https://github.com/dorel14/whoosh-ng/commit/c5774b8bdd67475b8c14185b109f7df943ea4a88))
+
+- Fix alpha meaning in the French hybrid example ([`d8e1ed1`](https://github.com/dorel14/whoosh-ng/commit/d8e1ed1fbbe2f91f1a75b90abb81c815e29f2613))
+
+- Update changelog and API docs [skip ci] ([`926de50`](https://github.com/dorel14/whoosh-ng/commit/926de505facec64e62317a4176616453783f8fd4))
+
+- **config**: Add migration note for indexes built from config fields ([`32db175`](https://github.com/dorel14/whoosh-ng/commit/32db1754bf12c3cfaa7502afff4f2e120dd72881))
+
+- **config**: Document build() wiring, query_expansion and cache blocks (EN/FR) ([`1e64e3c`](https://github.com/dorel14/whoosh-ng/commit/1e64e3cba644b99f3fb8d346a466a068865cc27e))
+
+- **csv**: Describe extra cells kept by lenient on_bad_line ([`dc1b116`](https://github.com/dorel14/whoosh-ng/commit/dc1b116f133668a857b8f89b91caec9ed4d79e76))
+
+- **csv**: Document CSV options, separators, types and checkpoints (EN/FR) ([`79e4602`](https://github.com/dorel14/whoosh-ng/commit/79e4602ece79976c5cea8ee9dd67878280858b49))
+
+- **data_sources**: Add SQL security notes (EN, FR) ([`700c56a`](https://github.com/dorel14/whoosh-ng/commit/700c56a3cdf49e88f08bb0c01d042b84d5eaa084))
+
+- **data_sources**: Document the source contract and the connector registry ([`997669d`](https://github.com/dorel14/whoosh-ng/commit/997669d1504e2a7eb2f21d85a98b07ab1b0201a8))
+
+- **embeddings**: Note thread safety of AsyncEmbeddingAdapter ([`db9376e`](https://github.com/dorel14/whoosh-ng/commit/db9376e96d7c88c45df26be781e6912584a8d728))
+
+- **migration**: Note the rebuild and float inference fixes ([`30c0465`](https://github.com/dorel14/whoosh-ng/commit/30c046542881bac2a02a6afd7187986bca15b890))
+
+- **modern**: Add hybrid search page and /hybrid-search endpoint (EN+FR) ([`0ba6965`](https://github.com/dorel14/whoosh-ng/commit/0ba6965e8e3109341a501bcfdb3ce13421620894))
+
+- **query-expansion**: Note that the LLM generator path runs code ([`e7b2e70`](https://github.com/dorel14/whoosh-ng/commit/e7b2e706ce0a092b862f0f0fa9403a320c535fc4))
+
+- **reranking**: Document application reranker, reranking block and HTTP fields ([`4e65cf5`](https://github.com/dorel14/whoosh-ng/commit/4e65cf5f4daf000ba91d26347ea59685b0536875))
+
+- **reranking**: Document batching, CachingReranker, ChunkedReranker and thread-pool decision ([`eb9c57e`](https://github.com/dorel14/whoosh-ng/commit/eb9c57eb6d14603903f0fdec8e6d2571037eeb6e))
+
+- **studio**: Add the Search Studio design system ([`1351fa0`](https://github.com/dorel14/whoosh-ng/commit/1351fa026c40916134b3c8e1a3d09126ae9585e1))
+
+### Features
+
+- **analysis**: Add optional dictionary segmenters for Chinese, Japanese and Korean ([`4d98a20`](https://github.com/dorel14/whoosh-ng/commit/4d98a20c6a9dba0bfe415171dcab3ea5a3138747))
+
+- **api**: Facets and aggregations in the FastAPI search endpoint ([`e6aea13`](https://github.com/dorel14/whoosh-ng/commit/e6aea13244daaaa166c735c59e46debb204858fc))
+
+- **application**: Rerank hybrid search from SearchApplication, config and HTTP ([`f7dcd25`](https://github.com/dorel14/whoosh-ng/commit/f7dcd25a80cab4c3d77c4b876a6e1640a2783d7a))
+
+- **benchmark**: SPLADE vs BM25 benchmark on BEIR SciFact ([`afb42ae`](https://github.com/dorel14/whoosh-ng/commit/afb42ae3f0c8c7f433fc5d8d32e2bd7afc3f0781))
+
+- **columns**: Add SparseVectorColumn for sparse embeddings ([`e6e4503`](https://github.com/dorel14/whoosh-ng/commit/e6e45037a91f93e247cee6da16e7dd05c93384e7))
+
+- **config**: Add cache config block for the embedding cache ([`3fef2c9`](https://github.com/dorel14/whoosh-ng/commit/3fef2c9dd10caf374fd574dd27fbb27f8bad3f61))
+
+- **config**: Add ConfigEngine.build_api() using APIEngine ([`fad02dd`](https://github.com/dorel14/whoosh-ng/commit/fad02dd338479b559fa4933535e3ed18ad268108))
+
+- **config**: Add query_expansion config block ([`00f9dba`](https://github.com/dorel14/whoosh-ng/commit/00f9dba1dc70ee0e34bcc6e3b1ad631577528cb1))
+
+- **config**: Pass SearcherEngine output to SearchApplication from build() ([`a334809`](https://github.com/dorel14/whoosh-ng/commit/a334809ee01d186c1158c4a67703518ca3cae60d))
+
+- **config**: Wire PluginEngine into ConfigEngine.build() ([`f9beae3`](https://github.com/dorel14/whoosh-ng/commit/f9beae36173808252559a72598350da451cb4782))
+
+- **config**: Wire VectorEngine provider into SearchApplication and add hybrid_search ([`48390c3`](https://github.com/dorel14/whoosh-ng/commit/48390c3e38f32022187bdbabe9b42f64e10e8f24))
+
+- **csv**: CSV options, type discovery, checkpoints, separators and get(id) ([`38d51da`](https://github.com/dorel14/whoosh-ng/commit/38d51dab0330be9355983a3d0c30c6c088276173))
+
+- **data_sources**: Add capabilities, validate/get/close contract and error codes ([`672c418`](https://github.com/dorel14/whoosh-ng/commit/672c418f690798b949fa403f9bcce3552f5cd8ff))
+
+- **data_sources**: Add secrets masking helpers ([`f7bbdf0`](https://github.com/dorel14/whoosh-ng/commit/f7bbdf0eb7553782a43307fee43c46b18e32117c))
+
+- **data_sources**: Add the connector registry and whoosh_ng.connectors entry points ([`ba39dd4`](https://github.com/dorel14/whoosh-ng/commit/ba39dd4e75d26e5f74f12a11e0763e1043ff4369))
+
+- **embeddings**: Add AsyncEmbeddingProvider and AsyncEmbeddingAdapter ([`3c97df1`](https://github.com/dorel14/whoosh-ng/commit/3c97df1c8e7d6d1a55517b11ee619abb0cae90f9))
+
+- **evaluation**: Relevance metrics and system comparison ([`ff3e05b`](https://github.com/dorel14/whoosh-ng/commit/ff3e05b8ab45f97b11da0f230b519f7359510b95))
+
+- **fastapi**: Add opt-in /metrics route ([`646a659`](https://github.com/dorel14/whoosh-ng/commit/646a659240c2961c49db0df91d3e2c7038d10d39))
+
+- **fastapi**: Add POST /hybrid-search with per-hit explanation ([`e86d3f7`](https://github.com/dorel14/whoosh-ng/commit/e86d3f793a983d05b06a9196dd6b92166d896bfe))
+
+- **indexing**: Add delete_by_term and delete_by_query to the batch writers ([`2ff546d`](https://github.com/dorel14/whoosh-ng/commit/2ff546ddef966a95286fc2df720bcdd4cdb0c779))
+
+- **query-expansion**: Add LLMExpander based on a callable protocol ([`6665b73`](https://github.com/dorel14/whoosh-ng/commit/6665b7388e907cf31dcaf7ac3ac69cffda8356f8))
+
+- **reranking**: Add CachingReranker ([`3999ae5`](https://github.com/dorel14/whoosh-ng/commit/3999ae5761594c348a89c91372b773427f60db2b))
+
+- **reranking**: Add ChunkedReranker for long documents ([`33f8426`](https://github.com/dorel14/whoosh-ng/commit/33f84260bd5b20bcf3d58bcdca6201134afb01b3))
+
+- **reranking**: Test rerank_min_score and add --reranker to the hybrid benchmark ([`6e03ce2`](https://github.com/dorel14/whoosh-ng/commit/6e03ce228a8b0647096474ad0bfe12d028789f4e))
+
+- **search**: Add group and fields options to string queries ([`e9eafa0`](https://github.com/dorel14/whoosh-ng/commit/e9eafa091f4afae33b2572247a96bd1bf2bcd98b))
+
+- **search**: Faceted search with drill-down filters ([`291f490`](https://github.com/dorel14/whoosh-ng/commit/291f4904d8118d542124171f61e8b69ba74c71d2))
+
+- **search**: Fuse sparse (SPLADE) results in HybridSearcher ([`f398796`](https://github.com/dorel14/whoosh-ng/commit/f3987963ea96bb76bddc2519b3ebf09341607bb7))
+
+- **search**: Metric and bucket aggregations ([`f8c2a5b`](https://github.com/dorel14/whoosh-ng/commit/f8c2a5bd507372b6e8eba81f4a3782584332c9c7))
+
+- **search**: Query expansion in hybrid search ([`44e560e`](https://github.com/dorel14/whoosh-ng/commit/44e560eb85bb43ae0ad773424d7c4ddbaf46ef24))
+
+- **search**: Unified search explanation across lexical, vector, fusion and rerank ([`84bf7aa`](https://github.com/dorel14/whoosh-ng/commit/84bf7aaef81674352abac5586b1393f85399e7b0))
+
+### Performance Improvements
+
+- **benchmark**: Compare sync and async SQLAlchemy sources on indexing ([`b79d96d`](https://github.com/dorel14/whoosh-ng/commit/b79d96d9087a8287bfe34702e223618ea3576a21))
+
+- **benchmark**: Hybrid vs BM25 relevance benchmark on BEIR SciFact ([`c11b403`](https://github.com/dorel14/whoosh-ng/commit/c11b403212f938ac76f27f8237c3c033a8123565))
+
+---
+
+**Detailed Changes**: [v7.0.1...v7.1.0](https://github.com/dorel14/whoosh-ng/compare/v7.0.1...v7.1.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge feat/unified-explanation
+- apply pre-commit fixes
+- merge feat/unified-explanation
+- merge remote branch
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge master into dev [skip ci]
+- v7.1.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- fix alpha meaning in the French hybrid example
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- add migration note for indexes built from config fields
+- auto-update llms context files [skip ci]
+- add the Search Studio design system
+- auto-update llms context files [skip ci]
+- document batching, CachingReranker, ChunkedReranker and thread-pool decision
+- note thread safety of AsyncEmbeddingAdapter
+- auto-update llms context files [skip ci]
+- document build() wiring, query_expansion and cache blocks (EN/FR)
+- auto-update llms context files [skip ci]
+- add the async SQLAlchemy source page (EN and FR)
+- auto-update llms context files [skip ci]
+- note the rebuild and float inference fixes
+- add hybrid search page and /hybrid-search endpoint (EN+FR)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- document application reranker, reranking block and HTTP fields
+- auto-update llms context files [skip ci]
+- note that the LLM generator path runs code
+- auto-update llms context files [skip ci]
+- add SQL security notes (EN, FR)
+- auto-update llms context files [skip ci]
+- document the source contract and the connector registry
+- auto-update llms context files [skip ci]
+- document CSV options, separators, types and checkpoints (EN/FR)
+- describe extra cells kept by lenient on_bad_line
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- re-read the TOC when a concurrent commit deleted it
+- address review of faceted search
+- JSON scores, QueryFacet errors and facet maptypes
+- render a reranked document cut by the limit
+- apply the configured fields and dictionary stem overrides
+- bound faceted searches by the timeout and harden aggregation input
+- keep every invalid sparse value a SparseVectorError
+- reject non-object aggs and infinite histogram intervals
+- detect analyzer-only changes when comparing schemas
+- compare more analyzer settings that change indexed terms
+- escape-safe aria labels, combobox ARIA and keyboard fixes
+- only skip a recognised BEIR header line in load_qrels
+- type the cached values in CachingReranker
+- silence pyright warning in CachingReranker
+- narrow optional backend methods without callable()
+- reject non-searchable and empty search fields
+- collision-free cache keys and tolerant cache reads
+- replace the index content on a full build or reindex
+- address review findings on engine wiring
+- drop old segments on rebuild and serialise application builds
+- infer float NUMERIC for columns with fractional values
+- stop timed-out hybrid searches and keep stale vector hits
+- silence the numtype type warning on float NUMERIC fields
+- harden LLMExpander prompt, parsing and timeouts
+- shut down the LLMExpander worker pool
+- keep the finalizer annotation valid on older pyright
+- let calls in flight finish when LLMExpander closes
+- allowlist SQL identifiers and mask secrets
+- open SQL connection strings and mask config secrets
+- close only the connections a SQLSource opened
+- name the right parameter and wrap factory import errors
+- give the reranker the query text, not the query syntax
+- guard empty SPLADE results and judgment-less queries; sync indexing costs
+- reopen indexes with a VECTOR field under the safe unpickler
+- refuse an unknown dtype when unpickling a VectorColumn
+
+### Other
+
+- Merge e8cf62b09d6f8346c792f37a146b9820b2350610 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge 291f4904d8118d542124171f61e8b69ba74c71d2 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge e6e45037a91f93e247cee6da16e7dd05c93384e7 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge pull request #544 from dorel14/fix/toc-read-race
+- Merge pull request #546 from dorel14/feat/aggregations
+- Merge remote-tracking branch 'origin/dev' into feat/faceted-search
+- Merge pull request #547 from dorel14/feat/cjk-dictionary-segmenters
+- Merge pull request #545 from dorel14/feat/faceted-search
+- Merge remote-tracking branch 'origin/dev' into feat/unified-explanation
+- Merge remote-tracking branch 'origin/dev' into feat/sparse-vector-column
+- Merge pull request #548 from dorel14/feat/unified-explanation
+- Merge pull request #550 from dorel14/feat/sparse-vector-column
+- Merge remote-tracking branch 'origin/dev' into feat/facets-aggs-api
+- Merge remote-tracking branch 'origin/dev' into feat/hybrid-query-expansion
+- Merge pull request #551 from dorel14/feat/facets-aggs-api
+- Merge pull request #552 from dorel14/feat/relevance-evaluation
+- Merge pull request #549 from dorel14/feat/hybrid-query-expansion
+- Merge pull request #554 from dorel14/feat/sparse-hybrid-fusion
+- Merge origin/dev into fix/config-fields-applied
+- Merge 61673785eeb0fca2ecec6e01a77696b593990baf into 1ea706a971cc0ab060262e67f19d660adf4bd878
+- Merge remote branch
+- Merge pull request #553 from dorel14/fix/config-fields-applied
+- Merge pull request #555 from dorel14/ci/macos-nightly
+- Merge 1351fa026c40916134b3c8e1a3d09126ae9585e1 into e092c905cbe7f0bfd10ae7956a585835791e9ae1
+- Merge remote branch
+- Merge pull request #556 from dorel14/feat/studio-design-system
+- Merge origin/dev into feat/splade-benchmark
+- Merge pull request #557 from dorel14/feat/splade-benchmark
+- style(reranking): format new modules and narrow pytest.raises
+- Merge pull request #558 from dorel14/feat/closure-small-items
+- Merge pull request #559 from dorel14/feat/rerank-optimizations
+- Merge remote-tracking branch 'origin/dev' into feat/config-engine-wiring
+- Merge remote-tracking branch 'origin/dev' into feat/async-sqlalchemy-ci
+- Merge pull request #560 from dorel14/feat/config-engine-wiring
+- Merge remote-tracking branch 'origin/dev' into feat/async-sqlalchemy-ci
+- Merge pull request #561 from dorel14/feat/async-sqlalchemy-ci
+- Merge remote-tracking branch 'origin/dev' into feat/hybrid-api
+- Merge pull request #562 from dorel14/feat/hybrid-api
+- Merge pull request #563 from dorel14/feat/app-reranker
+- Merge e7b2e706ce0a092b862f0f0fa9403a320c535fc4 into 6aedc6f332c9d7a91011504ff70fe8fa6f171b80
+- Merge remote-tracking branch 'origin/feat/llm-expander' into feat/llm-expander
+- Merge pull request #564 from dorel14/feat/llm-expander
+- Merge 700c56a3cdf49e88f08bb0c01d042b84d5eaa084 into 48406c5eae45e509a251e79c3abead5e86038326
+- Merge pull request #565 from dorel14/fix/sql-source-safety
+- Merge remote-tracking branch 'origin/dev' into feat/dsm-1-contract
+- Merge pull request #567 from dorel14/feat/dsm-1-contract
+- Merge pull request #569 from dorel14/feat/dsm-2-csv
+- Merge pull request #570 from dorel14/fix/hybrid-rerank-query
+- Merge pull request #571 from dorel14/bench/hybrid-scifact
+- Merge pull request #575 from dorel14/ci/release-force-level
+- Merge pull request #574 from dorel14/fix/vector-column-pickle
+- Merge pull request #576 from dorel14/dev
+- Merge pull request #578 from dorel14/fix/release-skip-subject
+- Merge pull request #579 from dorel14/dev
+
+### Features
+
+- faceted search with drill-down filters
+- metric and bucket aggregations
+- add optional dictionary segmenters for Chinese, Japanese and Korean
+- unified search explanation across lexical, vector, fusion and rerank
+- query expansion in hybrid search
+- add SparseVectorColumn for sparse embeddings
+- facets and aggregations in the FastAPI search endpoint
+- relevance metrics and system comparison
+- fuse sparse (SPLADE) results in HybridSearcher
+- SPLADE vs BM25 benchmark on BEIR SciFact
+- add group and fields options to string queries
+- test rerank_min_score and add --reranker to the hybrid benchmark
+- add opt-in /metrics route
+- add AsyncEmbeddingProvider and AsyncEmbeddingAdapter
+- add delete_by_term and delete_by_query to the batch writers
+- add CachingReranker
+- add ChunkedReranker for long documents
+- wire VectorEngine provider into SearchApplication and add hybrid_search
+- wire PluginEngine into ConfigEngine.build()
+- pass SearcherEngine output to SearchApplication from build()
+- add ConfigEngine.build_api() using APIEngine
+- add query_expansion config block
+- add cache config block for the embedding cache
+- add POST /hybrid-search with per-hit explanation
+- rerank hybrid search from SearchApplication, config and HTTP
+- add LLMExpander based on a callable protocol
+- add secrets masking helpers
+- add capabilities, validate/get/close contract and error codes
+- add the connector registry and whoosh_ng.connectors entry points
+- CSV options, type discovery, checkpoints, separators and get(id)
+
+### Tests
+
+- build the expanded hybrid searcher through its constructor
+- prove one native call and batch_size forwarding
+- PostgreSQL/asyncpg integration tests for the async SQLAlchemy source
+
+### CI/CD
+
+- skip macOS on pull requests and test dev on macOS every evening
+- run the async SQLAlchemy tests against a PostgreSQL service
+- allow forcing the release level with RELEASE_FORCE_LEVEL
+- detect release commits by subject line only
+
+### Code Refactoring
+
+- deprecate the core CacheMiddleware
+- build the reranker terms text with dict.fromkeys
+
+### Performance Improvements
+
+- compare sync and async SQLAlchemy sources on indexing
+- hybrid vs BM25 relevance benchmark on BEIR SciFact
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.1.0)
 
 ## v7.0.1 (2026-12-14)
 **Tag**: `v7.0.1`
@@ -11684,73 +12044,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.0.0...v1.1.0](https://github.com/dorel14/whoosh-ng/compare/v1.0.0...v1.1.0)
 
-### Commits
-
-### Chores
-
-- ✏️ Mise à jour de la version dans le README
-- prepare whoosh-ng 1.0.0
-- bump version to 1.0.1
-- 🔄 Update project dependencies
-- apply pre-commit fixes
-- apply pre-commit fixes
-- v1.1.0
-
-### Other
-
-- Potential fix for code scanning alert no. 1: Workflow does not contain permissions
-- Potential fix for code scanning alert no. 1: Workflow does not contain permissions
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge pull request #5 from dorel14/alert-autofix-1
-- Merge branch 'master' into dev
-- Potential fix for pull request finding 'CodeQL / Workflow does not contain permissions'
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge 3d0187143ec5a2a4e19f62d26a622d2c53efc2c7 into 68e67aaefb0d48f136d53576e00f10d68f77f15a
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge 4473223d510f0cde2d30ca638d284f23dc467b14 into 68e67aaefb0d48f136d53576e00f10d68f77f15a
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge pull request #6 from dorel14/dev
-
-### Features
-
-- ✨ Ajout de la validation de l'intégrité des segments
-- ✨ Ajout d'un wrapper Asyncio pour la gestion asynchrone des écritures
-- ✨ Isolation des espaces de stockage temporaires pour les écrivains concurrents
-- ✨ Ajout de la normalisation des boosts pour les sous-requêtes
-- ✨ Ajout d'un module de reporting pour les résultats de benchmark
-- ✨ Ajout d'un backend LMDB et d'un support d'autocomplétion
-- ✨ Implement segment writing and merging policies
-- refonte du système de benchmarks avec nouvelles spécifications
-- ✨ add type hints for `supports_block_quality` methods
-
-### Bug Fixes
-
-- 🐛 Ajout d'un type d'ignore pour l'appel de la requête
-- 🐛 Amélioration des benchmarks avec un échauffement et ajustement des seuils d'alerte
-- 🐛 corriger l'initialisation de l'objet dans `__new__`
-
-### Code Refactoring
-
-- improve _posting_size estimation, fix benchmark CLI, update mypy target to 3.12
-
-### Build System
-
-- supprimer les dépendances obsolètes de la section models
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.1.0)
-
-## v1.0.0 (2026-07-12)
-**Tag**: `v1.0.0`
-
-## v1.0.0 (2026-07-12)
-
-_This release is published under the BSD-2-Clause License._
-
-- Initial Release
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.0.0)
 
 
 ## DOCUMENT: Core Concepts
@@ -12798,7 +13093,7 @@ directory that comes from an untrusted source.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11 to 3.14
 - No mandatory dependencies (pure Python)
 - Optional extras for advanced features
 
@@ -12835,8 +13130,8 @@ pip install "whoosh-ng[models,vector,embeddings,api]"
 ## Development install
 
 ```bash
-git clone https://github.com/your-org/whoosh-NG.git
-cd whoosh-NG
+git clone https://github.com/dorel14/whoosh-ng.git
+cd whoosh-ng
 uv sync --extra dev
 ```
 
@@ -13794,14 +14089,14 @@ with ix.searcher() as s:
 ## With Plugins
 
 ```bash
-pip install whoosh-ng[vector,autocomplete,api]
+pip install "whoosh-ng[vector,api]"
 ```
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
 
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
 
 ## Data Sources
@@ -13812,17 +14107,21 @@ pip install whoosh-ng
 
 ```python
 import sqlite3
-from whoosh_modern.data_sources import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.views import SearchView
 
-# Use existing benchmark data
-conn = sqlite3.connect("benchmark/benchmark_data.db")
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+conn.execute("INSERT INTO articles VALUES (1, 'Hello', 'hello world')")
+conn.commit()
+
 source = SQLSource(
     connection=conn,
-    query="SELECT * FROM reuters_articles",
+    query="SELECT * FROM articles",
+    allow_free_query=True,  # the free-text query policy must be explicit
 )
 
-view = SearchView(name="reuters", source=source)
+view = SearchView(name="articles", source=source)
 ix = view.build("indexdir")
 ```
 
@@ -17058,34 +17357,31 @@ with ix.searcher() as s:
 
 # Plugin Development
 
-Complete guide to building, registering, and testing custom Whoosh-NG plugins.
+Guide to building, registering, and testing custom Whoosh-NG plugins.
 
 ## 1. Plugin Base Class
 
-All plugins inherit from `whoosh.plugins.base.Plugin`:
+All plugins inherit from `whoosh.plugins.manager.Plugin`:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
 class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    depends_on = []  # Other plugins this requires
-    conflicts_with = []  # Plugins that conflict
-    priority = 0  # Load order (higher = later)
-    middleware = []  # List of middleware class names
+    depends_on = []       # Other plugins this requires (declarative)
+    conflicts_with = []   # Plugins that conflict (see detect_conflicts)
+    middleware = []       # Dotted paths of middleware classes
 
     def register(self, manager):
-        """Called when plugin is loaded. Register your handlers here."""
-        manager.register("my_handler", MyHandler())
+        """Called when the plugin is registered. Register your providers here."""
+        manager.register_datasource("my_source", object())
 
     def register_hooks(self):
-        """Register hooks using hookimpl decorator."""
+        """Register hooks using the hookimpl decorator."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
-            # Hook logic here
             pass
 
         register_hook("on_search", hookimpl(on_search))
@@ -17098,8 +17394,8 @@ class MyPlugin(Plugin):
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MyPlugin())
 ```
 
 ### Auto-Discovery via Entry Points
@@ -17114,20 +17410,21 @@ name = "whoosh-ng-my-plugin"
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
-Auto-load all registered plugins:
+Auto-load all installed plugins:
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Uses 'whoosh.plugins' group by default
+PluginManager.load_plugins()  # Scans 'whoosh_ng.plugins' and the deprecated legacy groups
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Provider Plugin Example
 
-A provider plugin registers a new implementation for a registry:
+A provider plugin registers a new implementation in a registry:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
 class MyVectorProvider:
@@ -17140,125 +17437,72 @@ class MyVectorPlugin(Plugin):
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("my_vector", MyVectorProvider(), self.name)
 ```
 
-## 4. Creating a Custom Field Type
+## 4. Testing Your Plugin
 
 ```python
-from whoosh.fields import FieldType, TEXT
-from whoosh.formats import Postings
-
-class TagField(FieldType):
-    scorable = True
-    stored = True
-    indexed = True
-    format = Postings()
-
-    def __init__(self, stored=True, scorable=True):
-        super().__init__(format=Postings(), analyzer=None,
-                        scorable=scorable, stored=stored)
-```
-
-## 5. Testing Your Plugin
-
-```python
-import pytest
 from whoosh.plugins.manager import PluginManager
-from whoosh.registry.base import Registry
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    assert "my_plugin" in manager.list_plugins()
+    assert "my_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        """Test that entry point loading works."""
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Other(MyPlugin):
+        name = "other"
+        conflicts_with = ["my_plugin"]
 
-    def test_conflict_detection(self):
-        plugin1 = MyPlugin()
-        plugin2 = ConflictingPlugin()
-        manager = PluginManager()
-        manager.register(plugin1)
-        assert manager.detect_conflicts("my_plugin", "conflicting_plugin")
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    manager.register(Other())
+    assert manager.detect_conflicts("other", "my_plugin")
 ```
 
-## 6. Async Plugin Methods
+## 5. Async `register()`
 
-Plugins support async methods:
+`register()` may be a coroutine function; the manager runs it to completion:
 
 ```python
-from whoosh.plugins.base import Plugin
-from typing import Awaitable
-
 class AsyncPlugin(Plugin):
     name = "async_plugin"
     version = "1.0.0"
 
     async def register(self, manager):
-        # Async initialization
-        await some_async_setup()
-
-    def register_hooks(self):
-        from whoosh.hooks import hookimpl
-
-        @hookimpl
-        async def on_search(request, response):
-            # Async hook
-            await log_search_async(request)
+        ...  # async initialisation
 ```
 
-## 7. Plugin Manager API
+## 6. Plugin Manager API
 
 ```python
-from whoosh.plugins.manager import PluginManager
-
 manager = PluginManager()
-
-# Register a plugin instance
 manager.register(MyPlugin())
 
-# Enable/disable
-manager.enable("my_plugin")
 manager.disable("my_plugin")
+manager.enable("my_plugin")
 
-# Check status
 manager.list_plugins()   # All registered
 manager.list_enabled()   # Enabled plugins
-
-# Get plugin
 plugin = manager.get("my_plugin")
-
-# Version checking
 manager.validate_version("my_plugin", "1.0.0")
 ```
 
-## 8. Built-in Plugins
+## 7. Built-in Plugins
 
-Whoosh-NG includes several built-in plugins:
-
-- `whoosh_modern.vector` - Vector similarity search (NumPy provider)
-- `whoosh_modern.autocomplete` - Inverted index autocomplete
-- `whoosh_fastapi` - FastAPI REST endpoints
-
-Load them:
+Whoosh-NG ships five plugins, all declared in the `whoosh_ng.plugins` group: `whoosh_vector` (NumPy provider), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` and `whoosh_observability` (Prometheus middleware). The last three are thin wrappers in `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
 
 PluginManager.load_plugins()  # Auto-loads entry points
 # Or manually:
+from whoosh_modern.vector.plugin import VectorPlugin
+
 manager = PluginManager()
 manager.register(VectorPlugin())
-manager.register(AutocompletePlugin())
 ```
 
 
@@ -18995,6 +19239,54 @@ A destination implements the streaming `BackupDestination` protocol (`open_write
 All derive from `BackupError`: `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
 
 
+## DOCUMENT: Benchmarks Performance
+
+# Performance Benchmarks
+
+How fast is whoosh-NG compared with the original Whoosh 2.7? This page describes a reproducible campaign that runs the same workloads under both engines. Results are pending: they must be measured on an idle machine, and no figure is published here until then.
+
+> **Script:** `benchmark/perf_campaign.py` (runner: `benchmark/run_perf_campaign.py`)
+
+:::note
+Results pending: to be measured on an idle machine. Timings taken on a busy machine are not meaningful, so none are listed.
+:::
+
+## What is measured
+
+The workloads only use the API common to Whoosh 2.7 and the whoosh-NG core (`create_in`, `add_document`, `commit`, `searcher.search`, `QueryParser`, `whoosh.sorting`), so the same file runs under both.
+
+| Measure | Detail |
+|---|---|
+| Indexing throughput | docs/s on a deterministic synthetic dataset, one commit and 10 commits |
+| Commit time | time spent in `commit()` |
+| Optimize time | `optimize()` after the batched commits |
+| Search latency | P50 / P95 / P99 over 100 fixed queries per family: term, multi-term, phrase, prefix, wildcard, facets, sorting |
+| Index size | on disk, before and after optimize |
+| Peak memory | peak working set of a fresh process (psutil) |
+
+Each measure has a warm-up, then several timed runs; the report gives the median and the min / max spread. whoosh-NG-only extras (`BatchIndexWriter`, analyzer cache, stemmer cache) are reported in a separate section.
+
+## Consistency checks
+
+The runner asserts that both engines index the same number of documents and return the same hit counts for every checked query, and lists any mismatch.
+
+## Reproduce
+
+Both packages are named `whoosh`, so each engine runs in its own interpreter. The runner uses your whoosh-NG environment and creates an isolated venv with Whoosh 2.7.4 (needs `uv`).
+
+```bash
+python benchmark/run_perf_campaign.py --sizes 20000,50000 --runs 5 --runs-large 3
+```
+
+It writes `perf_campaign_<engine>_<date>.json` and `perf_campaign_compare_<date>.md` in `benchmark/results/`. To run one engine only: `python benchmark/perf_campaign.py --sizes 20000 --runs 5`.
+
+## Caveats
+
+- Single machine, pure Python, one process: results show orders of magnitude, not guarantees.
+- Synthetic text (Zipf word frequencies); real corpora behave differently.
+- Close other programs before measuring.
+
+
 ## DOCUMENT: Benchmarks Relevance
 
 # Relevance Benchmarks
@@ -19029,7 +19321,7 @@ Reading the table:
 - Hybrid weighted fusion is the best method here: +0.067 nDCG@10 over BM25, and it loses on only 19 queries out of 300. The interval excludes zero.
 - Dense alone is nearly as good on nDCG@10 but loses more queries (50). Hybrid weighted keeps BM25's exact matches and adds the semantic ones.
 - RRF has the best recall@100 (0.965) but a lower nDCG@10 than weighted fusion on this dataset.
-- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU (the same with libembedding-ng and fastembed). Reranking BM25 candidates alone helps more: on a 20-query sample, `bge-reranker-base` raised BM25's nDCG@10 from 0.70 to 0.80. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
+- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
 - SPLADE rows are copied from `benchmark/results/sparse_scifact.json` (a separate run, same machine and queries, BM25 identical to the figure above). They have no per-query data here, so no interval. See [Sparse retrieval](sparse-retrieval.md).
 
 Latency includes the query encoding and, for the last method, the reranking. Models were loaded before timing starts.
@@ -23803,7 +24095,6 @@ For search quality figures, see [Relevance Benchmarks](./benchmarks-relevance.md
 # Plugin System
 
 Module: `whoosh.plugins.manager`
-Version: 2.0.0
 
 Whoosh-NG's plugin architecture enables external packages to extend the core indexing, search, and analysis pipeline. Plugins are discovered via Python [entry points](https://docs.python.org/3/library/importlib.metadata.html#entry-points) declared in `pyproject.toml` and managed by the `PluginManager`.
 
@@ -23889,16 +24180,17 @@ A dataclass describing plugin metadata:
 | `name`        | `str`             | Unique plugin name                     |
 | `version`     | `str`             | SemVer version string                  |
 | `depends_on`  | `list[str]`       | Names of required plugins              |
-| `priority`    | `int`             | Load ordering priority (higher = later)|
+| `priority`    | `int`             | Declared priority (informational: the middleware chain follows registration order) |
 | `middleware`  | `list[str]`       | Dotted paths to middleware classes     |
 
 ## Entry Point Groups
 
-The `PluginManager` discovers plugins from these standard entry-point groups:
+The `PluginManager` discovers plugins from the canonical group `whoosh_ng.plugins`, and still scans the legacy groups below. A legacy group that contains entries emits a `DeprecationWarning`: declare your plugins under `whoosh_ng.plugins`.
 
 | Group                | Purpose                              |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | General plugins                      |
+| `whoosh_ng.plugins`  | Canonical group (all plugin types)   |
+| `whoosh.plugins` (legacy) | General plugins                 |
 | `whoosh.datasources` | Data source providers                |
 | `whoosh.vector.providers` | Vector similarity providers     |
 | `whoosh.middlewares` | Middleware classes                    |
@@ -23941,7 +24233,7 @@ In your `pyproject.toml`:
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -23959,14 +24251,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-discovers all entry points
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Check the registry
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Manual Registration (No Entry Point)
@@ -23995,7 +24287,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Activate a plugin
 manager.disable("my_vector")   # Deactivate a plugin
@@ -24026,7 +24318,7 @@ Load all plugins from entry-point groups. If `group` is `None`, loads from all s
 
 ### `PluginManager.register(plugin)`
 
-Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. Supports async `register()` via `asyncio`.
+Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. An async `register()` is also supported.
 
 ### `PluginManager.get_middleware_chain()`
 
@@ -24062,10 +24354,10 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 
 | Plugin            | Module                  | Entry-point Group       |
 |-------------------|-------------------------|-------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Best Practices
@@ -24095,8 +24387,8 @@ Whoosh-NG uses a plugin architecture to keep the core lightweight while enabling
 
 ```text
 PluginManager
-    ├── load_plugins()     # Auto-discover from entry points
-    ├── register(name, plugin)  # Manual registration
+    ├── load_plugins()     # Auto-discover from entry points (classmethod)
+    ├── register(plugin)   # Manual registration of a Plugin instance
     ├── enable(name)       # Enable a plugin
     ├── disable(name)      # Disable a plugin
     ├── get(name)          # Retrieve a plugin
@@ -24105,46 +24397,44 @@ PluginManager
 
 ## Built-in Plugins
 
-| Plugin | Package | Description |
+| Plugin name | Package | Description |
 |--------|---------|-------------|
-| whoosh-ng-vector | `whoosh_modern.vector` | Vector search providers (NumPy, HNSW, Faiss) |
-| whoosh-ng-autocomplete | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
-| whoosh-ng-fastapi | `whoosh_fastapi` | FastAPI app factory |
-| whoosh-ng-observability | `whoosh_observability` | Prometheus metrics |
-| whoosh-ng-admin | `whoosh_admin` | Admin UI |
+| `whoosh_vector` | `whoosh_modern.vector` | Registers the NumPy vector provider (HNSW and Faiss are separate providers) |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
+| `whoosh_fastapi` | `whoosh_fastapi` | FastAPI app factory |
+| `whoosh_observability` | `whoosh.middleware.metrics` | Prometheus middleware |
+| `whoosh_admin` | `whoosh_admin` | Admin UI |
+
+All five are declared under the `whoosh_ng.plugins` entry-point group; the FastAPI, admin and observability wrappers live in `whoosh_modern.api_plugins`.
 
 ## Creating a Plugin
 
-Every plugin is a subclass of `BasePlugin`:
+Every plugin is a subclass of `whoosh.plugins.manager.Plugin`. It sets `name` and `version` and implements `register()`:
 
 ```python
-from whoosh.plugins.base import BasePlugin
+from whoosh.plugins.manager import Plugin, PluginManager
 
-class MyPlugin(BasePlugin):
+class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    dependencies = []
+    depends_on: list[str] = []      # declarative, not resolved by the manager
+    conflicts_with: list[str] = []  # used by detect_conflicts()
+    middleware: list[str] = []      # dotted paths, see get_middleware_chain()
 
-    def setup(self, registry):
-        """Called when the plugin is enabled."""
-        registry.register("my_provider", MyProvider())
+    @classmethod
+    def is_available(cls) -> bool:
+        """Return False to skip the plugin when an optional extra is missing."""
+        return True
 
-    def teardown(self, registry):
-        """Called when the plugin is disabled."""
-        registry.unregister("my_provider")
+    def register(self, manager: PluginManager) -> None:
+        """Called once when the plugin is registered."""
+        manager.register_vector_provider("my_provider", object())
 
-    def middleware(self):
-        """Return middleware to inject into the pipeline."""
-        return [MyMiddleware()]
-
-    def on_startup(self):
-        """Called once at application startup."""
-        pass
-
-    def on_shutdown(self):
-        """Called once at application shutdown."""
-        pass
+    def register_hooks(self) -> None:
+        """Optional: register event hooks."""
 ```
+
+There is no `setup()` / `teardown()` / `on_startup()` lifecycle: everything happens in `register()` and `register_hooks()`.
 
 ## Plugin Registration
 
@@ -24155,92 +24445,52 @@ class MyPlugin(BasePlugin):
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
+`PluginManager.load_plugins()` also scans the legacy `whoosh.*` groups, with a `DeprecationWarning`. See the [Plugin System Guide](plugins-advanced.md).
+
 ### Programmatic
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register("my_plugin", plugin)
-PluginManager.enable("my_plugin")
+manager = PluginManager()
+manager.register(MyPlugin())   # calls register() then register_hooks()
+manager.disable("my_plugin")
+manager.enable("my_plugin")
 ```
 
 ## Plugin Lifecycle
 
+```text
+entry point discovered -> is_available() -> register(manager) -> register_hooks()
 ```
-register() -> setup() -> enable() -> middleware hooks -> teardown() -> disable()
-```
+
+`enable()` and `disable()` only toggle the name in `list_enabled()`; a plugin is enabled as soon as it is registered.
 
 ## Plugin Dependencies
 
-Plugins can declare dependencies on other plugins:
+Plugins can declare `depends_on` and `conflicts_with`:
 
 ```python
-class VectorPlugin(BasePlugin):
-    name = "vector"
+class MyPlugin(Plugin):
+    name = "my_plugin"
     version = "1.0.0"
-    dependencies = ["metrics"]  # Requires metrics plugin
+    depends_on = ["whoosh_vector"]
+    conflicts_with = ["other_plugin"]
 ```
 
-The `PluginManager` resolves dependency order and detects conflicts.
-
-## Example: Vector Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-from whoosh.vector.base import VectorProvider, VectorField
-from whoosh.vector.numpy_provider import NumpyProvider
-
-class VectorPlugin(BasePlugin):
-    name = "vector"
-    version = "1.0.0"
-    dependencies = []
-
-    def setup(self, registry):
-        provider = NumpyProvider()
-        registry.register("numpy", provider, owner="vector")
-
-    def middleware(self):
-        from whoosh.middleware import MetricsMiddleware
-        return [MetricsMiddleware()]
-
-    def on_startup(self):
-        print("Vector plugin loaded")
-```
-
-## Example: FastAPI Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-
-class FastAPIPlugin(BasePlugin):
-    name = "fastapi"
-    version = "1.0.0"
-
-    def setup(self, registry):
-        self.app = None
-
-    def create_app(self, index, **kwargs):
-        from whoosh_fastapi import create_app
-        self.app = create_app(index=index, **kwargs)
-        return self.app
-
-    def middleware(self):
-        from whoosh.middleware import CacheMiddleware
-        return [CacheMiddleware()]
-```
+`PluginManager.detect_conflicts(a, b)` and `validate_version(name, required)` are helpers you call yourself. The manager registers plugins in discovery order and does not reorder them from `depends_on`.
 
 ## Best Practices
 
 1. **Keep plugins small**: One plugin, one responsibility
-2. **Declare dependencies**: Help PluginManager resolve load order
+2. **Declare dependencies**: `depends_on` documents what your plugin needs
 3. **Handle conflicts**: Check for existing registrations before adding
-4. **Clean up**: Implement `teardown()` to remove registries and middleware
+4. **Optional extras**: Override `is_available()` so discovery skips the plugin when the extra is missing
 5. **Version your plugin**: Semver for compatibility checking
 
-## Modern Plugin System (Whoosh-NG 2.0)
+## Plugin System Guide
 
-Whoosh-NG 2.0 introduces an enhanced `PluginManager` with registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
+The `PluginManager` has registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
 
 
 ## DOCUMENT: Provider Integration
@@ -27258,7 +27508,7 @@ Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-n
 
 # API Stability and Deprecation Policy
 
-Whoosh-NG follows [semantic versioning](https://semver.org). The next major release is **6.0.0**. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
+Whoosh-NG follows [semantic versioning](https://semver.org). Removals only happen in a major release. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
 
 ## Tiers
 
@@ -33158,57 +33408,15 @@ schema = Schema(
 
 # API Plugins
 
-Système de plugins, registres de providers et discovery.
+Système de plugins et registres de providers. Voir [Plugins](../modern/plugins.md) et le [Guide Système de Plugins](../modern/plugins-advanced.md) pour l'usage.
 
-## PluginManager
-
-```python
-class whoosh.plugins.manager.PluginManager
-```
-
-Point d'entrée unique pour gérer tous les plugins.
-
-### Méthodes
-
-| Méthode | Description |
-|---------|-------------|
-| `PluginManager.load_plugins()` | Auto-découvre et charge les entry points |
-| `PluginManager.register(name, plugin)` | Enregistre un plugin |
-| `PluginManager.enable(name)` | Active un plugin |
-| `PluginManager.disable(name)` | Désactive un plugin |
-| `PluginManager.get(name)` | Retourne le plugin par nom |
-| `PluginManager.list_plugins()` | Liste des plugins enregistrés |
-
-**Exemple:**
-```python
-from whoosh.plugins.manager import PluginManager
-
-# Programmatique
-PluginManager.register("mon_plugin", MonPlugin())
-PluginManager.enable("mon_plugin")
-
-# Entry points (dans pyproject.toml)
-# [project.entry-points."whoosh_ng.plugins"]
-# mon_plugin = "mon_package.plugin:MonPlugin"
-PluginManager.load_plugins()
-```
-
-## BasePlugin
+## Plugin
 
 ```python
-class whoosh.plugins.base.BasePlugin
+class whoosh.plugins.manager.Plugin(ABC)
 ```
 
-Classe de base pour tous les plugins.
-
-### Méthodes à implémenter
-
-| Méthode | Appelée quand |
-|---------|---------------|
-| `setup(registry)` | Plugin activé |
-| `teardown(registry)` | Plugin désactivé |
-| `on_startup()` | Démarrage application |
-| `on_shutdown()` | Arrêt application |
+Classe de base de tous les plugins. Bases spécialisées : `AnalyzerPlugin` et `QueryRewritePlugin` (`rewrite(query, searcher)`).
 
 ### Attributs
 
@@ -33216,44 +33424,69 @@ Classe de base pour tous les plugins.
 |----------|-------------|
 | `name` | Nom unique |
 | `version` | Version du plugin |
-| `dependencies` | Liste des noms de plugins requis |
+| `depends_on` | Noms des plugins requis (déclaratif) |
+| `conflicts_with` | Noms des plugins en conflit, lus par `detect_conflicts()` |
+| `priority` | Priorité déclarée (informative) |
+| `middleware` | Chemins pointés des classes de middleware, utilisés par `get_middleware_chain()` |
+
+### Méthodes
+
+| Méthode | Rôle |
+|---------|------|
+| `is_available()` (classmethod) | `False` ignore le plugin (extra manquant) |
+| `register(manager)` | Appelée à l'enregistrement (peut être async) |
+| `register_hooks()` | Enregistre des hooks (optionnel) |
+
+## PluginManager
+
+```python
+class whoosh.plugins.manager.PluginManager
+```
+
+`load_plugins()` est une méthode de classe qui remplit l'instance partagée `PluginManager.default` ; toutes les autres méthodes sont des méthodes d'instance.
+
+| Méthode | Description |
+|---------|-------------|
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins`, plus les anciens groupes `whoosh.*` (dépréciés) |
+| `register(plugin)` | Enregistre une instance de `Plugin` (appelle `register()` puis `register_hooks()`) ; `ValueError` si le nom existe déjà |
+| `enable(name)` / `disable(name)` | Bascule le nom dans `list_enabled()` |
+| `get(name)` | Retourne le plugin, ou lève `KeyError` |
+| `list_plugins()` / `list_enabled()` | Noms des plugins enregistrés / activés |
+| `validate_version(name, required)` | Compare la version du plugin à un minimum |
+| `detect_conflicts(name1, name2)` | `True` si `name1` déclare `conflicts_with` `name2` |
+| `get_middleware_chain()` | Construit une `MiddlewareChain` depuis les chemins `middleware` des plugins |
+| `register_analyzer`, `register_datasource`, `register_vector_provider`, `register_middleware`, `register_embedding`, `register_query_rewriter` | Enregistrements nommés, avec les méthodes `get_*` et `list_*` correspondantes |
+
+```python
+from whoosh.plugins.manager import PluginManager
+
+PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
+```
 
 ## Registre
 
 ```python
-class whoosh.registry.Registry
+class whoosh.registry.base.Registry(name: str = "")
 ```
 
-Registre global pour les providers de tous types.
-
-### Méthodes
+Registre générique.
 
 | Méthode | Description |
 |---------|-------------|
-| `registry.register(name, provider, category)` | Enregistre un provider |
-| `registry.get(name, category)` | Récupère un provider |
-| `registry.unregister(name, category)` | Supprime un provider |
-| `registry.list_providers(category)` | Liste tous les providers d'une catégorie |
+| `register(key, item, owner="")` | Enregistre un élément ; `KeyError` si `key` existe déjà |
+| `get(key)` | Retourne l'élément, ou lève `KeyError` |
+| `unregister(key)` | Supprime un élément (sans erreur s'il est absent) |
+| `list_keys()` | Clés enregistrées |
+| `owner(key)` | Propriétaire noté à l'enregistrement |
 
-**Catégories courantes:**
-- `"vector_provider"`
-- `"autocomplete_provider"`
-- `"storage_provider"`
-- `"middleware"`
-
-## VectorRegistry
+Instances prêtes à l'emploi dans `whoosh.registry` : `StorageRegistry`, `AnalyzerRegistry`, `RankingRegistry`, `SuggestRegistry`, `VectorRegistry`, `AutocompleteRegistry`, `BackendRegistry`.
 
 ```python
 from whoosh.registry import VectorRegistry
 
-VectorRegistry.register("numpy", NumpyProvider(), "mon_app")
-provider = VectorRegistry.get("numpy", "mon_app")
-```
-
-## Exception
-
-```python
-class PluginNotFoundError(Exception)
+VectorRegistry.register("my_vector", object(), "mon_app")
+print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
 
 
@@ -34796,60 +35029,91 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 # Backends
 
 :::caution Expérimental
-`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas (ils passent par `whoosh.filedb.filestore`), et `SQLiteBackend` est incomplet : certaines de ses méthodes lèvent `NotImplementedError`. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
 :::
 
-Whoosh-NG supporte des backends de stockage pluggables via l'architecture Provider. Le backend par défaut stocke les données comme fichiers sur disque, mais vous pouvez utiliser SQLite, PostgreSQL, S3, et plus encore.
+`whoosh.backends` définit une classe abstraite `Backend` et quelques implémentations, enregistrées par nom dans `BackendRegistry`. Elles ne sont pas encore branchées sur `whoosh.index` : pour indexer et rechercher aujourd'hui, utilisez `create_in` / `open_dir`, qui stockent l'index sous forme de fichiers sur disque.
 
 ## Backends intégrés
 
-| Backend | Description |
-|---------|-------------|
-| Fichier (défaut) | Stocke l'index comme fichiers sur disque |
-| SQLite | Stocke l'index dans une base SQLite |
-| Mémoire | Backend en mémoire (tests uniquement) |
+| Nom dans le registre | Classe | Description |
+|---------|-------|-------------|
+| `file` | `FileBackend` | Stocke l'index comme fichiers sur disque (même stockage que `create_in`) |
+| `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
+| `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
+
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 
 ```python
+from whoosh.fields import Schema, TEXT, ID
 from whoosh.index import create_in
 
-# Utilise FileBackend par défaut
+schema = Schema(id=ID(stored=True), body=TEXT)
+
+# create_in stocke l'index sous forme de fichiers, comme FileBackend
 ix = create_in("indexdir", schema)
+```
+
+`FileBackend` enveloppe le même stockage :
+
+```python
+from whoosh.backends import FileBackend
+
+backend = FileBackend("indexdir", readonly=False)
+ix = backend.create(schema)   # ou backend.open() pour un index existant
+print(backend.exists())
 ```
 
 ## Backend SQLite
 
 ```python
 from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
 
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
+backend = SQLiteBackend("index.db")   # un chemin, ou ":memory:"
+ix = backend.create(schema)
 ```
 
-### Avantages
+Étant incomplet, ne l'utilisez pas en production.
 
-- Index en un seul fichier
-- Meilleur pour les charges transactionnelles
-- Sauvegardes plus faciles
-- Supporte les lectures concurrentes
+## Backend personnalisé
 
-## Backend Mémoire
+Créez un backend en dérivant `Backend`. Les méthodes abstraites sont `create(schema)`, `open(schema=None)` et `exists()` ; `startup()` et `shutdown()` sont des hooks async optionnels :
 
 ```python
-from whoosh.backends.memory import MemoryBackend
+from whoosh.backends import Backend
 
-backend = MemoryBackend()  # Utile pour les tests
+class MonBackend(Backend):
+    name = "mon_backend"
+
+    def create(self, schema):
+        """Crée un nouvel index et retourne un Index."""
+        ...
+
+    def open(self, schema=None):
+        """Ouvre un index existant et retourne un Index."""
+        ...
+
+    def exists(self) -> bool:
+        """Indique si un index existe déjà."""
+        ...
+```
+
+## Enregistrer un backend
+
+```python
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("mon_backend", MonBackend, "mon_package")
+print(BackendRegistry.list_keys())
 ```
 
 ## Bonnes pratiques
 
-1. **File backend pour production**: Le plus éprouvé
-2. **SQLite pour déploiement mono-fichier**: Plus facile à déployer
-3. **Mémoire pour les tests**: Rapide, pas de nettoyage nécessaire
-4. **Fichiers composés**: Activez pour réduire le nombre de fichiers
-5. **Stratégie de sauvegarde**: File = copier le répertoire; SQLite = copier le fichier
+1. **Stockage fichier pour la production** : le seul chemin branché sur `whoosh.index`
+2. **Considérez `whoosh.backends` comme un aperçu** : épinglez la version mineure si vous l'expérimentez
+3. **Stratégie de sauvegarde** : copiez le répertoire d'index quand aucun writer n'est actif
 
 
 ## DOCUMENT (FR): Batch
@@ -34983,6 +35247,452 @@ otherwise the number of segments will tend to increase forever!
 # Historique des modifications
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
+
+## v7.1.0 (2026-12-20)
+**Tag**: `v7.1.0`
+
+## v7.1.0 (2026-12-20)
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- Blank lines no longer yield empty documents. ([`38d51da`](https://github.com/dorel14/whoosh-ng/commit/38d51dab0330be9355983a3d0c30c6c088276173))
+
+- **api**: Bound faceted searches by the timeout and harden aggregation input ([`2a60eb1`](https://github.com/dorel14/whoosh-ng/commit/2a60eb1be50330752cd4bb5bfebc32111681b57b))
+
+- **api**: Reject non-object aggs and infinite histogram intervals ([`300c4de`](https://github.com/dorel14/whoosh-ng/commit/300c4defd601f948a15dbbcc1be34291eba54f92))
+
+- **benchmark**: Guard empty SPLADE results and judgment-less queries; sync indexing costs ([`246a1d6`](https://github.com/dorel14/whoosh-ng/commit/246a1d6acaf3c210e6e8254be31c5e7ac06c6c81))
+
+- **columns**: Keep every invalid sparse value a SparseVectorError ([`92ded9e`](https://github.com/dorel14/whoosh-ng/commit/92ded9ea3e897cf3b59913667a3c25f4fc6fd740))
+
+- **config**: Address review findings on engine wiring ([`8bbdf7e`](https://github.com/dorel14/whoosh-ng/commit/8bbdf7e7d923cb3e7bba58ee813bf5128183d5b4))
+
+- **config**: Apply the configured fields and dictionary stem overrides ([`7720cc3`](https://github.com/dorel14/whoosh-ng/commit/7720cc36a51aad5c7e5993786d49d454c8d1dcf5))
+
+- **config**: Open SQL connection strings and mask config secrets ([`8f438bf`](https://github.com/dorel14/whoosh-ng/commit/8f438bfc11dbb4429770b60af1a6b2c599893ee3))
+
+- **data_sources**: Allowlist SQL identifiers and mask secrets ([`46babce`](https://github.com/dorel14/whoosh-ng/commit/46babce879b347c6d5dd7c7fbca1fc87eb4a2076))
+
+- **data_sources**: Close only the connections a SQLSource opened ([`e67a306`](https://github.com/dorel14/whoosh-ng/commit/e67a306452b29be7ab001b2b8b863f51e6ef39ab))
+
+- **data_sources**: Name the right parameter and wrap factory import errors ([`565cebc`](https://github.com/dorel14/whoosh-ng/commit/565cebc3b351f32c88441b7ab412827c02ac0772))
+
+- **evaluation**: Load_qrels now reads BEIR 3-column qrels files and skips ([`afb42ae`](https://github.com/dorel14/whoosh-ng/commit/afb42ae3f0c8c7f433fc5d8d32e2bd7afc3f0781))
+
+- **evaluation**: Only skip a recognised BEIR header line in load_qrels ([`7927774`](https://github.com/dorel14/whoosh-ng/commit/79277748c87964fdcac0571f4204460c71f2494e))
+
+- **facets**: Address review of faceted search ([`32accbe`](https://github.com/dorel14/whoosh-ng/commit/32accbe8bd13a82253858b441e07c9f094c048af))
+
+- **facets**: JSON scores, QueryFacet errors and facet maptypes ([`3501c8d`](https://github.com/dorel14/whoosh-ng/commit/3501c8d1bfb2c0431b091961fde756cef9870cdf))
+
+- **fastapi**: Stop timed-out hybrid searches and keep stale vector hits ([`c81d2f3`](https://github.com/dorel14/whoosh-ng/commit/c81d2f308041a46daeff08559cd8f62afb2d1819))
+
+- **hybrid**: Give the reranker the query text, not the query syntax ([`e764394`](https://github.com/dorel14/whoosh-ng/commit/e76439485e1bf54f0089223c45557a1ad31c0152))
+
+- **index**: Re-read the TOC when a concurrent commit deleted it ([`e8cf62b`](https://github.com/dorel14/whoosh-ng/commit/e8cf62b09d6f8346c792f37a146b9820b2350610))
+
+- **query-expansion**: Harden LLMExpander prompt, parsing and timeouts ([`e27da11`](https://github.com/dorel14/whoosh-ng/commit/e27da11ac129b8795d85c7f1a8dc6cdaa5a97145))
+
+- **query-expansion**: Keep the finalizer annotation valid on older pyright ([`b30f716`](https://github.com/dorel14/whoosh-ng/commit/b30f7168c4bda57fbdc342b027032dba230acf55))
+
+- **query-expansion**: Let calls in flight finish when LLMExpander closes ([`bcb53db`](https://github.com/dorel14/whoosh-ng/commit/bcb53dbcb670df7b776fc950be65dc975193aeef))
+
+- **query-expansion**: Shut down the LLMExpander worker pool ([`b6de94c`](https://github.com/dorel14/whoosh-ng/commit/b6de94c1ff4b4c9ce66a2c1dbfa8fef2b73ae5a7))
+
+- **reranking**: Collision-free cache keys and tolerant cache reads ([`7769e88`](https://github.com/dorel14/whoosh-ng/commit/7769e88e2af7c2b8ab17ced71b4fd1ed9cbfbbc3))
+
+- **reranking**: Narrow optional backend methods without callable() ([`62e7f17`](https://github.com/dorel14/whoosh-ng/commit/62e7f17e79c7ce2f09f7965c47afbc2180feb159))
+
+- **reranking**: Silence pyright warning in CachingReranker ([`010383e`](https://github.com/dorel14/whoosh-ng/commit/010383eedc9b5d16e18ad4bf4e33c0857223ccc7))
+
+- **reranking**: Type the cached values in CachingReranker ([`0dba94a`](https://github.com/dorel14/whoosh-ng/commit/0dba94a591c91a9080a8354a3bb96c846473ef61))
+
+- **schema**: Compare more analyzer settings that change indexed terms ([`fd7d001`](https://github.com/dorel14/whoosh-ng/commit/fd7d001da714109b16882a4881c54b7fb2accc5e))
+
+- **schema**: Detect analyzer-only changes when comparing schemas ([`6167378`](https://github.com/dorel14/whoosh-ng/commit/61673785eeb0fca2ecec6e01a77696b593990baf))
+
+- **schema**: Infer float NUMERIC for columns with fractional values ([`af2f6ed`](https://github.com/dorel14/whoosh-ng/commit/af2f6ed75c272eb4b7382dcbbcf5a14a19a2388e))
+
+- **schema**: Silence the numtype type warning on float NUMERIC fields ([`14d43a5`](https://github.com/dorel14/whoosh-ng/commit/14d43a5ac522e5ce6c7f17f1790ff336d6366755))
+
+- **search**: Reject non-searchable and empty search fields ([`8680a1b`](https://github.com/dorel14/whoosh-ng/commit/8680a1bbbbc074bf08d6a08331e21783eefb2d6e))
+
+- **search**: Render a reranked document cut by the limit ([`1fe758b`](https://github.com/dorel14/whoosh-ng/commit/1fe758b41e4a6ea1004a2d2505fc3ce303b1d6db))
+
+- **studio**: Escape-safe aria labels, combobox ARIA and keyboard fixes ([`809cdf5`](https://github.com/dorel14/whoosh-ng/commit/809cdf5eae0b97c63ef5d6aa394d1248d19271c6))
+
+- **vector**: Refuse an unknown dtype when unpickling a VectorColumn ([`4067708`](https://github.com/dorel14/whoosh-ng/commit/4067708c9db19ced425630345a241fabf340937a))
+
+- **vector**: Reopen indexes with a VECTOR field under the safe unpickler ([`20df4a7`](https://github.com/dorel14/whoosh-ng/commit/20df4a783ea584d4d1b3e9d7a79a382b029f3fa8))
+
+- **views**: Drop old segments on rebuild and serialise application builds ([`54de495`](https://github.com/dorel14/whoosh-ng/commit/54de4954341dc764519c2ddb0c4b4d726e593a91))
+
+- **views**: Replace the index content on a full build or reindex ([`d3c3851`](https://github.com/dorel14/whoosh-ng/commit/d3c3851821ec4ce38d06b9929a9b432c9ac4b5b8))
+
+### Documentation
+
+- Add the async SQLAlchemy source page (EN and FR) ([`4827dda`](https://github.com/dorel14/whoosh-ng/commit/4827ddaaf2f46bd6989e2855843025065ccd6d83))
+
+- Auto-update llms context files [skip ci] ([`1a56652`](https://github.com/dorel14/whoosh-ng/commit/1a566520ba5ade36e3f782231c444cca879ab2cc))
+
+- Auto-update llms context files [skip ci] ([`077343a`](https://github.com/dorel14/whoosh-ng/commit/077343a0b6969a78251965ed02ff07718d9ac026))
+
+- Auto-update llms context files [skip ci] ([`b800b02`](https://github.com/dorel14/whoosh-ng/commit/b800b02e8f237d063af78db3a9b537831a5405e8))
+
+- Auto-update llms context files [skip ci] ([`ff327c4`](https://github.com/dorel14/whoosh-ng/commit/ff327c4b150d47c66643abd1c63a702dd8c7d299))
+
+- Auto-update llms context files [skip ci] ([`a16cf2d`](https://github.com/dorel14/whoosh-ng/commit/a16cf2d01429ad1e7e6617c6b4a5b5343d8c2492))
+
+- Auto-update llms context files [skip ci] ([`a1fb9e4`](https://github.com/dorel14/whoosh-ng/commit/a1fb9e491aee2ff2817e60c2d1452a2f830a4898))
+
+- Auto-update llms context files [skip ci] ([`48406c5`](https://github.com/dorel14/whoosh-ng/commit/48406c5eae45e509a251e79c3abead5e86038326))
+
+- Auto-update llms context files [skip ci] ([`6aedc6f`](https://github.com/dorel14/whoosh-ng/commit/6aedc6f332c9d7a91011504ff70fe8fa6f171b80))
+
+- Auto-update llms context files [skip ci] ([`0d44823`](https://github.com/dorel14/whoosh-ng/commit/0d448234a57eacd10d4355075bb1e2bdd4611e3f))
+
+- Auto-update llms context files [skip ci] ([`e648d0d`](https://github.com/dorel14/whoosh-ng/commit/e648d0dff3732eee2eb923c32fd5181ef9c98b4e))
+
+- Auto-update llms context files [skip ci] ([`9fa07b1`](https://github.com/dorel14/whoosh-ng/commit/9fa07b1b51936f792e3c1183f44789c69cb57e98))
+
+- Auto-update llms context files [skip ci] ([`19fedff`](https://github.com/dorel14/whoosh-ng/commit/19fedff2da2eb2e7f7a628b0ae7ce7e79e6bf7a5))
+
+- Auto-update llms context files [skip ci] ([`211ad06`](https://github.com/dorel14/whoosh-ng/commit/211ad06d093119de4f7b2c2e7de7c6123e9fd3a9))
+
+- Auto-update llms context files [skip ci] ([`e3875d1`](https://github.com/dorel14/whoosh-ng/commit/e3875d1c3cc0ffd4c0239ad13b718db23c768540))
+
+- Auto-update llms context files [skip ci] ([`286fe57`](https://github.com/dorel14/whoosh-ng/commit/286fe5769d1472ce0863d2a0aa88cd7b1b12a4ed))
+
+- Auto-update llms context files [skip ci] ([`1ea706a`](https://github.com/dorel14/whoosh-ng/commit/1ea706a971cc0ab060262e67f19d660adf4bd878))
+
+- Auto-update llms context files [skip ci] ([`34b55c3`](https://github.com/dorel14/whoosh-ng/commit/34b55c355deb32632a1c10eb216d658a4b0a9774))
+
+- Auto-update llms context files [skip ci] ([`eaa997d`](https://github.com/dorel14/whoosh-ng/commit/eaa997d3620b5859f2cc3f1cebdd8c622c060d94))
+
+- Auto-update llms context files [skip ci] ([`60b46eb`](https://github.com/dorel14/whoosh-ng/commit/60b46ebd6cc810124d9d93b40e6eda0b83e9a0e3))
+
+- Auto-update llms context files [skip ci] ([`9da907f`](https://github.com/dorel14/whoosh-ng/commit/9da907f4b7c141a61dea3b53321d43f4a0ff5634))
+
+- Auto-update llms context files [skip ci] ([`f92029e`](https://github.com/dorel14/whoosh-ng/commit/f92029ebe7a4f60452d46ed782b71bc422a864f8))
+
+- Auto-update llms context files [skip ci] ([`c5774b8`](https://github.com/dorel14/whoosh-ng/commit/c5774b8bdd67475b8c14185b109f7df943ea4a88))
+
+- Fix alpha meaning in the French hybrid example ([`d8e1ed1`](https://github.com/dorel14/whoosh-ng/commit/d8e1ed1fbbe2f91f1a75b90abb81c815e29f2613))
+
+- Update changelog and API docs [skip ci] ([`926de50`](https://github.com/dorel14/whoosh-ng/commit/926de505facec64e62317a4176616453783f8fd4))
+
+- **config**: Add migration note for indexes built from config fields ([`32db175`](https://github.com/dorel14/whoosh-ng/commit/32db1754bf12c3cfaa7502afff4f2e120dd72881))
+
+- **config**: Document build() wiring, query_expansion and cache blocks (EN/FR) ([`1e64e3c`](https://github.com/dorel14/whoosh-ng/commit/1e64e3cba644b99f3fb8d346a466a068865cc27e))
+
+- **csv**: Describe extra cells kept by lenient on_bad_line ([`dc1b116`](https://github.com/dorel14/whoosh-ng/commit/dc1b116f133668a857b8f89b91caec9ed4d79e76))
+
+- **csv**: Document CSV options, separators, types and checkpoints (EN/FR) ([`79e4602`](https://github.com/dorel14/whoosh-ng/commit/79e4602ece79976c5cea8ee9dd67878280858b49))
+
+- **data_sources**: Add SQL security notes (EN, FR) ([`700c56a`](https://github.com/dorel14/whoosh-ng/commit/700c56a3cdf49e88f08bb0c01d042b84d5eaa084))
+
+- **data_sources**: Document the source contract and the connector registry ([`997669d`](https://github.com/dorel14/whoosh-ng/commit/997669d1504e2a7eb2f21d85a98b07ab1b0201a8))
+
+- **embeddings**: Note thread safety of AsyncEmbeddingAdapter ([`db9376e`](https://github.com/dorel14/whoosh-ng/commit/db9376e96d7c88c45df26be781e6912584a8d728))
+
+- **migration**: Note the rebuild and float inference fixes ([`30c0465`](https://github.com/dorel14/whoosh-ng/commit/30c046542881bac2a02a6afd7187986bca15b890))
+
+- **modern**: Add hybrid search page and /hybrid-search endpoint (EN+FR) ([`0ba6965`](https://github.com/dorel14/whoosh-ng/commit/0ba6965e8e3109341a501bcfdb3ce13421620894))
+
+- **query-expansion**: Note that the LLM generator path runs code ([`e7b2e70`](https://github.com/dorel14/whoosh-ng/commit/e7b2e706ce0a092b862f0f0fa9403a320c535fc4))
+
+- **reranking**: Document application reranker, reranking block and HTTP fields ([`4e65cf5`](https://github.com/dorel14/whoosh-ng/commit/4e65cf5f4daf000ba91d26347ea59685b0536875))
+
+- **reranking**: Document batching, CachingReranker, ChunkedReranker and thread-pool decision ([`eb9c57e`](https://github.com/dorel14/whoosh-ng/commit/eb9c57eb6d14603903f0fdec8e6d2571037eeb6e))
+
+- **studio**: Add the Search Studio design system ([`1351fa0`](https://github.com/dorel14/whoosh-ng/commit/1351fa026c40916134b3c8e1a3d09126ae9585e1))
+
+### Features
+
+- **analysis**: Add optional dictionary segmenters for Chinese, Japanese and Korean ([`4d98a20`](https://github.com/dorel14/whoosh-ng/commit/4d98a20c6a9dba0bfe415171dcab3ea5a3138747))
+
+- **api**: Facets and aggregations in the FastAPI search endpoint ([`e6aea13`](https://github.com/dorel14/whoosh-ng/commit/e6aea13244daaaa166c735c59e46debb204858fc))
+
+- **application**: Rerank hybrid search from SearchApplication, config and HTTP ([`f7dcd25`](https://github.com/dorel14/whoosh-ng/commit/f7dcd25a80cab4c3d77c4b876a6e1640a2783d7a))
+
+- **benchmark**: SPLADE vs BM25 benchmark on BEIR SciFact ([`afb42ae`](https://github.com/dorel14/whoosh-ng/commit/afb42ae3f0c8c7f433fc5d8d32e2bd7afc3f0781))
+
+- **columns**: Add SparseVectorColumn for sparse embeddings ([`e6e4503`](https://github.com/dorel14/whoosh-ng/commit/e6e45037a91f93e247cee6da16e7dd05c93384e7))
+
+- **config**: Add cache config block for the embedding cache ([`3fef2c9`](https://github.com/dorel14/whoosh-ng/commit/3fef2c9dd10caf374fd574dd27fbb27f8bad3f61))
+
+- **config**: Add ConfigEngine.build_api() using APIEngine ([`fad02dd`](https://github.com/dorel14/whoosh-ng/commit/fad02dd338479b559fa4933535e3ed18ad268108))
+
+- **config**: Add query_expansion config block ([`00f9dba`](https://github.com/dorel14/whoosh-ng/commit/00f9dba1dc70ee0e34bcc6e3b1ad631577528cb1))
+
+- **config**: Pass SearcherEngine output to SearchApplication from build() ([`a334809`](https://github.com/dorel14/whoosh-ng/commit/a334809ee01d186c1158c4a67703518ca3cae60d))
+
+- **config**: Wire PluginEngine into ConfigEngine.build() ([`f9beae3`](https://github.com/dorel14/whoosh-ng/commit/f9beae36173808252559a72598350da451cb4782))
+
+- **config**: Wire VectorEngine provider into SearchApplication and add hybrid_search ([`48390c3`](https://github.com/dorel14/whoosh-ng/commit/48390c3e38f32022187bdbabe9b42f64e10e8f24))
+
+- **csv**: CSV options, type discovery, checkpoints, separators and get(id) ([`38d51da`](https://github.com/dorel14/whoosh-ng/commit/38d51dab0330be9355983a3d0c30c6c088276173))
+
+- **data_sources**: Add capabilities, validate/get/close contract and error codes ([`672c418`](https://github.com/dorel14/whoosh-ng/commit/672c418f690798b949fa403f9bcce3552f5cd8ff))
+
+- **data_sources**: Add secrets masking helpers ([`f7bbdf0`](https://github.com/dorel14/whoosh-ng/commit/f7bbdf0eb7553782a43307fee43c46b18e32117c))
+
+- **data_sources**: Add the connector registry and whoosh_ng.connectors entry points ([`ba39dd4`](https://github.com/dorel14/whoosh-ng/commit/ba39dd4e75d26e5f74f12a11e0763e1043ff4369))
+
+- **embeddings**: Add AsyncEmbeddingProvider and AsyncEmbeddingAdapter ([`3c97df1`](https://github.com/dorel14/whoosh-ng/commit/3c97df1c8e7d6d1a55517b11ee619abb0cae90f9))
+
+- **evaluation**: Relevance metrics and system comparison ([`ff3e05b`](https://github.com/dorel14/whoosh-ng/commit/ff3e05b8ab45f97b11da0f230b519f7359510b95))
+
+- **fastapi**: Add opt-in /metrics route ([`646a659`](https://github.com/dorel14/whoosh-ng/commit/646a659240c2961c49db0df91d3e2c7038d10d39))
+
+- **fastapi**: Add POST /hybrid-search with per-hit explanation ([`e86d3f7`](https://github.com/dorel14/whoosh-ng/commit/e86d3f793a983d05b06a9196dd6b92166d896bfe))
+
+- **indexing**: Add delete_by_term and delete_by_query to the batch writers ([`2ff546d`](https://github.com/dorel14/whoosh-ng/commit/2ff546ddef966a95286fc2df720bcdd4cdb0c779))
+
+- **query-expansion**: Add LLMExpander based on a callable protocol ([`6665b73`](https://github.com/dorel14/whoosh-ng/commit/6665b7388e907cf31dcaf7ac3ac69cffda8356f8))
+
+- **reranking**: Add CachingReranker ([`3999ae5`](https://github.com/dorel14/whoosh-ng/commit/3999ae5761594c348a89c91372b773427f60db2b))
+
+- **reranking**: Add ChunkedReranker for long documents ([`33f8426`](https://github.com/dorel14/whoosh-ng/commit/33f84260bd5b20bcf3d58bcdca6201134afb01b3))
+
+- **reranking**: Test rerank_min_score and add --reranker to the hybrid benchmark ([`6e03ce2`](https://github.com/dorel14/whoosh-ng/commit/6e03ce228a8b0647096474ad0bfe12d028789f4e))
+
+- **search**: Add group and fields options to string queries ([`e9eafa0`](https://github.com/dorel14/whoosh-ng/commit/e9eafa091f4afae33b2572247a96bd1bf2bcd98b))
+
+- **search**: Faceted search with drill-down filters ([`291f490`](https://github.com/dorel14/whoosh-ng/commit/291f4904d8118d542124171f61e8b69ba74c71d2))
+
+- **search**: Fuse sparse (SPLADE) results in HybridSearcher ([`f398796`](https://github.com/dorel14/whoosh-ng/commit/f3987963ea96bb76bddc2519b3ebf09341607bb7))
+
+- **search**: Metric and bucket aggregations ([`f8c2a5b`](https://github.com/dorel14/whoosh-ng/commit/f8c2a5bd507372b6e8eba81f4a3782584332c9c7))
+
+- **search**: Query expansion in hybrid search ([`44e560e`](https://github.com/dorel14/whoosh-ng/commit/44e560eb85bb43ae0ad773424d7c4ddbaf46ef24))
+
+- **search**: Unified search explanation across lexical, vector, fusion and rerank ([`84bf7aa`](https://github.com/dorel14/whoosh-ng/commit/84bf7aaef81674352abac5586b1393f85399e7b0))
+
+### Performance Improvements
+
+- **benchmark**: Compare sync and async SQLAlchemy sources on indexing ([`b79d96d`](https://github.com/dorel14/whoosh-ng/commit/b79d96d9087a8287bfe34702e223618ea3576a21))
+
+- **benchmark**: Hybrid vs BM25 relevance benchmark on BEIR SciFact ([`c11b403`](https://github.com/dorel14/whoosh-ng/commit/c11b403212f938ac76f27f8237c3c033a8123565))
+
+---
+
+**Detailed Changes**: [v7.0.1...v7.1.0](https://github.com/dorel14/whoosh-ng/compare/v7.0.1...v7.1.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge feat/unified-explanation
+- apply pre-commit fixes
+- merge feat/unified-explanation
+- merge remote branch
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- apply pre-commit fixes
+- merge master into dev [skip ci]
+- v7.1.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- fix alpha meaning in the French hybrid example
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- add migration note for indexes built from config fields
+- auto-update llms context files [skip ci]
+- add the Search Studio design system
+- auto-update llms context files [skip ci]
+- document batching, CachingReranker, ChunkedReranker and thread-pool decision
+- note thread safety of AsyncEmbeddingAdapter
+- auto-update llms context files [skip ci]
+- document build() wiring, query_expansion and cache blocks (EN/FR)
+- auto-update llms context files [skip ci]
+- add the async SQLAlchemy source page (EN and FR)
+- auto-update llms context files [skip ci]
+- note the rebuild and float inference fixes
+- add hybrid search page and /hybrid-search endpoint (EN+FR)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- document application reranker, reranking block and HTTP fields
+- auto-update llms context files [skip ci]
+- note that the LLM generator path runs code
+- auto-update llms context files [skip ci]
+- add SQL security notes (EN, FR)
+- auto-update llms context files [skip ci]
+- document the source contract and the connector registry
+- auto-update llms context files [skip ci]
+- document CSV options, separators, types and checkpoints (EN/FR)
+- describe extra cells kept by lenient on_bad_line
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- re-read the TOC when a concurrent commit deleted it
+- address review of faceted search
+- JSON scores, QueryFacet errors and facet maptypes
+- render a reranked document cut by the limit
+- apply the configured fields and dictionary stem overrides
+- bound faceted searches by the timeout and harden aggregation input
+- keep every invalid sparse value a SparseVectorError
+- reject non-object aggs and infinite histogram intervals
+- detect analyzer-only changes when comparing schemas
+- compare more analyzer settings that change indexed terms
+- escape-safe aria labels, combobox ARIA and keyboard fixes
+- only skip a recognised BEIR header line in load_qrels
+- type the cached values in CachingReranker
+- silence pyright warning in CachingReranker
+- narrow optional backend methods without callable()
+- reject non-searchable and empty search fields
+- collision-free cache keys and tolerant cache reads
+- replace the index content on a full build or reindex
+- address review findings on engine wiring
+- drop old segments on rebuild and serialise application builds
+- infer float NUMERIC for columns with fractional values
+- stop timed-out hybrid searches and keep stale vector hits
+- silence the numtype type warning on float NUMERIC fields
+- harden LLMExpander prompt, parsing and timeouts
+- shut down the LLMExpander worker pool
+- keep the finalizer annotation valid on older pyright
+- let calls in flight finish when LLMExpander closes
+- allowlist SQL identifiers and mask secrets
+- open SQL connection strings and mask config secrets
+- close only the connections a SQLSource opened
+- name the right parameter and wrap factory import errors
+- give the reranker the query text, not the query syntax
+- guard empty SPLADE results and judgment-less queries; sync indexing costs
+- reopen indexes with a VECTOR field under the safe unpickler
+- refuse an unknown dtype when unpickling a VectorColumn
+
+### Other
+
+- Merge e8cf62b09d6f8346c792f37a146b9820b2350610 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge 291f4904d8118d542124171f61e8b69ba74c71d2 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge e6e45037a91f93e247cee6da16e7dd05c93384e7 into b19a8e254e23e0c22305ba95f2538e50577df408
+- Merge pull request #544 from dorel14/fix/toc-read-race
+- Merge pull request #546 from dorel14/feat/aggregations
+- Merge remote-tracking branch 'origin/dev' into feat/faceted-search
+- Merge pull request #547 from dorel14/feat/cjk-dictionary-segmenters
+- Merge pull request #545 from dorel14/feat/faceted-search
+- Merge remote-tracking branch 'origin/dev' into feat/unified-explanation
+- Merge remote-tracking branch 'origin/dev' into feat/sparse-vector-column
+- Merge pull request #548 from dorel14/feat/unified-explanation
+- Merge pull request #550 from dorel14/feat/sparse-vector-column
+- Merge remote-tracking branch 'origin/dev' into feat/facets-aggs-api
+- Merge remote-tracking branch 'origin/dev' into feat/hybrid-query-expansion
+- Merge pull request #551 from dorel14/feat/facets-aggs-api
+- Merge pull request #552 from dorel14/feat/relevance-evaluation
+- Merge pull request #549 from dorel14/feat/hybrid-query-expansion
+- Merge pull request #554 from dorel14/feat/sparse-hybrid-fusion
+- Merge origin/dev into fix/config-fields-applied
+- Merge 61673785eeb0fca2ecec6e01a77696b593990baf into 1ea706a971cc0ab060262e67f19d660adf4bd878
+- Merge remote branch
+- Merge pull request #553 from dorel14/fix/config-fields-applied
+- Merge pull request #555 from dorel14/ci/macos-nightly
+- Merge 1351fa026c40916134b3c8e1a3d09126ae9585e1 into e092c905cbe7f0bfd10ae7956a585835791e9ae1
+- Merge remote branch
+- Merge pull request #556 from dorel14/feat/studio-design-system
+- Merge origin/dev into feat/splade-benchmark
+- Merge pull request #557 from dorel14/feat/splade-benchmark
+- style(reranking): format new modules and narrow pytest.raises
+- Merge pull request #558 from dorel14/feat/closure-small-items
+- Merge pull request #559 from dorel14/feat/rerank-optimizations
+- Merge remote-tracking branch 'origin/dev' into feat/config-engine-wiring
+- Merge remote-tracking branch 'origin/dev' into feat/async-sqlalchemy-ci
+- Merge pull request #560 from dorel14/feat/config-engine-wiring
+- Merge remote-tracking branch 'origin/dev' into feat/async-sqlalchemy-ci
+- Merge pull request #561 from dorel14/feat/async-sqlalchemy-ci
+- Merge remote-tracking branch 'origin/dev' into feat/hybrid-api
+- Merge pull request #562 from dorel14/feat/hybrid-api
+- Merge pull request #563 from dorel14/feat/app-reranker
+- Merge e7b2e706ce0a092b862f0f0fa9403a320c535fc4 into 6aedc6f332c9d7a91011504ff70fe8fa6f171b80
+- Merge remote-tracking branch 'origin/feat/llm-expander' into feat/llm-expander
+- Merge pull request #564 from dorel14/feat/llm-expander
+- Merge 700c56a3cdf49e88f08bb0c01d042b84d5eaa084 into 48406c5eae45e509a251e79c3abead5e86038326
+- Merge pull request #565 from dorel14/fix/sql-source-safety
+- Merge remote-tracking branch 'origin/dev' into feat/dsm-1-contract
+- Merge pull request #567 from dorel14/feat/dsm-1-contract
+- Merge pull request #569 from dorel14/feat/dsm-2-csv
+- Merge pull request #570 from dorel14/fix/hybrid-rerank-query
+- Merge pull request #571 from dorel14/bench/hybrid-scifact
+- Merge pull request #575 from dorel14/ci/release-force-level
+- Merge pull request #574 from dorel14/fix/vector-column-pickle
+- Merge pull request #576 from dorel14/dev
+- Merge pull request #578 from dorel14/fix/release-skip-subject
+- Merge pull request #579 from dorel14/dev
+
+### Features
+
+- faceted search with drill-down filters
+- metric and bucket aggregations
+- add optional dictionary segmenters for Chinese, Japanese and Korean
+- unified search explanation across lexical, vector, fusion and rerank
+- query expansion in hybrid search
+- add SparseVectorColumn for sparse embeddings
+- facets and aggregations in the FastAPI search endpoint
+- relevance metrics and system comparison
+- fuse sparse (SPLADE) results in HybridSearcher
+- SPLADE vs BM25 benchmark on BEIR SciFact
+- add group and fields options to string queries
+- test rerank_min_score and add --reranker to the hybrid benchmark
+- add opt-in /metrics route
+- add AsyncEmbeddingProvider and AsyncEmbeddingAdapter
+- add delete_by_term and delete_by_query to the batch writers
+- add CachingReranker
+- add ChunkedReranker for long documents
+- wire VectorEngine provider into SearchApplication and add hybrid_search
+- wire PluginEngine into ConfigEngine.build()
+- pass SearcherEngine output to SearchApplication from build()
+- add ConfigEngine.build_api() using APIEngine
+- add query_expansion config block
+- add cache config block for the embedding cache
+- add POST /hybrid-search with per-hit explanation
+- rerank hybrid search from SearchApplication, config and HTTP
+- add LLMExpander based on a callable protocol
+- add secrets masking helpers
+- add capabilities, validate/get/close contract and error codes
+- add the connector registry and whoosh_ng.connectors entry points
+- CSV options, type discovery, checkpoints, separators and get(id)
+
+### Tests
+
+- build the expanded hybrid searcher through its constructor
+- prove one native call and batch_size forwarding
+- PostgreSQL/asyncpg integration tests for the async SQLAlchemy source
+
+### CI/CD
+
+- skip macOS on pull requests and test dev on macOS every evening
+- run the async SQLAlchemy tests against a PostgreSQL service
+- allow forcing the release level with RELEASE_FORCE_LEVEL
+- detect release commits by subject line only
+
+### Code Refactoring
+
+- deprecate the core CacheMiddleware
+- build the reranker terms text with dict.fromkeys
+
+### Performance Improvements
+
+- compare sync and async SQLAlchemy sources on indexing
+- hybrid vs BM25 relevance benchmark on BEIR SciFact
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.1.0)
 
 ## v7.0.1 (2026-12-14)
 **Tag**: `v7.0.1`
@@ -37457,73 +38167,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.0.0...v1.1.0](https://github.com/dorel14/whoosh-ng/compare/v1.0.0...v1.1.0)
 
-### Commits
-
-### Chores
-
-- ✏️ Mise à jour de la version dans le README
-- prepare whoosh-ng 1.0.0
-- bump version to 1.0.1
-- 🔄 Update project dependencies
-- apply pre-commit fixes
-- apply pre-commit fixes
-- v1.1.0
-
-### Other
-
-- Potential fix for code scanning alert no. 1: Workflow does not contain permissions
-- Potential fix for code scanning alert no. 1: Workflow does not contain permissions
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge pull request #5 from dorel14/alert-autofix-1
-- Merge branch 'master' into dev
-- Potential fix for pull request finding 'CodeQL / Workflow does not contain permissions'
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge 3d0187143ec5a2a4e19f62d26a622d2c53efc2c7 into 68e67aaefb0d48f136d53576e00f10d68f77f15a
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge 4473223d510f0cde2d30ca638d284f23dc467b14 into 68e67aaefb0d48f136d53576e00f10d68f77f15a
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge pull request #6 from dorel14/dev
-
-### Features
-
-- ✨ Ajout de la validation de l'intégrité des segments
-- ✨ Ajout d'un wrapper Asyncio pour la gestion asynchrone des écritures
-- ✨ Isolation des espaces de stockage temporaires pour les écrivains concurrents
-- ✨ Ajout de la normalisation des boosts pour les sous-requêtes
-- ✨ Ajout d'un module de reporting pour les résultats de benchmark
-- ✨ Ajout d'un backend LMDB et d'un support d'autocomplétion
-- ✨ Implement segment writing and merging policies
-- refonte du système de benchmarks avec nouvelles spécifications
-- ✨ add type hints for `supports_block_quality` methods
-
-### Bug Fixes
-
-- 🐛 Ajout d'un type d'ignore pour l'appel de la requête
-- 🐛 Amélioration des benchmarks avec un échauffement et ajustement des seuils d'alerte
-- 🐛 corriger l'initialisation de l'objet dans `__new__`
-
-### Code Refactoring
-
-- improve _posting_size estimation, fix benchmark CLI, update mypy target to 3.12
-
-### Build System
-
-- supprimer les dépendances obsolètes de la section models
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.1.0)
-
-## v1.0.0 (2026-07-12)
-**Tag**: `v1.0.0`
-
-## v1.0.0 (2026-07-12)
-
-_This release is published under the BSD-2-Clause License._
-
-- Initial Release
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.0.0)
 
 
 ## DOCUMENT (FR): Core Concepts
@@ -38533,7 +39178,7 @@ jamais un répertoire d'index provenant d'une source non fiable.
 
 ## Prérequis
 
-- Python 3.10+
+- Python 3.11 à 3.14
 - Aucune dépendance obligatoire (pur Python)
 - Extras optionnels pour les fonctionnalités avancées
 
@@ -38570,8 +39215,8 @@ pip install "whoosh-ng[models,vector,embeddings,api]"
 ## Installation pour le développement
 
 ```bash
-git clone https://github.com/your-org/whoosh-NG.git
-cd whoosh-NG
+git clone https://github.com/dorel14/whoosh-ng.git
+cd whoosh-ng
 uv sync --extra dev
 ```
 
@@ -39440,14 +40085,14 @@ with ix.searcher() as s:
 ## Avec plugins
 
 ```bash
-pip install whoosh-ng[vector,autocomplete,api]
+pip install "whoosh-ng[vector,api]"
 ```
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
 
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
 
 ## Sources de données
@@ -39458,17 +40103,21 @@ pip install whoosh-ng
 
 ```python
 import sqlite3
-from whoosh_modern.data_sources import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.views import SearchView
 
-# Utiliser les données de benchmark existantes
-conn = sqlite3.connect("benchmark/benchmark_data.db")
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+conn.execute("INSERT INTO articles VALUES (1, 'Hello', 'hello world')")
+conn.commit()
+
 source = SQLSource(
     connection=conn,
-    query="SELECT * FROM reuters_articles",
+    query="SELECT * FROM articles",
+    allow_free_query=True,  # la politique de requête libre doit être explicite
 )
 
-vue = SearchView(name="reuters", source=source)
+vue = SearchView(name="articles", source=source)
 ix = vue.build("indexdir")
 ```
 
@@ -42407,135 +43056,154 @@ with ix.searcher() as s:
 
 ## DOCUMENT (FR): Plugin Dev
 
-# Développement de Plugins
+# Développement de plugins
 
-Guide complet pour créer, enregistrer et tester vos propres plugins Whoosh-NG.
+Guide pour construire, enregistrer et tester des plugins Whoosh-NG.
 
 ## 1. Classe de base des Plugins
 
-Tous les plugins héritent de `whoosh.plugins.base.Plugin` :
+Tous les plugins héritent de `whoosh.plugins.manager.Plugin` :
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
-class MyPlugin(Plugin):
-    name = "my_plugin"
+class MonPlugin(Plugin):
+    name = "mon_plugin"
     version = "1.0.0"
-    depends_on = []
-    conflicts_with = []
-    priority = 0
-    middleware = []
+    depends_on = []       # Autres plugins requis (déclaratif)
+    conflicts_with = []   # Plugins en conflit (voir detect_conflicts)
+    middleware = []       # Chemins pointés des classes de middleware
 
     def register(self, manager):
-        """Appelé quand le plugin est chargé."""
-        manager.register("my_handler", MyHandler())
+        """Appelée à l'enregistrement du plugin. Enregistrez vos providers ici."""
+        manager.register_datasource("ma_source", object())
 
     def register_hooks(self):
-        """Enregistrer les hooks avec le décorateur hookimpl."""
+        """Enregistre des hooks avec le décorateur hookimpl."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
             pass
 
         register_hook("on_search", hookimpl(on_search))
 ```
 
-## 2. Enregistrement d’un Plugin
+## 2. Enregistrement d'un Plugin
 
 ### Enregistrement manuel
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MonPlugin())
 ```
 
-### Auto-découverte via Entry Points
+### Découverte via entry points
 
 Dans `pyproject.toml` :
 
 ```toml
 [project]
-name = "whoosh-ng-my-plugin"
+name = "whoosh-ng-mon-plugin"
 
 [project.entry-points."whoosh_ng.plugins"]
-my_plugin = "my_package.plugin:MyPlugin"
+mon_plugin = "mon_package.plugin:MonPlugin"
 ```
 
-Auto-chargement :
+Charger tous les plugins installés :
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()
+PluginManager.load_plugins()  # Analyse 'whoosh_ng.plugins' et les anciens groupes dépréciés
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Exemple de Plugin Provider
 
+Un plugin provider enregistre une nouvelle implémentation dans un registre :
+
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
-class MyVectorProvider:
+class MonProviderVectoriel:
     def search(self, query_vector, k=10):
+        # Votre logique de similarité vectorielle
         return [{"doc_id": "1", "score": 0.95}]
 
-class MyVectorPlugin(Plugin):
-    name = "my_vector"
+class MonPluginVectoriel(Plugin):
+    name = "mon_vecteur"
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("mon_vecteur", MonProviderVectoriel(), self.name)
 ```
 
 ## 4. Tester son Plugin
 
 ```python
-import pytest
 from whoosh.plugins.manager import PluginManager
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    assert "mon_plugin" in manager.list_plugins()
+    assert "mon_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Autre(MonPlugin):
+        name = "autre"
+        conflicts_with = ["mon_plugin"]
+
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    manager.register(Autre())
+    assert manager.detect_conflicts("autre", "mon_plugin")
 ```
 
-## 5. API du PluginManager
+## 5. `register()` asynchrone
+
+`register()` peut être une coroutine ; le manager l'exécute jusqu'au bout :
+
+```python
+class PluginAsync(Plugin):
+    name = "plugin_async"
+    version = "1.0.0"
+
+    async def register(self, manager):
+        ...  # initialisation asynchrone
+```
+
+## 6. API du PluginManager
+
+```python
+manager = PluginManager()
+manager.register(MonPlugin())
+
+manager.disable("mon_plugin")
+manager.enable("mon_plugin")
+
+manager.list_plugins()   # Tous les enregistrés
+manager.list_enabled()   # Plugins activés
+plugin = manager.get("mon_plugin")
+manager.validate_version("mon_plugin", "1.0.0")
+```
+
+## 7. Plugins intégrés
+
+Whoosh-NG fournit cinq plugins, tous déclarés dans le groupe `whoosh_ng.plugins` : `whoosh_vector` (provider NumPy), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` et `whoosh_observability` (middleware Prometheus). Les trois derniers sont de fins wrappers dans `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
+
+PluginManager.load_plugins()  # Charge automatiquement les entry points
+# Ou manuellement :
+from whoosh_modern.vector.plugin import VectorPlugin
 
 manager = PluginManager()
-manager.register(MyPlugin())
-manager.enable("my_plugin")
-manager.disable("my_plugin")
-manager.list_plugins()
-manager.list_enabled()
-plugin = manager.get("my_plugin")
-```
-
-## 6. Plugins Intégrés
-
-- `whoosh_modern.vector` - Recherche vectorielle (NumPy)
-- `whoosh_modern.autocomplete` - Autocomplétion par index inversé
-- `whoosh_fastapi` - Endpoints REST FastAPI
-
-```python
-from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
-
-PluginManager.load_plugins()
+manager.register(VectorPlugin())
 ```
 
 
@@ -45350,6 +46018,54 @@ Une destination implémente le protocole à flux `BackupDestination` (`open_writ
 Toutes dérivent de `BackupError` : `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
 
 
+## DOCUMENT (FR): Benchmarks Performance
+
+# Benchmarks de performance
+
+Quelle est la vitesse de whoosh-NG face au Whoosh 2.7 d'origine ? Cette page décrit une campagne reproductible qui exécute les mêmes charges sous les deux moteurs. Les résultats sont en attente : ils doivent être mesurés sur une machine au repos, et aucun chiffre n'est publié ici d'ici là.
+
+> **Script :** `benchmark/perf_campaign.py` (lanceur : `benchmark/run_perf_campaign.py`)
+
+:::note
+Résultats en attente : à mesurer sur une machine au repos. Des temps relevés sur une machine occupée n'ont pas de sens, donc aucun n'est listé.
+:::
+
+## Ce qui est mesuré
+
+Les charges n'utilisent que l'API commune à Whoosh 2.7 et au cœur de whoosh-NG (`create_in`, `add_document`, `commit`, `searcher.search`, `QueryParser`, `whoosh.sorting`) : le même fichier tourne sous les deux.
+
+| Mesure | Détail |
+|---|---|
+| Débit d'indexation | docs/s sur un jeu synthétique déterministe, un commit et 10 commits |
+| Temps de commit | temps passé dans `commit()` |
+| Temps d'optimisation | `optimize()` après les commits multiples |
+| Latence de recherche | P50 / P95 / P99 sur 100 requêtes fixes par famille : terme, multi-termes, phrase, préfixe, joker, facettes, tri |
+| Taille de l'index | sur disque, avant et après optimisation |
+| Mémoire maximale | pic du working set d'un processus neuf (psutil) |
+
+Chaque mesure a un échauffement puis plusieurs passes chronométrées ; le rapport donne la médiane et l'écart min / max. Les extras propres à whoosh-NG (`BatchIndexWriter`, cache d'analyseur, cache du stemmer) sont dans une section séparée.
+
+## Contrôles de cohérence
+
+Le lanceur vérifie que les deux moteurs indexent le même nombre de documents et renvoient les mêmes nombres de résultats pour chaque requête contrôlée, et liste toute divergence.
+
+## Reproduire
+
+Les deux paquets s'appellent `whoosh` : chaque moteur tourne dans son propre interpréteur. Le lanceur utilise votre environnement whoosh-NG et crée un venv isolé avec Whoosh 2.7.4 (`uv` requis).
+
+```bash
+python benchmark/run_perf_campaign.py --sizes 20000,50000 --runs 5 --runs-large 3
+```
+
+Il écrit `perf_campaign_<moteur>_<date>.json` et `perf_campaign_compare_<date>.md` dans `benchmark/results/`. Pour un seul moteur : `python benchmark/perf_campaign.py --sizes 20000 --runs 5`.
+
+## Limites
+
+- Une seule machine, Python pur, un seul processus : les résultats donnent des ordres de grandeur, pas des garanties.
+- Texte synthétique (fréquences de mots de type Zipf) ; les corpus réels se comportent autrement.
+- Fermez les autres programmes avant de mesurer.
+
+
 ## DOCUMENT (FR): Benchmarks Relevance
 
 # Benchmarks de pertinence
@@ -45384,7 +46100,7 @@ Lecture du tableau :
 - La fusion hybride pondérée est la meilleure méthode ici : +0,067 de nDCG@10 sur BM25, et elle ne perd que sur 19 requêtes sur 300. L'intervalle exclut zéro.
 - Le dense seul est presque aussi bon en nDCG@10 mais perd plus de requêtes (50). L'hybride pondéré garde les correspondances exactes de BM25 et ajoute les correspondances sémantiques.
 - RRF a le meilleur rappel@100 (0,965) mais un nDCG@10 inférieur à la fusion pondérée sur ce jeu.
-- Le reranker cross-encoder n'apporte rien par rapport à la fusion pondérée sur SciFact (0,714 contre 0,717), et il coûte environ 26 secondes par requête sur ce CPU (autant avec libembedding-ng qu'avec fastembed). Reranker les seuls candidats BM25 aide davantage : sur un échantillon de 20 requêtes, `bge-reranker-base` fait passer le nDCG@10 de BM25 de 0,70 à 0,80. Une fois que la fusion hybride a trouvé les documents pertinents, ce modèle a peu à corriger. Testez un reranker sur vos propres données, et préférez un GPU ou un modèle plus petit si la latence compte.
+- Le reranker cross-encoder n'apporte rien par rapport à la fusion pondérée sur SciFact (0,714 contre 0,717), et il coûte environ 26 secondes par requête sur ce CPU. Une fois que la fusion hybride a trouvé les documents pertinents, ce modèle a peu à corriger. Testez un reranker sur vos propres données, et préférez un GPU ou un modèle plus petit si la latence compte.
 - Les lignes SPLADE sont recopiées de `benchmark/results/sparse_scifact.json` (une exécution séparée, même machine et mêmes requêtes, BM25 identique au chiffre ci-dessus). Elles n'ont pas de données par requête ici, donc pas d'intervalle. Voir [Recherche sparse](sparse-retrieval.md).
 
 La latence inclut l'encodage de la requête et, pour la dernière méthode, le reranking. Les modèles sont chargés avant le début des mesures.
@@ -50211,7 +50927,6 @@ Pour les chiffres de qualité de recherche, voir [Benchmarks de pertinence](./be
 # Système de Plugins
 
 Module : `whoosh.plugins.manager`
-Version : 2.0.0
 
 L'architecture à plugins de Whoosh-NG permet à des paquets externes d'étendre
 le pipeline central d'indexation, de recherche et d'analyse. Les plugins sont
@@ -50301,17 +51016,17 @@ Une dataclass décrivant les métadonnées du plugin :
 | `name`        | `str`             | Nom de plugin unique                   |
 | `version`     | `str`             | Chaîne de version SemVer               |
 | `depends_on`  | `list[str]`       | Noms des plugins requis                |
-| `priority`    | `int`             | Priorité d'ordre de chargement (plus élevé = plus tard) |
+| `priority`    | `int`             | Priorité déclarée (informative : la chaîne de middlewares suit l'ordre d'enregistrement) |
 | `middleware`  | `list[str]`       | Chemins pointés vers les classes de middleware |
 
 ## Groupes de points d'entrée
 
-Le `PluginManager` découvre les plugins depuis ces groupes de points d'entrée
-standard :
+Le `PluginManager` découvre les plugins depuis le groupe canonique `whoosh_ng.plugins` et analyse encore les anciens groupes ci-dessous. Un ancien groupe qui contient des entrées émet un `DeprecationWarning` : déclarez vos plugins sous `whoosh_ng.plugins`.
 
 | Groupe                | Rôle                                 |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | Plugins généraux                     |
+| `whoosh_ng.plugins`  | Groupe canonique (tous types de plugins) |
+| `whoosh.plugins` (ancien) | Plugins généraux                |
 | `whoosh.datasources` | Providers de source de données       |
 | `whoosh.vector.providers` | Providers de similarité vectorielle |
 | `whoosh.middlewares` | Classes de middleware                 |
@@ -50354,7 +51069,7 @@ Dans votre `pyproject.toml` :
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -50372,14 +51087,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-découvre tous les points d'entrée
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Vérifie le registre
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Enregistrement manuel (sans point d'entrée)
@@ -50408,7 +51123,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Active un plugin
 manager.disable("my_vector")   # Désactive un plugin
@@ -50479,10 +51194,10 @@ instanciées par chemin pointé.
 
 | Plugin            | Module                  | Groupe de point d'entrée |
 |-------------------|-------------------------|--------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Bonnes pratiques
@@ -50512,56 +51227,54 @@ Whoosh-NG utilise une architecture à plugins pour garder le core léger tout en
 
 ```text
 PluginManager
-    ├── load_plugins()           # Auto-découvrir depuis entry points
-    ├── register(name, plugin)   # Enregistrement manuel
-    ├── enable(name)            # Activer un plugin
-    ├── disable(name)           # Désactiver un plugin
-    ├── get(name)               # Récupérer un plugin
-    └── list_plugins()          # Lister tous les plugins
+    ├── load_plugins()           # Auto-découvrir depuis les entry points (classmethod)
+    ├── register(plugin)         # Enregistrement manuel d'une instance de Plugin
+    ├── enable(name)             # Activer un plugin
+    ├── disable(name)            # Désactiver un plugin
+    ├── get(name)                # Récupérer un plugin
+    └── list_plugins()           # Lister tous les plugins
 ```
 
 ## Plugins intégrés
 
-| Plugin | Description |
-|--------|-------------|
-| whoosh-ng-vector | Recherche vectorielle (NumPy, HNSW, Faiss) |
-| whoosh-ng-autocomplete | Autocomplétion par edge n-gram |
-| whoosh-ng-fastapi | Factory d'app FastAPI |
-| whoosh-ng-observability | Métriques Prometheus |
-| whoosh-ng-admin | Interface d'administration |
+| Nom du plugin | Package | Description |
+|--------|---------|-------------|
+| `whoosh_vector` | `whoosh_modern.vector` | Enregistre le fournisseur vectoriel NumPy (HNSW et Faiss sont des fournisseurs distincts) |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete` | Autocomplétion par edge n-gram |
+| `whoosh_fastapi` | `whoosh_fastapi` | Factory d'app FastAPI |
+| `whoosh_observability` | `whoosh.middleware.metrics` | Middleware Prometheus |
+| `whoosh_admin` | `whoosh_admin` | Interface d'administration |
+
+Les cinq sont déclarés dans le groupe d'entry points `whoosh_ng.plugins` ; les wrappers FastAPI, admin et observabilité se trouvent dans `whoosh_modern.api_plugins`.
 
 ## Créer un plugin
 
-Tout plugin hérite de `BasePlugin` :
+Tout plugin hérite de `whoosh.plugins.manager.Plugin`. Il définit `name` et `version` et implémente `register()` :
 
 ```python
-from whoosh.plugins.base import BasePlugin
+from whoosh.plugins.manager import Plugin, PluginManager
 
-class MonPlugin(BasePlugin):
+class MonPlugin(Plugin):
     name = "mon_plugin"
     version = "1.0.0"
-    dependencies = []
+    depends_on: list[str] = []      # déclaratif, non résolu par le manager
+    conflicts_with: list[str] = []  # utilisé par detect_conflicts()
+    middleware: list[str] = []      # chemins pointés, voir get_middleware_chain()
 
-    def setup(self, registry):
-        """Appelé quand le plugin est activé."""
-        registry.register("mon_provider", MonProvider())
+    @classmethod
+    def is_available(cls) -> bool:
+        """Retourner False pour ignorer le plugin si un extra optionnel manque."""
+        return True
 
-    def teardown(self, registry):
-        """Appelé quand le plugin est désactivé."""
-        registry.unregister("mon_provider")
+    def register(self, manager: PluginManager) -> None:
+        """Appelé une fois à l'enregistrement du plugin."""
+        manager.register_vector_provider("mon_provider", object())
 
-    def middleware(self):
-        """Middleware à injecter dans le pipeline."""
-        return [MonMiddleware()]
-
-    def on_startup(self):
-        """Appelé une fois au démarrage."""
-        pass
-
-    def on_shutdown(self):
-        """Appelé une fois à l'arrêt."""
-        pass
+    def register_hooks(self) -> None:
+        """Optionnel : enregistrer des hooks d'événements."""
 ```
+
+Il n'existe pas de cycle `setup()` / `teardown()` / `on_startup()` : tout se passe dans `register()` et `register_hooks()`.
 
 ## Enregistrement de plugin
 
@@ -50572,41 +51285,50 @@ class MonPlugin(BasePlugin):
 mon_plugin = "mon_package.plugin:MonPlugin"
 ```
 
+`PluginManager.load_plugins()` analyse aussi les anciens groupes `whoosh.*`, avec un `DeprecationWarning`. Voir le [Guide Système de Plugins](plugins-advanced.md).
+
 ### Programmatique
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MonPlugin()
-PluginManager.register("mon_plugin", plugin)
-PluginManager.enable("mon_plugin")
+manager = PluginManager()
+manager.register(MonPlugin())   # appelle register() puis register_hooks()
+manager.disable("mon_plugin")
+manager.enable("mon_plugin")
 ```
 
 ## Cycle de vie d'un plugin
 
+```text
+entry point découvert -> is_available() -> register(manager) -> register_hooks()
 ```
-register() -> setup() -> enable() -> hooks middleware -> teardown() -> disable()
-```
+
+`enable()` et `disable()` ne font que basculer le nom dans `list_enabled()` ; un plugin est activé dès son enregistrement.
 
 ## Dépendances entre plugins
 
+Un plugin peut déclarer `depends_on` et `conflicts_with` :
+
 ```python
-class VectorPlugin(BasePlugin):
-    name = "vector"
-    dependencies = ["metrics"]  # Requiert le plugin metrics
+class MonPlugin(Plugin):
+    name = "mon_plugin"
+    version = "1.0.0"
+    depends_on = ["whoosh_vector"]
+    conflicts_with = ["autre_plugin"]
 ```
 
-Le `PluginManager` résout l'ordre de chargement et détecte les conflits.
+`PluginManager.detect_conflicts(a, b)` et `validate_version(name, required)` sont des aides à appeler soi-même. Le manager enregistre les plugins dans l'ordre de découverte et ne les réordonne pas d'après `depends_on`.
 
 ## Bonnes pratiques
 
-1. **Un plugin, une responsabilité**: Gardez les plugins petits et focalisés
-2. **Déclarez les dépendances**: Aidez PluginManager à résoudre l'ordre
-3. **Nettoyez bien**: Implémentez `teardown()` pour supprimer les registres
+1. **Un plugin, une responsabilité** : gardez les plugins petits et focalisés
+2. **Déclarez les dépendances** : `depends_on` documente ce dont votre plugin a besoin
+3. **Extras optionnels** : surchargez `is_available()` pour que la découverte ignore le plugin si l'extra manque
 
-## Système de Plugins Moderne (Whoosh-NG 2.0)
+## Guide Système de Plugins
 
-Whoosh-NG 2.0 introduit un `PluginManager` amélioré avec support de registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et le middleware. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-avances.md).
+Le `PluginManager` gère des registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et les middlewares. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-advanced.md).
 
 
 ## DOCUMENT (FR): Provider Integration
@@ -53615,7 +54337,7 @@ Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.c
 
 # Stabilité de l'API et politique de dépréciation
 
-Whoosh-NG suit le [versionnage sémantique](https://semver.org). La prochaine version majeure est **6.0.0**. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
+Whoosh-NG suit le [versionnage sémantique](https://semver.org). Les suppressions n'interviennent que dans une version majeure. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
 
 ## Niveaux
 

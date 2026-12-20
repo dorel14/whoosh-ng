@@ -6715,45 +6715,34 @@ schema = Schema(
 
 # Plugins & Registry
 
-Extend Whoosh-NG through the plugin system and registries.
+Extend Whoosh-NG through the plugin system and registries. See [Plugins](../modern/plugins.md) and the [Plugin System guide](../modern/plugins-advanced.md) for usage.
 
 ## Plugin System
 
-### BasePlugin
+### Plugin
 
 ```python
-class whoosh.plugins.base.BasePlugin
+class whoosh.plugins.manager.Plugin(ABC)
 ```
 
-All plugins inherit from this class.
+Base class of every plugin. Specialised bases: `AnalyzerPlugin` and `QueryRewritePlugin` (`rewrite(query, searcher)`).
 
 #### Attributes
 
-- `name (str)`: Plugin name.
+- `name (str)`: Unique plugin name.
 - `version (str)`: Plugin version.
-- `dependencies (list[str])`: Required plugins.
+- `depends_on (list[str])`: Names of required plugins (declarative).
+- `conflicts_with (list[str])`: Names of conflicting plugins, read by `detect_conflicts()`.
+- `priority (int)`: Declared priority (informational).
+- `middleware (list[str])`: Dotted paths of middleware classes, used by `get_middleware_chain()`.
 
 #### Methods
 
-##### `setup()`
-
 ```python
-def setup(self, registry) -> None:
-    """Called when the plugin is enabled."""
-```
-
-##### `teardown()`
-
-```python
-def teardown(self, registry) -> None:
-    """Called when the plugin is disabled."""
-```
-
-##### `middleware()`
-
-```python
-def middleware(self) -> list[Middleware]:
-    """Return middleware instances."""
+@classmethod
+def is_available(cls) -> bool: ...        # False skips the plugin (missing extra)
+def register(self, manager: PluginManager) -> None: ...   # may be async
+def register_hooks(self) -> None: ...
 ```
 
 ---
@@ -6764,77 +6753,26 @@ def middleware(self) -> list[Middleware]:
 class whoosh.plugins.manager.PluginManager
 ```
 
-Manages plugin lifecycle.
+Manages plugin registration. `load_plugins()` is a classmethod that fills the shared `PluginManager.default` instance; every other method is an instance method.
 
-#### Methods
-
-##### `load_plugins()`
+| Method | Description |
+|--------|-------------|
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group, plus the deprecated legacy `whoosh.*` groups |
+| `register(plugin)` | Register a `Plugin` instance (calls `register()` then `register_hooks()`); raises `ValueError` on a duplicate name |
+| `enable(name)` / `disable(name)` | Toggle the name in `list_enabled()` |
+| `get(name)` | Return the plugin, or raise `KeyError` |
+| `list_plugins()` / `list_enabled()` | Registered / enabled plugin names |
+| `validate_version(name, required)` | Compare the plugin version to a minimum |
+| `detect_conflicts(name1, name2)` | `True` if `name1` declares `conflicts_with` `name2` |
+| `get_middleware_chain()` | Build a `MiddlewareChain` from the plugins' `middleware` paths |
+| `register_analyzer`, `register_datasource`, `register_vector_provider`, `register_middleware`, `register_embedding`, `register_query_rewriter` | Named registrations, with matching `get_*` and `list_*` methods |
 
 ```python
+from whoosh.plugins.manager import PluginManager
+
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
-
-Auto-discover plugins from entry points.
-
----
-
-##### `register()`
-
-```python
-PluginManager.register(name: str, plugin: BasePlugin)
-```
-
-Register a plugin manually.
-
----
-
-##### `enable()`
-
-```python
-PluginManager.enable(name: str)
-```
-
-Enable a registered plugin.
-
----
-
-##### `disable()`
-
-```python
-PluginManager.disable(name: str)
-```
-
-Disable a plugin.
-
----
-
-##### `get()`
-
-```python
-plugin = PluginManager.get(name: str)
-```
-
-Get a plugin instance.
-
----
-
-##### `list_plugins()`
-
-```python
-plugins = PluginManager.list_plugins()
-```
-
-List all registered plugins.
-
----
-
-##### `get_middleware_chain()`
-
-```python
-chain = PluginManager.get_middleware_chain()
-```
-
-Get the combined middleware chain from all plugins.
 
 ---
 
@@ -6842,31 +6780,30 @@ Get the combined middleware chain from all plugins.
 
 Registries provide centralized object management.
 
-### Registry Base
+### Registry
 
 ```python
-class whoosh.registry.base.Registry
+class whoosh.registry.base.Registry(name: str = "")
 ```
 
 Generic registry.
 
-#### Methods
+| Method | Description |
+|--------|-------------|
+| `register(key, item, owner="")` | Register an item; raises `KeyError` if `key` already exists |
+| `get(key)` | Return the item, or raise `KeyError` |
+| `unregister(key)` | Remove an item (no error if absent) |
+| `list_keys()` | Registered keys |
+| `owner(key)` | Owner recorded at registration |
 
-##### `register()`
+Ready-made instances in `whoosh.registry`: `StorageRegistry`, `AnalyzerRegistry`, `RankingRegistry`, `SuggestRegistry`, `VectorRegistry`, `AutocompleteRegistry`, `BackendRegistry`.
 
 ```python
-Registry.register(
-    key: str,
-    value: Any,
-    owner: str = None
-)
+from whoosh.registry import VectorRegistry
+
+VectorRegistry.register("my_vector", object(), "my_app")
+print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
-
-Register a value.
-
----
-
-##### `un
 
 
 ## DOCUMENT: Query
@@ -8973,93 +8910,75 @@ objects.
 # Backends
 
 :::caution Experimental
-`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
+`whoosh.backends` is experimental: `create_in` and `open_dir` do not use it (they go through `whoosh.filedb.filestore`), and `SQLiteBackend` is incomplete: some of its methods raise `NotImplementedError`. The API may change without a deprecation period (see [Stability](../stability.md)).
 :::
 
-Whoosh-NG supports pluggable storage backends through the Provider Architecture. The default backend stores data as files on disk, but you can use SQLite, PostgreSQL, S3, and more.
+`whoosh.backends` defines an abstract `Backend` class and a few implementations, registered by name in `BackendRegistry`. They are not yet connected to `whoosh.index`: to index and search today, use `create_in` / `open_dir`, which store the index as files on disk.
 
 ## Built-in Backends
 
-| Backend | Class | Description |
+| Registry name | Class | Description |
 |---------|-------|-------------|
-| File (default) | `FileBackend` | Stores index as files on disk |
-| SQLite | `SQLiteBackend` | Stores index in SQLite database |
-| Memory | `MemoryBackend` | In-memory backend (testing only) |
+| `file` | `FileBackend` | Stores the index as files on disk (same storage as `create_in`) |
+| `sqlite` (once `whoosh.backends.sqlite` is imported) | `SQLiteBackend` | Stores the index in a SQLite database. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError` |
+| `lmdb` | `LmdbBackend` | LMDB-based backend (needs the `lmdb` extra) |
+
+`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies a pluggable cipher; it is not a `Backend`. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
 
 ## File Backend (Default)
 
 ```python
+from whoosh.fields import Schema, TEXT, ID
 from whoosh.index import create_in
 
-# Uses FileBackend by default
+schema = Schema(id=ID(stored=True), body=TEXT)
+
+# create_in stores the index as files, like FileBackend
 ix = create_in("indexdir", schema)
 ```
 
-### Configuration
+`FileBackend` wraps the same storage:
 
 ```python
-from whoosh.backends.file import FileBackend
+from whoosh.backends import FileBackend
 
-backend = FileBackend(
-    storage=FileStorage("indexdir"),
-    compound=True  # Use compound files
-)
+backend = FileBackend("indexdir", readonly=False)
+ix = backend.create(schema)   # or backend.open() for an existing index
+print(backend.exists())
 ```
 
 ## SQLite Backend
 
 ```python
 from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
 
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
+backend = SQLiteBackend("index.db")   # a path, or ":memory:"
+ix = backend.create(schema)
 ```
 
-### Advantages
-
-- Single file index
-- Better for transactional workloads
-- Easier backups
-- Supports concurrent reads
-
-### Disadvantages
-
-- Slower for large indexes
-- Limited by SQLite performance
-
-## Memory Backend
-
-```python
-from whoosh.backends.memory import MemoryBackend
-
-backend = MemoryBackend()
-# Useful for testing
-```
+Because it is incomplete, do not use it in production.
 
 ## Custom Backend
 
-Create a custom backend by subclassing `Backend`:
+Create a custom backend by subclassing `Backend`. The abstract methods are `create(schema)`, `open(schema=None)` and `exists()`; `startup()` and `shutdown()` are optional async hooks:
 
 ```python
-from whoosh.backends.abc import Backend
+from whoosh.backends import Backend
 
 class MyBackend(Backend):
-    def create(self):
-        """Create a new segment."""
-        pass
+    name = "my_backend"
 
-    def open(self):
-        """Open existing segment."""
-        pass
+    def create(self, schema):
+        """Create a new index and return an Index."""
+        ...
 
-    def close(self):
-        """Close the backend."""
-        pass
+    def open(self, schema=None):
+        """Open an existing index and return an Index."""
+        ...
 
-    def commit(self):
-        """Commit changes."""
-        pass
+    def exists(self) -> bool:
+        """Tell whether an index already exists."""
+        ...
 ```
 
 ## Registering a Backend
@@ -9068,27 +8987,22 @@ class MyBackend(Backend):
 from whoosh.registry import BackendRegistry
 
 BackendRegistry.register("my_backend", MyBackend, "my_package")
+print(BackendRegistry.list_keys())
 ```
 
 ## Backend Selection
 
-Choose a backend based on your use case:
-
-| Use Case | Recommended Backend |
+| Use Case | Recommended |
 |----------|---------------------|
-| Small to medium indexes | File (default) |
-| Single-file deployment | SQLite |
-| Testing | Memory |
-| Distributed systems | Object storage (S3, MinIO) |
-| High concurrency | SQLite or custom |
+| Any production use | `create_in` / `open_dir` (file storage) |
+| Tests | `RamStorage` |
+| Distributed systems | `whoosh_modern.storage` (S3, hybrid; experimental) |
 
 ## Best Practices
 
-1. **File backend for production**: Most battle-tested
-2. **SQLite for single-file**: Easier deployment
-3. **Memory for tests**: Fast, no cleanup needed
-4. **Compound files**: Enable for reduced file count
-5. **Backup strategy**: File backend = copy directory; SQLite = copy file
+1. **File storage for production**: the only path wired into `whoosh.index`
+2. **Treat `whoosh.backends` as a preview**: pin the minor version if you experiment with it
+3. **Backup strategy**: copy the index directory while no writer is active
 
 
 ## DOCUMENT: Batch
@@ -13179,7 +13093,7 @@ directory that comes from an untrusted source.
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11 to 3.14
 - No mandatory dependencies (pure Python)
 - Optional extras for advanced features
 
@@ -13216,8 +13130,8 @@ pip install "whoosh-ng[models,vector,embeddings,api]"
 ## Development install
 
 ```bash
-git clone https://github.com/your-org/whoosh-NG.git
-cd whoosh-NG
+git clone https://github.com/dorel14/whoosh-ng.git
+cd whoosh-ng
 uv sync --extra dev
 ```
 
@@ -14175,14 +14089,14 @@ with ix.searcher() as s:
 ## With Plugins
 
 ```bash
-pip install whoosh-ng[vector,autocomplete,api]
+pip install "whoosh-ng[vector,api]"
 ```
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
 
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
 
 ## Data Sources
@@ -14193,17 +14107,21 @@ pip install whoosh-ng
 
 ```python
 import sqlite3
-from whoosh_modern.data_sources import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.views import SearchView
 
-# Use existing benchmark data
-conn = sqlite3.connect("benchmark/benchmark_data.db")
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+conn.execute("INSERT INTO articles VALUES (1, 'Hello', 'hello world')")
+conn.commit()
+
 source = SQLSource(
     connection=conn,
-    query="SELECT * FROM reuters_articles",
+    query="SELECT * FROM articles",
+    allow_free_query=True,  # the free-text query policy must be explicit
 )
 
-view = SearchView(name="reuters", source=source)
+view = SearchView(name="articles", source=source)
 ix = view.build("indexdir")
 ```
 
@@ -17439,34 +17357,31 @@ with ix.searcher() as s:
 
 # Plugin Development
 
-Complete guide to building, registering, and testing custom Whoosh-NG plugins.
+Guide to building, registering, and testing custom Whoosh-NG plugins.
 
 ## 1. Plugin Base Class
 
-All plugins inherit from `whoosh.plugins.base.Plugin`:
+All plugins inherit from `whoosh.plugins.manager.Plugin`:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
 class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    depends_on = []  # Other plugins this requires
-    conflicts_with = []  # Plugins that conflict
-    priority = 0  # Load order (higher = later)
-    middleware = []  # List of middleware class names
+    depends_on = []       # Other plugins this requires (declarative)
+    conflicts_with = []   # Plugins that conflict (see detect_conflicts)
+    middleware = []       # Dotted paths of middleware classes
 
     def register(self, manager):
-        """Called when plugin is loaded. Register your handlers here."""
-        manager.register("my_handler", MyHandler())
+        """Called when the plugin is registered. Register your providers here."""
+        manager.register_datasource("my_source", object())
 
     def register_hooks(self):
-        """Register hooks using hookimpl decorator."""
+        """Register hooks using the hookimpl decorator."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
-            # Hook logic here
             pass
 
         register_hook("on_search", hookimpl(on_search))
@@ -17479,8 +17394,8 @@ class MyPlugin(Plugin):
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MyPlugin())
 ```
 
 ### Auto-Discovery via Entry Points
@@ -17495,20 +17410,21 @@ name = "whoosh-ng-my-plugin"
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
-Auto-load all registered plugins:
+Auto-load all installed plugins:
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Uses 'whoosh.plugins' group by default
+PluginManager.load_plugins()  # Scans 'whoosh_ng.plugins' and the deprecated legacy groups
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Provider Plugin Example
 
-A provider plugin registers a new implementation for a registry:
+A provider plugin registers a new implementation in a registry:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
 class MyVectorProvider:
@@ -17521,125 +17437,72 @@ class MyVectorPlugin(Plugin):
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("my_vector", MyVectorProvider(), self.name)
 ```
 
-## 4. Creating a Custom Field Type
+## 4. Testing Your Plugin
 
 ```python
-from whoosh.fields import FieldType, TEXT
-from whoosh.formats import Postings
-
-class TagField(FieldType):
-    scorable = True
-    stored = True
-    indexed = True
-    format = Postings()
-
-    def __init__(self, stored=True, scorable=True):
-        super().__init__(format=Postings(), analyzer=None,
-                        scorable=scorable, stored=stored)
-```
-
-## 5. Testing Your Plugin
-
-```python
-import pytest
 from whoosh.plugins.manager import PluginManager
-from whoosh.registry.base import Registry
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    assert "my_plugin" in manager.list_plugins()
+    assert "my_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        """Test that entry point loading works."""
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Other(MyPlugin):
+        name = "other"
+        conflicts_with = ["my_plugin"]
 
-    def test_conflict_detection(self):
-        plugin1 = MyPlugin()
-        plugin2 = ConflictingPlugin()
-        manager = PluginManager()
-        manager.register(plugin1)
-        assert manager.detect_conflicts("my_plugin", "conflicting_plugin")
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    manager.register(Other())
+    assert manager.detect_conflicts("other", "my_plugin")
 ```
 
-## 6. Async Plugin Methods
+## 5. Async `register()`
 
-Plugins support async methods:
+`register()` may be a coroutine function; the manager runs it to completion:
 
 ```python
-from whoosh.plugins.base import Plugin
-from typing import Awaitable
-
 class AsyncPlugin(Plugin):
     name = "async_plugin"
     version = "1.0.0"
 
     async def register(self, manager):
-        # Async initialization
-        await some_async_setup()
-
-    def register_hooks(self):
-        from whoosh.hooks import hookimpl
-
-        @hookimpl
-        async def on_search(request, response):
-            # Async hook
-            await log_search_async(request)
+        ...  # async initialisation
 ```
 
-## 7. Plugin Manager API
+## 6. Plugin Manager API
 
 ```python
-from whoosh.plugins.manager import PluginManager
-
 manager = PluginManager()
-
-# Register a plugin instance
 manager.register(MyPlugin())
 
-# Enable/disable
-manager.enable("my_plugin")
 manager.disable("my_plugin")
+manager.enable("my_plugin")
 
-# Check status
 manager.list_plugins()   # All registered
 manager.list_enabled()   # Enabled plugins
-
-# Get plugin
 plugin = manager.get("my_plugin")
-
-# Version checking
 manager.validate_version("my_plugin", "1.0.0")
 ```
 
-## 8. Built-in Plugins
+## 7. Built-in Plugins
 
-Whoosh-NG includes several built-in plugins:
-
-- `whoosh_modern.vector` - Vector similarity search (NumPy provider)
-- `whoosh_modern.autocomplete` - Inverted index autocomplete
-- `whoosh_fastapi` - FastAPI REST endpoints
-
-Load them:
+Whoosh-NG ships five plugins, all declared in the `whoosh_ng.plugins` group: `whoosh_vector` (NumPy provider), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` and `whoosh_observability` (Prometheus middleware). The last three are thin wrappers in `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
 
 PluginManager.load_plugins()  # Auto-loads entry points
 # Or manually:
+from whoosh_modern.vector.plugin import VectorPlugin
+
 manager = PluginManager()
 manager.register(VectorPlugin())
-manager.register(AutocompletePlugin())
 ```
 
 
@@ -19376,6 +19239,54 @@ A destination implements the streaming `BackupDestination` protocol (`open_write
 All derive from `BackupError`: `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
 
 
+## DOCUMENT: Benchmarks Performance
+
+# Performance Benchmarks
+
+How fast is whoosh-NG compared with the original Whoosh 2.7? This page describes a reproducible campaign that runs the same workloads under both engines. Results are pending: they must be measured on an idle machine, and no figure is published here until then.
+
+> **Script:** `benchmark/perf_campaign.py` (runner: `benchmark/run_perf_campaign.py`)
+
+:::note
+Results pending: to be measured on an idle machine. Timings taken on a busy machine are not meaningful, so none are listed.
+:::
+
+## What is measured
+
+The workloads only use the API common to Whoosh 2.7 and the whoosh-NG core (`create_in`, `add_document`, `commit`, `searcher.search`, `QueryParser`, `whoosh.sorting`), so the same file runs under both.
+
+| Measure | Detail |
+|---|---|
+| Indexing throughput | docs/s on a deterministic synthetic dataset, one commit and 10 commits |
+| Commit time | time spent in `commit()` |
+| Optimize time | `optimize()` after the batched commits |
+| Search latency | P50 / P95 / P99 over 100 fixed queries per family: term, multi-term, phrase, prefix, wildcard, facets, sorting |
+| Index size | on disk, before and after optimize |
+| Peak memory | peak working set of a fresh process (psutil) |
+
+Each measure has a warm-up, then several timed runs; the report gives the median and the min / max spread. whoosh-NG-only extras (`BatchIndexWriter`, analyzer cache, stemmer cache) are reported in a separate section.
+
+## Consistency checks
+
+The runner asserts that both engines index the same number of documents and return the same hit counts for every checked query, and lists any mismatch.
+
+## Reproduce
+
+Both packages are named `whoosh`, so each engine runs in its own interpreter. The runner uses your whoosh-NG environment and creates an isolated venv with Whoosh 2.7.4 (needs `uv`).
+
+```bash
+python benchmark/run_perf_campaign.py --sizes 20000,50000 --runs 5 --runs-large 3
+```
+
+It writes `perf_campaign_<engine>_<date>.json` and `perf_campaign_compare_<date>.md` in `benchmark/results/`. To run one engine only: `python benchmark/perf_campaign.py --sizes 20000 --runs 5`.
+
+## Caveats
+
+- Single machine, pure Python, one process: results show orders of magnitude, not guarantees.
+- Synthetic text (Zipf word frequencies); real corpora behave differently.
+- Close other programs before measuring.
+
+
 ## DOCUMENT: Benchmarks Relevance
 
 # Relevance Benchmarks
@@ -19410,7 +19321,7 @@ Reading the table:
 - Hybrid weighted fusion is the best method here: +0.067 nDCG@10 over BM25, and it loses on only 19 queries out of 300. The interval excludes zero.
 - Dense alone is nearly as good on nDCG@10 but loses more queries (50). Hybrid weighted keeps BM25's exact matches and adds the semantic ones.
 - RRF has the best recall@100 (0.965) but a lower nDCG@10 than weighted fusion on this dataset.
-- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU (the same with libembedding-ng and fastembed). Reranking BM25 candidates alone helps more: on a 20-query sample, `bge-reranker-base` raised BM25's nDCG@10 from 0.70 to 0.80. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
+- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
 - SPLADE rows are copied from `benchmark/results/sparse_scifact.json` (a separate run, same machine and queries, BM25 identical to the figure above). They have no per-query data here, so no interval. See [Sparse retrieval](sparse-retrieval.md).
 
 Latency includes the query encoding and, for the last method, the reranking. Models were loaded before timing starts.
@@ -24184,7 +24095,6 @@ For search quality figures, see [Relevance Benchmarks](./benchmarks-relevance.md
 # Plugin System
 
 Module: `whoosh.plugins.manager`
-Version: 2.0.0
 
 Whoosh-NG's plugin architecture enables external packages to extend the core indexing, search, and analysis pipeline. Plugins are discovered via Python [entry points](https://docs.python.org/3/library/importlib.metadata.html#entry-points) declared in `pyproject.toml` and managed by the `PluginManager`.
 
@@ -24270,16 +24180,17 @@ A dataclass describing plugin metadata:
 | `name`        | `str`             | Unique plugin name                     |
 | `version`     | `str`             | SemVer version string                  |
 | `depends_on`  | `list[str]`       | Names of required plugins              |
-| `priority`    | `int`             | Load ordering priority (higher = later)|
+| `priority`    | `int`             | Declared priority (informational: the middleware chain follows registration order) |
 | `middleware`  | `list[str]`       | Dotted paths to middleware classes     |
 
 ## Entry Point Groups
 
-The `PluginManager` discovers plugins from these standard entry-point groups:
+The `PluginManager` discovers plugins from the canonical group `whoosh_ng.plugins`, and still scans the legacy groups below. A legacy group that contains entries emits a `DeprecationWarning`: declare your plugins under `whoosh_ng.plugins`.
 
 | Group                | Purpose                              |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | General plugins                      |
+| `whoosh_ng.plugins`  | Canonical group (all plugin types)   |
+| `whoosh.plugins` (legacy) | General plugins                 |
 | `whoosh.datasources` | Data source providers                |
 | `whoosh.vector.providers` | Vector similarity providers     |
 | `whoosh.middlewares` | Middleware classes                    |
@@ -24322,7 +24233,7 @@ In your `pyproject.toml`:
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -24340,14 +24251,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-discovers all entry points
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Check the registry
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Manual Registration (No Entry Point)
@@ -24376,7 +24287,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Activate a plugin
 manager.disable("my_vector")   # Deactivate a plugin
@@ -24407,7 +24318,7 @@ Load all plugins from entry-point groups. If `group` is `None`, loads from all s
 
 ### `PluginManager.register(plugin)`
 
-Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. Supports async `register()` via `asyncio`.
+Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. An async `register()` is also supported.
 
 ### `PluginManager.get_middleware_chain()`
 
@@ -24443,10 +24354,10 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 
 | Plugin            | Module                  | Entry-point Group       |
 |-------------------|-------------------------|-------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Best Practices
@@ -24476,8 +24387,8 @@ Whoosh-NG uses a plugin architecture to keep the core lightweight while enabling
 
 ```text
 PluginManager
-    ├── load_plugins()     # Auto-discover from entry points
-    ├── register(name, plugin)  # Manual registration
+    ├── load_plugins()     # Auto-discover from entry points (classmethod)
+    ├── register(plugin)   # Manual registration of a Plugin instance
     ├── enable(name)       # Enable a plugin
     ├── disable(name)      # Disable a plugin
     ├── get(name)          # Retrieve a plugin
@@ -24486,46 +24397,44 @@ PluginManager
 
 ## Built-in Plugins
 
-| Plugin | Package | Description |
+| Plugin name | Package | Description |
 |--------|---------|-------------|
-| whoosh-ng-vector | `whoosh_modern.vector` | Vector search providers (NumPy, HNSW, Faiss) |
-| whoosh-ng-autocomplete | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
-| whoosh-ng-fastapi | `whoosh_fastapi` | FastAPI app factory |
-| whoosh-ng-observability | `whoosh_observability` | Prometheus metrics |
-| whoosh-ng-admin | `whoosh_admin` | Admin UI |
+| `whoosh_vector` | `whoosh_modern.vector` | Registers the NumPy vector provider (HNSW and Faiss are separate providers) |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
+| `whoosh_fastapi` | `whoosh_fastapi` | FastAPI app factory |
+| `whoosh_observability` | `whoosh.middleware.metrics` | Prometheus middleware |
+| `whoosh_admin` | `whoosh_admin` | Admin UI |
+
+All five are declared under the `whoosh_ng.plugins` entry-point group; the FastAPI, admin and observability wrappers live in `whoosh_modern.api_plugins`.
 
 ## Creating a Plugin
 
-Every plugin is a subclass of `BasePlugin`:
+Every plugin is a subclass of `whoosh.plugins.manager.Plugin`. It sets `name` and `version` and implements `register()`:
 
 ```python
-from whoosh.plugins.base import BasePlugin
+from whoosh.plugins.manager import Plugin, PluginManager
 
-class MyPlugin(BasePlugin):
+class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    dependencies = []
+    depends_on: list[str] = []      # declarative, not resolved by the manager
+    conflicts_with: list[str] = []  # used by detect_conflicts()
+    middleware: list[str] = []      # dotted paths, see get_middleware_chain()
 
-    def setup(self, registry):
-        """Called when the plugin is enabled."""
-        registry.register("my_provider", MyProvider())
+    @classmethod
+    def is_available(cls) -> bool:
+        """Return False to skip the plugin when an optional extra is missing."""
+        return True
 
-    def teardown(self, registry):
-        """Called when the plugin is disabled."""
-        registry.unregister("my_provider")
+    def register(self, manager: PluginManager) -> None:
+        """Called once when the plugin is registered."""
+        manager.register_vector_provider("my_provider", object())
 
-    def middleware(self):
-        """Return middleware to inject into the pipeline."""
-        return [MyMiddleware()]
-
-    def on_startup(self):
-        """Called once at application startup."""
-        pass
-
-    def on_shutdown(self):
-        """Called once at application shutdown."""
-        pass
+    def register_hooks(self) -> None:
+        """Optional: register event hooks."""
 ```
+
+There is no `setup()` / `teardown()` / `on_startup()` lifecycle: everything happens in `register()` and `register_hooks()`.
 
 ## Plugin Registration
 
@@ -24536,92 +24445,52 @@ class MyPlugin(BasePlugin):
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
+`PluginManager.load_plugins()` also scans the legacy `whoosh.*` groups, with a `DeprecationWarning`. See the [Plugin System Guide](plugins-advanced.md).
+
 ### Programmatic
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register("my_plugin", plugin)
-PluginManager.enable("my_plugin")
+manager = PluginManager()
+manager.register(MyPlugin())   # calls register() then register_hooks()
+manager.disable("my_plugin")
+manager.enable("my_plugin")
 ```
 
 ## Plugin Lifecycle
 
+```text
+entry point discovered -> is_available() -> register(manager) -> register_hooks()
 ```
-register() -> setup() -> enable() -> middleware hooks -> teardown() -> disable()
-```
+
+`enable()` and `disable()` only toggle the name in `list_enabled()`; a plugin is enabled as soon as it is registered.
 
 ## Plugin Dependencies
 
-Plugins can declare dependencies on other plugins:
+Plugins can declare `depends_on` and `conflicts_with`:
 
 ```python
-class VectorPlugin(BasePlugin):
-    name = "vector"
+class MyPlugin(Plugin):
+    name = "my_plugin"
     version = "1.0.0"
-    dependencies = ["metrics"]  # Requires metrics plugin
+    depends_on = ["whoosh_vector"]
+    conflicts_with = ["other_plugin"]
 ```
 
-The `PluginManager` resolves dependency order and detects conflicts.
-
-## Example: Vector Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-from whoosh.vector.base import VectorProvider, VectorField
-from whoosh.vector.numpy_provider import NumpyProvider
-
-class VectorPlugin(BasePlugin):
-    name = "vector"
-    version = "1.0.0"
-    dependencies = []
-
-    def setup(self, registry):
-        provider = NumpyProvider()
-        registry.register("numpy", provider, owner="vector")
-
-    def middleware(self):
-        from whoosh.middleware import MetricsMiddleware
-        return [MetricsMiddleware()]
-
-    def on_startup(self):
-        print("Vector plugin loaded")
-```
-
-## Example: FastAPI Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-
-class FastAPIPlugin(BasePlugin):
-    name = "fastapi"
-    version = "1.0.0"
-
-    def setup(self, registry):
-        self.app = None
-
-    def create_app(self, index, **kwargs):
-        from whoosh_fastapi import create_app
-        self.app = create_app(index=index, **kwargs)
-        return self.app
-
-    def middleware(self):
-        from whoosh.middleware import CacheMiddleware
-        return [CacheMiddleware()]
-```
+`PluginManager.detect_conflicts(a, b)` and `validate_version(name, required)` are helpers you call yourself. The manager registers plugins in discovery order and does not reorder them from `depends_on`.
 
 ## Best Practices
 
 1. **Keep plugins small**: One plugin, one responsibility
-2. **Declare dependencies**: Help PluginManager resolve load order
+2. **Declare dependencies**: `depends_on` documents what your plugin needs
 3. **Handle conflicts**: Check for existing registrations before adding
-4. **Clean up**: Implement `teardown()` to remove registries and middleware
+4. **Optional extras**: Override `is_available()` so discovery skips the plugin when the extra is missing
 5. **Version your plugin**: Semver for compatibility checking
 
-## Modern Plugin System (Whoosh-NG 2.0)
+## Plugin System Guide
 
-Whoosh-NG 2.0 introduces an enhanced `PluginManager` with registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
+The `PluginManager` has registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
 
 
 ## DOCUMENT: Provider Integration
@@ -27639,7 +27508,7 @@ Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-n
 
 # API Stability and Deprecation Policy
 
-Whoosh-NG follows [semantic versioning](https://semver.org). The next major release is **6.0.0**. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
+Whoosh-NG follows [semantic versioning](https://semver.org). Removals only happen in a major release. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
 
 ## Tiers
 
@@ -33539,57 +33408,15 @@ schema = Schema(
 
 # API Plugins
 
-Système de plugins, registres de providers et discovery.
+Système de plugins et registres de providers. Voir [Plugins](../modern/plugins.md) et le [Guide Système de Plugins](../modern/plugins-advanced.md) pour l'usage.
 
-## PluginManager
-
-```python
-class whoosh.plugins.manager.PluginManager
-```
-
-Point d'entrée unique pour gérer tous les plugins.
-
-### Méthodes
-
-| Méthode | Description |
-|---------|-------------|
-| `PluginManager.load_plugins()` | Auto-découvre et charge les entry points |
-| `PluginManager.register(name, plugin)` | Enregistre un plugin |
-| `PluginManager.enable(name)` | Active un plugin |
-| `PluginManager.disable(name)` | Désactive un plugin |
-| `PluginManager.get(name)` | Retourne le plugin par nom |
-| `PluginManager.list_plugins()` | Liste des plugins enregistrés |
-
-**Exemple:**
-```python
-from whoosh.plugins.manager import PluginManager
-
-# Programmatique
-PluginManager.register("mon_plugin", MonPlugin())
-PluginManager.enable("mon_plugin")
-
-# Entry points (dans pyproject.toml)
-# [project.entry-points."whoosh_ng.plugins"]
-# mon_plugin = "mon_package.plugin:MonPlugin"
-PluginManager.load_plugins()
-```
-
-## BasePlugin
+## Plugin
 
 ```python
-class whoosh.plugins.base.BasePlugin
+class whoosh.plugins.manager.Plugin(ABC)
 ```
 
-Classe de base pour tous les plugins.
-
-### Méthodes à implémenter
-
-| Méthode | Appelée quand |
-|---------|---------------|
-| `setup(registry)` | Plugin activé |
-| `teardown(registry)` | Plugin désactivé |
-| `on_startup()` | Démarrage application |
-| `on_shutdown()` | Arrêt application |
+Classe de base de tous les plugins. Bases spécialisées : `AnalyzerPlugin` et `QueryRewritePlugin` (`rewrite(query, searcher)`).
 
 ### Attributs
 
@@ -33597,44 +33424,69 @@ Classe de base pour tous les plugins.
 |----------|-------------|
 | `name` | Nom unique |
 | `version` | Version du plugin |
-| `dependencies` | Liste des noms de plugins requis |
+| `depends_on` | Noms des plugins requis (déclaratif) |
+| `conflicts_with` | Noms des plugins en conflit, lus par `detect_conflicts()` |
+| `priority` | Priorité déclarée (informative) |
+| `middleware` | Chemins pointés des classes de middleware, utilisés par `get_middleware_chain()` |
+
+### Méthodes
+
+| Méthode | Rôle |
+|---------|------|
+| `is_available()` (classmethod) | `False` ignore le plugin (extra manquant) |
+| `register(manager)` | Appelée à l'enregistrement (peut être async) |
+| `register_hooks()` | Enregistre des hooks (optionnel) |
+
+## PluginManager
+
+```python
+class whoosh.plugins.manager.PluginManager
+```
+
+`load_plugins()` est une méthode de classe qui remplit l'instance partagée `PluginManager.default` ; toutes les autres méthodes sont des méthodes d'instance.
+
+| Méthode | Description |
+|---------|-------------|
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins`, plus les anciens groupes `whoosh.*` (dépréciés) |
+| `register(plugin)` | Enregistre une instance de `Plugin` (appelle `register()` puis `register_hooks()`) ; `ValueError` si le nom existe déjà |
+| `enable(name)` / `disable(name)` | Bascule le nom dans `list_enabled()` |
+| `get(name)` | Retourne le plugin, ou lève `KeyError` |
+| `list_plugins()` / `list_enabled()` | Noms des plugins enregistrés / activés |
+| `validate_version(name, required)` | Compare la version du plugin à un minimum |
+| `detect_conflicts(name1, name2)` | `True` si `name1` déclare `conflicts_with` `name2` |
+| `get_middleware_chain()` | Construit une `MiddlewareChain` depuis les chemins `middleware` des plugins |
+| `register_analyzer`, `register_datasource`, `register_vector_provider`, `register_middleware`, `register_embedding`, `register_query_rewriter` | Enregistrements nommés, avec les méthodes `get_*` et `list_*` correspondantes |
+
+```python
+from whoosh.plugins.manager import PluginManager
+
+PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
+```
 
 ## Registre
 
 ```python
-class whoosh.registry.Registry
+class whoosh.registry.base.Registry(name: str = "")
 ```
 
-Registre global pour les providers de tous types.
-
-### Méthodes
+Registre générique.
 
 | Méthode | Description |
 |---------|-------------|
-| `registry.register(name, provider, category)` | Enregistre un provider |
-| `registry.get(name, category)` | Récupère un provider |
-| `registry.unregister(name, category)` | Supprime un provider |
-| `registry.list_providers(category)` | Liste tous les providers d'une catégorie |
+| `register(key, item, owner="")` | Enregistre un élément ; `KeyError` si `key` existe déjà |
+| `get(key)` | Retourne l'élément, ou lève `KeyError` |
+| `unregister(key)` | Supprime un élément (sans erreur s'il est absent) |
+| `list_keys()` | Clés enregistrées |
+| `owner(key)` | Propriétaire noté à l'enregistrement |
 
-**Catégories courantes:**
-- `"vector_provider"`
-- `"autocomplete_provider"`
-- `"storage_provider"`
-- `"middleware"`
-
-## VectorRegistry
+Instances prêtes à l'emploi dans `whoosh.registry` : `StorageRegistry`, `AnalyzerRegistry`, `RankingRegistry`, `SuggestRegistry`, `VectorRegistry`, `AutocompleteRegistry`, `BackendRegistry`.
 
 ```python
 from whoosh.registry import VectorRegistry
 
-VectorRegistry.register("numpy", NumpyProvider(), "mon_app")
-provider = VectorRegistry.get("numpy", "mon_app")
-```
-
-## Exception
-
-```python
-class PluginNotFoundError(Exception)
+VectorRegistry.register("my_vector", object(), "mon_app")
+print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
 
 
@@ -35177,60 +35029,91 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 # Backends
 
 :::caution Expérimental
-`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas (ils passent par `whoosh.filedb.filestore`), et `SQLiteBackend` est incomplet : certaines de ses méthodes lèvent `NotImplementedError`. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
 :::
 
-Whoosh-NG supporte des backends de stockage pluggables via l'architecture Provider. Le backend par défaut stocke les données comme fichiers sur disque, mais vous pouvez utiliser SQLite, PostgreSQL, S3, et plus encore.
+`whoosh.backends` définit une classe abstraite `Backend` et quelques implémentations, enregistrées par nom dans `BackendRegistry`. Elles ne sont pas encore branchées sur `whoosh.index` : pour indexer et rechercher aujourd'hui, utilisez `create_in` / `open_dir`, qui stockent l'index sous forme de fichiers sur disque.
 
 ## Backends intégrés
 
-| Backend | Description |
-|---------|-------------|
-| Fichier (défaut) | Stocke l'index comme fichiers sur disque |
-| SQLite | Stocke l'index dans une base SQLite |
-| Mémoire | Backend en mémoire (tests uniquement) |
+| Nom dans le registre | Classe | Description |
+|---------|-------|-------------|
+| `file` | `FileBackend` | Stocke l'index comme fichiers sur disque (même stockage que `create_in`) |
+| `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
+| `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
+
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 
 ```python
+from whoosh.fields import Schema, TEXT, ID
 from whoosh.index import create_in
 
-# Utilise FileBackend par défaut
+schema = Schema(id=ID(stored=True), body=TEXT)
+
+# create_in stocke l'index sous forme de fichiers, comme FileBackend
 ix = create_in("indexdir", schema)
+```
+
+`FileBackend` enveloppe le même stockage :
+
+```python
+from whoosh.backends import FileBackend
+
+backend = FileBackend("indexdir", readonly=False)
+ix = backend.create(schema)   # ou backend.open() pour un index existant
+print(backend.exists())
 ```
 
 ## Backend SQLite
 
 ```python
 from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
 
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
+backend = SQLiteBackend("index.db")   # un chemin, ou ":memory:"
+ix = backend.create(schema)
 ```
 
-### Avantages
+Étant incomplet, ne l'utilisez pas en production.
 
-- Index en un seul fichier
-- Meilleur pour les charges transactionnelles
-- Sauvegardes plus faciles
-- Supporte les lectures concurrentes
+## Backend personnalisé
 
-## Backend Mémoire
+Créez un backend en dérivant `Backend`. Les méthodes abstraites sont `create(schema)`, `open(schema=None)` et `exists()` ; `startup()` et `shutdown()` sont des hooks async optionnels :
 
 ```python
-from whoosh.backends.memory import MemoryBackend
+from whoosh.backends import Backend
 
-backend = MemoryBackend()  # Utile pour les tests
+class MonBackend(Backend):
+    name = "mon_backend"
+
+    def create(self, schema):
+        """Crée un nouvel index et retourne un Index."""
+        ...
+
+    def open(self, schema=None):
+        """Ouvre un index existant et retourne un Index."""
+        ...
+
+    def exists(self) -> bool:
+        """Indique si un index existe déjà."""
+        ...
+```
+
+## Enregistrer un backend
+
+```python
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("mon_backend", MonBackend, "mon_package")
+print(BackendRegistry.list_keys())
 ```
 
 ## Bonnes pratiques
 
-1. **File backend pour production**: Le plus éprouvé
-2. **SQLite pour déploiement mono-fichier**: Plus facile à déployer
-3. **Mémoire pour les tests**: Rapide, pas de nettoyage nécessaire
-4. **Fichiers composés**: Activez pour réduire le nombre de fichiers
-5. **Stratégie de sauvegarde**: File = copier le répertoire; SQLite = copier le fichier
+1. **Stockage fichier pour la production** : le seul chemin branché sur `whoosh.index`
+2. **Considérez `whoosh.backends` comme un aperçu** : épinglez la version mineure si vous l'expérimentez
+3. **Stratégie de sauvegarde** : copiez le répertoire d'index quand aucun writer n'est actif
 
 
 ## DOCUMENT (FR): Batch
@@ -39295,7 +39178,7 @@ jamais un répertoire d'index provenant d'une source non fiable.
 
 ## Prérequis
 
-- Python 3.10+
+- Python 3.11 à 3.14
 - Aucune dépendance obligatoire (pur Python)
 - Extras optionnels pour les fonctionnalités avancées
 
@@ -39332,8 +39215,8 @@ pip install "whoosh-ng[models,vector,embeddings,api]"
 ## Installation pour le développement
 
 ```bash
-git clone https://github.com/your-org/whoosh-NG.git
-cd whoosh-NG
+git clone https://github.com/dorel14/whoosh-ng.git
+cd whoosh-ng
 uv sync --extra dev
 ```
 
@@ -40202,14 +40085,14 @@ with ix.searcher() as s:
 ## Avec plugins
 
 ```bash
-pip install whoosh-ng[vector,autocomplete,api]
+pip install "whoosh-ng[vector,api]"
 ```
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
 
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
 
 ## Sources de données
@@ -40220,17 +40103,21 @@ pip install whoosh-ng
 
 ```python
 import sqlite3
-from whoosh_modern.data_sources import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.views import SearchView
 
-# Utiliser les données de benchmark existantes
-conn = sqlite3.connect("benchmark/benchmark_data.db")
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+conn.execute("INSERT INTO articles VALUES (1, 'Hello', 'hello world')")
+conn.commit()
+
 source = SQLSource(
     connection=conn,
-    query="SELECT * FROM reuters_articles",
+    query="SELECT * FROM articles",
+    allow_free_query=True,  # la politique de requête libre doit être explicite
 )
 
-vue = SearchView(name="reuters", source=source)
+vue = SearchView(name="articles", source=source)
 ix = vue.build("indexdir")
 ```
 
@@ -43169,135 +43056,154 @@ with ix.searcher() as s:
 
 ## DOCUMENT (FR): Plugin Dev
 
-# Développement de Plugins
+# Développement de plugins
 
-Guide complet pour créer, enregistrer et tester vos propres plugins Whoosh-NG.
+Guide pour construire, enregistrer et tester des plugins Whoosh-NG.
 
 ## 1. Classe de base des Plugins
 
-Tous les plugins héritent de `whoosh.plugins.base.Plugin` :
+Tous les plugins héritent de `whoosh.plugins.manager.Plugin` :
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
-class MyPlugin(Plugin):
-    name = "my_plugin"
+class MonPlugin(Plugin):
+    name = "mon_plugin"
     version = "1.0.0"
-    depends_on = []
-    conflicts_with = []
-    priority = 0
-    middleware = []
+    depends_on = []       # Autres plugins requis (déclaratif)
+    conflicts_with = []   # Plugins en conflit (voir detect_conflicts)
+    middleware = []       # Chemins pointés des classes de middleware
 
     def register(self, manager):
-        """Appelé quand le plugin est chargé."""
-        manager.register("my_handler", MyHandler())
+        """Appelée à l'enregistrement du plugin. Enregistrez vos providers ici."""
+        manager.register_datasource("ma_source", object())
 
     def register_hooks(self):
-        """Enregistrer les hooks avec le décorateur hookimpl."""
+        """Enregistre des hooks avec le décorateur hookimpl."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
             pass
 
         register_hook("on_search", hookimpl(on_search))
 ```
 
-## 2. Enregistrement d’un Plugin
+## 2. Enregistrement d'un Plugin
 
 ### Enregistrement manuel
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MonPlugin())
 ```
 
-### Auto-découverte via Entry Points
+### Découverte via entry points
 
 Dans `pyproject.toml` :
 
 ```toml
 [project]
-name = "whoosh-ng-my-plugin"
+name = "whoosh-ng-mon-plugin"
 
 [project.entry-points."whoosh_ng.plugins"]
-my_plugin = "my_package.plugin:MyPlugin"
+mon_plugin = "mon_package.plugin:MonPlugin"
 ```
 
-Auto-chargement :
+Charger tous les plugins installés :
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()
+PluginManager.load_plugins()  # Analyse 'whoosh_ng.plugins' et les anciens groupes dépréciés
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Exemple de Plugin Provider
 
+Un plugin provider enregistre une nouvelle implémentation dans un registre :
+
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
-class MyVectorProvider:
+class MonProviderVectoriel:
     def search(self, query_vector, k=10):
+        # Votre logique de similarité vectorielle
         return [{"doc_id": "1", "score": 0.95}]
 
-class MyVectorPlugin(Plugin):
-    name = "my_vector"
+class MonPluginVectoriel(Plugin):
+    name = "mon_vecteur"
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("mon_vecteur", MonProviderVectoriel(), self.name)
 ```
 
 ## 4. Tester son Plugin
 
 ```python
-import pytest
 from whoosh.plugins.manager import PluginManager
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    assert "mon_plugin" in manager.list_plugins()
+    assert "mon_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Autre(MonPlugin):
+        name = "autre"
+        conflicts_with = ["mon_plugin"]
+
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    manager.register(Autre())
+    assert manager.detect_conflicts("autre", "mon_plugin")
 ```
 
-## 5. API du PluginManager
+## 5. `register()` asynchrone
+
+`register()` peut être une coroutine ; le manager l'exécute jusqu'au bout :
+
+```python
+class PluginAsync(Plugin):
+    name = "plugin_async"
+    version = "1.0.0"
+
+    async def register(self, manager):
+        ...  # initialisation asynchrone
+```
+
+## 6. API du PluginManager
+
+```python
+manager = PluginManager()
+manager.register(MonPlugin())
+
+manager.disable("mon_plugin")
+manager.enable("mon_plugin")
+
+manager.list_plugins()   # Tous les enregistrés
+manager.list_enabled()   # Plugins activés
+plugin = manager.get("mon_plugin")
+manager.validate_version("mon_plugin", "1.0.0")
+```
+
+## 7. Plugins intégrés
+
+Whoosh-NG fournit cinq plugins, tous déclarés dans le groupe `whoosh_ng.plugins` : `whoosh_vector` (provider NumPy), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` et `whoosh_observability` (middleware Prometheus). Les trois derniers sont de fins wrappers dans `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
+
+PluginManager.load_plugins()  # Charge automatiquement les entry points
+# Ou manuellement :
+from whoosh_modern.vector.plugin import VectorPlugin
 
 manager = PluginManager()
-manager.register(MyPlugin())
-manager.enable("my_plugin")
-manager.disable("my_plugin")
-manager.list_plugins()
-manager.list_enabled()
-plugin = manager.get("my_plugin")
-```
-
-## 6. Plugins Intégrés
-
-- `whoosh_modern.vector` - Recherche vectorielle (NumPy)
-- `whoosh_modern.autocomplete` - Autocomplétion par index inversé
-- `whoosh_fastapi` - Endpoints REST FastAPI
-
-```python
-from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
-
-PluginManager.load_plugins()
+manager.register(VectorPlugin())
 ```
 
 
@@ -46112,6 +46018,54 @@ Une destination implémente le protocole à flux `BackupDestination` (`open_writ
 Toutes dérivent de `BackupError` : `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
 
 
+## DOCUMENT (FR): Benchmarks Performance
+
+# Benchmarks de performance
+
+Quelle est la vitesse de whoosh-NG face au Whoosh 2.7 d'origine ? Cette page décrit une campagne reproductible qui exécute les mêmes charges sous les deux moteurs. Les résultats sont en attente : ils doivent être mesurés sur une machine au repos, et aucun chiffre n'est publié ici d'ici là.
+
+> **Script :** `benchmark/perf_campaign.py` (lanceur : `benchmark/run_perf_campaign.py`)
+
+:::note
+Résultats en attente : à mesurer sur une machine au repos. Des temps relevés sur une machine occupée n'ont pas de sens, donc aucun n'est listé.
+:::
+
+## Ce qui est mesuré
+
+Les charges n'utilisent que l'API commune à Whoosh 2.7 et au cœur de whoosh-NG (`create_in`, `add_document`, `commit`, `searcher.search`, `QueryParser`, `whoosh.sorting`) : le même fichier tourne sous les deux.
+
+| Mesure | Détail |
+|---|---|
+| Débit d'indexation | docs/s sur un jeu synthétique déterministe, un commit et 10 commits |
+| Temps de commit | temps passé dans `commit()` |
+| Temps d'optimisation | `optimize()` après les commits multiples |
+| Latence de recherche | P50 / P95 / P99 sur 100 requêtes fixes par famille : terme, multi-termes, phrase, préfixe, joker, facettes, tri |
+| Taille de l'index | sur disque, avant et après optimisation |
+| Mémoire maximale | pic du working set d'un processus neuf (psutil) |
+
+Chaque mesure a un échauffement puis plusieurs passes chronométrées ; le rapport donne la médiane et l'écart min / max. Les extras propres à whoosh-NG (`BatchIndexWriter`, cache d'analyseur, cache du stemmer) sont dans une section séparée.
+
+## Contrôles de cohérence
+
+Le lanceur vérifie que les deux moteurs indexent le même nombre de documents et renvoient les mêmes nombres de résultats pour chaque requête contrôlée, et liste toute divergence.
+
+## Reproduire
+
+Les deux paquets s'appellent `whoosh` : chaque moteur tourne dans son propre interpréteur. Le lanceur utilise votre environnement whoosh-NG et crée un venv isolé avec Whoosh 2.7.4 (`uv` requis).
+
+```bash
+python benchmark/run_perf_campaign.py --sizes 20000,50000 --runs 5 --runs-large 3
+```
+
+Il écrit `perf_campaign_<moteur>_<date>.json` et `perf_campaign_compare_<date>.md` dans `benchmark/results/`. Pour un seul moteur : `python benchmark/perf_campaign.py --sizes 20000 --runs 5`.
+
+## Limites
+
+- Une seule machine, Python pur, un seul processus : les résultats donnent des ordres de grandeur, pas des garanties.
+- Texte synthétique (fréquences de mots de type Zipf) ; les corpus réels se comportent autrement.
+- Fermez les autres programmes avant de mesurer.
+
+
 ## DOCUMENT (FR): Benchmarks Relevance
 
 # Benchmarks de pertinence
@@ -46146,7 +46100,7 @@ Lecture du tableau :
 - La fusion hybride pondérée est la meilleure méthode ici : +0,067 de nDCG@10 sur BM25, et elle ne perd que sur 19 requêtes sur 300. L'intervalle exclut zéro.
 - Le dense seul est presque aussi bon en nDCG@10 mais perd plus de requêtes (50). L'hybride pondéré garde les correspondances exactes de BM25 et ajoute les correspondances sémantiques.
 - RRF a le meilleur rappel@100 (0,965) mais un nDCG@10 inférieur à la fusion pondérée sur ce jeu.
-- Le reranker cross-encoder n'apporte rien par rapport à la fusion pondérée sur SciFact (0,714 contre 0,717), et il coûte environ 26 secondes par requête sur ce CPU (autant avec libembedding-ng qu'avec fastembed). Reranker les seuls candidats BM25 aide davantage : sur un échantillon de 20 requêtes, `bge-reranker-base` fait passer le nDCG@10 de BM25 de 0,70 à 0,80. Une fois que la fusion hybride a trouvé les documents pertinents, ce modèle a peu à corriger. Testez un reranker sur vos propres données, et préférez un GPU ou un modèle plus petit si la latence compte.
+- Le reranker cross-encoder n'apporte rien par rapport à la fusion pondérée sur SciFact (0,714 contre 0,717), et il coûte environ 26 secondes par requête sur ce CPU. Une fois que la fusion hybride a trouvé les documents pertinents, ce modèle a peu à corriger. Testez un reranker sur vos propres données, et préférez un GPU ou un modèle plus petit si la latence compte.
 - Les lignes SPLADE sont recopiées de `benchmark/results/sparse_scifact.json` (une exécution séparée, même machine et mêmes requêtes, BM25 identique au chiffre ci-dessus). Elles n'ont pas de données par requête ici, donc pas d'intervalle. Voir [Recherche sparse](sparse-retrieval.md).
 
 La latence inclut l'encodage de la requête et, pour la dernière méthode, le reranking. Les modèles sont chargés avant le début des mesures.
@@ -50973,7 +50927,6 @@ Pour les chiffres de qualité de recherche, voir [Benchmarks de pertinence](./be
 # Système de Plugins
 
 Module : `whoosh.plugins.manager`
-Version : 2.0.0
 
 L'architecture à plugins de Whoosh-NG permet à des paquets externes d'étendre
 le pipeline central d'indexation, de recherche et d'analyse. Les plugins sont
@@ -51063,17 +51016,17 @@ Une dataclass décrivant les métadonnées du plugin :
 | `name`        | `str`             | Nom de plugin unique                   |
 | `version`     | `str`             | Chaîne de version SemVer               |
 | `depends_on`  | `list[str]`       | Noms des plugins requis                |
-| `priority`    | `int`             | Priorité d'ordre de chargement (plus élevé = plus tard) |
+| `priority`    | `int`             | Priorité déclarée (informative : la chaîne de middlewares suit l'ordre d'enregistrement) |
 | `middleware`  | `list[str]`       | Chemins pointés vers les classes de middleware |
 
 ## Groupes de points d'entrée
 
-Le `PluginManager` découvre les plugins depuis ces groupes de points d'entrée
-standard :
+Le `PluginManager` découvre les plugins depuis le groupe canonique `whoosh_ng.plugins` et analyse encore les anciens groupes ci-dessous. Un ancien groupe qui contient des entrées émet un `DeprecationWarning` : déclarez vos plugins sous `whoosh_ng.plugins`.
 
 | Groupe                | Rôle                                 |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | Plugins généraux                     |
+| `whoosh_ng.plugins`  | Groupe canonique (tous types de plugins) |
+| `whoosh.plugins` (ancien) | Plugins généraux                |
 | `whoosh.datasources` | Providers de source de données       |
 | `whoosh.vector.providers` | Providers de similarité vectorielle |
 | `whoosh.middlewares` | Classes de middleware                 |
@@ -51116,7 +51069,7 @@ Dans votre `pyproject.toml` :
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -51134,14 +51087,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-découvre tous les points d'entrée
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Vérifie le registre
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Enregistrement manuel (sans point d'entrée)
@@ -51170,7 +51123,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Active un plugin
 manager.disable("my_vector")   # Désactive un plugin
@@ -51241,10 +51194,10 @@ instanciées par chemin pointé.
 
 | Plugin            | Module                  | Groupe de point d'entrée |
 |-------------------|-------------------------|--------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Bonnes pratiques
@@ -51274,56 +51227,54 @@ Whoosh-NG utilise une architecture à plugins pour garder le core léger tout en
 
 ```text
 PluginManager
-    ├── load_plugins()           # Auto-découvrir depuis entry points
-    ├── register(name, plugin)   # Enregistrement manuel
-    ├── enable(name)            # Activer un plugin
-    ├── disable(name)           # Désactiver un plugin
-    ├── get(name)               # Récupérer un plugin
-    └── list_plugins()          # Lister tous les plugins
+    ├── load_plugins()           # Auto-découvrir depuis les entry points (classmethod)
+    ├── register(plugin)         # Enregistrement manuel d'une instance de Plugin
+    ├── enable(name)             # Activer un plugin
+    ├── disable(name)            # Désactiver un plugin
+    ├── get(name)                # Récupérer un plugin
+    └── list_plugins()           # Lister tous les plugins
 ```
 
 ## Plugins intégrés
 
-| Plugin | Description |
-|--------|-------------|
-| whoosh-ng-vector | Recherche vectorielle (NumPy, HNSW, Faiss) |
-| whoosh-ng-autocomplete | Autocomplétion par edge n-gram |
-| whoosh-ng-fastapi | Factory d'app FastAPI |
-| whoosh-ng-observability | Métriques Prometheus |
-| whoosh-ng-admin | Interface d'administration |
+| Nom du plugin | Package | Description |
+|--------|---------|-------------|
+| `whoosh_vector` | `whoosh_modern.vector` | Enregistre le fournisseur vectoriel NumPy (HNSW et Faiss sont des fournisseurs distincts) |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete` | Autocomplétion par edge n-gram |
+| `whoosh_fastapi` | `whoosh_fastapi` | Factory d'app FastAPI |
+| `whoosh_observability` | `whoosh.middleware.metrics` | Middleware Prometheus |
+| `whoosh_admin` | `whoosh_admin` | Interface d'administration |
+
+Les cinq sont déclarés dans le groupe d'entry points `whoosh_ng.plugins` ; les wrappers FastAPI, admin et observabilité se trouvent dans `whoosh_modern.api_plugins`.
 
 ## Créer un plugin
 
-Tout plugin hérite de `BasePlugin` :
+Tout plugin hérite de `whoosh.plugins.manager.Plugin`. Il définit `name` et `version` et implémente `register()` :
 
 ```python
-from whoosh.plugins.base import BasePlugin
+from whoosh.plugins.manager import Plugin, PluginManager
 
-class MonPlugin(BasePlugin):
+class MonPlugin(Plugin):
     name = "mon_plugin"
     version = "1.0.0"
-    dependencies = []
+    depends_on: list[str] = []      # déclaratif, non résolu par le manager
+    conflicts_with: list[str] = []  # utilisé par detect_conflicts()
+    middleware: list[str] = []      # chemins pointés, voir get_middleware_chain()
 
-    def setup(self, registry):
-        """Appelé quand le plugin est activé."""
-        registry.register("mon_provider", MonProvider())
+    @classmethod
+    def is_available(cls) -> bool:
+        """Retourner False pour ignorer le plugin si un extra optionnel manque."""
+        return True
 
-    def teardown(self, registry):
-        """Appelé quand le plugin est désactivé."""
-        registry.unregister("mon_provider")
+    def register(self, manager: PluginManager) -> None:
+        """Appelé une fois à l'enregistrement du plugin."""
+        manager.register_vector_provider("mon_provider", object())
 
-    def middleware(self):
-        """Middleware à injecter dans le pipeline."""
-        return [MonMiddleware()]
-
-    def on_startup(self):
-        """Appelé une fois au démarrage."""
-        pass
-
-    def on_shutdown(self):
-        """Appelé une fois à l'arrêt."""
-        pass
+    def register_hooks(self) -> None:
+        """Optionnel : enregistrer des hooks d'événements."""
 ```
+
+Il n'existe pas de cycle `setup()` / `teardown()` / `on_startup()` : tout se passe dans `register()` et `register_hooks()`.
 
 ## Enregistrement de plugin
 
@@ -51334,41 +51285,50 @@ class MonPlugin(BasePlugin):
 mon_plugin = "mon_package.plugin:MonPlugin"
 ```
 
+`PluginManager.load_plugins()` analyse aussi les anciens groupes `whoosh.*`, avec un `DeprecationWarning`. Voir le [Guide Système de Plugins](plugins-advanced.md).
+
 ### Programmatique
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MonPlugin()
-PluginManager.register("mon_plugin", plugin)
-PluginManager.enable("mon_plugin")
+manager = PluginManager()
+manager.register(MonPlugin())   # appelle register() puis register_hooks()
+manager.disable("mon_plugin")
+manager.enable("mon_plugin")
 ```
 
 ## Cycle de vie d'un plugin
 
+```text
+entry point découvert -> is_available() -> register(manager) -> register_hooks()
 ```
-register() -> setup() -> enable() -> hooks middleware -> teardown() -> disable()
-```
+
+`enable()` et `disable()` ne font que basculer le nom dans `list_enabled()` ; un plugin est activé dès son enregistrement.
 
 ## Dépendances entre plugins
 
+Un plugin peut déclarer `depends_on` et `conflicts_with` :
+
 ```python
-class VectorPlugin(BasePlugin):
-    name = "vector"
-    dependencies = ["metrics"]  # Requiert le plugin metrics
+class MonPlugin(Plugin):
+    name = "mon_plugin"
+    version = "1.0.0"
+    depends_on = ["whoosh_vector"]
+    conflicts_with = ["autre_plugin"]
 ```
 
-Le `PluginManager` résout l'ordre de chargement et détecte les conflits.
+`PluginManager.detect_conflicts(a, b)` et `validate_version(name, required)` sont des aides à appeler soi-même. Le manager enregistre les plugins dans l'ordre de découverte et ne les réordonne pas d'après `depends_on`.
 
 ## Bonnes pratiques
 
-1. **Un plugin, une responsabilité**: Gardez les plugins petits et focalisés
-2. **Déclarez les dépendances**: Aidez PluginManager à résoudre l'ordre
-3. **Nettoyez bien**: Implémentez `teardown()` pour supprimer les registres
+1. **Un plugin, une responsabilité** : gardez les plugins petits et focalisés
+2. **Déclarez les dépendances** : `depends_on` documente ce dont votre plugin a besoin
+3. **Extras optionnels** : surchargez `is_available()` pour que la découverte ignore le plugin si l'extra manque
 
-## Système de Plugins Moderne (Whoosh-NG 2.0)
+## Guide Système de Plugins
 
-Whoosh-NG 2.0 introduit un `PluginManager` amélioré avec support de registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et le middleware. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-avances.md).
+Le `PluginManager` gère des registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et les middlewares. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-advanced.md).
 
 
 ## DOCUMENT (FR): Provider Integration
@@ -54377,7 +54337,7 @@ Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.c
 
 # Stabilité de l'API et politique de dépréciation
 
-Whoosh-NG suit le [versionnage sémantique](https://semver.org). La prochaine version majeure est **6.0.0**. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
+Whoosh-NG suit le [versionnage sémantique](https://semver.org). Les suppressions n'interviennent que dans une version majeure. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
 
 ## Niveaux
 
