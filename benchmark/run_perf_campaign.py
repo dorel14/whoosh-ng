@@ -27,6 +27,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from perf_campaign import RESULT_MARKER  # noqa: E402  (single source of the marker)
+
 REPO = Path(__file__).resolve().parent.parent
 SCRIPT = Path(__file__).resolve().parent / "perf_campaign.py"
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -63,7 +66,7 @@ def run_engine(
     sys.stdout.write(proc.stdout)
     if proc.returncode != 0:
         raise SystemExit(f"campaign failed with exit code {proc.returncode}")
-    marker = "PERF_CAMPAIGN_JSON="  # perf_campaign.RESULT_MARKER
+    marker = RESULT_MARKER
     paths = [x[len(marker) :] for x in proc.stdout.splitlines() if x.startswith(marker)]
     if len(paths) != 1:
         raise SystemExit(f"expected one {marker!r} line from the campaign, got {len(paths)}")
