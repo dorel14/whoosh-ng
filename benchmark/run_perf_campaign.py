@@ -63,8 +63,11 @@ def run_engine(
     sys.stdout.write(proc.stdout)
     if proc.returncode != 0:
         raise SystemExit(f"campaign failed with exit code {proc.returncode}")
-    line = [x for x in proc.stdout.splitlines() if x.startswith("wrote ")][-1]
-    return Path(line[len("wrote ") :])
+    marker = "PERF_CAMPAIGN_JSON="  # perf_campaign.RESULT_MARKER
+    paths = [x[len(marker) :] for x in proc.stdout.splitlines() if x.startswith(marker)]
+    if len(paths) != 1:
+        raise SystemExit(f"expected one {marker!r} line from the campaign, got {len(paths)}")
+    return Path(paths[0])
 
 
 def _fmt(v: float, unit: str) -> str:

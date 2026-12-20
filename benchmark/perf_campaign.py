@@ -48,6 +48,9 @@ warnings.filterwarnings("ignore")
 
 SEED = 20260101
 CATEGORIES = [f"cat{i:02d}" for i in range(20)]
+RESULT_MARKER = "PERF_CAMPAIGN_JSON="
+"""Stdout prefix of the line carrying the result path (read by the runner)."""
+
 QUERY_FAMILIES = ("term", "multi_term", "phrase", "prefix", "wildcard", "facets", "sorting")
 QUERIES_PER_FAMILY = 100
 CHECK_QUERIES = 40  # exact hit counts are verified on the first 40 queries of each family
@@ -595,7 +598,7 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     path = out_dir / f"perf_campaign_{result['env']['engine']}_{result['date']}.json"
     path.write_text(json.dumps(result, indent=2), encoding="utf-8", newline="\n")
-    print(f"wrote {path}")
+    print(f"{RESULT_MARKER}{path}")
     return 0
 
 

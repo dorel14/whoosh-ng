@@ -6,32 +6,39 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 _BENCH = Path(__file__).resolve().parent.parent / "benchmark"
 
 
-def _load(name: str):
+def _load(name: str, monkeypatch: pytest.MonkeyPatch):
     spec = importlib.util.spec_from_file_location(name, _BENCH / f"{name}.py")
     assert spec is not None
     assert spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
-    sys.modules[name] = mod
+    # Registered only for the duration of the module's tests (dataclasses need it).
+    monkeypatch.setitem(sys.modules, name, mod)
     spec.loader.exec_module(mod)
     return mod
 
 
-pc = _load("perf_campaign")
-runner = _load("run_perf_campaign")
+@pytest.fixture(scope="module")
+def mods():
+    with pytest.MonkeyPatch.context() as mp:
+        yield _load("perf_campaign", mp), _load("run_perf_campaign", mp)
 
 
-def test_dataset_is_deterministic():
+def test_dataset_is_deterministic(mods) -> None:
+    pc, _ = mods
     assert pc.make_docs(20) == pc.make_docs(20)
     qs = pc.make_queries(pc.make_docs(50))
     assert set(qs) == set(pc.QUERY_FAMILIES)
     assert all(len(v) == pc.QUERIES_PER_FAMILY for v in qs.values())
 
 
-def test_tiny_campaign_and_compare():
-    pc.COMMIT_BATCHES = 2
+def test_tiny_campaign_and_compare(mods, monkeypatch: pytest.MonkeyPatch) -> None:
+    pc, runner = mods
+    monkeypatch.setattr(pc, "COMMIT_BATCHES", 2)
     res = pc.run_campaign([60], runs=1, rss_probe=False, log=lambda *_: None)
     entry = res["indexing"]["60"]
     assert entry["single_commit"]["doc_count"] == 60
