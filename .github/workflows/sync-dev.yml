@@ -3,6 +3,11 @@ name: Sync Dev from Master
 on:
   push:
     branches: [master]
+  # The release commit carries "[skip ci]", which suppresses push-triggered
+  # workflows: without this trigger dev never receives the version bump.
+  workflow_run:
+    workflows: ["Semantic Release"]
+    types: [completed]
 
 permissions:
   contents: read
