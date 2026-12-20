@@ -67,6 +67,7 @@ const sidebars: SidebarsConfig = {
       'modern/reranking',
       'modern/evaluation',
       'modern/benchmarks-relevance',
+      'modern/benchmarks-performance',
       'modern/modern-indexing',
       'modern/monitoring',
       'modern/performance',
