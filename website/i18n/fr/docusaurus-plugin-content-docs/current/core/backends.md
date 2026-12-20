@@ -6,57 +6,88 @@ sidebar_position: 45
 # Backends
 
 :::caution Expérimental
-`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
+`whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas (ils passent par `whoosh.filedb.filestore`), et `SQLiteBackend` est incomplet : certaines de ses méthodes lèvent `NotImplementedError`. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
 :::
 
-Whoosh-NG supporte des backends de stockage pluggables via l'architecture Provider. Le backend par défaut stocke les données comme fichiers sur disque, mais vous pouvez utiliser SQLite, PostgreSQL, S3, et plus encore.
+`whoosh.backends` définit une classe abstraite `Backend` et quelques implémentations, enregistrées par nom dans `BackendRegistry`. Elles ne sont pas encore branchées sur `whoosh.index` : pour indexer et rechercher aujourd'hui, utilisez `create_in` / `open_dir`, qui stockent l'index sous forme de fichiers sur disque.
 
 ## Backends intégrés
 
-| Backend | Description |
-|---------|-------------|
-| Fichier (défaut) | Stocke l'index comme fichiers sur disque |
-| SQLite | Stocke l'index dans une base SQLite |
-| Mémoire | Backend en mémoire (tests uniquement) |
+| Nom dans le registre | Classe | Description |
+|---------|-------|-------------|
+| `file` | `FileBackend` | Stocke l'index comme fichiers sur disque (même stockage que `create_in`) |
+| `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
+| `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
+
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 
 ```python
+from whoosh.fields import Schema, TEXT, ID
 from whoosh.index import create_in
 
-# Utilise FileBackend par défaut
+schema = Schema(id=ID(stored=True), body=TEXT)
+
+# create_in stocke l'index sous forme de fichiers, comme FileBackend
 ix = create_in("indexdir", schema)
+```
+
+`FileBackend` enveloppe le même stockage :
+
+```python
+from whoosh.backends import FileBackend
+
+backend = FileBackend("indexdir", readonly=False)
+ix = backend.create(schema)   # ou backend.open() pour un index existant
+print(backend.exists())
 ```
 
 ## Backend SQLite
 
 ```python
 from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
 
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
+backend = SQLiteBackend("index.db")   # un chemin, ou ":memory:"
+ix = backend.create(schema)
 ```
 
-### Avantages
+Étant incomplet, ne l'utilisez pas en production.
 
-- Index en un seul fichier
-- Meilleur pour les charges transactionnelles
-- Sauvegardes plus faciles
-- Supporte les lectures concurrentes
+## Backend personnalisé
 
-## Backend Mémoire
+Créez un backend en dérivant `Backend`. Les méthodes abstraites sont `create(schema)`, `open(schema=None)` et `exists()` ; `startup()` et `shutdown()` sont des hooks async optionnels :
 
 ```python
-from whoosh.backends.memory import MemoryBackend
+from whoosh.backends import Backend
 
-backend = MemoryBackend()  # Utile pour les tests
+class MonBackend(Backend):
+    name = "mon_backend"
+
+    def create(self, schema):
+        """Crée un nouvel index et retourne un Index."""
+        ...
+
+    def open(self, schema=None):
+        """Ouvre un index existant et retourne un Index."""
+        ...
+
+    def exists(self) -> bool:
+        """Indique si un index existe déjà."""
+        ...
+```
+
+## Enregistrer un backend
+
+```python
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("mon_backend", MonBackend, "mon_package")
+print(BackendRegistry.list_keys())
 ```
 
 ## Bonnes pratiques
 
-1. **File backend pour production**: Le plus éprouvé
-2. **SQLite pour déploiement mono-fichier**: Plus facile à déployer
-3. **Mémoire pour les tests**: Rapide, pas de nettoyage nécessaire
-4. **Fichiers composés**: Activez pour réduire le nombre de fichiers
-5. **Stratégie de sauvegarde**: File = copier le répertoire; SQLite = copier le fichier
+1. **Stockage fichier pour la production** : le seul chemin branché sur `whoosh.index`
+2. **Considérez `whoosh.backends` comme un aperçu** : épinglez la version mineure si vous l'expérimentez
+3. **Stratégie de sauvegarde** : copiez le répertoire d'index quand aucun writer n'est actif

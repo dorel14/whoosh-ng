@@ -35,7 +35,7 @@ Reading the table:
 - Hybrid weighted fusion is the best method here: +0.067 nDCG@10 over BM25, and it loses on only 19 queries out of 300. The interval excludes zero.
 - Dense alone is nearly as good on nDCG@10 but loses more queries (50). Hybrid weighted keeps BM25's exact matches and adds the semantic ones.
 - RRF has the best recall@100 (0.965) but a lower nDCG@10 than weighted fusion on this dataset.
-- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU (the same with libembedding-ng and fastembed). Reranking BM25 candidates alone helps more: on a 20-query sample, `bge-reranker-base` raised BM25's nDCG@10 from 0.70 to 0.80. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
+- The cross-encoder reranker brings no gain over weighted fusion on SciFact (0.714 against 0.717), and it costs about 26 seconds per query on this CPU. Once hybrid fusion has found the relevant documents, this model has little left to fix. Test a reranker on your own data, and prefer a GPU or a smaller model if latency matters.
 - SPLADE rows are copied from `benchmark/results/sparse_scifact.json` (a separate run, same machine and queries, BM25 identical to the figure above). They have no per-query data here, so no interval. See [Sparse retrieval](sparse-retrieval.md).
 
 Latency includes the query encoding and, for the last method, the reranking. Models were loaded before timing starts.

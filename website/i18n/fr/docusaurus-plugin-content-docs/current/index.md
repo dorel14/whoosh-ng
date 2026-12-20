@@ -6,7 +6,7 @@ sidebars: docs
 
 # Documentation Whoosh-NG
 
-Bibliothèque d'indexation et de recherche full-text purement Python, modernisée pour 2025+.
+Bibliothèque d'indexation et de recherche full-text purement Python, pour Python 3.11 à 3.14.
 
 ## Vitesse de démarrage
 
@@ -29,7 +29,7 @@ with ix.searcher() as s:
     print(results[0])
 ```
 
-> **Derniere version publiee**: v7.0.1 | [Voir les releases sur GitHub](https://github.com/dorel14/whoosh-ng/releases) | Derniere mise a jour: 2026-12-14
+> **Derniere version publiee**: v7.1.0 | [Voir les releases sur GitHub](https://github.com/dorel14/whoosh-ng/releases) | Derniere mise a jour: 2026-12-20
 
 ## Documentation
 
@@ -49,7 +49,7 @@ with ix.searcher() as s:
 - **[Recherche](/core/searching)** — Analyse de requêtes et résultats
 - **[Conception de schéma](/core/schema)** — Types de champs et stockage
 - **[Langage de requête](/core/query)** — Syntaxe de requête style Lucene
-- **[Backends](/core/backends)** — Stockage fichier, SQLite, mémoire
+- **[Backends](/core/backends)** — Abstractions de backends expérimentales (stockage fichier par défaut)
 - **[Stemming & Mots Vides](/core/stemming)** — Racines de mots et mots vides
 - **[N-grammes](/core/ngrams)** — Sous-chaînes, préfixes et autocomplétion
 - **[Migration](/core/migration)** — Migration depuis Whoosh classique

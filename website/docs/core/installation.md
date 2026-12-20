@@ -7,7 +7,7 @@ sidebar_position: 10
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11 to 3.14
 - No mandatory dependencies (pure Python)
 - Optional extras for advanced features
 
@@ -44,8 +44,8 @@ pip install "whoosh-ng[models,vector,embeddings,api]"
 ## Development install
 
 ```bash
-git clone https://github.com/your-org/whoosh-NG.git
-cd whoosh-NG
+git clone https://github.com/dorel14/whoosh-ng.git
+cd whoosh-ng
 uv sync --extra dev
 ```
 
