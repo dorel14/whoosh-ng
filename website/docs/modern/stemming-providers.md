@@ -21,6 +21,22 @@ whoosh_modern.linguistics.stemmers
     └── __init__.py            # Language-specific analyzers (FR/EN/DE/ES/IT)
 ```
 
+## Installation
+
+```bash
+# Without PyStemmer (uses internal stemmer, slower)
+pip install whoosh-ng
+
+# With PyStemmer (recommended, faster)
+pip install whoosh-ng[fast-stemming]
+
+# With the official pure-Python Snowball stemmers
+pip install whoosh-ng[snowball]
+
+# Full modern analysis
+pip install whoosh-ng[modern]
+```
+
 ## StemmerProvider Protocol
 
 Located in `whoosh_modern.analysis.stemmer_providers`:
@@ -283,36 +299,6 @@ Each analyzer is a `LanguageAnalyzer` instance and is callable directly (`Englis
 
 Each internally uses `get_stemmer("auto", language)` to select the best available backend and applies language-specific stop words.
 
-## Stemmer Compatibility Validation
-
-Validate that a stemmer provider works correctly with a set of test words:
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    validate_stemmer_compatibility,
-)
-
-stemmer = get_stemmer("auto", "english")
-report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
-
-print(report["total_words"])   # 4
-print(report["successful"])    # 4 (or fewer if errors)
-print(report["failed"])        # 0
-print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
-```
-
-### Compatibility Report Structure
-
-| Field          | Type       | Description                          |
-|----------------|------------|--------------------------------------|
-| `provider`     | `str`      | Stemmer provider name                |
-| `language`     | `str`      | Language code                        |
-| `total_words`  | `int`      | Total test words                     |
-| `successful`   | `int`      | Words stemmed successfully           |
-| `failed`       | `int`      | Words that failed                    |
-| `results`      | `list[dict]` | Per-word results with `word`, `stemmed`, `success` |
-
 ## Integration with StemmingMiddleware
 
 The stemmer providers can be used with the `StemmingMiddleware` from `whoosh_modern.middleware.analyzer`:
@@ -327,46 +313,6 @@ middleware = StemmingMiddleware(
     fields=["title", "content"],  # Only stem these fields
     stem_query=True,              # Also stem the search query
 )
-```
-
-## Migration from Classic Whoosh
-
-### Old API (Whoosh 1.x/2.x)
-
-```python
-from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
-analyzer = OldAnalyzer("en")  # Hardcoded to "english"
-```
-
-### New API (Whoosh-NG 2.0)
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer
-
-# Auto-detect backend (preferred)
-analyzer = StemmingAnalyzer("auto", language="en")
-
-# Or use a language-specific analyzer
-from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
-analyzer = EnglishAnalyzer()
-```
-
-> **Note**: The old `StemmingAnalyzer("en")` hardcoded the language to `"english"`. The new `StemmingAnalyzer(stemmer, language)` parameter is explicit and supports all Snowball languages via PyStemmer.
-
-## Installation
-
-```bash
-# Without PyStemmer (uses internal stemmer, slower)
-pip install whoosh-ng
-
-# With PyStemmer (recommended, faster)
-pip install whoosh-ng[fast-stemming]
-
-# With the official pure-Python Snowball stemmers
-pip install whoosh-ng[snowball]
-
-# Full modern analysis
-pip install whoosh-ng[modern]
 ```
 
 ## Stemmer Provider Integration in the Pipeline
@@ -540,6 +486,60 @@ class MyStemmer:
 stemmer = get_stemmer("my_stemmer", "english")
 analyzer = StemmingAnalyzer(stemmer=stemmer)
 ```
+
+## Stemmer Compatibility Validation
+
+Validate that a stemmer provider works correctly with a set of test words:
+
+```python
+from whoosh_modern.analysis.stemmer_providers import (
+    get_stemmer,
+    validate_stemmer_compatibility,
+)
+
+stemmer = get_stemmer("auto", "english")
+report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
+
+print(report["total_words"])   # 4
+print(report["successful"])    # 4 (or fewer if errors)
+print(report["failed"])        # 0
+print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
+```
+
+### Compatibility Report Structure
+
+| Field          | Type       | Description                          |
+|----------------|------------|--------------------------------------|
+| `provider`     | `str`      | Stemmer provider name                |
+| `language`     | `str`      | Language code                        |
+| `total_words`  | `int`      | Total test words                     |
+| `successful`   | `int`      | Words stemmed successfully           |
+| `failed`       | `int`      | Words that failed                    |
+| `results`      | `list[dict]` | Per-word results with `word`, `stemmed`, `success` |
+
+## Migration from Classic Whoosh
+
+### Old API (Whoosh 1.x/2.x)
+
+```python
+from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
+analyzer = OldAnalyzer("en")  # Hardcoded to "english"
+```
+
+### New API (Whoosh-NG 2.0)
+
+```python
+from whoosh_modern.analysis import StemmingAnalyzer
+
+# Auto-detect backend (preferred)
+analyzer = StemmingAnalyzer("auto", language="en")
+
+# Or use a language-specific analyzer
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+analyzer = EnglishAnalyzer()
+```
+
+> **Note**: The old `StemmingAnalyzer("en")` hardcoded the language to `"english"`. The new `StemmingAnalyzer(stemmer, language)` parameter is explicit and supports all Snowball languages via PyStemmer.
 
 ## See Also
 

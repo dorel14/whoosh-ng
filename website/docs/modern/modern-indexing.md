@@ -246,6 +246,8 @@ print(field_cache.report())
 
 ## Available Data Sources
 
+See [Data Source Manager](./data-source-manager.md) for how these sources are configured and synchronized.
+
 | Class | Type | Dependencies |
 |-------|------|-------------|
 | `SQLSource` | SQLite, PostgreSQL, MySQL | `sqlite3` (stdlib) |

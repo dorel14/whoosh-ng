@@ -229,6 +229,8 @@ print(field_cache.report())
 
 ## Sources de données disponibles
 
+Voir [Data Source Manager](./data-source-manager.md) pour la configuration et la synchronisation de ces sources.
+
 | Classe | Type | Dépendances |
 |-------|------|-------------|
 | `SQLSource` | Bases SQL | `sqlite3` (stdlib) |

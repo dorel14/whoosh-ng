@@ -27,6 +27,152 @@ whoosh_modern.linguistics
         └── __init__.py       # Language-specific analyzers (FR/EN/DE/ES/IT)
 ```
 
+## Language Registry
+
+The `LanguageRegistry` maps language codes to `LanguageProfile` instances, centralizing analyzer, stemmer, synonym provider, and language detector resolution.
+
+```python
+from whoosh_modern.linguistics.registry import (
+    LanguageRegistry,
+    LanguageProfile,
+    StemmerRegistry,
+    get_default_registry,
+)
+
+# Use the pre-populated default registry (FR/EN/DE/ES/IT)
+registry = get_default_registry()
+
+# Resolve a language profile
+profile = registry.resolve("fr")
+print(profile.language)   # "fr"
+print(profile.analyzer)   # FrenchAnalyzer instance
+
+# Register a custom language profile
+custom = LanguageProfile(
+    language="pt",
+    analyzer=...,  # your analyzer
+    stemmer=...,   # your stemmer
+)
+registry.register(custom)
+
+# StemmerRegistry adds stemmer-specific helpers
+stem_registry = StemmerRegistry(registry._profiles.values())
+stemmer = stem_registry.get_stemmer("fr")
+```
+
+## Multi-Language Analyzer
+
+`MultiLanguageAnalyzer` applies multiple language analyzers simultaneously for multilingual indexing.
+
+```python
+from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
+
+# Default: FR/EN/DE/ES/IT
+analyzer = MultiLanguageAnalyzer()
+
+# Custom language set
+analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
+
+tokens = analyzer("hello bonjour")
+# Returns combined tokens from all configured analyzers
+```
+
+## Language Auto-Detection
+
+`StopwordDetector` and `LangDetectProvider` enable automatic language detection:
+
+```python
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+detector = StopwordDetector(supported_languages=["fr", "en", "de"])
+lang = detector.detect("Ceci est un texte en français")
+print(lang)  # "fr"
+```
+
+Use with `SearchApplication` for automatic language resolution:
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+app = SearchApplication(
+    source=my_source,
+    language_detector=StopwordDetector(),
+)
+
+# FieldConfig supports language="auto"
+# The detector resolves the language per document
+```
+
+## Language-Specific Stemming Analyzers
+
+`whoosh_modern.linguistics.stemmers` provides ready-made `EnglishAnalyzer`, `FrenchAnalyzer`, `GermanAnalyzer`, `SpanishAnalyzer` and `ItalianAnalyzer`, which combine tokenization, stemming and stop-word removal. Backend selection (`get_stemmer`, `register_stemmer`, `list_available_backends`) is covered in [Stemmer Providers](./stemming-providers.md).
+
+```python
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+
+tokens = EnglishAnalyzer("The running cats")
+# ["run", "cat"] (stop words removed)
+```
+
+## Dictionary Stem Override
+
+Override Snowball stemming with business dictionaries:
+
+```python
+from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
+
+override = DictionaryStemOverride({
+    "voiture": "voitur",
+    "maison": "maison",
+})
+
+print(override.stem("voiture"))  # "voitur"
+print(override.stem("maison"))   # "maison"
+
+# Add rules dynamically
+override.add_rule("chien", "chien")
+```
+
+Use with `SearchApplication`:
+
+```python
+from whoosh_modern import SearchApplication
+
+app = SearchApplication(
+    source=my_source,
+    dictionary_stem_overrides={"voiture": "voitur"},
+)
+```
+
+The overrides apply to the text fields that the configuration stems
+(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
+word found in the dictionary and stems the others. A field's own
+`dictionary_stem_overrides` win over the application-wide ones.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` can also be used directly in an analyzer chain:
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
 ## Synonym Providers
 
 ### SynonymProvider (Protocol)
@@ -237,17 +383,6 @@ PluginManager._default.register_middleware("synonym", middleware)
 # After:  document = {"title": "house for sale home residence"}
 ```
 
-## Language-Specific Stemming Analyzers
-
-`whoosh_modern.linguistics.stemmers` provides ready-made `EnglishAnalyzer`, `FrenchAnalyzer`, `GermanAnalyzer`, `SpanishAnalyzer` and `ItalianAnalyzer`, which combine tokenization, stemming and stop-word removal. Backend selection (`get_stemmer`, `register_stemmer`, `list_available_backends`) is covered in [Stemmer Providers](./stemming-providers.md).
-
-```python
-from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
-
-tokens = EnglishAnalyzer("The running cats")
-# ["run", "cat"] (stop words removed)
-```
-
 ## Integration Example: Full Pipeline
 
 ```python
@@ -279,84 +414,14 @@ with MiddlewareSearcher(ix.searcher(), chain) as searcher:
     results = searcher.search("search")
 ```
 
-## Language Registry
+## Debugging Analysis with ExplainAnalyzer
 
-The `LanguageRegistry` maps language codes to `LanguageProfile` instances, centralizing analyzer, stemmer, synonym provider, and language detector resolution.
+`ExplainAnalyzer` wraps any existing analyzer and returns an
+`AnalysisExplanation` describing how a text is transformed. It is useful
+for debugging complex analyzer chains, especially when mixing multilingual
+analyzers, stopword filters, or dictionary stem overrides.
 
-```python
-from whoosh_modern.linguistics.registry import (
-    LanguageRegistry,
-    LanguageProfile,
-    StemmerRegistry,
-    get_default_registry,
-)
-
-# Use the pre-populated default registry (FR/EN/DE/ES/IT)
-registry = get_default_registry()
-
-# Resolve a language profile
-profile = registry.resolve("fr")
-print(profile.language)   # "fr"
-print(profile.analyzer)   # FrenchAnalyzer instance
-
-# Register a custom language profile
-custom = LanguageProfile(
-    language="pt",
-    analyzer=...,  # your analyzer
-    stemmer=...,   # your stemmer
-)
-registry.register(custom)
-
-# StemmerRegistry adds stemmer-specific helpers
-stem_registry = StemmerRegistry(registry._profiles.values())
-stemmer = stem_registry.get_stemmer("fr")
-```
-
-## Multi-Language Analyzer
-
-`MultiLanguageAnalyzer` applies multiple language analyzers simultaneously for multilingual indexing.
-
-```python
-from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
-
-# Default: FR/EN/DE/ES/IT
-analyzer = MultiLanguageAnalyzer()
-
-# Custom language set
-analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
-
-tokens = analyzer("hello bonjour")
-# Returns combined tokens from all configured analyzers
-```
-
-## Language Auto-Detection
-
-`StopwordDetector` and `LangDetectProvider` enable automatic language detection:
-
-```python
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-detector = StopwordDetector(supported_languages=["fr", "en", "de"])
-lang = detector.detect("Ceci est un texte en français")
-print(lang)  # "fr"
-```
-
-Use with `SearchApplication` for automatic language resolution:
-
-```python
-from whoosh_modern import SearchApplication
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-app = SearchApplication(
-    source=my_source,
-    language_detector=StopwordDetector(),
-)
-
-# FieldConfig supports language="auto"
-# The detector resolves the language per document
-```
-
-## Explain Analyzer
+Quick example:
 
 `ExplainAnalyzer` exposes the tokenization/stemming pipeline for Search Studio:
 
@@ -369,13 +434,6 @@ result = explainer.explain("The running cats")
 print(result.text)       # "The running cats"
 print(result.tokens)     # ["run", "cat"]
 ```
-
-## Debugging Analysis with ExplainAnalyzer
-
-`ExplainAnalyzer` wraps any existing analyzer and returns an
-`AnalysisExplanation` describing how a text is transformed. It is useful
-for debugging complex analyzer chains, especially when mixing multilingual
-analyzers, stopword filters, or dictionary stem overrides.
 
 ```python
 from whoosh_modern.linguistics.explain import ExplainAnalyzer
@@ -421,62 +479,30 @@ Use this when:
 - you need to verify which stopwords or stemming rules are applied,
 - you want to compare behavior across languages with `MultiLanguageAnalyzer`.
 
-## Dictionary Stem Override
+## Analyzer Presets
 
-Override Snowball stemming with business dictionaries:
-
-```python
-from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
-
-override = DictionaryStemOverride({
-    "voiture": "voitur",
-    "maison": "maison",
-})
-
-print(override.stem("voiture"))  # "voitur"
-print(override.stem("maison"))   # "maison"
-
-# Add rules dynamically
-override.add_rule("chien", "chien")
-```
-
-Use with `SearchApplication`:
+Preconfigured analyzers for common search scenarios:
 
 ```python
-from whoosh_modern import SearchApplication
+from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
 
-app = SearchApplication(
-    source=my_source,
-    dictionary_stem_overrides={"voiture": "voitur"},
-)
-```
+# Autocomplete
+autocomplete_analyzer = AnalyzerPresets.autocomplete()
 
-The overrides apply to the text fields that the configuration stems
-(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
-word found in the dictionary and stems the others. A field's own
-`dictionary_stem_overrides` win over the application-wide ones.
+# Partial match
+partial_analyzer = AnalyzerPresets.partial_match()
 
-```python
-from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+# Ecommerce
+ecommerce_analyzer = AnalyzerPresets.ecommerce()
 
-config = WhooshNGConfig(fields={
-    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
-                        dictionary_stem_overrides={"souris": "rongeur"}),
-})
-app = SearchApplication(source=my_source, config=config,
-                        dictionary_stem_overrides={"voiture": "voitur"})
-```
+# Blog
+blog_analyzer = AnalyzerPresets.blog()
 
-`OverrideStemFilter` can also be used directly in an analyzer chain:
+# Multilingual
+multilingual_analyzer = AnalyzerPresets.multilingual()
 
-```python
-from whoosh.analysis import LowercaseFilter, RegexTokenizer
-from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
-
-analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
-    lang="en", overrides={"mice": "mouse"}
-)
-[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+# Get by name
+analyzer = AnalyzerPresets.get("autocomplete")
 ```
 
 ## Cached Stemming Analyzer
@@ -506,32 +532,6 @@ print(report.stemmed_tokens)         # Unique tokens after stemming
 print(report.reduction_ratio)        # Vocabulary reduction ratio
 print(report.estimated_size_reduction)  # Estimated index size reduction %
 print(report.avg_stem_time_ms)       # Average stemming time per token
-```
-
-## Analyzer Presets
-
-Preconfigured analyzers for common search scenarios:
-
-```python
-from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
-
-# Autocomplete
-autocomplete_analyzer = AnalyzerPresets.autocomplete()
-
-# Partial match
-partial_analyzer = AnalyzerPresets.partial_match()
-
-# Ecommerce
-ecommerce_analyzer = AnalyzerPresets.ecommerce()
-
-# Blog
-blog_analyzer = AnalyzerPresets.blog()
-
-# Multilingual
-multilingual_analyzer = AnalyzerPresets.multilingual()
-
-# Get by name
-analyzer = AnalyzerPresets.get("autocomplete")
 ```
 
 ## See Also
