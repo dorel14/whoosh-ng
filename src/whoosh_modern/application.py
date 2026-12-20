@@ -169,6 +169,132 @@ class SearchApplication:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
+    def _index_location(self) -> tuple[str, str]:
+        """Return ``(directory, index name)`` of the file-based index.
+
+        Raises:
+            RuntimeError: If the index is not built, or is not file-based.
+        """
+        from whoosh.filedb.filestore import FileStorage
+
+        if self._index is None:
+            raise RuntimeError("Call build() before backing up or restoring the index")
+        storage = getattr(self._index, "storage", None)
+        if not isinstance(storage, FileStorage):
+            raise RuntimeError("Only file-based indexes can be backed up or restored")
+        return str(storage.folder), str(getattr(self._index, "indexname", "MAIN"))
+
+    def backup(
+        self,
+        destination: Any | None = None,
+        *,
+        stores: Sequence[Any] | None = None,
+        hmac_key: bytes | str | None = None,
+    ) -> Any:
+        """Back up the index and the application state in one backup.
+
+        The index is snapshotted first, then the state stores of the
+        ``backup:`` block (checkpoints, datasets, sync jobs, EPIC 24's
+        ``enrichment.sqlite``...) and ``stores``, plus the configuration without
+        secrets. The embedding cache is archived only if
+        ``backup.include_embedding_cache`` is set.
+
+        Args:
+            destination: A ``BackupDestination`` or a directory; defaults to
+                ``backup.destination``.
+            stores: Extra :class:`whoosh_modern.backup.StateStore` objects.
+            hmac_key: Signing key; defaults to the ``backup.hmac_key`` reference.
+
+        Returns:
+            The :class:`whoosh_modern.backup.BackupManifest`.
+
+        Raises:
+            RuntimeError: If the index is not built or not file-based.
+            whoosh_modern.backup.BackupError: On any backup failure.
+        """
+        from whoosh_modern.backup.app_state import (
+            build_stores,
+            config_document,
+            resolve_destination,
+            resolve_hmac_key,
+        )
+        from whoosh_modern.backup.snapshot import backup_index
+
+        folder, name = self._index_location()
+        cfg = getattr(self._config, "backup", None)
+        return backup_index(
+            folder,
+            resolve_destination(destination, cfg),
+            indexname=name,
+            hmac_key=resolve_hmac_key(hmac_key, cfg),
+            lock_timeout=getattr(cfg, "lock_timeout", 30.0),
+            stores=build_stores(cfg, stores),
+            config=config_document(self._config),
+            staging_max_age=getattr(cfg, "staging_max_age", 3600.0),
+        )
+
+    def restore(
+        self,
+        backup_id: str | None = None,
+        destination: Any | None = None,
+        *,
+        stores: Sequence[Any] | None = None,
+        hmac_key: bytes | str | None = None,
+        verify: bool = True,
+    ) -> Any:
+        """Restore a backup of the index and the application state.
+
+        Closes the open searchers first (on Windows, open files block the
+        swap), restores into a temporary directory, verifies it and swaps it
+        in, then reopens the index and reloads the vector provider. If the
+        restore fails the previous index is reopened untouched.
+
+        Args:
+            backup_id: Backup to restore; the latest if ``None``.
+            destination: A ``BackupDestination`` or a directory; defaults to
+                ``backup.destination``.
+            stores: Extra state stores to restore.
+            hmac_key: Signing key; defaults to the ``backup.hmac_key`` reference.
+            verify: Check every file against the manifest (default).
+
+        Returns:
+            The restored :class:`whoosh_modern.backup.BackupManifest`.
+
+        Raises:
+            RuntimeError: If the index is not built or not file-based.
+            whoosh_modern.backup.BackupError: If the restore is refused.
+        """
+        from whoosh.index import open_dir
+        from whoosh_modern.backup.app_state import (
+            build_stores,
+            resolve_destination,
+            resolve_hmac_key,
+        )
+        from whoosh_modern.backup.restore import restore_index
+
+        folder, name = self._index_location()
+        cfg = getattr(self._config, "backup", None)
+        dest = resolve_destination(destination, cfg)
+        key = resolve_hmac_key(hmac_key, cfg)
+        state = build_stores(cfg, stores)
+        with self._build_lock:
+            with self._searcher_lock:
+                stale, self._open_searchers = list(self._open_searchers.values()), {}
+            for searcher in stale:
+                searcher.close()
+            try:
+                manifest = restore_index(
+                    dest, backup_id, folder, hmac_key=key, verify=verify, stores=state
+                )
+            finally:
+                index = open_dir(folder, indexname=name)
+                with self._searcher_lock:
+                    self._index = index
+                    self._facet_manager = None
+                self._schema = index.schema
+                self._fill_vector_provider(index)
+        return manifest
+
     def _resolve_searcher_config(self, searcher: Any | None) -> Any | None:
         """Resolve the searcher configuration.
 

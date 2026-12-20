@@ -12,7 +12,7 @@ Restore never writes into the target until everything checks out:
 Any failure before step 4 leaves the target untouched. If the target index is
 write-locked or its files cannot be replaced (on Windows, open readers/mmap),
 restore refuses with :class:`TargetBusyError`: closing readers first is the
-caller's job (``SearchApplication`` does it in a later sprint).
+caller's job (``SearchApplication.restore`` does it for an application).
 
 Security: archives are trusted input because an index stores pickled schemas
 and codecs. Use ``hmac_key`` to detect any tampering with an archive that went
@@ -22,16 +22,21 @@ through an untrusted medium.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
+import tempfile
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from whoosh.filedb.filestore import FileStorage
 from whoosh.index import TOC
 from whoosh_modern.backup.destinations import BackupDestination, copy_and_hash
 from whoosh_modern.backup.errors import (
+    BackupError,
     BackupNotFoundError,
     IntegrityError,
     ManifestError,
@@ -40,9 +45,10 @@ from whoosh_modern.backup.errors import (
 )
 from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, verify_signature
 from whoosh_modern.backup.snapshot import latest_generation
+from whoosh_modern.backup.stores import StateStore
 from whoosh_modern.schema_discovery import schema_fingerprint
 
-__all__ = ["load_manifest", "restore_index", "verify_backup"]
+__all__ = ["load_config", "load_manifest", "restore_index", "verify_backup"]
 
 _SAFE_NAME = re.compile(r"^[A-Za-z0-9_.\-]+$")
 
@@ -92,11 +98,19 @@ def load_manifest(
 
 
 def _check_path(f: ManifestFile) -> str:
-    """Return the bare file name of an ``index/<name>`` entry, rejecting traversal."""
-    prefix, _, name = f.path.partition("/")
-    if prefix != "index" or not _SAFE_NAME.match(name) or name in (".", ".."):
+    """Return the path of a manifest entry, rejecting traversal.
+
+    Accepted layouts: ``index/<name>``, ``app/<name>`` and
+    ``stores/<store>/<relative path>``; every segment must be a plain name.
+    """
+    parts = f.path.split("/")
+    prefix, rest = parts[0], parts[1:]
+    depth_ok = {"index": len(rest) == 1, "app": len(rest) == 1, "stores": len(rest) >= 2}
+    if not depth_ok.get(prefix, False) or any(
+        not _SAFE_NAME.match(p) or p in (".", "..") for p in rest
+    ):
         raise ManifestError(f"Unsafe file path in manifest: {f.path!r}")
-    return name
+    return "/".join(rest)
 
 
 def _fetch(
@@ -147,6 +161,18 @@ def verify_backup(
     return manifest
 
 
+def load_config(
+    destination: BackupDestination, backup_id: str | None = None, *, hmac_key: bytes | None = None
+) -> dict[str, Any] | None:
+    """Return the secret-free configuration stored in a backup, if any."""
+    manifest = load_manifest(destination, backup_id, hmac_key=hmac_key)
+    if manifest.config_path is None:
+        return None
+    with destination.open_read(f"{manifest.backup_id}/{manifest.config_path}") as fh:
+        doc = json.loads(fh.read().decode("utf-8"))
+    return doc if isinstance(doc, dict) else None
+
+
 def _validate_restored(tmp: Path, manifest: BackupManifest) -> None:
     """Read the restored TOC with the safe unpickler and validate its segments."""
     storage = FileStorage(str(tmp))
@@ -183,6 +209,13 @@ def _check_target(target: Path, indexname: str) -> None:
     lock.release()
 
 
+def _unique_stores(stores: Sequence[StateStore]) -> dict[str, StateStore]:
+    by_name = {st.name: st for st in stores}
+    if len(by_name) != len(stores):
+        raise RestoreError("Duplicate state store names")
+    return by_name
+
+
 def restore_index(
     destination: BackupDestination,
     backup_id: str | None,
@@ -190,11 +223,20 @@ def restore_index(
     *,
     hmac_key: bytes | None = None,
     verify: bool = True,
+    stores: Sequence[StateStore] = (),
 ) -> BackupManifest:
     """Restore a backup into ``target_dir``, replacing the index there.
 
     ``target_dir`` is replaced as a whole: it must not exist, be empty, or hold
     the index being replaced. Close every reader and writer on it first.
+
+    State stores given in ``stores`` are restored from the stores of the same
+    name in the backup (a backup store without a matching object is skipped; a
+    given store absent from the backup is left alone). Everything is fetched,
+    verified and checked first (including each store's
+    :meth:`~whoosh_modern.backup.stores.StateStore.verify_restored` hook, run
+    against the restored index); only then is the index swapped, then the
+    stores. A failure before the swap leaves everything untouched.
 
     Args:
         destination: Where the backup lives.
@@ -203,6 +245,7 @@ def restore_index(
         hmac_key: If given, the manifest signature must be valid.
         verify: Check each file's size and SHA-256 against the manifest
             (default). The restored TOC and segments are always validated.
+        stores: State stores to restore with the index.
 
     Returns:
         The restored manifest.
@@ -211,22 +254,32 @@ def restore_index(
         SignatureError: Missing or wrong signature.
         IntegrityError: A file does not match the manifest.
         TargetBusyError: The target is locked or its files cannot be replaced.
-        RestoreError: Any other failure; the target is left untouched,
-            except when the swap and its rollback both fail: the target is
-            then absent and the message names the ``.old-*`` directory that
-            keeps the original index (move it back by hand).
+        RestoreError: Any other failure (including a refused consistency
+            check); the target is left untouched, except when the swap and
+            its rollback both fail: the target is then absent and the message
+            names the ``.old-*`` directory that keeps the original index (move
+            it back by hand).
     """
     manifest = load_manifest(destination, backup_id, hmac_key=hmac_key)
+    by_name = _unique_stores(stores)
     target = Path(target_dir).absolute()
     _check_target(target, manifest.index_name)
     target.parent.mkdir(parents=True, exist_ok=True)
     tag = uuid.uuid4().hex
     tmp = target.with_name(f".{target.name}.restore-{tag}")
     old = target.with_name(f".{target.name}.old-{tag}")
+    state_tmp = Path(tempfile.mkdtemp(prefix="whoosh-restore-state-"))
     tmp.mkdir()
     try:
         for f in manifest.files:
-            out = tmp / _check_path(f)
+            if f.path.startswith("index/"):
+                out = tmp / _check_path(f)
+            else:
+                rel = _check_path(f)
+                if not f.path.startswith("stores/") or rel.split("/", 1)[0] not in by_name:
+                    continue
+                out = state_tmp / rel
+                out.parent.mkdir(parents=True, exist_ok=True)
             if verify:
                 _fetch(destination, manifest, f, out)
             else:
@@ -234,6 +287,19 @@ def restore_index(
                 with destination.open_read(key) as src, open(out, "wb") as dst:
                     copy_and_hash(src, dst)
         _validate_restored(tmp, manifest)
+        to_install = [
+            (by_name[e.name], state_tmp / e.name) for e in manifest.stores if e.name in by_name
+        ]
+        for store, files_dir in to_install:
+            files_dir.mkdir(parents=True, exist_ok=True)
+            try:
+                store.verify_restored(tmp, files_dir, manifest)
+            except BackupError:
+                raise
+            except Exception as exc:
+                raise RestoreError(
+                    f"Consistency check of store {store.name!r} refused the restore: {exc}"
+                ) from exc
         had_old = target.exists()
         try:
             if had_old:
@@ -257,7 +323,11 @@ def restore_index(
             ) from exc
         if had_old:
             shutil.rmtree(old, ignore_errors=True)
+        for store, files_dir in to_install:
+            store.install(files_dir)
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
+    finally:
+        shutil.rmtree(state_tmp, ignore_errors=True)
     return manifest
