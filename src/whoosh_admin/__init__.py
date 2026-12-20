@@ -95,7 +95,7 @@ try:
             finally:
                 searchers.close()
 
-        app = FastAPI(title="Whoosh-NG Admin", version="7.0.1", lifespan=lifespan)
+        app = FastAPI(title="Whoosh-NG Admin", version="7.1.0", lifespan=lifespan)
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
         # One manager per app so POSTed synonyms survive across requests.
