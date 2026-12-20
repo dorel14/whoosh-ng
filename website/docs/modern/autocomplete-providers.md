@@ -286,8 +286,6 @@ pip install whoosh-ng
 # With fuzzy matching
 pip install whoosh-ng[fuzzy]
 
-# Full modern analysis
-pip install whoosh-ng[modern]
 ```
 
 ## See Also

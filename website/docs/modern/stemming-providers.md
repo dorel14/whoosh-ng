@@ -33,8 +33,8 @@ pip install whoosh-ng[fast-stemming]
 # With the official pure-Python Snowball stemmers
 pip install whoosh-ng[snowball]
 
-# Full modern analysis
-pip install whoosh-ng[modern]
+# Both stemmer backends
+pip install "whoosh-ng[fast-stemming,snowball]"
 ```
 
 ## StemmerProvider Protocol

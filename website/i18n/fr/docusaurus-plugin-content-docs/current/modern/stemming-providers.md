@@ -36,8 +36,8 @@ pip install whoosh-ng[fast-stemming]
 # Avec les stemmers Snowball officiels en Python pur
 pip install whoosh-ng[snowball]
 
-# Analyse moderne complète
-pip install whoosh-ng[modern]
+# Les deux moteurs de racinisation
+pip install "whoosh-ng[fast-stemming,snowball]"
 ```
 
 ## Protocole StemmerProvider
