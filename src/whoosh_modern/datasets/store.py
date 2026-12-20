@@ -12,6 +12,8 @@ import contextlib
 import json
 import os
 import tempfile
+import time
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -47,15 +49,53 @@ class DatasetStore(Protocol):
         ...
 
 
+_STALE_LOCK_SECONDS = 60.0
+"""A lock file older than this is left over from a crashed writer."""
+
+
+@contextlib.contextmanager
+def _exclusive_lock(lock: Path, timeout: float) -> Iterator[None]:
+    """Hold ``lock`` (created with ``O_EXCL``) for the duration of the block.
+
+    Raises:
+        DatasetError: If the lock is still held after ``timeout`` seconds.
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            with contextlib.suppress(OSError):
+                if time.time() - lock.stat().st_mtime > _STALE_LOCK_SECONDS:
+                    lock.unlink()
+                    continue
+            if time.monotonic() >= deadline:
+                raise DatasetError(
+                    f"dataset lock {lock.name!r} is held by another writer"
+                ) from None
+            time.sleep(0.05)
+            continue
+        os.close(fd)
+        break
+    try:
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            lock.unlink()
+
+
 class FileDatasetStore:
     """One JSON file per dataset in a directory.
 
     Args:
         directory: Directory holding the ``<name>.json`` files; created on
             first save.
+        lock_timeout: Seconds :meth:`save` waits for another process
+            saving the same dataset.
     """
 
-    def __init__(self, directory: str | os.PathLike[str]) -> None:
+    def __init__(self, directory: str | os.PathLike[str], *, lock_timeout: float = 10.0) -> None:
+        self.lock_timeout = lock_timeout
         self.directory = Path(directory)
 
     def _path(self, name: str) -> Path:
@@ -97,9 +137,17 @@ class FileDatasetStore:
 
         Raises:
             DatasetConflictError: If the stored version differs.
+            DatasetError: If another process holds the dataset lock longer
+                than ``lock_timeout``.
         """
         path = self._path(dataset.name)
         self.directory.mkdir(parents=True, exist_ok=True)
+        # The lock makes read-check-write atomic across processes.
+        with _exclusive_lock(path.with_name(path.name + ".lock"), self.lock_timeout):
+            return self._save_locked(dataset, path)
+
+    def _save_locked(self, dataset: Dataset, path: Path) -> Dataset:
+        """Check the version and write ``dataset``; the caller holds the lock."""
         current = self.get(dataset.name)
         stored_version = current.version if current else 0
         if stored_version != dataset.version:
@@ -116,7 +164,12 @@ class FileDatasetStore:
         )
         fd, tmp = tempfile.mkstemp(dir=self.directory, prefix=path.stem, suffix=".tmp")
         try:
-            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            try:
+                handle = os.fdopen(fd, "w", encoding="utf-8", newline="\n")
+            except BaseException:
+                os.close(fd)
+                raise
+            with handle:
                 json.dump(saved.to_dict(), handle, indent=2, sort_keys=True)
                 handle.write("\n")
             os.replace(tmp, path)

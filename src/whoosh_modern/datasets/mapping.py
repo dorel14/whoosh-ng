@@ -46,10 +46,18 @@ ON_ERROR: tuple[str, ...] = ("null", "default", "skip_document", "raise")
 ANALYZERS: tuple[str, ...] = ("standard", "simple", "keyword", "stemming", "fancy")
 """Analyzer names accepted in ``FieldMapping.analyzer``."""
 
-_OPTION_KEYS = frozenset(
-    {"sortable", "unique", "field_boost", "commas", "lowercase", "scorable", "phrase", "numtype"}
-)
-_VECTOR_KEYS = frozenset({"dimension", "model"})
+_ROLE_OPTION_KEYS: dict[str, frozenset[str]] = {
+    # Keys each Whoosh field constructor accepts, so a mapping that loads
+    # also builds its schema.
+    "id": frozenset({"field_boost", "sortable", "unique"}),
+    "text": frozenset({"field_boost", "phrase", "sortable"}),
+    "keyword": frozenset({"commas", "field_boost", "lowercase", "scorable", "sortable", "unique"}),
+    "numeric": frozenset({"field_boost", "numtype", "sortable", "unique"}),
+    "date": frozenset({"sortable", "unique"}),
+    "boolean": frozenset({"field_boost"}),
+    "vector": frozenset({"dimension", "model"}),
+}
+"""Options accepted per role; other roles (metadata, stored, exclude) take none."""
 
 
 class MappingError(ValueError):
@@ -120,7 +128,7 @@ class FieldMapping:
             raise MappingError(f"on_error must be one of {list(ON_ERROR)}, got {self.on_error!r}")
         if self.analyzer is not None and self.analyzer not in ANALYZERS:
             raise MappingError(f"unknown analyzer {self.analyzer!r}; use one of {list(ANALYZERS)}")
-        allowed = _VECTOR_KEYS if self.role == "vector" else _OPTION_KEYS
+        allowed = _ROLE_OPTION_KEYS.get(self.role, frozenset())
         for key in self.options:
             if key not in allowed:
                 raise MappingError(f"unknown option {key!r} for role {self.role!r}")
@@ -193,7 +201,7 @@ class FieldMapping:
         if role == "date":
             return DATETIME(stored=stored, **opts)
         if role == "boolean":
-            return BOOLEAN(stored=stored)
+            return BOOLEAN(stored=stored, **opts)
         return STORED()  # metadata, stored
 
     def field_spec(self) -> FieldSpec | None:

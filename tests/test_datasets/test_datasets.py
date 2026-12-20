@@ -223,3 +223,29 @@ def test_store_corrupt_file_and_bad_name(tmp_path: Path) -> None:
         store.get("bad")
     with pytest.raises(DatasetError):
         store.get("../etc")
+
+
+@pytest.mark.parametrize(
+    ("role", "option"),
+    [("date", "field_boost"), ("id", "phrase"), ("boolean", "sortable"), ("metadata", "unique")],
+)
+def test_option_not_accepted_by_role_field_is_refused(role: str, option: str) -> None:
+    with pytest.raises(MappingError, match="unknown option"):
+        FieldMapping(source="x", role=role, options={option: True})
+
+
+def test_store_waits_for_lock_then_fails(tmp_path: Path) -> None:
+    store = FileDatasetStore(tmp_path, lock_timeout=0.1)
+    (tmp_path / "books.json.lock").write_text("")
+    with pytest.raises(DatasetError, match="lock"):
+        store.save(_dataset())
+    assert store.get("books") is None
+
+
+def test_store_removes_stale_lock(tmp_path: Path) -> None:
+    store = FileDatasetStore(tmp_path, lock_timeout=0.1)
+    lock = tmp_path / "books.json.lock"
+    lock.write_text("")
+    os.utime(lock, (0, 0))
+    assert store.save(_dataset()).version == 1
+    assert not lock.exists()
