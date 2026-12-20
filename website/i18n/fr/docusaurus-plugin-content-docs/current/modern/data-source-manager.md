@@ -431,3 +431,39 @@ masquée (`user:***@host`), jamais le mot de passe. `SecretRef("env:VAR").resolv
 
 Le mode table est testé sur SQLite ; PostgreSQL a un test facultatif (`WHOOSH_NG_POSTGRES_URL`
 et un pilote synchrone) et MySQL n'est pas testé en CI.
+
+## Rapport de découverte de schéma
+
+`whoosh_modern.discovery.analyze()` lit un échantillon borné de n'importe quel itérable de dicts
+ou de n'importe quelle source de données et renvoie un `SchemaReport`, avant tout mapping vers
+un index.
+
+```python
+from whoosh_modern.discovery import analyze
+
+report = analyze(source, sample_size=500)   # défaut : 1000 lignes
+report.id_candidates                        # ("id", "sku", "ext_id")
+report.field("price").normalized_type       # "float"
+report.to_dict()                            # sérialisable en JSON ; SchemaReport.from_dict() le relit
+```
+
+Chaque `FieldReport` contient le `source_type` déclaré, un `normalized_type` dans un vocabulaire
+fermé (`string`, `int`, `float`, `bool`, `date`, `datetime`, `json`, `binary`, `null`, `mixed`),
+la nullabilité et le taux de null, le nombre de valeurs distinctes (une borne basse si
+`distinct_bounded` est vrai), quelques exemples tronqués (les valeurs binaires sont masquées),
+les rôles candidats (`id`, `text`, `numeric`, `metadata`, `date`) et un type de champ Whoosh
+suggéré. Les chaînes ISO 8601 comptent comme `date` ou `datetime`.
+
+Chaque attribut porte une provenance dans `FieldReport.provenance` :
+
+| Provenance | Sens | Exemple |
+|---|---|---|
+| `guaranteed` | déclaré par la source | type de colonne SQL, `NOT NULL`, clé primaire ou unique |
+| `estimated` | calculé sur l'échantillon | taux de null, champ unique dans l'échantillon |
+| `inferred` | heuristique | un nom qui se termine par `id` |
+
+Avec un `SQLTableSource`, les colonnes et clés déclarées sont fusionnées en `guaranteed`, même
+pour une table vide. Avec de simples dicts, rien n'est garanti. `id_candidates` liste d'abord les
+clés garanties, puis les champs uniques et sans null dans l'échantillon, puis les simples
+suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
+de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.

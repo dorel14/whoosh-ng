@@ -409,3 +409,38 @@ URL (`user:***@host`), never the password. `SecretRef("env:VAR").resolve()` and
 
 Table mode is tested on SQLite; PostgreSQL has an opt-in test (`WHOOSH_NG_POSTGRES_URL` plus a
 sync driver) and MySQL is not tested in CI.
+
+## Schema discovery report
+
+`whoosh_modern.discovery.analyze()` reads a bounded sample of any iterable of dicts or any data
+source and returns a `SchemaReport`, before you map anything to an index.
+
+```python
+from whoosh_modern.discovery import analyze
+
+report = analyze(source, sample_size=500)   # default: 1000 rows
+report.id_candidates                        # ("id", "sku", "ext_id")
+report.field("price").normalized_type       # "float"
+report.to_dict()                            # JSON-serializable; SchemaReport.from_dict() reads it back
+```
+
+Each `FieldReport` holds the declared `source_type`, a `normalized_type` from a closed vocabulary
+(`string`, `int`, `float`, `bool`, `date`, `datetime`, `json`, `binary`, `null`, `mixed`), the
+nullability and null rate, the distinct count (a lower bound when `distinct_bounded` is set),
+a few truncated examples (binary values are redacted), candidate roles (`id`, `text`, `numeric`,
+`metadata`, `date`) and a suggested Whoosh field type. ISO 8601 strings count as `date` or
+`datetime`.
+
+Every attribute carries a provenance in `FieldReport.provenance`:
+
+| Provenance | Meaning | Example |
+|---|---|---|
+| `guaranteed` | declared by the source | SQL column type, `NOT NULL`, primary or unique key |
+| `estimated` | computed on the sample | null rate, a field unique in the sample |
+| `inferred` | heuristic | a name ending with `id` |
+
+With a `SQLTableSource` the declared columns and keys are merged in as `guaranteed`, even for an
+empty table. With plain dicts nothing is guaranteed. `id_candidates` lists guaranteed keys first,
+then fields unique without nulls in the sample, then name-only guesses. The sample size defaults
+to the source's `discovery_sample_size` option when it has one; it does not change
+`DataSourceConfig.sample_size`.
