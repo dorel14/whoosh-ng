@@ -16209,15 +16209,13 @@ pip install "whoosh-ng[embeddings]"
 
 ```python
 from whoosh.fields import Schema, TEXT
-from whoosh.index import create_in
 from whoosh_modern import SearchApplication
-from whoosh_modern.data_sources.in_memory import InMemorySource
-from whoosh_modern.embeddings import FastEmbedProvider
-from whoosh_modern.middleware.embedding import EmbeddingMiddleware
+from whoosh_modern.data_sources.iterable import IterableSource
+from whoosh_modern.embeddings.fastembed_provider import FastEmbedProvider
 
 provider = FastEmbedProvider(model_name="BAAI/bge-small-en-v1.5")
-source = InMemorySource(
-    documents=[
+source = IterableSource(
+    lambda: [
         {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
         {"title": "FastEmbed", "body": "Lightweight embedding models."},
     ],
@@ -16227,17 +16225,15 @@ source = InMemorySource(
 app = SearchApplication(
     source=source,
     embedding_provider=provider,
-    source_field="body",
-    target_field="body_vector",
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 3. Multi-Field Vectorization
 
-When `embedding_fields` is provided, the root-level `source_field` /
-`target_field` defaults are ignored — each mapping is processed
-independently. Omit the root-level fields to avoid confusion:
+Each entry of `embedding_fields` is processed independently, so you can
+vectorize several fields in the same run:
 
 ```python
 app = SearchApplication(
@@ -16248,7 +16244,7 @@ app = SearchApplication(
         {"source_field": "body", "target_field": "body_vector"},
     ],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 4. Inspect Stored Vectors
@@ -16309,9 +16305,8 @@ whoosh-ng-models list
 from pathlib import Path
 
 from whoosh.fields import Schema, TEXT
-from whoosh.index import create_in
 from whoosh_modern import SearchApplication
-from whoosh_modern.data_sources.in_memory import InMemorySource
+from whoosh_modern.data_sources.iterable import IterableSource
 from whoosh_modern.embeddings import EmbeddingModelManager, ONNXEmbeddingProvider
 
 # Download the model (skipped if already cached)
@@ -16327,8 +16322,8 @@ provider = ONNXEmbeddingProvider(
     pooling="mean",
     normalize=True,
 )
-source = InMemorySource(
-    documents=[
+source = IterableSource(
+    lambda: [
         {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
         {"title": "ONNX", "body": "Lightweight model runtime."},
     ],
@@ -16338,17 +16333,15 @@ source = InMemorySource(
 app = SearchApplication(
     source=source,
     embedding_provider=provider,
-    source_field="body",
-    target_field="body_vector",
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 4. Multi-Field Vectorization
 
-When `embedding_fields` is provided, the root-level `source_field` /
-`target_field` defaults are ignored — each mapping is processed
-independently. Omit the root-level fields to avoid confusion:
+Each entry of `embedding_fields` is processed independently, so you can
+vectorize several fields in the same run:
 
 ```python
 app = SearchApplication(
@@ -16359,7 +16352,7 @@ app = SearchApplication(
         {"source_field": "body", "target_field": "body_vector"},
     ],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 5. Inspect Stored Vectors
@@ -41791,6 +41784,186 @@ Un nom ou une clé invalide répond `400` :
 - [Intégration FastAPI](fastapi-search.md)
 
 
+## DOCUMENT (FR): Embeddings Fastembed
+
+# Embeddings avec FastEmbed
+
+Cet exemple montre comment utiliser **FastEmbed** pour produire des embeddings vectoriels denses dans Whoosh‑NG.
+
+## 1. Installer les dépendances
+
+```bash
+pip install "whoosh-ng[embeddings]"
+```
+
+## 2. Vectorisation d'un seul champ
+
+```python
+from whoosh.fields import Schema, TEXT
+from whoosh_modern import SearchApplication
+from whoosh_modern.data_sources.iterable import IterableSource
+from whoosh_modern.embeddings.fastembed_provider import FastEmbedProvider
+
+provider = FastEmbedProvider(model_name="BAAI/bge-small-en-v1.5")
+source = IterableSource(
+    lambda: [
+        {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
+        {"title": "FastEmbed", "body": "Lightweight embedding models."},
+    ],
+    schema=Schema(title=TEXT(stored=True), body=TEXT),
+)
+
+app = SearchApplication(
+    source=source,
+    embedding_provider=provider,
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
+)
+app.build()
+```
+
+## 3. Vectorisation de plusieurs champs
+
+Chaque entrée de `embedding_fields` est traitée indépendamment : vous pouvez
+vectoriser plusieurs champs dans la même exécution :
+
+```python
+app = SearchApplication(
+    source=source,
+    embedding_provider=provider,
+    embedding_fields=[
+        {"source_field": "title", "target_field": "title_vector"},
+        {"source_field": "body", "target_field": "body_vector"},
+    ],
+)
+app.build()
+```
+
+## 4. Inspecter les vecteurs stockés
+
+```python
+with app.index.searcher() as searcher:
+    for stored in searcher.all_stored_fields():
+        print(stored.get("title_vector"))
+        print(stored.get("body_vector"))
+```
+
+## Notes
+
+- Les champs vectoriels cibles sont ajoutés automatiquement au schéma comme champs `VECTOR`.
+- Si un champ source est absent ou n'est pas une chaîne, il est ignoré silencieusement.
+- Les erreurs du fournisseur sont absorbées pour ne pas casser le pipeline d'indexation.
+  Voir le [guide des embeddings](/modern/embeddings#error-handling) pour la configuration
+  des journaux.
+
+
+## DOCUMENT (FR): Embeddings Onnx
+
+# Embeddings avec ONNX
+
+Cet exemple montre comment utiliser **ONNX** pour produire des embeddings vectoriels denses dans Whoosh‑NG.
+
+## 1. Installer les dépendances
+
+```bash
+pip install "whoosh-ng[embeddings-onnx]" onnx
+```
+
+## 2. Installer un modèle (via EmbeddingModelManager)
+
+Avant d'utiliser un fournisseur ONNX, téléchargez et mettez en cache les fichiers du modèle
+avec `EmbeddingModelManager`. Il gère pour vous les téléchargements depuis le HuggingFace Hub
+et la gestion du cache :
+
+```python
+from whoosh_modern.embeddings import EmbeddingModelManager
+
+manager = EmbeddingModelManager()
+model_dir = manager.download("multilingual-e5-small")
+print(manager.is_installed("multilingual-e5-small"))  # True
+print(sorted(model_dir.glob("*.onnx")))               # [model.onnx]
+```
+
+Vous pouvez aussi gérer les modèles via la CLI :
+
+```bash
+whoosh-ng-models install multilingual-e5-small
+whoosh-ng-models list
+```
+
+## 3. Vectorisation d'un seul champ
+
+```python
+from pathlib import Path
+
+from whoosh.fields import Schema, TEXT
+from whoosh_modern import SearchApplication
+from whoosh_modern.data_sources.iterable import IterableSource
+from whoosh_modern.embeddings import EmbeddingModelManager, ONNXEmbeddingProvider
+
+# Télécharger le modèle (ignoré s'il est déjà en cache)
+manager = EmbeddingModelManager()
+model_dir = manager.download("multilingual-e5-small")
+
+# Résoudre le chemin du fichier .onnx
+onnx_path = str(next(model_dir.glob("*.onnx")))
+
+provider = ONNXEmbeddingProvider(
+    model_path=onnx_path,
+    tokenizer_dir=str(model_dir),
+    pooling="mean",
+    normalize=True,
+)
+source = IterableSource(
+    lambda: [
+        {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
+        {"title": "ONNX", "body": "Lightweight model runtime."},
+    ],
+    schema=Schema(title=TEXT(stored=True), body=TEXT),
+)
+
+app = SearchApplication(
+    source=source,
+    embedding_provider=provider,
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
+)
+app.build()
+```
+
+## 4. Vectorisation de plusieurs champs
+
+Chaque entrée de `embedding_fields` est traitée indépendamment : vous pouvez
+vectoriser plusieurs champs dans la même exécution :
+
+```python
+app = SearchApplication(
+    source=source,
+    embedding_provider=provider,
+    embedding_fields=[
+        {"source_field": "title", "target_field": "title_vector"},
+        {"source_field": "body", "target_field": "body_vector"},
+    ],
+)
+app.build()
+```
+
+## 5. Inspecter les vecteurs stockés
+
+```python
+with app.index.searcher() as searcher:
+    for stored in searcher.all_stored_fields():
+        print(stored.get("title_vector"))
+        print(stored.get("body_vector"))
+```
+
+## Notes
+
+- Les champs vectoriels cibles sont ajoutés automatiquement au schéma comme champs `VECTOR`.
+- Si un champ source est absent ou n'est pas une chaîne, il est ignoré silencieusement.
+- Les erreurs du fournisseur sont absorbées pour ne pas casser le pipeline d'indexation.
+  Voir le [guide des embeddings](/modern/embeddings#error-handling) pour la configuration
+  des journaux.
+
+
 ## DOCUMENT (FR): Facets
 
 # Gestionnaire de facettes
@@ -49408,6 +49581,141 @@ Cette séparation garde les providers simples (responsabilité unique) tandis qu
 ## Middleware Moderne (Whoosh-NG 2.0)
 
 Whoosh-NG 2.0 ajoute un package middleware moderne (`whoosh_modern.middleware`) avec un middleware de résilience de type wrapper (réessaissance, cache, journalisation) et un middleware basé sur des hooks pour le stockage, la recherche et l'analyse. Pour plus de détails sur l'architecture moderne du middleware, l'intégration de plugins et le déploiement, consultez le [Guide Middleware & Pipeline de Plugins](middleware-pipeline.md).
+
+
+## DOCUMENT (FR): Models
+
+# Modèles
+
+Whoosh-NG peut mapper automatiquement des modèles Python vers des champs `Schema` de Whoosh avec `ModelIndex` et `TypeMapper`. Cela couvre les dataclasses, les modèles Pydantic, SQLAlchemy, SQLModel, msgspec et les classes simples annotées.
+
+> **Module :** `whoosh_modern.models`
+> **Version :** 3.0.0
+
+## ModelIndex
+
+`ModelIndex` inspecte les annotations de type d'un modèle Python et construit automatiquement un `Schema` Whoosh.
+
+```python
+from dataclasses import dataclass
+from whoosh_modern.models import ModelIndex
+
+@dataclass
+class Book:
+    title: str
+    count: int
+    tag: str | None = None
+
+idx = ModelIndex(Book)
+schema = idx.schema
+```
+
+### Types de modèles pris en charge
+
+| Type de modèle | Détection |
+|----------------|-----------|
+| Dataclass | `dataclasses.is_dataclass()` |
+| Pydantic / HasFields | `isinstance(model, HasFields)` |
+| SQLAlchemy | `hasattr(model, "__mapper__")` |
+| Classe simple | `inspect.get_annotations()` |
+
+### Mapping automatique des types
+
+| Type Python | Champ Whoosh |
+|-------------|--------------|
+| `str` | `TEXT` |
+| `int` / `float` | `NUMERIC` |
+| `bool` | `BOOLEAN` |
+| `datetime` / `date` | `DATETIME` |
+| `Decimal` | `NUMERIC(int, decimal_places=2)` |
+| `Enum` | `KEYWORD` |
+| `bytes` | `KEYWORD` (encodé en hexadécimal) |
+| `list[str]` | `KEYWORD` |
+| `Optional[T]` | type mappé ou `STORED` |
+
+### Détection du champ ID
+
+`ModelIndex` détecte automatiquement le champ ID dans cet ordre :
+1. `SearchOptions(id=True)` explicite
+2. Champ nommé `id`, `ID` ou `_id`
+3. Premier champ `str`
+
+### Convertir des instances en documents
+
+```python
+doc = idx.to_whoosh_document(book_instance)
+# {"title": "Whoosh-NG", "count": 42, "tag": "search"}
+```
+
+## SearchOptions et SearchField
+
+Utilisez `SearchField` et `SearchOptions` pour remplacer les valeurs par défaut du mapping automatique :
+
+```python
+from whoosh_modern.models import SearchField, SearchOptions
+
+class Book:
+    title: str = SearchField(fulltext=True, stored=True, analyzer="Simple")
+    count: int = SearchField(sortable=True)
+    tags: list[str] = SearchField(multi=True)
+```
+
+Ou avec `Annotated` :
+
+```python
+from typing import Annotated
+from whoosh_modern.models import SearchField
+
+class Book:
+    title: Annotated[str, SearchField(fulltext=True, stored=True)]
+```
+
+## TypeMapper
+
+`TypeMapper` est le registre central qui associe types Python, valeurs d'exécution et noms de dtype aux types de champs Whoosh.
+
+```python
+from whoosh_modern.models import TypeMapper, SearchOptions
+
+# Mapper un type Python
+field = TypeMapper.map(str, SearchOptions(stored=True))
+
+# Mapper une annotation (déballe Optional et Annotated)
+field = TypeMapper.map_annotation(int | None)
+
+# Mapper une valeur d'exécution
+field = TypeMapper.map_value(42)
+
+# Mapper un nom de dtype (pandas, polars, SQL, etc.)
+field = TypeMapper.map_dtype("int64")
+```
+
+### Enregistrer des mappings personnalisés
+
+```python
+TypeMapper.register(MyType, lambda opt: TEXT(stored=opt.stored))
+```
+
+### Suggestion de type
+
+`TypeMapper.suggest_type(current, usage)` recommande un type de champ Whoosh plus précis pour un champ `TEXT`, à partir de statistiques d'usage :
+
+```python
+suggestion = TypeMapper.suggest_type("TEXT", {
+    "doc_count": 1000,
+    "unique_values": 950,
+    "is_id": True,
+    "is_bool": False,
+    "is_datetime": False,
+})
+# "ID" ou "KEYWORD" ou None
+```
+
+## Voir aussi
+
+- [Schéma](/core/schema) — Concepts du schéma Whoosh
+- [Auto-indexation](/modern/auto-indexing) — Découverte de schéma depuis les sources de données
+- [Moteur de configuration](/modern/configuration-engine) — Surface de configuration typée
 
 
 ## DOCUMENT (FR): Modern Indexing
