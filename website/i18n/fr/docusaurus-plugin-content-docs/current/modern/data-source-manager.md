@@ -505,3 +505,44 @@ ou sans rôle `id`, des cibles en double, etc., avant toute création.
 `FileDatasetStore` écrit un fichier `<name>.json` par dataset, de façon atomique. `save()` stocke
 `version + 1` ; sauvegarder depuis une version périmée lève `DatasetConflictError` : rechargez et
 recommencez.
+
+## Synchronisation
+
+`whoosh_modern.sync` exécute la source d'un dataset vers son index et conserve l'historique. Un
+`SyncManager` a besoin d'un `DatasetStore`, de l'index (ou d'un callable qui le renvoie pour un
+dataset), d'un `JobStore` (`FileJobStore`, fichiers JSON) et d'un `CheckpointStore`
+(`FileCheckpointStore`).
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+
+manager = SyncManager(
+    FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
+)
+run = manager.run("books", "full")          # ou "incremental" (défaut)
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+manager.history("books")                    # dernières exécutions, la plus récente d'abord
+```
+
+- **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis
+  le checkpoint enregistré, via `iter_changes(since)` de la source (par exemple `sql_table` avec un
+  `incremental_field`) ou `iter_change_events(since)` ; une source sans l'un ni l'autre est
+  refusée avec une erreur claire, utilisez `full`.
+- **Une absence n'est pas une suppression.** Les documents absents de la source ne sont jamais
+  supprimés. Seuls les événements de suppression explicites (un `Change` source de type `delete`,
+  par exemple une ligne supprimée logiquement) suppriment.
+- **Idempotence et livraison.** Les écritures passent par `BatchIndexWriter.apply_changes` : rejouer
+  les mêmes lignes est sans effet. Le checkpoint n'est enregistré qu'après un commit réussi
+  (au moins une fois) : une exécution en échec le laisse intact. Une exécution `full` réussie
+  l'efface, donc la prochaine incrémentale repart du début des changements.
+- **Mapping.** Les lignes passent par le `MappingSpec` du dataset (renommages, `COERCIONS`,
+  `on_error`). Une ligne rejetée compte comme une erreur et l'exécution finit `partial` ; un échec
+  de la source ou du commit finit `failed`. Les échantillons d'erreurs sont bornés (10) et
+  masqués : les secrets (`env:` / `keyring:`) ne sont résolus qu'à la construction de la source et
+  masqués dans tous les messages stockés.
+- **Une exécution à la fois par dataset.** Un `run()` concurrent lève `SyncError`.
+- **Planification.** `manager.schedule("books", 3600, "incremental")` stocke un `SyncJob` ;
+  `manager.due()` liste les jobs à lancer et `manager.run_due()` les exécute (déclencheur
+  `scheduled`). Le manager ne démarre aucun thread : appelez `run_due()` depuis cron, APScheduler
+  ou une simple boucle.
