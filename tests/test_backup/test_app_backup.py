@@ -23,6 +23,7 @@ from whoosh_modern.backup import (
     ManifestError,
     RestoreError,
     SQLiteStore,
+    TargetBusyError,
     backup_index,
     load_manifest,
     restore_index,
@@ -396,3 +397,56 @@ def test_unsafe_store_path_in_manifest_rejected(env: _Env, dest: LocalDestinatio
         out.write(json.dumps(doc).encode())
     with pytest.raises(ManifestError):
         load_manifest(dest, manifest.backup_id)
+
+
+def test_restore_rolls_back_index_and_earlier_stores(
+    env: _Env, dest: LocalDestination, tmp_path: Path
+) -> None:
+    env.manager.run("items")
+    (tmp_path / "late.txt").write_text("v1")
+    good = DirectoryStore("checkpoints", tmp_path / "cp")
+    late = FileStore("late", tmp_path / "late.txt")
+    manifest = env.app.backup(dest, stores=[good, late])
+    env.sql("insert into items values (4,'delta',4.5,4)")
+    env.manager.run("items")
+    (tmp_path / "late.txt").write_text("v2")
+    cp_before = {p.name: p.read_text() for p in (tmp_path / "cp").iterdir()}
+
+    class Fail(FileStore):
+        def swap(self) -> None:
+            raise TargetBusyError("store in use")
+
+    bad = Fail("late", tmp_path / "late.txt")
+    with pytest.raises((RestoreError, TargetBusyError)):
+        env.app.restore(manifest.backup_id, dest, stores=[good, bad])
+    assert "delta" in env.titles()  # index rolled back to the pre-restore state
+    assert {p.name: p.read_text() for p in (tmp_path / "cp").iterdir()} == cp_before
+    assert (tmp_path / "late.txt").read_text() == "v2"
+    leftovers = [p.name for p in tmp_path.rglob(".*") if ".old-" in p.name or ".restore-" in p.name]
+    assert leftovers == []
+
+
+def test_double_failure_keeps_old_and_names_it(
+    env: _Env, dest: LocalDestination, tmp_path: Path
+) -> None:
+    env.manager.run("items")
+    (tmp_path / "late.txt").write_text("v1")
+    good = DirectoryStore("checkpoints", tmp_path / "cp")
+    manifest = env.app.backup(dest, stores=[good, FileStore("late", tmp_path / "late.txt")])
+    (tmp_path / "late.txt").write_text("v2")
+
+    class Fail(FileStore):
+        def swap(self) -> None:
+            raise TargetBusyError("store in use")
+
+    class BadRollback(DirectoryStore):
+        def rollback(self) -> None:
+            raise RestoreError(f"Rollback failed; the original is kept at {self._old}")
+
+    bad_good = BadRollback("checkpoints", tmp_path / "cp")
+    with pytest.raises(RestoreError, match="incomplete") as exc_info:
+        env.app.restore(
+            manifest.backup_id, dest, stores=[bad_good, Fail("late", tmp_path / "late.txt")]
+        )
+    assert ".old-" in str(exc_info.value)
+    assert any(".old-" in p.name for p in tmp_path.iterdir())  # previous store kept on disk

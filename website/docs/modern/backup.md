@@ -77,7 +77,7 @@ manifest = app.backup()                      # uses the backup: block
 app.restore(manifest.backup_id)              # or None for the latest
 ```
 
-`restore()` closes the open searchers (on Windows, open files block the swap), restores into a temporary directory, verifies everything, swaps, then reopens the index and reloads the vector provider. If the restore is refused, the previous index is reopened untouched. The low-level `restore_index` keeps refusing a busy target.
+`restore()` closes the open searchers (on Windows, open files block the swap), restores into a temporary directory, verifies everything, swaps, then reopens the index and reloads the vector provider. If the restore is refused, the previous index is reopened untouched. The restore is all-or-nothing across the index and the stores: every previous version is kept as `.old-*` until all swaps succeeded; if a swap fails, everything already swapped is moved back and `RestoreError` is raised. If a rollback itself fails, nothing is deleted and the error names the `.old-*` paths to recover by hand. The low-level `restore_index` keeps refusing a busy target.
 
 **State store kinds.** `DirectoryStore` copies a directory of JSON files (lock and temporary files skipped). `SQLiteStore` copies a database with SQLite's online backup API, so it is consistent while a writer is active; never copy such a file with `cp`. `FileStore` copies one file. All can be passed to `backup_index(..., stores=[...])` and `restore_index(..., stores=[...])` without an application.
 

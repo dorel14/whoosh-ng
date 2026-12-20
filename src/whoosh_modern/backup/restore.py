@@ -216,6 +216,65 @@ def _unique_stores(stores: Sequence[StateStore]) -> dict[str, StateStore]:
     return by_name
 
 
+def _swap_all(target: Path, tmp: Path, old: Path, stores: list[StateStore]) -> None:
+    """Swap the index, then each store; undo everything if one swap fails.
+
+    Previous versions stay as ``.old-*`` until all swaps succeeded. If a
+    rollback fails too, nothing is deleted and the error names the kept paths.
+    """
+    had_old = target.exists()
+    try:
+        if had_old:
+            os.rename(target, old)
+        os.rename(tmp, target)
+    except OSError as exc:
+        if had_old and not target.exists():
+            try:
+                os.rename(old, target)
+            except OSError as rollback_exc:
+                # Never delete ``old``: it holds the original index.
+                raise RestoreError(
+                    f"Restore of {target} failed and the rollback failed too; "
+                    f"the original index is kept at {old}: {rollback_exc}"
+                ) from rollback_exc
+        raise TargetBusyError(
+            f"Cannot replace {target} (files in use? close readers first): {exc}"
+        ) from exc
+    done: list[StateStore] = []
+    try:
+        for st in stores:
+            st.swap()
+            done.append(st)
+    except BaseException as exc:
+        problems: list[str] = []
+        for st in reversed(done):
+            try:
+                st.rollback()
+            except RestoreError as rb:
+                problems.append(str(rb))
+        try:
+            os.rename(target, tmp)
+            if had_old:
+                os.rename(old, target)
+            shutil.rmtree(tmp, ignore_errors=True)
+        except OSError as rb_exc:
+            problems.append(
+                f"Rollback of the index {target} failed; the original index is kept at "
+                f"{old if had_old else '(none)'}: {rb_exc}"
+            )
+        if problems:
+            raise RestoreError(
+                "Restore failed and the rollback was incomplete: " + " | ".join(problems)
+            ) from exc
+        if isinstance(exc, BackupError):
+            raise
+        raise RestoreError(f"Restore rolled back: {exc}") from exc
+    if had_old:
+        shutil.rmtree(old, ignore_errors=True)
+    for st in stores:
+        st.commit()
+
+
 def restore_index(
     destination: BackupDestination,
     backup_id: str | None,
@@ -236,7 +295,11 @@ def restore_index(
     verified and checked first (including each store's
     :meth:`~whoosh_modern.backup.stores.StateStore.verify_restored` hook, run
     against the restored index); only then is the index swapped, then the
-    stores. A failure before the swap leaves everything untouched.
+    stores. A failure before the swap leaves everything untouched. The swaps
+    are all-or-nothing: the previous index and stores are kept as ``.old-*``
+    until every swap succeeded; if one fails, everything already swapped is
+    moved back (reverse order) and :class:`RestoreError` is raised. If a
+    rollback fails too, nothing is deleted and the message names the kept paths.
 
     Args:
         destination: Where the backup lives.
@@ -300,31 +363,12 @@ def restore_index(
                 raise RestoreError(
                     f"Consistency check of store {store.name!r} refused the restore: {exc}"
                 ) from exc
-        had_old = target.exists()
+        prepared = [s for s, files_dir in to_install if s.prepare(files_dir)]
         try:
-            if had_old:
-                os.rename(target, old)
-            try:
-                os.rename(tmp, target)
-            except OSError:
-                if had_old:
-                    try:
-                        os.rename(old, target)
-                    except OSError as rollback_exc:
-                        # Never delete ``old``: it holds the original index.
-                        raise RestoreError(
-                            f"Restore of {target} failed and the rollback failed too; "
-                            f"the original index is kept at {old}: {rollback_exc}"
-                        ) from rollback_exc
-                raise
-        except OSError as exc:
-            raise TargetBusyError(
-                f"Cannot replace {target} (files in use? close readers first): {exc}"
-            ) from exc
-        if had_old:
-            shutil.rmtree(old, ignore_errors=True)
-        for store, files_dir in to_install:
-            store.install(files_dir)
+            _swap_all(target, tmp, old, prepared)
+        finally:
+            for st in prepared:
+                st.discard()
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise

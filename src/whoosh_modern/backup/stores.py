@@ -14,6 +14,11 @@ Capture order is fixed by ``backup_index``: the index snapshot first, then the
 stores. A checkpoint may therefore be ahead of the index, never behind it, and
 replaying a few documents is idempotent (upsert).
 
+Installing is transactional (``prepare``, ``swap``, then ``commit`` or
+``rollback``): ``restore_index`` swaps the index and every store, keeps each
+previous version as ``.old-*`` until all swaps succeeded, and moves everything
+back if one fails.
+
 Consistency hook: every store has :meth:`StateStore.verify_restored`, called
 after the store's files were fetched and verified but *before* anything
 replaces the target, with the directory of the restored index. It does nothing
@@ -79,13 +84,116 @@ class StateStore:
         """
         raise NotImplementedError
 
-    def install(self, restored_dir: Path) -> None:
-        """Replace the live store with the verified files in ``restored_dir``.
+    # -- transactional install -------------------------------------------
+    #
+    # ``restore_index`` drives these four steps for every store so that the
+    # restore is all-or-nothing across the index and the stores:
+    # prepare (copy next to the target), swap (keep the previous version as
+    # ``.old-*``), then commit (delete it) or rollback (put it back).
+
+    path: Path
+    _sidecars: tuple[str, ...] = ()
+    _new: Path | None = None
+    _old: Path | None = None
+    _moved: list[tuple[Path, Path]]
+
+    def _stage(self, restored_dir: Path, new: Path) -> bool:
+        """Copy the restored files to ``new``; return False if there is nothing to install."""
+        restored = restored_dir / self.path.name
+        if not restored.is_file():
+            return False
+        shutil.copyfile(restored, new)
+        return True
+
+    def prepare(self, restored_dir: Path) -> bool:
+        """Copy the restored files next to the live store (nothing is replaced).
+
+        Returns:
+            ``False`` if the backup holds nothing for this store.
+        """
+        target = self.path.absolute()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tag = uuid.uuid4().hex
+        new = target.with_name(f".{target.name}.restore-{tag}")
+        try:
+            staged = self._stage(restored_dir, new)
+        except BaseException:
+            _remove(new)
+            raise
+        if not staged:
+            return False
+        self._new = new
+        self._old = target.with_name(f".{target.name}.old-{tag}")
+        self._moved = []
+        return True
+
+    def swap(self) -> None:
+        """Move the live store to ``.old-*`` and put the prepared one in place.
 
         Raises:
-            TargetBusyError: If the live store is in use and cannot be replaced.
+            TargetBusyError: If it cannot be replaced; nothing is left half done.
         """
-        raise NotImplementedError
+        assert self._new is not None
+        assert self._old is not None
+        target = self.path.absolute()
+        pairs = [(target, self._old)]
+        pairs += [
+            (target.with_name(target.name + sfx), self._old.with_name(self._old.name + sfx))
+            for sfx in self._sidecars
+        ]
+        try:
+            for src, dst in pairs:
+                if src.exists():
+                    os.rename(src, dst)
+                    self._moved.append((src, dst))
+            os.rename(self._new, target)
+        except OSError as exc:
+            self._undo_moves()
+            raise TargetBusyError(f"Cannot replace store {self.name!r} at {target}: {exc}") from exc
+        self._new = None
+
+    def _undo_moves(self) -> None:
+        for src, dst in reversed(self._moved):
+            os.rename(dst, src)
+        self._moved = []
+
+    def rollback(self) -> None:
+        """Put the previous version back after a successful :meth:`swap`.
+
+        Raises:
+            RestoreError: If that fails; the ``.old-*`` data is kept and named.
+        """
+        target = self.path.absolute()
+        try:
+            if self._new is None:  # swapped: set the restored version aside
+                aside = target.with_name(f".{target.name}.failed-{uuid.uuid4().hex}")
+                if target.exists():
+                    os.rename(target, aside)
+                    _remove(aside)
+            self._undo_moves()
+        except OSError as exc:
+            kept = ", ".join(str(dst) for _src, dst in self._moved)
+            raise RestoreError(
+                f"Rollback of store {self.name!r} failed; the original is kept at {kept}: {exc}"
+            ) from exc
+
+    def commit(self) -> None:
+        """Delete the previous version once every swap succeeded."""
+        for _src, dst in self._moved:
+            _remove(dst)
+        self._moved = []
+
+    def discard(self) -> None:
+        """Delete a prepared but not swapped copy."""
+        if self._new is not None:
+            _remove(self._new)
+            self._new = None
+
+    def install(self, restored_dir: Path) -> None:
+        """Replace the live store on its own (prepare, swap, commit)."""
+        if self.prepare(restored_dir):
+            self.swap()
+            self.commit()
 
     def verify_restored(self, index_dir: Path, store_dir: Path, manifest: BackupManifest) -> None:
         """Check the restored store against the restored index.
@@ -127,6 +235,10 @@ class DirectoryStore(StateStore):
         super().__init__(name, check=check)
         self.path = Path(path)
 
+    def _stage(self, restored_dir: Path, new: Path) -> bool:
+        shutil.copytree(restored_dir, new)
+        return True
+
     def capture(self, out_dir: Path) -> list[str]:
         """Copy every file of the directory tree."""
         files: list[str] = []
@@ -147,30 +259,6 @@ class DirectoryStore(StateStore):
                     continue  # removed between listing and copy
                 files.append(rel)
         return files
-
-    def install(self, restored_dir: Path) -> None:
-        """Swap the directory for the restored one (rollback on failure)."""
-        target = self.path.absolute()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        tag = uuid.uuid4().hex
-        new = target.with_name(f".{target.name}.restore-{tag}")
-        old = target.with_name(f".{target.name}.old-{tag}")
-        shutil.copytree(restored_dir, new)
-        had_old = target.exists()
-        try:
-            if had_old:
-                os.rename(target, old)
-            try:
-                os.rename(new, target)
-            except OSError:
-                if had_old:
-                    os.rename(old, target)
-                raise
-        except OSError as exc:
-            shutil.rmtree(new, ignore_errors=True)
-            raise TargetBusyError(f"Cannot replace store {self.name!r} at {target}: {exc}") from exc
-        if had_old:
-            shutil.rmtree(old, ignore_errors=True)
 
 
 class FileStore(StateStore):
@@ -197,13 +285,6 @@ class FileStore(StateStore):
         shutil.copyfile(self.path, out_dir / self.path.name)
         return [self.path.name]
 
-    def install(self, restored_dir: Path) -> None:
-        """Replace the file by the restored one."""
-        restored = restored_dir / self.path.name
-        if not restored.is_file():
-            return
-        _replace_file(restored, self.path.absolute(), self.name)
-
 
 class SQLiteStore(StateStore):
     """A SQLite database, copied consistently while it is being written.
@@ -225,6 +306,7 @@ class SQLiteStore(StateStore):
     """
 
     kind = "sqlite"
+    _sidecars = ("-wal", "-shm")
 
     def __init__(
         self, name: str, path: str | os.PathLike[str], *, check: ConsistencyCheck | None = None
@@ -250,14 +332,6 @@ class SQLiteStore(StateStore):
             src.close()
         return [self.path.name]
 
-    def install(self, restored_dir: Path) -> None:
-        """Replace the database (and drop stale ``-wal`` / ``-shm`` files)."""
-        restored = restored_dir / self.path.name
-        if not restored.is_file():
-            return
-        target = self.path.absolute()
-        _replace_file(restored, target, self.name, sidecars=("-wal", "-shm"))
-
     def verify_restored(self, index_dir: Path, store_dir: Path, manifest: BackupManifest) -> None:
         """Run ``PRAGMA integrity_check`` on the copy, then the hook."""
         db = store_dir / self.path.name
@@ -276,18 +350,10 @@ class SQLiteStore(StateStore):
         super().verify_restored(index_dir, store_dir, manifest)
 
 
-def _replace_file(restored: Path, target: Path, name: str, sidecars: tuple[str, ...] = ()) -> None:
-    """Atomically replace ``target`` by a copy of ``restored``."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.restore-{uuid.uuid4().hex}")
-    shutil.copyfile(restored, tmp)
-    try:
-        for suffix in sidecars:
-            side = target.with_name(target.name + suffix)
-            with contextlib.suppress(FileNotFoundError):
-                side.unlink()
-        os.replace(tmp, target)
-    except OSError as exc:
+def _remove(path: Path) -> None:
+    """Delete a file or directory, ignoring errors."""
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
         with contextlib.suppress(OSError):
-            tmp.unlink()
-        raise TargetBusyError(f"Cannot replace store {name!r} at {target}: {exc}") from exc
+            path.unlink()

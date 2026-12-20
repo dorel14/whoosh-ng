@@ -77,7 +77,7 @@ manifest = app.backup()                      # utilise le bloc backup:
 app.restore(manifest.backup_id)              # ou None pour la dernière
 ```
 
-`restore()` ferme les searchers ouverts (sous Windows, les fichiers ouverts bloquent l'échange), restaure dans un répertoire temporaire, vérifie tout, échange, puis rouvre l'index et recharge le fournisseur de vecteurs. Si la restauration est refusée, l'ancien index est rouvert intact. `restore_index`, de bas niveau, continue de refuser une cible occupée.
+`restore()` ferme les searchers ouverts (sous Windows, les fichiers ouverts bloquent l'échange), restaure dans un répertoire temporaire, vérifie tout, échange, puis rouvre l'index et recharge le fournisseur de vecteurs. Si la restauration est refusée, l'ancien index est rouvert intact. La restauration est tout ou rien sur l'index et les magasins : chaque version précédente est gardée en `.old-*` jusqu'à ce que tous les échanges aient réussi ; si l'un échoue, tout ce qui a été échangé est remis en place et `RestoreError` est levée. Si le retour arrière échoue aussi, rien n'est supprimé et l'erreur nomme les chemins `.old-*` à récupérer à la main. `restore_index`, de bas niveau, continue de refuser une cible occupée.
 
 **Types de magasins.** `DirectoryStore` copie un répertoire de fichiers JSON (verrous et fichiers temporaires ignorés). `SQLiteStore` copie une base avec l'API de sauvegarde en ligne de SQLite : la copie est cohérente même si un writer est actif ; ne copiez jamais un tel fichier avec `cp`. `FileStore` copie un fichier. Tous se passent à `backup_index(..., stores=[...])` et `restore_index(..., stores=[...])` sans application.
 
