@@ -303,8 +303,6 @@ pip install whoosh-ng
 # Avec correspondance floue
 pip install whoosh-ng[fuzzy]
 
-# Analyse moderne complète
-pip install whoosh-ng[modern]
 ```
 
 ## Voir aussi
