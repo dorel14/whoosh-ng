@@ -259,16 +259,22 @@ class SyncManager:
         """Apply one batch and update the created/updated/deleted counters."""
         if not batch:
             return
-        ids = {str(c.doc[ds.id_field]) for c in batch if c.op != "delete" and c.doc}
-        existing = _existing_ids(index, ds.id_field, ids)
+        # apply_changes keeps the last operation per id: count on that state.
+        final: dict[str, str] = {}
+        for change in batch:
+            if change.doc_id is not None:
+                key = str(change.doc_id)
+            elif change.doc and ds.id_field in change.doc:
+                key = str(change.doc[ds.id_field])
+            else:
+                continue
+            final[key] = change.op
+        upserted = {key for key, op in final.items() if op != "delete"}
+        existing = _existing_ids(index, ds.id_field, upserted)
         stats = writer.apply_changes(batch)
-        final_deletes = stats.deleted
-        # An id deleted then upserted in one batch keeps only its last state.
-        upserted = stats.added + stats.updated
-        updated = len(existing)
-        counters.updated += min(updated, upserted)
-        counters.created += max(upserted - updated, 0)
-        counters.deleted += final_deletes
+        counters.updated += len(upserted & existing)
+        counters.created += len(upserted - existing)
+        counters.deleted += stats.deleted
 
     # -- scheduling ------------------------------------------------------
 

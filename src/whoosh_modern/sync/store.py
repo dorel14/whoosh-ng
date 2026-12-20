@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -14,6 +15,8 @@ from typing import Any, Protocol, runtime_checkable
 from whoosh_modern._atomic import atomic_write_json, exclusive_lock
 from whoosh_modern.datasets.dataset import validate_name
 from whoosh_modern.sync.jobs import SyncError, SyncJob, SyncRun
+
+logger = logging.getLogger(__name__)
 
 __all__ = ["FileJobStore", "JobStore"]
 
@@ -109,8 +112,17 @@ class FileJobStore:
         folder = self.directory / "jobs"
         if not folder.is_dir():
             return []
-        jobs = (self.get_job(p.stem) for p in sorted(folder.glob("*.json")))
-        return [j for j in jobs if j is not None]
+        jobs: list[SyncJob] = []
+        for path in sorted(folder.glob("*.json")):
+            try:
+                job = self.get_job(path.stem)
+            except SyncError as exc:
+                # One damaged file must not stop the listing or the scheduler.
+                logger.warning("Skipping sync job: %s", exc)
+                continue
+            if job is not None:
+                jobs.append(job)
+        return jobs
 
     def save_job(self, job: SyncJob) -> None:
         """Create or replace ``job``."""
@@ -130,12 +142,22 @@ class FileJobStore:
         """Insert or update ``run`` in its dataset history."""
         path = self._runs_path(run.dataset)
         with self._locked(path):
-            rows: list[dict[str, Any]] = self._read(path) or []
+            try:
+                rows: list[dict[str, Any]] = self._read(path) or []
+            except SyncError as exc:
+                # Keep the damaged history aside and start a new one.
+                logger.warning("Starting a new run history: %s", exc)
+                path.replace(path.with_name(path.name + ".corrupt"))
+                rows = []
             rows = [r for r in rows if r.get("run_id") != run.run_id]
             rows.append(run.to_dict())
             self._write(path, rows[-self.history_limit :])
 
     def list_runs(self, dataset: str, limit: int = 20) -> list[SyncRun]:
         """Return the latest ``limit`` runs, newest first."""
-        rows: list[dict[str, Any]] = self._read(self._runs_path(dataset)) or []
+        try:
+            rows: list[dict[str, Any]] = self._read(self._runs_path(dataset)) or []
+        except SyncError as exc:
+            logger.warning("Ignoring run history: %s", exc)
+            return []
         return [SyncRun.from_dict(r) for r in reversed(rows[-max(limit, 0) :])] if limit else []

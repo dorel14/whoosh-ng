@@ -330,3 +330,38 @@ def test_bridge_conversion() -> None:
     assert to_index_change(Change.delete(7), mapper).doc_id == "7"
     with pytest.raises(RowRejectedError):
         mapper.map_document({"title": "no id"})
+
+
+def test_counters_follow_last_op_per_id(tmp_path: Path, db: str) -> None:
+    first = [
+        Change.upsert({"id": 1, "title": "a", "price": 1}),
+        Change.upsert({"id": 2, "title": "b", "price": 2}),
+    ]
+    reg = _Registry(_FakeSource(first))
+    e = _Env(tmp_path, _dataset(db), reg)
+    e.manager.run("items")
+    reg.source = _FakeSource(
+        [
+            Change.upsert({"id": 3, "title": "c", "price": 3}),  # new
+            Change.upsert({"id": 2, "title": "b2", "price": 2}),
+            Change.delete(2),  # last op on 2 is a delete
+            Change.upsert({"id": 1, "title": "a2", "price": 1}),  # existing
+        ]
+    )
+    run = e.manager.run("items")
+    assert (run.counters.created, run.counters.updated, run.counters.deleted) == (1, 1, 1)
+    assert e.titles() == {"a2", "c"}
+
+
+def test_corrupt_files_do_not_break_listing(env: _Env) -> None:
+    env.manager.schedule("items", 60)
+    env.manager.run("items")
+    bad_job = env.jobs.directory / "jobs" / "broken.json"
+    bad_job.write_text("{not json", encoding="utf-8")
+    assert [j.dataset for j in env.jobs.list_jobs()] == ["items"]
+    runs = env.jobs.directory / "runs" / "items.json"
+    runs.write_text("{not json", encoding="utf-8")
+    assert env.jobs.list_runs("items") == []
+    env.manager.run("items")
+    assert len(env.jobs.list_runs("items")) == 1
+    assert (runs.parent / "items.json.corrupt").exists()
