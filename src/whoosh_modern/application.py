@@ -8,6 +8,7 @@ Version: 3.3.0
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Sequence
 from typing import Any, Literal
@@ -21,6 +22,8 @@ from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
 from whoosh_modern.middleware.storage import FileStorageProvider
 from whoosh_modern.views import SearchView
+
+logger = logging.getLogger(__name__)
 
 #: Number of stored vectors added to the vector provider per call.
 _VECTOR_LOAD_BATCH = 1000
@@ -282,17 +285,29 @@ class SearchApplication:
                 stale, self._open_searchers = list(self._open_searchers.values()), {}
             for searcher in stale:
                 searcher.close()
-            try:
-                manifest = restore_index(
-                    dest, backup_id, folder, hmac_key=key, verify=verify, stores=state
-                )
-            finally:
+
+            def reopen() -> None:
                 index = open_dir(folder, indexname=name)
                 with self._searcher_lock:
                     self._index = index
                     self._facet_manager = None
                 self._schema = index.schema
                 self._fill_vector_provider(index)
+
+            try:
+                manifest = restore_index(
+                    dest, backup_id, folder, hmac_key=key, verify=verify, stores=state
+                )
+            except BaseException:
+                # Reopen the index left in place, but never let a reopen
+                # failure (index absent after a failed rollback) hide the
+                # restore error that names the recovery path.
+                try:
+                    reopen()
+                except Exception:
+                    logger.warning("Cannot reopen index after failed restore", exc_info=True)
+                raise
+            reopen()
         return manifest
 
     def _resolve_searcher_config(self, searcher: Any | None) -> Any | None:

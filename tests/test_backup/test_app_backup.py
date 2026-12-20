@@ -181,6 +181,27 @@ def test_restore_failure_keeps_application_usable(env: _Env, dest: LocalDestinat
     assert env.titles() == {"alpha", "beta", "gamma"}
 
 
+def test_reopen_failure_does_not_mask_restore_error(
+    env: _Env, dest: LocalDestination, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import whoosh.index as windex
+    from whoosh_modern.backup import restore as restore_mod
+
+    env.manager.run("items")
+    manifest = env.app.backup(dest, stores=env.stores())
+
+    def fail_restore(*_a: Any, **_k: Any) -> Any:
+        raise RestoreError("swap and rollback failed; recover from .old-x")
+
+    def fail_open(*_a: Any, **_k: Any) -> Any:
+        raise FileNotFoundError("index directory missing")
+
+    monkeypatch.setattr(restore_mod, "restore_index", fail_restore)
+    monkeypatch.setattr(windex, "open_dir", fail_open)
+    with pytest.raises(RestoreError, match=r"\.old-x"):
+        env.app.restore(manifest.backup_id, dest)
+
+
 def test_secrets_never_in_backup(tmp_path: Path) -> None:
     cfg = WhooshNGConfig(
         cache={"backend": "redis", "redis_url": "redis://:hunter2@cache:6379/0"},
