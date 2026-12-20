@@ -6,7 +6,6 @@ sidebar_position: 51
 # Système de Plugins
 
 Module : `whoosh.plugins.manager`
-Version : 2.0.0
 
 L'architecture à plugins de Whoosh-NG permet à des paquets externes d'étendre
 le pipeline central d'indexation, de recherche et d'analyse. Les plugins sont
@@ -96,17 +95,17 @@ Une dataclass décrivant les métadonnées du plugin :
 | `name`        | `str`             | Nom de plugin unique                   |
 | `version`     | `str`             | Chaîne de version SemVer               |
 | `depends_on`  | `list[str]`       | Noms des plugins requis                |
-| `priority`    | `int`             | Priorité d'ordre de chargement (plus élevé = plus tard) |
+| `priority`    | `int`             | Priorité déclarée (informative : la chaîne de middlewares suit l'ordre d'enregistrement) |
 | `middleware`  | `list[str]`       | Chemins pointés vers les classes de middleware |
 
 ## Groupes de points d'entrée
 
-Le `PluginManager` découvre les plugins depuis ces groupes de points d'entrée
-standard :
+Le `PluginManager` découvre les plugins depuis le groupe canonique `whoosh_ng.plugins` et analyse encore les anciens groupes ci-dessous. Un ancien groupe qui contient des entrées émet un `DeprecationWarning` : déclarez vos plugins sous `whoosh_ng.plugins`.
 
 | Groupe                | Rôle                                 |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | Plugins généraux                     |
+| `whoosh_ng.plugins`  | Groupe canonique (tous types de plugins) |
+| `whoosh.plugins` (ancien) | Plugins généraux                |
 | `whoosh.datasources` | Providers de source de données       |
 | `whoosh.vector.providers` | Providers de similarité vectorielle |
 | `whoosh.middlewares` | Classes de middleware                 |
@@ -149,7 +148,7 @@ Dans votre `pyproject.toml` :
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -167,14 +166,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-découvre tous les points d'entrée
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Vérifie le registre
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Enregistrement manuel (sans point d'entrée)
@@ -203,7 +202,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Active un plugin
 manager.disable("my_vector")   # Désactive un plugin
@@ -274,10 +273,10 @@ instanciées par chemin pointé.
 
 | Plugin            | Module                  | Groupe de point d'entrée |
 |-------------------|-------------------------|--------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Bonnes pratiques

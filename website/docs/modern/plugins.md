@@ -11,8 +11,8 @@ Whoosh-NG uses a plugin architecture to keep the core lightweight while enabling
 
 ```text
 PluginManager
-    ├── load_plugins()     # Auto-discover from entry points
-    ├── register(name, plugin)  # Manual registration
+    ├── load_plugins()     # Auto-discover from entry points (classmethod)
+    ├── register(plugin)   # Manual registration of a Plugin instance
     ├── enable(name)       # Enable a plugin
     ├── disable(name)      # Disable a plugin
     ├── get(name)          # Retrieve a plugin
@@ -21,46 +21,44 @@ PluginManager
 
 ## Built-in Plugins
 
-| Plugin | Package | Description |
+| Plugin name | Package | Description |
 |--------|---------|-------------|
-| whoosh-ng-vector | `whoosh_modern.vector` | Vector search providers (NumPy, HNSW, Faiss) |
-| whoosh-ng-autocomplete | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
-| whoosh-ng-fastapi | `whoosh_fastapi` | FastAPI app factory |
-| whoosh-ng-observability | `whoosh_observability` | Prometheus metrics |
-| whoosh-ng-admin | `whoosh_admin` | Admin UI |
+| `whoosh_vector` | `whoosh_modern.vector` | Registers the NumPy vector provider (HNSW and Faiss are separate providers) |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete` | Edge ngram autocomplete |
+| `whoosh_fastapi` | `whoosh_fastapi` | FastAPI app factory |
+| `whoosh_observability` | `whoosh.middleware.metrics` | Prometheus middleware |
+| `whoosh_admin` | `whoosh_admin` | Admin UI |
+
+All five are declared under the `whoosh_ng.plugins` entry-point group; the FastAPI, admin and observability wrappers live in `whoosh_modern.api_plugins`.
 
 ## Creating a Plugin
 
-Every plugin is a subclass of `BasePlugin`:
+Every plugin is a subclass of `whoosh.plugins.manager.Plugin`. It sets `name` and `version` and implements `register()`:
 
 ```python
-from whoosh.plugins.base import BasePlugin
+from whoosh.plugins.manager import Plugin, PluginManager
 
-class MyPlugin(BasePlugin):
+class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    dependencies = []
+    depends_on: list[str] = []      # declarative, not resolved by the manager
+    conflicts_with: list[str] = []  # used by detect_conflicts()
+    middleware: list[str] = []      # dotted paths, see get_middleware_chain()
 
-    def setup(self, registry):
-        """Called when the plugin is enabled."""
-        registry.register("my_provider", MyProvider())
+    @classmethod
+    def is_available(cls) -> bool:
+        """Return False to skip the plugin when an optional extra is missing."""
+        return True
 
-    def teardown(self, registry):
-        """Called when the plugin is disabled."""
-        registry.unregister("my_provider")
+    def register(self, manager: PluginManager) -> None:
+        """Called once when the plugin is registered."""
+        manager.register_vector_provider("my_provider", object())
 
-    def middleware(self):
-        """Return middleware to inject into the pipeline."""
-        return [MyMiddleware()]
-
-    def on_startup(self):
-        """Called once at application startup."""
-        pass
-
-    def on_shutdown(self):
-        """Called once at application shutdown."""
-        pass
+    def register_hooks(self) -> None:
+        """Optional: register event hooks."""
 ```
+
+There is no `setup()` / `teardown()` / `on_startup()` lifecycle: everything happens in `register()` and `register_hooks()`.
 
 ## Plugin Registration
 
@@ -71,89 +69,49 @@ class MyPlugin(BasePlugin):
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
+`PluginManager.load_plugins()` also scans the legacy `whoosh.*` groups, with a `DeprecationWarning`. See the [Plugin System Guide](plugins-advanced.md).
+
 ### Programmatic
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register("my_plugin", plugin)
-PluginManager.enable("my_plugin")
+manager = PluginManager()
+manager.register(MyPlugin())   # calls register() then register_hooks()
+manager.disable("my_plugin")
+manager.enable("my_plugin")
 ```
 
 ## Plugin Lifecycle
 
+```text
+entry point discovered -> is_available() -> register(manager) -> register_hooks()
 ```
-register() -> setup() -> enable() -> middleware hooks -> teardown() -> disable()
-```
+
+`enable()` and `disable()` only toggle the name in `list_enabled()`; a plugin is enabled as soon as it is registered.
 
 ## Plugin Dependencies
 
-Plugins can declare dependencies on other plugins:
+Plugins can declare `depends_on` and `conflicts_with`:
 
 ```python
-class VectorPlugin(BasePlugin):
-    name = "vector"
+class MyPlugin(Plugin):
+    name = "my_plugin"
     version = "1.0.0"
-    dependencies = ["metrics"]  # Requires metrics plugin
+    depends_on = ["whoosh_vector"]
+    conflicts_with = ["other_plugin"]
 ```
 
-The `PluginManager` resolves dependency order and detects conflicts.
-
-## Example: Vector Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-from whoosh.vector.base import VectorProvider, VectorField
-from whoosh.vector.numpy_provider import NumpyProvider
-
-class VectorPlugin(BasePlugin):
-    name = "vector"
-    version = "1.0.0"
-    dependencies = []
-
-    def setup(self, registry):
-        provider = NumpyProvider()
-        registry.register("numpy", provider, owner="vector")
-
-    def middleware(self):
-        from whoosh.middleware import MetricsMiddleware
-        return [MetricsMiddleware()]
-
-    def on_startup(self):
-        print("Vector plugin loaded")
-```
-
-## Example: FastAPI Plugin
-
-```python
-from whoosh.plugins.base import BasePlugin
-
-class FastAPIPlugin(BasePlugin):
-    name = "fastapi"
-    version = "1.0.0"
-
-    def setup(self, registry):
-        self.app = None
-
-    def create_app(self, index, **kwargs):
-        from whoosh_fastapi import create_app
-        self.app = create_app(index=index, **kwargs)
-        return self.app
-
-    def middleware(self):
-        from whoosh.middleware import CacheMiddleware
-        return [CacheMiddleware()]
-```
+`PluginManager.detect_conflicts(a, b)` and `validate_version(name, required)` are helpers you call yourself. The manager registers plugins in discovery order and does not reorder them from `depends_on`.
 
 ## Best Practices
 
 1. **Keep plugins small**: One plugin, one responsibility
-2. **Declare dependencies**: Help PluginManager resolve load order
+2. **Declare dependencies**: `depends_on` documents what your plugin needs
 3. **Handle conflicts**: Check for existing registrations before adding
-4. **Clean up**: Implement `teardown()` to remove registries and middleware
+4. **Optional extras**: Override `is_available()` so discovery skips the plugin when the extra is missing
 5. **Version your plugin**: Semver for compatibility checking
 
-## Modern Plugin System (Whoosh-NG 2.0)
+## Plugin System Guide
 
-Whoosh-NG 2.0 introduces an enhanced `PluginManager` with registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
+The `PluginManager` has registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).

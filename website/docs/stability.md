@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # API Stability and Deprecation Policy
 
-Whoosh-NG follows [semantic versioning](https://semver.org). The next major release is **6.0.0**. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
+Whoosh-NG follows [semantic versioning](https://semver.org). Removals only happen in a major release. Each public name belongs to one of three tiers. Packages that declare `__all__` (for example `whoosh` and `whoosh_modern.data_sources`) define their public names with it.
 
 ## Tiers
 
