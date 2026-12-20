@@ -215,3 +215,10 @@ def test_discovery_sample_size_from_options() -> None:
 
     r = analyze(Src())
     assert r.rows_seen == 3 and r.source == "fake"
+
+
+def test_non_string_keys_are_counted() -> None:
+    report = analyze([{1: "a", "x": 1}, {1: "b", "x": 2}])
+    field = next(f for f in report.fields if f.name == "1")
+    assert field.null_rate == 0.0
+    assert field.normalized_type == "string"

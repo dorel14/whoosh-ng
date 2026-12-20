@@ -130,7 +130,10 @@ class _Stats:
         if kind == "string":
             self.text_chars += len(value)
             self.text_count += 1
-        key = hash((kind, repr(value)))
+        # Scalars hash directly (no copy of long strings); containers and
+        # other values go through repr(), which is always hashable.
+        plain = isinstance(value, str | bytes | int | float | bool)
+        key = hash((kind, value if plain else repr(value)))
         if key not in self.distinct:
             if len(self.distinct) < MAX_DISTINCT:
                 self.distinct.add(key)
@@ -222,14 +225,17 @@ def analyze(
     try:
         for doc in _read(documents, limit):
             rows += 1
+            # Field names are strings in the report: normalise once so a
+            # non-string key is counted under the same name it is stored as.
+            row = {str(k): v for k, v in doc.items()}
             if len(head) < _SCHEMA_ROWS:
-                head.append(doc)
-            for key in doc:
-                if str(key) not in stats:
+                head.append(row)
+            for key in row:
+                if key not in stats:
                     # first seen late: every earlier row lacked it
-                    stats[str(key)] = _Stats(nulls=rows - 1)
+                    stats[key] = _Stats(nulls=rows - 1)
             for key, st in stats.items():
-                value = doc.get(key)
+                value = row.get(key)
                 if value is None:
                     st.nulls += 1
                 else:
