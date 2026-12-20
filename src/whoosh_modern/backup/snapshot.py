@@ -80,7 +80,7 @@ def toc_filename(indexname: str, gen: int) -> str:
 
 
 def _resolve(index_or_dir: Any, indexname: str | None) -> tuple[FileStorage, str]:
-    if isinstance(index_or_dir, (str, os.PathLike)):
+    if isinstance(index_or_dir, str | os.PathLike):
         name = indexname or DEFAULT_INDEX_NAME
         return FileStorage(os.fspath(index_or_dir)), name
     storage = getattr(index_or_dir, "storage", None)
