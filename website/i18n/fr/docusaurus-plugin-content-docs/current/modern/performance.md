@@ -1,257 +1,201 @@
 ---
 title: "Performance et Benchmarking"
-sidebar_position: 61
+sidebar_position: 60
 ---
 
 # Performance et Benchmarking
 
-Whoosh-NG inclut un ensemble complet d'outils de benchmarking dans `whoosh_modern.profiling` pour mesurer et comparer les performances des analyseurs. Ce guide explique comment utiliser ces outils et documente les optimisations livrées dans la version 2.0.0.
+Whoosh-NG fournit une boîte à outils de profilage et de benchmark dans `whoosh_modern.profiling`. Cette page donne d'abord des conseils de réglage, montre ensuite comment mesurer votre propre charge, puis liste les chiffres que nous avons re-mesurés.
 
-## Démarrage rapide
+:::note
+Les chiffres de cette page sont des exécutions uniques sur la machine Windows du mainteneur (décembre 2026). Ils donnent des ordres de grandeur, pas des garanties. Lancez les scripts sur votre matériel et vos données avant de conclure.
+:::
 
-```python
-from whoosh_modern.profiling.benchmarks.regex_tokenizer import run_p5_1
-from whoosh_modern.profiling.benchmarks.token_optimization import run_p5_2
-from whoosh_modern.profiling.synthetic_datasets import SyntheticDatasetGenerator
-from whoosh_modern.profiling.stemmer_benchmark import StemmerBenchmark
+## Checklist de réglage
 
-# Générer des datasets synthétiques pour des benchmarks cohérents
-gen = SyntheticDatasetGenerator(seed=42)
-datasets = gen.generate_all(count=5000)
+1. **Utilisez `StemmingAnalyzer`** de `whoosh_modern.analysis` : avec `stemmer="auto"` (par défaut), il choisit PyStemmer s'il est installé, sinon le stemmer interne. Voir [Fournisseurs de stemmers](./stemming-providers.md).
+2. **Gardez le cache du stemmer actif** pour les contenus répétitifs. `StemmingAnalyzer` utilise `cachesize=50000` par défaut, `PyStemmerProvider` 10000 ; `-1` signifie illimité et `None` désactive le cache.
+3. **Utilisez des champs KEYWORD ou ID** pour les valeurs à faible cardinalité plutôt que des champs TEXT.
+4. **Ne stockez pas les positions ni les caractères** sans besoin : les positions sont nécessaires aux requêtes de phrase et de proximité, les caractères à la mise en évidence.
+5. **Groupez vos écritures** avec `BatchIndexWriter` (`batch_size=5000`, `limitmb=512`, `commit_every`, `multisegment=True` par défaut) plutôt que de valider document par document.
+6. **Surveillez les termes singletons** (présents dans un seul document). Ils viennent le plus souvent d'identifiants, de nombres et de fautes de frappe : normalisez-les ou filtrez-les (par exemple `IntraWordFilter` avec `minsize`), ou indexez ces valeurs dans des champs ID ou KEYWORD. Une liste de mots vides ne supprime pas les termes rares.
 
-# Exécuter le benchmark du tokeniseur (P5.1)
-run_p5_1(datasets)
+## Optimisations intégrées
 
-# Exécuter le benchmark de création de tokens (P5.2)
-run_p5_2(token_count=100_000)
+Ces mécanismes existent dans le code. Nous ne publions pas de gain chiffré pour eux, faute de mesure reproductible versionnée.
 
-# Exécuter le benchmark du stemmer
-bench = StemmerBenchmark()
-bench.run(gen.generate_dataset("A", 5000))
-print(bench.report())
-```
+| Mécanisme | Composant |
+|---|---|
+| Postings compacts en ligne pour les termes à 1 posting, et pour ceux jusqu'à 8 postings | `whoosh.codec.whoosh3` (`W3TermInfo`, `W3PostingsWriter`) |
+| Cache de champ dans `add_postings` | `whoosh.codec.base` |
+| Décodage varint des positions | `whoosh.formats` |
+| Cache LRU du stemmer | `whoosh.analysis.morph` |
+| Cache d'analyseur (`AnalyzerCache`, `FieldAnalyzerCache`) | `whoosh_modern.profiling.field.analyzer_cache` |
 
-## Outils de benchmarking
+`whoosh.analysis.acore.Token` utilise déjà `__slots__`.
 
-### SyntheticDatasetGenerator
+Pour mesurer le chemin de commit sur vos données, utilisez `benchmark/segment_commit_benchmark.py` ou `benchmark/customers_csv.py` (voir `benchmark/README.md`).
 
-Génère des datasets de texte déterministes de complexité variable :
+## Profiler votre indexation
 
-```python
-from whoosh_modern.profiling.synthetic_datasets import SyntheticDatasetGenerator
-
-gen = SyntheticDatasetGenerator(seed=42)
-datasets = gen.generate_all(count=5000)
-
-# Dataset A: 2 tokens/doc (court)
-# Dataset B: 50 tokens/doc (moyen)
-# Dataset C: 500 tokens/doc (grand)
-# Dataset D: 1200 tokens/doc (très grand)
-for name, texts in datasets.items():
-    print(f"{name}: {len(texts)} documents")
-```
-
-### P5.1 : Benchmark du RegexTokenizer
-
-Compare différentes implémentations de tokeniseur :
-
-```python
-from whoosh_modern.profiling.benchmarks.regex_tokenizer import run_p5_1
-
-results = run_p5_1(datasets)
-
-# Compare :
-# - Current Regex (whoosh par défaut)
-# - Compiled Global regex
-# - Manual Python tokenizer
-# - C extension (re2, si disponible)
-```
-
-### P5.2 : Benchmark d'optimisation des tokens
-
-Compare différentes implémentations d'objets Token :
-
-```python
-from whoosh_modern.profiling.benchmarks.token_optimization import run_p5_2
-
-# Compare :
-# - Current Token (dict-based)
-# - __slots__ optimization
-# - namedtuple
-# - dataclass(slots=True)
-results = run_p5_2(token_count=100_000)
-```
-
-### StemmerBenchmark
-
-Compare les backends de stemming :
-
-```python
-from whoosh_modern.profiling.stemmer_benchmark import StemmerBenchmark
-
-bench = StemmerBenchmark()
-bench.run(texts, warmup=True)
-print(bench.report())
-# Résultats :
-# Stemmer         Tokens/s        Time (s)    Tokens
-# ------------------------------------------------------
-# StemFilter      1,004,172       0.1503      150,983
-# PyStemmer       ~2,100,000+     0.0719+     150,983
-```
-
-## Optimisations de performance
-
-### Résumé des gains 2.0.0
-
-| Optimisation | Composant | Gain mesurable |
-|---|---|---|
-| `__slots__` sur Token | `whoosh.analysis.acore` | +35% création de tokens |
-| Regex globale compilée | `RegexTokenizer` | +50% débit regex |
-| Postings compactés (1 posting) | `W3TermInfo` / `W3PostingsWriter` | +35% vitesse de commit |
-| Postings compactés (2-8 postings) | `W3TermInfo` / `W3PostingsWriter` | +35% vitesse de commit |
-| Cache de champ dans add_postings | `whoosh.codec.base` | -93% appels write_block |
-| Encodage varint des positions | `whoosh.formats` | réduction de l'overhead par terme |
-| Cache de stemmer | `whoosh.analysis.morph` | taux de hit 96,5 %, 4,12x sur champs répétitifs |
-| Cache d'analyseur | `whoosh_modern.profiling.analyzer_cache` | 4,12x sur champs hautement répétitifs |
-| Écrivain par lots | `whoosh_modern.indexing.batch_writer` | lots filtrés optimisés |
-| Optimisation setdefault stopwords | `whoosh.formats` | réduction de l'overhead dict |
-
-### Résultats de benchmark : 20 000 documents (`customers_csv`)
-
-```
-Avant :
-  commit total      : 18,653 s
-  analyzing         : 8,641 s  (51,5 %)
-  committing        : 10,012 s  (27,1 %)
-  write_postings    : 6,5 s
-  write_block calls : ~72 612
-
-Après :
-  commit total      : 6,806 s  (-63,5 %)
-  analyzing         : ~2,7 s   (-68 %)
-  committing        : 6,806 s  (-32 %)
-  write_postings    : 6,5 s -> allouations réduites
-  write_block calls : 7 565   (-93 %)
-  débit             : 1 275 docs/s
-```
-
-### Résultats de benchmark : Backends de stemming (1,5M de tokens)
-
-| Stemmer | Débit | Relatif |
-|---|---|---|
-| StemFilter (interne) | 1 004 172 tokens/s | 1,0x |
-| PyStemmer | ~2 100 000 tokens/s | ~2,1x |
-
-### Résultats de benchmark : Tokeniseur regex
-
-| Tokeniseur | Débit | Relatif |
-|---|---|---|
-| Current regex | ~1 000 000 tokens/s | 1,0x |
-| Compiled global | ~2 300 000 tokens/s | 2,3x |
-
-### Résultats de benchmark : Objet Token
-
-| Implémentation | Tokens/s | Relatif |
-|---|---|---|
-| Current (dict) | 1 000 000 | 1,0x |
-| `__slots__` | ~1 350 000 | 1,35x |
-
-## Outils de profiling
+Utilisez les profileurs sur un échantillon de vos propres documents.
 
 ### IndexingPipelineProfiler
 
-Profile le pipeline d'indexation complet :
+Mesure chaque étape (analyse, conversion des champs, postings) sur une liste de documents :
 
 ```python
-from whoosh_modern.profiling.indexing_pipeline_profiler import IndexingPipelineProfiler
+from whoosh.fields import ID, TEXT, Schema
+from whoosh_modern.analysis import StemmingAnalyzer
+from whoosh_modern.profiling.pipeline import IndexingPipelineProfiler
 
-profiler = IndexingPipelineProfiler()
+schema = Schema(id=ID(stored=True), body=TEXT(analyzer=StemmingAnalyzer()))
+documents = [{"id": "1", "body": "Running dogs jump over lazy foxes"}]
+
+profiler = IndexingPipelineProfiler(schema)
 for doc in documents:
-    profiler.before_tokenize(doc, analyzer)
-    analyzer(doc)
-    profiler.after_tokenize()
-
-report = profiler.report()
-print(report)
+    profiler.profile_document(doc)
+print(profiler.report())
 ```
 
-### CommitProfiler
+### CommitProfilerV2
 
-Profile les performances de commit :
+`profile_commit` exécute `writer.commit()` et renvoie le détail des durées :
 
 ```python
-from whoosh_modern.profiling.commit_profiler_v2 import CommitProfiler
+import tempfile
 
-profiler = CommitProfiler()
-# ... indexer des documents ...
-ix.commit()
+from whoosh import index
+from whoosh_modern.profiling.commit import profile_commit
 
-report = profiler.report()
-# Affiche : analyze, convert_fields, write_postings, flush, commit
+ix = index.create_in(tempfile.mkdtemp(), schema)
+writer = ix.writer()
+for doc in documents:
+    writer.add_document(**doc)
+
+commit_profiler = profile_commit(writer)  # valide le writer
+print(commit_profiler.report())
 ```
 
 ### FieldIndexProfiler
 
-Profile les coûts de conversion des champs :
+Détaille le coût de `field.index()` par étape de l'analyseur :
 
 ```python
-from whoosh_modern.profiling.field_index_profiler import FieldIndexProfiler
+from whoosh_modern.profiling.field import FieldIndexProfiler
 
-profiler = FieldIndexProfiler()
-# ... indexer des documents ...
-report = profiler.report()
+field_profiler = FieldIndexProfiler(schema["body"])
+field_profiler.profile_index("Running dogs jump over lazy foxes")
+print(field_profiler.report())
 ```
 
 ### IndexQualityAnalyzer
 
-Analyse les métriques de qualité de l'index :
+Lit un dossier d'index existant et renvoie des métriques de fréquence des termes (`singletons`, `total_terms`, percentiles de postings par terme, taille) :
 
 ```python
-from whoosh_modern.profiling.index_quality_analyzer import IndexQualityAnalyzer
+from whoosh_modern.profiling.index import IndexQualityAnalyzer
 
-analyzer = IndexQualityAnalyzer(index_reader)
-report = analyzer.analyze()
-print(f"Termes singletons: {report['singleton_terms']}/{report['total_terms']} ({report['singleton_percent']}%)")
+analyzer = IndexQualityAnalyzer(ix.storage.folder)  # chemin du dossier d'index
+metrics = analyzer.analyze()
+print(metrics["singletons"], "termes singletons sur", metrics["total_terms"])
+print(analyzer.report())
 ```
 
-## Système de fournisseurs de stemmer
+## Benchmarks
 
-Whoosh-NG propose un système de fournisseurs de stemmer :
+### Jeux de données synthétiques
+
+`SyntheticDatasetGenerator` produit des textes déterministes de quatre tailles : le jeu A compte environ 2 tokens par texte, B environ 50, C environ 500 et D environ 1200.
 
 ```python
-from whoosh_modern.analysis import get_stemmer, StemmingAnalyzer, list_available_backends
+from whoosh_modern.profiling.synthetic_datasets import SyntheticDatasetGenerator
 
-# Vérifier les backends disponibles
+gen = SyntheticDatasetGenerator(seed=42)
+datasets = gen.generate_all(count=5000)  # clés "A", "B", "C", "D"
+for name, texts in datasets.items():
+    print(f"{name}: {len(texts)} documents")
+```
+
+### Benchmarks de tokenizer, de Token et de stemmer
+
+```python
+from whoosh_modern.profiling.benchmarks.regex_tokenizer import run_p5_1
+from whoosh_modern.profiling.benchmarks.token_optimization import run_p5_2
+from whoosh_modern.profiling.stemmer_benchmark import StemmerBenchmark
+
+run_p5_1(datasets)                  # implémentations de tokenizer, par jeu
+run_p5_2(token_count=100_000)       # implémentations de l'objet Token
+
+bench = StemmerBenchmark()
+bench.run(datasets["B"], warmup=True)
+print(bench.report())               # colonnes : Stemmer, Tokens/s, Time (s), Tokens
+```
+
+### Chiffres mesurés
+
+Exécutions uniques, Windows, Python de l'environnement du projet, `PYTHONPATH=src`. Sources : `profiling/benchmarks/regex_tokenizer.py` (`run_p5_1`, jeu B), `profiling/benchmarks/token_optimization.py` (`run_p5_2`, 100 000 tokens) et `profiling/stemmer_benchmark.py` (jeu B). Attendez-vous à un bruit de quelques pourcents entre exécutions.
+
+| Benchmark | Variante | Tokens/s | Relatif |
+|---|---|---|---|
+| Tokenizer regex (jeu B) | Regex courante (`RegexTokenizer`) | 402 842 | 1.0x |
+| | Regex compilée globale (outil du benchmark) | 546 925 | 1.36x |
+| | Boucle Python manuelle (outil du benchmark) | 608 883 | 1.51x |
+| Objet Token (100 000 tokens) | `Token` courant | 562 579 | 1.0x |
+| | `__slots__` | 585 151 | 1.04x |
+| | `dataclass(slots=True)` | 589 347 | 1.05x |
+| | `namedtuple` | 421 834 | 0.75x |
+| Stemmer (jeu B) | `StemFilter` interne | 307 753 | 1.0x |
+| | PyStemmer | 418 475 | 1.36x |
+
+Le gain sur Token est faible et dans le bruit, puisque `Token` utilise déjà `__slots__`. Les tokenizers compilé et manuel sont des outils du benchmark, pas des classes publiques.
+
+## Fournisseurs de stemmers
+
+Whoosh-NG a un système de stemmers extensible, décrit dans [Fournisseurs de stemmers](./stemming-providers.md). En bref :
+
+```python
+from whoosh_modern.analysis import StemmingAnalyzer, list_available_backends
+from whoosh_modern.analysis.stemmer_providers import StemmerProvider
+
+# Backends installés ici, par exemple
+# {'internal': 'available', 'pystemmer': 'available', 'snowballstemmer': 'available'}
 print(list_available_backends())
-# {'internal': 'available', 'pystemmer': 'not installed'}
 
-# Utiliser la détection automatique (par défaut)
-analyzer = StemmingAnalyzer(stemmer="auto")
-
-# Stemmer interne explicite
+analyzer = StemmingAnalyzer(stemmer="auto")          # par défaut
 analyzer = StemmingAnalyzer(stemmer="internal")
+analyzer = StemmingAnalyzer(stemmer="pystemmer")     # pip install whoosh-ng[fast-stemming]
+analyzer = StemmingAnalyzer(stemmer="snowballstemmer")  # pip install whoosh-ng[snowball]
 
-# PyStemmer (nécessite: pip install whoosh-ng[fast-stemming])
-analyzer = StemmingAnalyzer(stemmer="pystemmer")
+
+class MyStemmer(StemmerProvider):
+    def __init__(self, language="english"):
+        self._lang = language
+
+    def stem(self, word):
+        return word.lower()
+
+    @property
+    def name(self):
+        return "my_stemmer"
+
+    @property
+    def language(self):
+        return self._lang
+
+
+analyzer = StemmingAnalyzer(stemmer=MyStemmer())
 ```
 
-## Recommandations de performance
+## Exécuter les tests
 
-1. **Utilisez** `StemmingAnalyzer` de `whoosh_modern.analysis` pour une sélection automatique de PyStemmer
-2. **Activez le cache de stemmer** pour le contenu répétitif (`cachesize=50000` par défaut)
-3. **Minimisez les champs TEXT** — utilisez KEYWORD ou ID pour les champs à faible cardinalité
-4. **Évitez les positions/chars stockés** sauf si la mise en évidence l'exige
-5. **Utilisez l'indexation par lots** avec des segments plus grands pour de meilleurs débits
-6. **Surveillez les termes singletons** — réduisez les termes rares via des listes de stopwords
-
-## Exécution de la suite complète de benchmarks
+Les tests unitaires qui couvrent ces optimisations sont des tests de non-régression, pas des benchmarks :
 
 ```bash
-cd whoosh-ng
-
-# Exécuter tous les tests P5
 uv run python -m pytest tests/test_regex_tokenizer_unicode.py tests/test_token_slots.py tests/test_stemmer_compatibility.py -v
 
 # Suite de tests complète
 uv run python -m pytest -q
 ```
+
+Pour les chiffres de qualité de recherche, voir [Benchmarks de pertinence](./benchmarks-relevance.md).
