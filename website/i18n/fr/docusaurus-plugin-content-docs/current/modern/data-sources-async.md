@@ -225,3 +225,5 @@ recouvrement lecture/écriture aide le plus.
 - [SearchView](../examples/search-view.md#sources-asynchrones) : `abuild`, `arefresh`,
   `areindex`.
 - [Indexation moderne](modern-indexing.md) : `AsyncBatchIndexWriter`.
+- [Contrat des sources et registre de connecteurs](./data-source-manager.md) — contrat des sources
+- [Source CSV](./csv-source.md) — options, types et points de reprise

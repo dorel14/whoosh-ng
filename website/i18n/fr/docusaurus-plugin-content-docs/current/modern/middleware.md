@@ -380,3 +380,10 @@ Cette séparation garde les providers simples (responsabilité unique) tandis qu
 ## Middleware Moderne (Whoosh-NG 2.0)
 
 Whoosh-NG 2.0 ajoute un package middleware moderne (`whoosh_modern.middleware`) avec un middleware de résilience de type wrapper (réessaissance, cache, journalisation) et un middleware basé sur des hooks pour le stockage, la recherche et l'analyse. Pour plus de détails sur l'architecture moderne du middleware, l'intégration de plugins et le déploiement, consultez le [Guide Middleware & Pipeline de Plugins](middleware-pipeline.md).
+
+## Voir aussi
+
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — pipeline et hooks des plugins
+- [Système de Plugins](./plugins-advanced.md) — enregistrement des plugins
+- [Exemples Middleware](../examples/middleware.md) — patterns pratiques
+- [API Middleware](../api/middleware.md) — référence complète de l'API

@@ -294,3 +294,4 @@ instanciées par chemin pointé.
 - [Guide d'Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [Exemple de Développement de Plugin](../examples/plugin-dev.md) — Tutoriel pas à pas d'un plugin
 - [API : Plugins](../api/plugins.md) — Référence complète de l'API
+- [Plugins](./plugins.md) — guide d'utilisation

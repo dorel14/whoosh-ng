@@ -152,3 +152,10 @@ from whoosh_modern.vector.plugin import VectorPlugin
 manager = PluginManager()
 manager.register(VectorPlugin())
 ```
+
+## Voir aussi
+
+- [Plugins](../modern/plugins.md) — guide d'utilisation
+- [Système de Plugins](../modern/plugins-advanced.md) — enregistrement et découverte
+- [API Plugins](../api/plugins.md) — référence complète de l'API
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — hooks du pipeline

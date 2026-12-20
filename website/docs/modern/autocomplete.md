@@ -179,3 +179,10 @@ def suggest(query: str, limit: int = 5):
     hits = provider.search(query, limit=limit)
     return {"suggestions": [hit.text for hit in hits]}
 ```
+
+## See also
+
+- [Autocomplete Providers](./autocomplete-providers.md) — available providers
+- [Autocomplete](../examples/autocomplete.md) — examples
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline integration
+- [Modern API](../api/modern.md) — API reference

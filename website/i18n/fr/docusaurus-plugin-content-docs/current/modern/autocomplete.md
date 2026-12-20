@@ -37,3 +37,10 @@ provider = AutocompleteProvider(ix, "query")
 suggestions = provider.suggest("de", limit=5)
 print(suggestions)  # ["demarrage python", ...]
 ```
+
+## Voir aussi
+
+- [Providers d'Autocomplétion](./autocomplete-providers.md) — providers disponibles
+- [Autocomplétion](../examples/autocomplete.md) — exemples
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — intégration au pipeline
+- [API moderne](../api/modern.md) — référence de l'API

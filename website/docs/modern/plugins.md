@@ -115,3 +115,10 @@ class MyPlugin(Plugin):
 ## Plugin System Guide
 
 The `PluginManager` has registry support for datasources, vector providers, embeddings, and middleware. For full details on the modern plugin architecture, entry point groups, and deployment, see the [Plugin System Guide](plugins-advanced.md).
+
+## See also
+
+- [Plugin System](./plugins-advanced.md) — registration and discovery
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline hooks
+- [Plugin Development](../examples/plugin-dev.md) — step-by-step tutorial
+- [Plugins & Registry](../api/plugins.md) — full API reference

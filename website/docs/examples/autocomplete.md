@@ -82,3 +82,8 @@ async def suggest(q: str, limit: int = 5):
 - Use `create_autocomplete("inverted")` to create a provider.
 - The `InvertedIndexAutocomplete` provider supports prefix matching with scoring.
 - Each result is an `AutocompleteHit` with `text` and `score` attributes.
+
+## See also
+
+- [Autocomplete](../modern/autocomplete.md) — overview and pipeline integration
+- [Autocomplete Providers](../modern/autocomplete-providers.md) — available providers
