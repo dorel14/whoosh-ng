@@ -15018,7 +15018,7 @@ See the [N-grams Guide](ngrams.md) for more details.
 
 ## Modern Stemmer Providers (Whoosh-NG 2.0)
 
-Whoosh-NG 2.0 introduces a plugin-style stemmer provider system with auto-detection, PyStemmer support, and language-specific analyzers. For full details, see the [Stemmer Providers Guide](stemming-providers.md).
+Whoosh-NG 2.0 introduces a plugin-style stemmer provider system with auto-detection, PyStemmer support, and language-specific analyzers. For full details (backends, `StemmingAnalyzer`, language analyzers, custom providers), see the [Stemmer Providers Guide](../modern/stemming-providers.md). This page covers the classic `whoosh.analysis` API only.
 
 
 ## DOCUMENT: Threads
@@ -18752,8 +18752,6 @@ pip install whoosh-ng
 # With fuzzy matching
 pip install whoosh-ng[fuzzy]
 
-# Full modern analysis
-pip install whoosh-ng[modern]
 ```
 
 ## See Also
@@ -21062,6 +21060,30 @@ or provide explicit file paths via `model_path` and `tokenizer_dir`.
 It is recommended to use either `model` for manager-managed models, or
 `model_path` / `tokenizer_dir` for custom local paths, to avoid ambiguity.
 
+## Protocol
+
+Any object that implements `embed(text: str) -> Sequence[float]` satisfies
+the `EmbeddingProvider` protocol (`whoosh_modern.embeddings.protocol`).
+
+```python
+from whoosh_modern.embeddings.protocol import EmbeddingProvider
+
+class MyProvider:
+    def embed(self, text: str) -> list[float]: ...
+```
+
+### Async providers
+
+`AsyncEmbeddingProvider` (runtime-checkable) is the awaitable counterpart: `async def aembed(text)` and `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` wraps any synchronous provider and runs each call in a worker thread (`asyncio.to_thread`, or your `executor`), so a model never blocks the event loop. `aembed_batch` uses the provider's `embed_batch` when it has one. Concurrent calls run in parallel threads: if your provider is not thread-safe, pass a single-worker executor (`ThreadPoolExecutor(max_workers=1)`).
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Error Handling
 
 > **Design decision:** Provider errors are **swallowed** (logged as warnings)
@@ -21103,30 +21125,6 @@ The benchmark script `benchmark/stock_parquet_embedding.py` follows the same
 pattern: provider exceptions are caught, a warning is printed to `stderr`,
 and the document is skipped. Tracked failures are reported in the benchmark
 output under the `failures` key.
-
-## Protocol
-
-Any object that implements `embed(text: str) -> Sequence[float]` satisfies
-the `EmbeddingProvider` protocol (`whoosh_modern.embeddings.protocol`).
-
-```python
-from whoosh_modern.embeddings.protocol import EmbeddingProvider
-
-class MyProvider:
-    def embed(self, text: str) -> list[float]: ...
-```
-
-### Async providers
-
-`AsyncEmbeddingProvider` (runtime-checkable) is the awaitable counterpart: `async def aembed(text)` and `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` wraps any synchronous provider and runs each call in a worker thread (`asyncio.to_thread`, or your `executor`), so a model never blocks the event loop. `aembed_batch` uses the provider's `embed_batch` when it has one. Concurrent calls run in parallel threads: if your provider is not thread-safe, pass a single-worker executor (`ThreadPoolExecutor(max_workers=1)`).
-
-```python
-from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
-
-provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
-vector = await provider.aembed("hello")
-vectors = await provider.aembed_batch(["a", "b"])
-```
 
 ## Examples
 
@@ -21743,6 +21741,152 @@ whoosh_modern.linguistics
         └── __init__.py       # Language-specific analyzers (FR/EN/DE/ES/IT)
 ```
 
+## Language Registry
+
+The `LanguageRegistry` maps language codes to `LanguageProfile` instances, centralizing analyzer, stemmer, synonym provider, and language detector resolution.
+
+```python
+from whoosh_modern.linguistics.registry import (
+    LanguageRegistry,
+    LanguageProfile,
+    StemmerRegistry,
+    get_default_registry,
+)
+
+# Use the pre-populated default registry (FR/EN/DE/ES/IT)
+registry = get_default_registry()
+
+# Resolve a language profile
+profile = registry.resolve("fr")
+print(profile.language)   # "fr"
+print(profile.analyzer)   # FrenchAnalyzer instance
+
+# Register a custom language profile
+custom = LanguageProfile(
+    language="pt",
+    analyzer=...,  # your analyzer
+    stemmer=...,   # your stemmer
+)
+registry.register(custom)
+
+# StemmerRegistry adds stemmer-specific helpers
+stem_registry = StemmerRegistry(registry._profiles.values())
+stemmer = stem_registry.get_stemmer("fr")
+```
+
+## Multi-Language Analyzer
+
+`MultiLanguageAnalyzer` applies multiple language analyzers simultaneously for multilingual indexing.
+
+```python
+from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
+
+# Default: FR/EN/DE/ES/IT
+analyzer = MultiLanguageAnalyzer()
+
+# Custom language set
+analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
+
+tokens = analyzer("hello bonjour")
+# Returns combined tokens from all configured analyzers
+```
+
+## Language Auto-Detection
+
+`StopwordDetector` and `LangDetectProvider` enable automatic language detection:
+
+```python
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+detector = StopwordDetector(supported_languages=["fr", "en", "de"])
+lang = detector.detect("Ceci est un texte en français")
+print(lang)  # "fr"
+```
+
+Use with `SearchApplication` for automatic language resolution:
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+app = SearchApplication(
+    source=my_source,
+    language_detector=StopwordDetector(),
+)
+
+# FieldConfig supports language="auto"
+# The detector resolves the language per document
+```
+
+## Language-Specific Stemming Analyzers
+
+`whoosh_modern.linguistics.stemmers` provides ready-made `EnglishAnalyzer`, `FrenchAnalyzer`, `GermanAnalyzer`, `SpanishAnalyzer` and `ItalianAnalyzer`, which combine tokenization, stemming and stop-word removal. Backend selection (`get_stemmer`, `register_stemmer`, `list_available_backends`) is covered in [Stemmer Providers](./stemming-providers.md).
+
+```python
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+
+tokens = EnglishAnalyzer("The running cats")
+# ["run", "cat"] (stop words removed)
+```
+
+## Dictionary Stem Override
+
+Override Snowball stemming with business dictionaries:
+
+```python
+from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
+
+override = DictionaryStemOverride({
+    "voiture": "voitur",
+    "maison": "maison",
+})
+
+print(override.stem("voiture"))  # "voitur"
+print(override.stem("maison"))   # "maison"
+
+# Add rules dynamically
+override.add_rule("chien", "chien")
+```
+
+Use with `SearchApplication`:
+
+```python
+from whoosh_modern import SearchApplication
+
+app = SearchApplication(
+    source=my_source,
+    dictionary_stem_overrides={"voiture": "voitur"},
+)
+```
+
+The overrides apply to the text fields that the configuration stems
+(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
+word found in the dictionary and stems the others. A field's own
+`dictionary_stem_overrides` win over the application-wide ones.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` can also be used directly in an analyzer chain:
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
 ## Synonym Providers
 
 ### SynonymProvider (Protocol)
@@ -21953,65 +22097,6 @@ PluginManager._default.register_middleware("synonym", middleware)
 # After:  document = {"title": "house for sale home residence"}
 ```
 
-## Language-Specific Stemming Analyzers
-
-Located in `whoosh_modern.linguistics.stemmers`, these analyzers combine tokenization, stemming, and stop-word removal:
-
-```python
-from whoosh_modern.linguistics.stemmers import (
-    EnglishAnalyzer,
-    FrenchAnalyzer,
-    GermanAnalyzer,
-    SpanishAnalyzer,
-    ItalianAnalyzer,
-)
-
-# Each analyzer is an instance of LanguageAnalyzer and is callable: it returns a list of tokens
-analyzer = EnglishAnalyzer
-tokens = analyzer("The running cats")
-# tokens are stemmed: ["run", "cat"] (stop words removed)
-
-# Backward-compatible "class-style" usage also works: calling the analyzer
-# with no arguments returns a fresh analyzer instance, so historical code
-# written as EnglishAnalyzer()(text) keeps working unchanged.
-tokens = EnglishAnalyzer()("The running cats")
-```
-
-### Stemmer Backend Selection
-
-Under the hood, the stemmers use `whoosh_modern.analysis.stemmer_providers`:
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    register_stemmer,
-    list_available_backends,
-)
-
-# Auto-detect best available stemmer (PyStemmer preferred)
-stemmer = get_stemmer("auto", "english")
-
-# Explicit backend
-stemmer = get_stemmer("internal", "english")   # Whoosh's built-in stemmer
-stemmer = get_stemmer("pystemmer", "english")   # PyStemmer (faster)
-
-# List available backends
-print(list_available_backends())
-# {'internal': 'available', 'pystemmer': 'available', ...}
-
-# Register a custom stemmer
-@register_stemmer("my_stemmer")
-class MyStemmer:
-    def stem(self, word: str) -> str:
-        return word.lower()
-```
-
-| Backend       | Requires                          | Speed   |
-|---------------|-----------------------------------|---------|
-| `auto`        | None (falls back automatically)  | Fastest available |
-| `internal`    | None (built-in Porter stemmer)   | Medium  |
-| `pystemmer`   | `pip install whoosh-ng[fast-stemming]` | Fast |
-
 ## Integration Example: Full Pipeline
 
 ```python
@@ -22043,84 +22128,14 @@ with MiddlewareSearcher(ix.searcher(), chain) as searcher:
     results = searcher.search("search")
 ```
 
-## Language Registry
+## Debugging Analysis with ExplainAnalyzer
 
-The `LanguageRegistry` maps language codes to `LanguageProfile` instances, centralizing analyzer, stemmer, synonym provider, and language detector resolution.
+`ExplainAnalyzer` wraps any existing analyzer and returns an
+`AnalysisExplanation` describing how a text is transformed. It is useful
+for debugging complex analyzer chains, especially when mixing multilingual
+analyzers, stopword filters, or dictionary stem overrides.
 
-```python
-from whoosh_modern.linguistics.registry import (
-    LanguageRegistry,
-    LanguageProfile,
-    StemmerRegistry,
-    get_default_registry,
-)
-
-# Use the pre-populated default registry (FR/EN/DE/ES/IT)
-registry = get_default_registry()
-
-# Resolve a language profile
-profile = registry.resolve("fr")
-print(profile.language)   # "fr"
-print(profile.analyzer)   # FrenchAnalyzer instance
-
-# Register a custom language profile
-custom = LanguageProfile(
-    language="pt",
-    analyzer=...,  # your analyzer
-    stemmer=...,   # your stemmer
-)
-registry.register(custom)
-
-# StemmerRegistry adds stemmer-specific helpers
-stem_registry = StemmerRegistry(registry._profiles.values())
-stemmer = stem_registry.get_stemmer("fr")
-```
-
-## Multi-Language Analyzer
-
-`MultiLanguageAnalyzer` applies multiple language analyzers simultaneously for multilingual indexing.
-
-```python
-from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
-
-# Default: FR/EN/DE/ES/IT
-analyzer = MultiLanguageAnalyzer()
-
-# Custom language set
-analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
-
-tokens = analyzer("hello bonjour")
-# Returns combined tokens from all configured analyzers
-```
-
-## Language Auto-Detection
-
-`StopwordDetector` and `LangDetectProvider` enable automatic language detection:
-
-```python
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-detector = StopwordDetector(supported_languages=["fr", "en", "de"])
-lang = detector.detect("Ceci est un texte en français")
-print(lang)  # "fr"
-```
-
-Use with `SearchApplication` for automatic language resolution:
-
-```python
-from whoosh_modern import SearchApplication
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-app = SearchApplication(
-    source=my_source,
-    language_detector=StopwordDetector(),
-)
-
-# FieldConfig supports language="auto"
-# The detector resolves the language per document
-```
-
-## Explain Analyzer
+Quick example:
 
 `ExplainAnalyzer` exposes the tokenization/stemming pipeline for Search Studio:
 
@@ -22133,13 +22148,6 @@ result = explainer.explain("The running cats")
 print(result.text)       # "The running cats"
 print(result.tokens)     # ["run", "cat"]
 ```
-
-## Debugging Analysis with ExplainAnalyzer
-
-`ExplainAnalyzer` wraps any existing analyzer and returns an
-`AnalysisExplanation` describing how a text is transformed. It is useful
-for debugging complex analyzer chains, especially when mixing multilingual
-analyzers, stopword filters, or dictionary stem overrides.
 
 ```python
 from whoosh_modern.linguistics.explain import ExplainAnalyzer
@@ -22185,64 +22193,31 @@ Use this when:
 - you need to verify which stopwords or stemming rules are applied,
 - you want to compare behavior across languages with `MultiLanguageAnalyzer`.
 
-## Dictionary Stem Override
+## Analyzer Presets
 
-Override Snowball stemming with business dictionaries:
-
-```python
-from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
-
-override = DictionaryStemOverride({
-    "voiture": "voitur",
-    "maison": "maison",
-})
-
-print(override.stem("voiture"))  # "voitur"
-print(override.stem("maison"))   # "maison"
-
-# Add rules dynamically
-override.add_rule("chien", "chien")
-```
-
-Use with `SearchApplication`:
+Preconfigured analyzers for common search scenarios:
 
 ```python
-from whoosh_modern import SearchApplication
+from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
 
-app = SearchApplication(
-    source=my_source,
-    dictionary_stem_overrides={"voiture": "voitur"},
-)
+# Autocomplete
+autocomplete_analyzer = AnalyzerPresets.autocomplete()
+
+# Partial match
+partial_analyzer = AnalyzerPresets.partial_match()
+
+# Ecommerce
+ecommerce_analyzer = AnalyzerPresets.ecommerce()
+
+# Blog
+blog_analyzer = AnalyzerPresets.blog()
+
+# Multilingual
+multilingual_analyzer = AnalyzerPresets.multilingual()
+
+# Get by name
+analyzer = AnalyzerPresets.get("autocomplete")
 ```
-
-The overrides apply to the text fields that the configuration stems
-(`stemming: true`): their analyzer runs `OverrideStemFilter`, which replaces a
-word found in the dictionary and stems the others. A field's own
-`dictionary_stem_overrides` win over the application-wide ones.
-
-```python
-from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
-
-config = WhooshNGConfig(fields={
-    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
-                        dictionary_stem_overrides={"souris": "rongeur"}),
-})
-app = SearchApplication(source=my_source, config=config,
-                        dictionary_stem_overrides={"voiture": "voitur"})
-```
-
-`OverrideStemFilter` can also be used directly in an analyzer chain:
-
-```python
-from whoosh.analysis import LowercaseFilter, RegexTokenizer
-from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
-
-analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
-    lang="en", overrides={"mice": "mouse"}
-)
-[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
-```
-
 
 ## Cached Stemming Analyzer
 
@@ -22271,32 +22246,6 @@ print(report.stemmed_tokens)         # Unique tokens after stemming
 print(report.reduction_ratio)        # Vocabulary reduction ratio
 print(report.estimated_size_reduction)  # Estimated index size reduction %
 print(report.avg_stem_time_ms)       # Average stemming time per token
-```
-
-## Analyzer Presets
-
-Preconfigured analyzers for common search scenarios:
-
-```python
-from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
-
-# Autocomplete
-autocomplete_analyzer = AnalyzerPresets.autocomplete()
-
-# Partial match
-partial_analyzer = AnalyzerPresets.partial_match()
-
-# Ecommerce
-ecommerce_analyzer = AnalyzerPresets.ecommerce()
-
-# Blog
-blog_analyzer = AnalyzerPresets.blog()
-
-# Multilingual
-multilingual_analyzer = AnalyzerPresets.multilingual()
-
-# Get by name
-analyzer = AnalyzerPresets.get("autocomplete")
 ```
 
 ## See Also
@@ -23491,6 +23440,8 @@ print(field_cache.report())
 
 ## Available Data Sources
 
+See [Data Source Manager](./data-source-manager.md) for how these sources are configured and synchronized.
+
 | Class | Type | Dependencies |
 |-------|------|-------------|
 | `SQLSource` | SQLite, PostgreSQL, MySQL | `sqlite3` (stdlib) |
@@ -23831,40 +23782,7 @@ The Token gain is small and within noise, since `Token` already uses `__slots__`
 
 ## Stemmer providers
 
-Whoosh-NG has a pluggable stemmer system, documented in [Stemmer Providers](./stemming-providers.md). In short:
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer, list_available_backends
-from whoosh_modern.analysis.stemmer_providers import StemmerProvider
-
-# Backends installed here, for example
-# {'internal': 'available', 'pystemmer': 'available', 'snowballstemmer': 'available'}
-print(list_available_backends())
-
-analyzer = StemmingAnalyzer(stemmer="auto")          # default
-analyzer = StemmingAnalyzer(stemmer="internal")
-analyzer = StemmingAnalyzer(stemmer="pystemmer")     # pip install whoosh-ng[fast-stemming]
-analyzer = StemmingAnalyzer(stemmer="snowballstemmer")  # pip install whoosh-ng[snowball]
-
-
-class MyStemmer(StemmerProvider):
-    def __init__(self, language="english"):
-        self._lang = language
-
-    def stem(self, word):
-        return word.lower()
-
-    @property
-    def name(self):
-        return "my_stemmer"
-
-    @property
-    def language(self):
-        return self._lang
-
-
-analyzer = StemmingAnalyzer(stemmer=MyStemmer())
-```
+The pluggable stemmer system (backends, `StemmingAnalyzer`, custom providers) is documented only in [Stemmer Providers](./stemming-providers.md).
 
 ## Running the tests
 
@@ -25558,29 +25476,9 @@ the index once, either by deleting its directory or with
 
 :::
 
-## SearchApplication vs SearchView
-
-`SearchApplication` is a simplified wrapper around `SearchView`. Use `SearchApplication` for most production use cases. Use `SearchView` directly when you need fine-grained control over the indexing lifecycle.
-
-| Feature | SearchApplication | SearchView |
-|---------|-------------------|------------|
-| Schema discovery | ✅ automatic | ✅ automatic |
-| Validation | ✅ automatic | ✅ automatic |
-| Incremental refresh | ❌ | ✅ `refresh()` |
-| Full reindex | ❌ | ✅ `reindex()` |
-| Schema evolution | ❌ | ✅ `evolve_schema()` |
-| Custom middleware | ❌ | ✅ `middleware=` |
-| Facets | ❌ | ✅ `facets=` |
-| Field overrides | ❌ | ✅ `fields=` |
-| Storage integration | ✅ automatic | ✅ via `StorageMiddleware` |
-
-## How Storage Integration Works
-
-When `storage` is a `FileStorageProvider` (exposed as `FileStorage`), `SearchApplication` uses its public `root` as the index directory. For all other providers (S3, Hybrid, Snapshot), it falls back to a temporary directory because Whoosh core requires a filesystem path for `create_in()`.
-
-The actual segment routing, commit checkpointing, and cache synchronization are handled by `StorageMiddleware` at the middleware layer, not by the storage provider itself.
-
 ## Hybrid Search (BM25 + Vector)
+
+For the full guide, see [Hybrid Search](./hybrid-search.md).
 
 `SearchApplication` supports hybrid search through `HybridSearcher`, which fuses BM25 keyword results with vector similarity results.
 
@@ -25617,6 +25515,8 @@ with app.index.searcher() as searcher:
 
 ## Parallel Embedding with ProviderPool
 
+See [Embeddings](./embeddings.md) for the providers themselves.
+
 For high-throughput indexing, use `ProviderPool` to parallelize embedding across multiple provider instances:
 
 ```python
@@ -25637,6 +25537,28 @@ app.build("indexdir")
 ```
 
 Expected improvement: parallel throughput vs single provider (benchmark on your hardware).
+
+## SearchApplication vs SearchView
+
+`SearchApplication` is a simplified wrapper around `SearchView`. Use `SearchApplication` for most production use cases. Use `SearchView` directly when you need fine-grained control over the indexing lifecycle.
+
+| Feature | SearchApplication | SearchView |
+|---------|-------------------|------------|
+| Schema discovery | ✅ automatic | ✅ automatic |
+| Validation | ✅ automatic | ✅ automatic |
+| Incremental refresh | ❌ | ✅ `refresh()` |
+| Full reindex | ❌ | ✅ `reindex()` |
+| Schema evolution | ❌ | ✅ `evolve_schema()` |
+| Custom middleware | ❌ | ✅ `middleware=` |
+| Facets | ❌ | ✅ `facets=` |
+| Field overrides | ❌ | ✅ `fields=` |
+| Storage integration | ✅ automatic | ✅ via `StorageMiddleware` |
+
+## How Storage Integration Works
+
+When `storage` is a `FileStorageProvider` (exposed as `FileStorage`), `SearchApplication` uses its public `root` as the index directory. For all other providers (S3, Hybrid, Snapshot), it falls back to a temporary directory because Whoosh core requires a filesystem path for `create_in()`.
+
+The actual segment routing, commit checkpointing, and cache synchronization are handled by `StorageMiddleware` at the middleware layer, not by the storage provider itself.
 
 ## See Also
 
@@ -25861,6 +25783,22 @@ whoosh_modern.linguistics.stemmers
     └── __init__.py            # Language-specific analyzers (FR/EN/DE/ES/IT)
 ```
 
+## Installation
+
+```bash
+# Without PyStemmer (uses internal stemmer, slower)
+pip install whoosh-ng
+
+# With PyStemmer (recommended, faster)
+pip install whoosh-ng[fast-stemming]
+
+# With the official pure-Python Snowball stemmers
+pip install whoosh-ng[snowball]
+
+# Both stemmer backends
+pip install "whoosh-ng[fast-stemming,snowball]"
+```
+
 ## StemmerProvider Protocol
 
 Located in `whoosh_modern.analysis.stemmer_providers`:
@@ -25902,6 +25840,12 @@ print(stemmer.name)             # "pystemmer" or "internal"
 **Priority order:**
 1. **PyStemmer** (fastest, requires `pip install whoosh-ng[fast-stemming]`)
 2. **Internal** stemmer (built-in Porter stemmer, always available)
+
+| Backend     | Requires                               | Speed             |
+|-------------|----------------------------------------|-------------------|
+| `auto`      | None (falls back automatically)        | Fastest available |
+| `internal`  | None (built-in Porter stemmer)         | Medium            |
+| `pystemmer` | `pip install whoosh-ng[fast-stemming]` | Fast              |
 
 ### Explicit Backend Selection
 
@@ -26103,6 +26047,8 @@ tokens = en("The quick brown foxes")
 # tokens are stemmed: ["quick", "brown", "fox"] (stop words like "the" removed)
 ```
 
+Each analyzer is a `LanguageAnalyzer` instance and is callable directly (`EnglishAnalyzer("The running cats")`). Calling it with no arguments returns a fresh analyzer instance, so historical code written as `EnglishAnalyzer()(text)` keeps working unchanged.
+
 ### Available Language Analyzers
 
 | Class             | Language  | Module                              |
@@ -26114,36 +26060,6 @@ tokens = en("The quick brown foxes")
 | `ItalianAnalyzer` | Italian   | `whoosh_modern.linguistics.stemmers` |
 
 Each internally uses `get_stemmer("auto", language)` to select the best available backend and applies language-specific stop words.
-
-## Stemmer Compatibility Validation
-
-Validate that a stemmer provider works correctly with a set of test words:
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    validate_stemmer_compatibility,
-)
-
-stemmer = get_stemmer("auto", "english")
-report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
-
-print(report["total_words"])   # 4
-print(report["successful"])    # 4 (or fewer if errors)
-print(report["failed"])        # 0
-print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
-```
-
-### Compatibility Report Structure
-
-| Field          | Type       | Description                          |
-|----------------|------------|--------------------------------------|
-| `provider`     | `str`      | Stemmer provider name                |
-| `language`     | `str`      | Language code                        |
-| `total_words`  | `int`      | Total test words                     |
-| `successful`   | `int`      | Words stemmed successfully           |
-| `failed`       | `int`      | Words that failed                    |
-| `results`      | `list[dict]` | Per-word results with `word`, `stemmed`, `success` |
 
 ## Integration with StemmingMiddleware
 
@@ -26159,46 +26075,6 @@ middleware = StemmingMiddleware(
     fields=["title", "content"],  # Only stem these fields
     stem_query=True,              # Also stem the search query
 )
-```
-
-## Migration from Classic Whoosh
-
-### Old API (Whoosh 1.x/2.x)
-
-```python
-from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
-analyzer = OldAnalyzer("en")  # Hardcoded to "english"
-```
-
-### New API (Whoosh-NG 2.0)
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer
-
-# Auto-detect backend (preferred)
-analyzer = StemmingAnalyzer("auto", language="en")
-
-# Or use a language-specific analyzer
-from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
-analyzer = EnglishAnalyzer()
-```
-
-> **Note**: The old `StemmingAnalyzer("en")` hardcoded the language to `"english"`. The new `StemmingAnalyzer(stemmer, language)` parameter is explicit and supports all Snowball languages via PyStemmer.
-
-## Installation
-
-```bash
-# Without PyStemmer (uses internal stemmer, slower)
-pip install whoosh-ng
-
-# With PyStemmer (recommended, faster)
-pip install whoosh-ng[fast-stemming]
-
-# With the official pure-Python Snowball stemmers
-pip install whoosh-ng[snowball]
-
-# Full modern analysis
-pip install whoosh-ng[modern]
 ```
 
 ## Stemmer Provider Integration in the Pipeline
@@ -26372,6 +26248,60 @@ class MyStemmer:
 stemmer = get_stemmer("my_stemmer", "english")
 analyzer = StemmingAnalyzer(stemmer=stemmer)
 ```
+
+## Stemmer Compatibility Validation
+
+Validate that a stemmer provider works correctly with a set of test words:
+
+```python
+from whoosh_modern.analysis.stemmer_providers import (
+    get_stemmer,
+    validate_stemmer_compatibility,
+)
+
+stemmer = get_stemmer("auto", "english")
+report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
+
+print(report["total_words"])   # 4
+print(report["successful"])    # 4 (or fewer if errors)
+print(report["failed"])        # 0
+print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
+```
+
+### Compatibility Report Structure
+
+| Field          | Type       | Description                          |
+|----------------|------------|--------------------------------------|
+| `provider`     | `str`      | Stemmer provider name                |
+| `language`     | `str`      | Language code                        |
+| `total_words`  | `int`      | Total test words                     |
+| `successful`   | `int`      | Words stemmed successfully           |
+| `failed`       | `int`      | Words that failed                    |
+| `results`      | `list[dict]` | Per-word results with `word`, `stemmed`, `success` |
+
+## Migration from Classic Whoosh
+
+### Old API (Whoosh 1.x/2.x)
+
+```python
+from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
+analyzer = OldAnalyzer("en")  # Hardcoded to "english"
+```
+
+### New API (Whoosh-NG 2.0)
+
+```python
+from whoosh_modern.analysis import StemmingAnalyzer
+
+# Auto-detect backend (preferred)
+analyzer = StemmingAnalyzer("auto", language="en")
+
+# Or use a language-specific analyzer
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+analyzer = EnglishAnalyzer()
+```
+
+> **Note**: The old `StemmingAnalyzer("en")` hardcoded the language to `"english"`. The new `StemmingAnalyzer(stemmer, language)` parameter is explicit and supports all Snowball languages via PyStemmer.
 
 ## See Also
 
@@ -40732,7 +40662,7 @@ Voir le [Guide N-grammes](ngrams.md) pour plus de détails.
 Whoosh-NG 2.0 introduit un système de fournisseurs de racines de style
 plugin avec détection automatique, support de PyStemmer et d'analyseurs
 spécifiques à chaque langue. Pour plus de détails, voir le
-[Guide des fournisseurs de racines](stemmers-fournisseurs.md).
+[Guide des fournisseurs de stemmers](../modern/stemming-providers.md). Cette page ne couvre que l'API classique `whoosh.analysis`.
 
 
 ## DOCUMENT (FR): Threads
@@ -45319,8 +45249,6 @@ pip install whoosh-ng
 # Avec correspondance floue
 pip install whoosh-ng[fuzzy]
 
-# Analyse moderne complète
-pip install whoosh-ng[modern]
 ```
 
 ## Voir aussi
@@ -47528,6 +47456,30 @@ Il est recommandé d'utiliser soit `model` pour les modèles gérés par le mana
 soit `model_path` / `tokenizer_dir` pour des chemins locaux personnalisés, afin
 d'éviter toute ambiguïité.
 
+## Protocole
+
+Tout objet implémentant `embed(text: str) -> Sequence[float]` satisfait le
+protocole `EmbeddingProvider` (`whoosh_modern.embeddings.protocol`).
+
+```python
+from whoosh_modern.embeddings.protocol import EmbeddingProvider
+
+class MonProvider:
+    def embed(self, text: str) -> list[float]: ...
+```
+
+### Providers asynchrones
+
+`AsyncEmbeddingProvider` (vérifiable à l'exécution) est la version awaitable : `async def aembed(text)` et `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` enveloppe n'importe quel provider synchrone et exécute chaque appel dans un thread (`asyncio.to_thread`, ou votre `executor`), pour qu'un modèle ne bloque jamais la boucle d'événements. `aembed_batch` utilise `embed_batch` du provider quand il existe. Les appels concurrents s'exécutent dans des threads parallèles : si votre provider n'est pas thread-safe, passez un executor à un seul worker (`ThreadPoolExecutor(max_workers=1)`).
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Gestion des erreurs d'embedding {#error-handling}
 
 > **Décision de conception :** Les erreurs du fournisseur sont **ignorées**
@@ -47571,30 +47523,6 @@ Le script de benchmark `benchmark/stock_parquet_embedding.py` suit le même
 modèle : les exceptions du provider sont attrapées, un avertissement est
 imprimé sur `stderr`, et le document est ignoré. Les échecs sont suivis dans
 la sortie du benchmark sous la clé `failures`.
-
-## Protocole
-
-Tout objet implémentant `embed(text: str) -> Sequence[float]` satisfait le
-protocole `EmbeddingProvider` (`whoosh_modern.embeddings.protocol`).
-
-```python
-from whoosh_modern.embeddings.protocol import EmbeddingProvider
-
-class MonProvider:
-    def embed(self, text: str) -> list[float]: ...
-```
-
-### Providers asynchrones
-
-`AsyncEmbeddingProvider` (vérifiable à l'exécution) est la version awaitable : `async def aembed(text)` et `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` enveloppe n'importe quel provider synchrone et exécute chaque appel dans un thread (`asyncio.to_thread`, ou votre `executor`), pour qu'un modèle ne bloque jamais la boucle d'événements. `aembed_batch` utilise `embed_batch` du provider quand il existe. Les appels concurrents s'exécutent dans des threads parallèles : si votre provider n'est pas thread-safe, passez un executor à un seul worker (`ThreadPoolExecutor(max_workers=1)`).
-
-```python
-from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
-
-provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
-vector = await provider.aembed("hello")
-vectors = await provider.aembed_batch(["a", "b"])
-```
 
 ## Exemples
 
@@ -48222,6 +48150,153 @@ whoosh_modern.linguistics
         └── __init__.py       # Analyseurs spécifiques à une langue (FR/EN/DE/ES/IT)
 ```
 
+## Registre de langues
+
+`LanguageRegistry` mappe les codes de langue vers des instances `LanguageProfile`, centralisant la résolution d'analyzer, de stemmer, de provider de synonymes et de détecteur de langue.
+
+```python
+from whoosh_modern.linguistics.registry import (
+    LanguageRegistry,
+    LanguageProfile,
+    StemmerRegistry,
+    get_default_registry,
+)
+
+# Utilise le registry pré-peuplé par défaut (FR/EN/DE/ES/IT)
+registry = get_default_registry()
+
+# Résout un profil de langue
+profile = registry.resolve("fr")
+print(profile.language)   # "fr"
+print(profile.analyzer)   # instance de FrenchAnalyzer
+
+# Enregistre un profil de langue personnalisé
+custom = LanguageProfile(
+    language="pt",
+    analyzer=...,  # votre analyzer
+    stemmer=...,   # votre stemmer
+)
+registry.register(custom)
+
+# StemmerRegistry ajoute des helpers spécifiques aux stemmers
+stem_registry = StemmerRegistry(registry._profiles.values())
+stemmer = stem_registry.get_stemmer("fr")
+```
+
+## Analyseur multilingue
+
+`MultiLanguageAnalyzer` applique plusieurs analyseurs de langue simultanément pour l'indexation multilingue.
+
+```python
+from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
+
+# Par défaut : FR/EN/DE/ES/IT
+analyzer = MultiLanguageAnalyzer()
+
+# Ensemble de langues personnalisé
+analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
+
+tokens = analyzer("hello bonjour")
+# Retourne les tokens combinés de tous les analyseurs configurés
+```
+
+## Auto-détection de langue
+
+`StopwordDetector` et `LangDetectProvider` permettent la détection automatique de langue :
+
+```python
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+detector = StopwordDetector(supported_languages=["fr", "en", "de"])
+lang = detector.detect("Ceci est un texte en français")
+print(lang)  # "fr"
+```
+
+Utilisation avec `SearchApplication` pour la résolution automatique de langue :
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.linguistics.detection import StopwordDetector
+
+app = SearchApplication(
+    source=my_source,
+    language_detector=StopwordDetector(),
+)
+
+# FieldConfig supporte language="auto"
+# Le détecteur résout la langue par document
+```
+
+## Analyseurs de stemming spécifiques à une langue
+
+`whoosh_modern.linguistics.stemmers` fournit les analyseurs prêts à l'emploi `EnglishAnalyzer`, `FrenchAnalyzer`, `GermanAnalyzer`, `SpanishAnalyzer` et `ItalianAnalyzer`, qui combinent tokenization, stemming et suppression des mots vides. La sélection du backend (`get_stemmer`, `register_stemmer`, `list_available_backends`) est décrite dans [Fournisseurs de stemmers](./stemming-providers.md).
+
+```python
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+
+tokens = EnglishAnalyzer("The running cats")
+# ["run", "cat"] (mots vides supprimés)
+```
+
+## Override de stem par dictionnaire
+
+Remplace le stemming Snowball par des dictionnaires métier :
+
+```python
+from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
+
+override = DictionaryStemOverride({
+    "voiture": "voitur",
+    "maison": "maison",
+})
+
+print(override.stem("voiture"))  # "voitur"
+print(override.stem("maison"))   # "maison"
+
+# Ajoute des règles dynamiquement
+override.add_rule("chien", "chien")
+```
+
+Utilisation avec `SearchApplication` :
+
+```python
+from whoosh_modern import SearchApplication
+
+app = SearchApplication(
+    source=my_source,
+    dictionary_stem_overrides={"voiture": "voitur"},
+)
+```
+
+Les remplacements s'appliquent aux champs texte que la configuration
+racinise (`stemming: true`) : leur analyseur exécute `OverrideStemFilter`, qui
+remplace un mot présent dans le dictionnaire et racinise les autres. Les
+`dictionary_stem_overrides` propres à un champ l'emportent sur ceux de
+l'application.
+
+```python
+from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
+
+config = WhooshNGConfig(fields={
+    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
+                        dictionary_stem_overrides={"souris": "rongeur"}),
+})
+app = SearchApplication(source=my_source, config=config,
+                        dictionary_stem_overrides={"voiture": "voitur"})
+```
+
+`OverrideStemFilter` s'utilise aussi directement dans une chaîne d'analyse :
+
+```python
+from whoosh.analysis import LowercaseFilter, RegexTokenizer
+from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
+
+analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
+    lang="en", overrides={"mice": "mouse"}
+)
+[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
+```
+
 ## Providers de synonymes
 
 ### SynonymProvider (Protocole)
@@ -48440,68 +48515,6 @@ PluginManager._default.register_middleware("synonym", middleware)
 # Après : document = {"title": "house for sale home residence"}
 ```
 
-## Analyseurs de stemming spécifiques à une langue
-
-Localisés dans `whoosh_modern.linguistics.stemmers`, ces analyseurs combinent
-tokenization, stemming et suppression des mots vides :
-
-```python
-from whoosh_modern.linguistics.stemmers import (
-    EnglishAnalyzer,
-    FrenchAnalyzer,
-    GermanAnalyzer,
-    SpanishAnalyzer,
-    ItalianAnalyzer,
-)
-
-# Chaque analyseur est une instance de LanguageAnalyzer et est appelable :
-# il renvoie une liste de tokens
-analyzer = EnglishAnalyzer
-tokens = analyzer("The running cats")
-# tokens sont stemmés : ["run", "cat"] (mots vides supprimés)
-
-# L'usage "style classe" rétro-compatible fonctionne aussi : appeler l'analyseur
-# sans argument renvoie une nouvelle instance, donc le code historique
-# écrit comme EnglishAnalyzer()(text) continue de fonctionner inchangé.
-tokens = EnglishAnalyzer()("The running cats")
-```
-
-### Sélection du backend de stemming
-
-Sous le capot, les stemmers utilisent `whoosh_modern.analysis.stemmer_providers`
-:
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    register_stemmer,
-    list_available_backends,
-)
-
-# Auto-détecte le meilleur stemmer disponible (PyStemmer privilégié)
-stemmer = get_stemmer("auto", "english")
-
-# Backend explicite
-stemmer = get_stemmer("internal", "english")   # Stemmer intégré de Whoosh
-stemmer = get_stemmer("pystemmer", "english")   # PyStemmer (plus rapide)
-
-# Liste les backends disponibles
-print(list_available_backends())
-# {'internal': 'available', 'pystemmer': 'available', ...}
-
-# Enregistre un stemmer personnalisé
-@register_stemmer("my_stemmer")
-class MyStemmer:
-    def stem(self, word: str) -> str:
-        return word.lower()
-```
-
-| Backend     | Nécessite                       | Vitesse                |
-|-------------|---------------------------------|------------------------|
-| `auto`      | Aucun (repli automatique)       | Le plus rapide dispo.  |
-| `internal`  | Aucun (Porter stemmer intégré)   | Moyenne                |
-| `pystemmer` | `pip install whoosh-ng[fast-stemming]` | Rapide         |
-
 ## Exemple d'intégration : pipeline complet
 
 ```python
@@ -48533,84 +48546,15 @@ with MiddlewareSearcher(ix.searcher(), chain) as searcher:
     results = searcher.search("search")
 ```
 
-## Registre de langues
+## Débogage d'analyse avec ExplainAnalyzer
 
-`LanguageRegistry` mappe les codes de langue vers des instances `LanguageProfile`, centralisant la résolution d'analyzer, de stemmer, de provider de synonymes et de détecteur de langue.
+`ExplainAnalyzer` encapsule n'importe quel analyseur existant et retourne une
+`AnalysisExplanation` décrivant comment un texte est transformé. C'est un outil
+utile pour déboguer des chaînes d'analyseurs complexes, surtout lors de l'utilisation
+d'analyseurs multilingues, de filtres stopwords ou de remplacements de stemming
+par dictionnaire.
 
-```python
-from whoosh_modern.linguistics.registry import (
-    LanguageRegistry,
-    LanguageProfile,
-    StemmerRegistry,
-    get_default_registry,
-)
-
-# Utilise le registry pré-peuplé par défaut (FR/EN/DE/ES/IT)
-registry = get_default_registry()
-
-# Résout un profil de langue
-profile = registry.resolve("fr")
-print(profile.language)   # "fr"
-print(profile.analyzer)   # instance de FrenchAnalyzer
-
-# Enregistre un profil de langue personnalisé
-custom = LanguageProfile(
-    language="pt",
-    analyzer=...,  # votre analyzer
-    stemmer=...,   # votre stemmer
-)
-registry.register(custom)
-
-# StemmerRegistry ajoute des helpers spécifiques aux stemmers
-stem_registry = StemmerRegistry(registry._profiles.values())
-stemmer = stem_registry.get_stemmer("fr")
-```
-
-## Analyseur multilingue
-
-`MultiLanguageAnalyzer` applique plusieurs analyseurs de langue simultanément pour l'indexation multilingue.
-
-```python
-from whoosh_modern.linguistics.analyzers import MultiLanguageAnalyzer
-
-# Par défaut : FR/EN/DE/ES/IT
-analyzer = MultiLanguageAnalyzer()
-
-# Ensemble de langues personnalisé
-analyzer = MultiLanguageAnalyzer(languages=["fr", "en"])
-
-tokens = analyzer("hello bonjour")
-# Retourne les tokens combinés de tous les analyseurs configurés
-```
-
-## Auto-détection de langue
-
-`StopwordDetector` et `LangDetectProvider` permettent la détection automatique de langue :
-
-```python
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-detector = StopwordDetector(supported_languages=["fr", "en", "de"])
-lang = detector.detect("Ceci est un texte en français")
-print(lang)  # "fr"
-```
-
-Utilisation avec `SearchApplication` pour la résolution automatique de langue :
-
-```python
-from whoosh_modern import SearchApplication
-from whoosh_modern.linguistics.detection import StopwordDetector
-
-app = SearchApplication(
-    source=my_source,
-    language_detector=StopwordDetector(),
-)
-
-# FieldConfig supporte language="auto"
-# Le détecteur résout la langue par document
-```
-
-## Analyseur Explain
+Exemple rapide :
 
 `ExplainAnalyzer` expose le pipeline de tokenization/stemming pour Search Studio :
 
@@ -48623,14 +48567,6 @@ result = explainer.explain("The running cats")
 print(result.text)       # "The running cats"
 print(result.tokens)     # ["run", "cat"]
 ```
-
-## Débogage d'analyse avec ExplainAnalyzer
-
-`ExplainAnalyzer` encapsule n'importe quel analyseur existant et retourne une
-`AnalysisExplanation` décrivant comment un texte est transformé. C'est un outil
-utile pour déboguer des chaînes d'analyseurs complexes, surtout lors de l'utilisation
-d'analyseurs multilingues, de filtres stopwords ou de remplacements de stemming
-par dictionnaire.
 
 ```python
 from whoosh_modern.linguistics.explain import ExplainAnalyzer
@@ -48678,65 +48614,31 @@ Utilisez ceci lorsque :
 - vous avez besoin de vérifier quels stopwords ou règles de stemming sont appliqués,
 - vous voulez comparer le comportement entre langues avec `MultiLanguageAnalyzer`.
 
-## Override de stem par dictionnaire
+## Préréglages d'analyseurs
 
-Remplace le stemming Snowball par des dictionnaires métier :
-
-```python
-from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOverride
-
-override = DictionaryStemOverride({
-    "voiture": "voitur",
-    "maison": "maison",
-})
-
-print(override.stem("voiture"))  # "voitur"
-print(override.stem("maison"))   # "maison"
-
-# Ajoute des règles dynamiquement
-override.add_rule("chien", "chien")
-```
-
-Utilisation avec `SearchApplication` :
+Analyseurs préconfigurés pour des scénarios de recherche courants :
 
 ```python
-from whoosh_modern import SearchApplication
+from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
 
-app = SearchApplication(
-    source=my_source,
-    dictionary_stem_overrides={"voiture": "voitur"},
-)
+# Autocomplétion
+autocomplete_analyzer = AnalyzerPresets.autocomplete()
+
+# Correspondance partielle
+partial_analyzer = AnalyzerPresets.partial_match()
+
+# E-commerce
+ecommerce_analyzer = AnalyzerPresets.ecommerce()
+
+# Blog
+blog_analyzer = AnalyzerPresets.blog()
+
+# Multilingue
+multilingual_analyzer = AnalyzerPresets.multilingual()
+
+# Accès par nom
+analyzer = AnalyzerPresets.get("autocomplete")
 ```
-
-Les remplacements s'appliquent aux champs texte que la configuration
-racinise (`stemming: true`) : leur analyseur exécute `OverrideStemFilter`, qui
-remplace un mot présent dans le dictionnaire et racinise les autres. Les
-`dictionary_stem_overrides` propres à un champ l'emportent sur ceux de
-l'application.
-
-```python
-from whoosh_modern.config.models import FieldConfig, WhooshNGConfig
-
-config = WhooshNGConfig(fields={
-    "body": FieldConfig(language="fr", stemming=True, stopwords=True,
-                        dictionary_stem_overrides={"souris": "rongeur"}),
-})
-app = SearchApplication(source=my_source, config=config,
-                        dictionary_stem_overrides={"voiture": "voitur"})
-```
-
-`OverrideStemFilter` s'utilise aussi directement dans une chaîne d'analyse :
-
-```python
-from whoosh.analysis import LowercaseFilter, RegexTokenizer
-from whoosh_modern.linguistics.dictionary_stem_override import OverrideStemFilter
-
-analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
-    lang="en", overrides={"mice": "mouse"}
-)
-[t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
-```
-
 
 ## Analyseur de stemming avec cache
 
@@ -48765,32 +48667,6 @@ print(report.stemmed_tokens)         # Tokens uniques après stemming
 print(report.reduction_ratio)        # Ratio de réduction du vocabulaire
 print(report.estimated_size_reduction)  # Réduction estimée de la taille d'index %
 print(report.avg_stem_time_ms)       # Temps moyen de stemming par token
-```
-
-## Préréglages d'analyseurs
-
-Analyseurs préconfigurés pour des scénarios de recherche courants :
-
-```python
-from whoosh_modern.analysis.stemmer_presets import AnalyzerPresets
-
-# Autocomplétion
-autocomplete_analyzer = AnalyzerPresets.autocomplete()
-
-# Correspondance partielle
-partial_analyzer = AnalyzerPresets.partial_match()
-
-# E-commerce
-ecommerce_analyzer = AnalyzerPresets.ecommerce()
-
-# Blog
-blog_analyzer = AnalyzerPresets.blog()
-
-# Multilingue
-multilingual_analyzer = AnalyzerPresets.multilingual()
-
-# Accès par nom
-analyzer = AnalyzerPresets.get("autocomplete")
 ```
 
 ## Voir aussi
@@ -49946,6 +49822,8 @@ print(field_cache.report())
 
 ## Sources de données disponibles
 
+Voir [Data Source Manager](./data-source-manager.md) pour la configuration et la synchronisation de ces sources.
+
 | Classe | Type | Dépendances |
 |-------|------|-------------|
 | `SQLSource` | Bases SQL | `sqlite3` (stdlib) |
@@ -50312,40 +50190,7 @@ Le gain sur Token est faible et dans le bruit, puisque `Token` utilise déjà `_
 
 ## Fournisseurs de stemmers
 
-Whoosh-NG a un système de stemmers extensible, décrit dans [Fournisseurs de stemmers](./stemming-providers.md). En bref :
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer, list_available_backends
-from whoosh_modern.analysis.stemmer_providers import StemmerProvider
-
-# Backends installés ici, par exemple
-# {'internal': 'available', 'pystemmer': 'available', 'snowballstemmer': 'available'}
-print(list_available_backends())
-
-analyzer = StemmingAnalyzer(stemmer="auto")          # par défaut
-analyzer = StemmingAnalyzer(stemmer="internal")
-analyzer = StemmingAnalyzer(stemmer="pystemmer")     # pip install whoosh-ng[fast-stemming]
-analyzer = StemmingAnalyzer(stemmer="snowballstemmer")  # pip install whoosh-ng[snowball]
-
-
-class MyStemmer(StemmerProvider):
-    def __init__(self, language="english"):
-        self._lang = language
-
-    def stem(self, word):
-        return word.lower()
-
-    @property
-    def name(self):
-        return "my_stemmer"
-
-    @property
-    def language(self):
-        return self._lang
-
-
-analyzer = StemmingAnalyzer(stemmer=MyStemmer())
-```
+Le système de stemmers extensible (backends, `StemmingAnalyzer`, fournisseurs personnalisés) est décrit uniquement dans [Fournisseurs de stemmers](./stemming-providers.md).
 
 ## Exécuter les tests
 
@@ -52004,29 +51849,9 @@ son répertoire ou avec `SearchApplication(..., on_schema_change="rebuild")`.
 
 :::
 
-## SearchApplication vs SearchView
-
-`SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
-
-| Fonctionnalité | SearchApplication | SearchView |
-|----------------|-------------------|------------|
-| Découverte de schéma | ✅ automatique | ✅ automatique |
-| Validation | ✅ automatique | ✅ automatique |
-| Rafraîchissement incrémental | ❌ | ✅ `refresh()` |
-| Réindexation complète | ❌ | ✅ `reindex()` |
-| Évolution de schéma | ❌ | ✅ `evolve_schema()` |
-| Middleware personnalisé | ❌ | ✅ `middleware=` |
-| Facettes | ❌ | ✅ `facets=` |
-| Remplacements de champs | ❌ | ✅ `fields=` |
-| Intégration du stockage | ✅ automatique | ✅ via `StorageMiddleware` |
-
-## Fonctionnement de l'intégration du stockage
-
-Lorsque `storage` est un `FileStorageProvider` (exposé sous le nom `FileStorage`), `SearchApplication` utilise son attribut public `root` comme répertoire d'index. Pour tous les autres providers (S3, Hybride, Snapshot), il se rabat sur un répertoire temporaire car Whoosh core nécessite un chemin filesystem pour `create_in()`.
-
-Le routage réel des segments, le pointage de commit et la synchronisation du cache sont gérés par `StorageMiddleware` au niveau middleware, et non par le provider de stockage lui-même.
-
 ## Recherche hybride (BM25 + Vector)
+
+Pour le guide complet, voir [Recherche hybride](./hybrid-search.md).
 
 `SearchApplication` supporte la recherche hybride via `HybridSearcher`, qui fusionne les résultats BM25 par mots-clés avec les résultats de similarité vectorielle.
 
@@ -52063,6 +51888,8 @@ with app.index.searcher() as searcher:
 
 ## Embedding parallèle avec ProviderPool
 
+Voir [Embeddings](./embeddings.md) pour les providers eux-mêmes.
+
 Pour un indexation à haut débit, utilisez `ProviderPool` pour paralléliser l'embedding across plusieurs instances de provider :
 
 ```python
@@ -52083,6 +51910,28 @@ app.build("indexdir")
 ```
 
 Amélioration attendue : throughput parallèle vs provider unique (à mesurer sur votre matériel).
+
+## SearchApplication vs SearchView
+
+`SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
+
+| Fonctionnalité | SearchApplication | SearchView |
+|----------------|-------------------|------------|
+| Découverte de schéma | ✅ automatique | ✅ automatique |
+| Validation | ✅ automatique | ✅ automatique |
+| Rafraîchissement incrémental | ❌ | ✅ `refresh()` |
+| Réindexation complète | ❌ | ✅ `reindex()` |
+| Évolution de schéma | ❌ | ✅ `evolve_schema()` |
+| Middleware personnalisé | ❌ | ✅ `middleware=` |
+| Facettes | ❌ | ✅ `facets=` |
+| Remplacements de champs | ❌ | ✅ `fields=` |
+| Intégration du stockage | ✅ automatique | ✅ via `StorageMiddleware` |
+
+## Fonctionnement de l'intégration du stockage
+
+Lorsque `storage` est un `FileStorageProvider` (exposé sous le nom `FileStorage`), `SearchApplication` utilise son attribut public `root` comme répertoire d'index. Pour tous les autres providers (S3, Hybride, Snapshot), il se rabat sur un répertoire temporaire car Whoosh core nécessite un chemin filesystem pour `create_in()`.
+
+Le routage réel des segments, le pointage de commit et la synchronisation du cache sont gérés par `StorageMiddleware` au niveau middleware, et non par le provider de stockage lui-même.
 
 ## Voir aussi
 
@@ -52316,6 +52165,22 @@ whoosh_modern.linguistics.stemmers
     └── __init__.py            # Analyseurs spécifiques à une langue (FR/EN/DE/ES/IT)
 ```
 
+## Installation
+
+```bash
+# Sans PyStemmer (utilise le stemmer interne, plus lent)
+pip install whoosh-ng
+
+# Avec PyStemmer (recommandé, plus rapide)
+pip install whoosh-ng[fast-stemming]
+
+# Avec les stemmers Snowball officiels en Python pur
+pip install whoosh-ng[snowball]
+
+# Les deux moteurs de racinisation
+pip install "whoosh-ng[fast-stemming,snowball]"
+```
+
 ## Protocole StemmerProvider
 
 Localisé dans `whoosh_modern.analysis.stemmer_providers` :
@@ -52358,6 +52223,12 @@ print(stemmer.name)             # "pystemmer" ou "internal"
 **Ordre de priorité :**
 1. **PyStemmer** (le plus rapide, nécessite `pip install whoosh-ng[fast-stemming]`)
 2. **Stemmer interne** (Porter stemmer intégré, toujours disponible)
+
+| Backend     | Nécessite                              | Vitesse               |
+|-------------|----------------------------------------|-----------------------|
+| `auto`      | Aucun (repli automatique)              | Le plus rapide dispo. |
+| `internal`  | Aucun (Porter stemmer intégré)         | Moyenne               |
+| `pystemmer` | `pip install whoosh-ng[fast-stemming]` | Rapide                |
 
 ### Sélection explicite du backend
 
@@ -52567,6 +52438,8 @@ tokens = en("The quick brown foxes")
 # tokens sont stemmés : ["quick", "brown", "fox"] (mots vides comme "the" supprimés)
 ```
 
+Chaque analyseur est une instance de `LanguageAnalyzer` appelable directement (`EnglishAnalyzer("The running cats")`). L'appeler sans argument renvoie une nouvelle instance d'analyseur : le code historique écrit sous la forme `EnglishAnalyzer()(text)` continue donc de fonctionner sans modification.
+
 ### Analyseurs de langue disponibles
 
 | Classe             | Langue   | Module                              |
@@ -52579,37 +52452,6 @@ tokens = en("The quick brown foxes")
 
 Chacun utilise en interne `get_stemmer("auto", language)` pour sélectionner le
 meilleur backend disponible et applique les mots vides spécifiques à la langue.
-
-## Validation de compatibilité des stemmers
-
-Validez qu'un provider de stemmer fonctionne correctement avec un ensemble de
-mots de test :
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    validate_stemmer_compatibility,
-)
-
-stemmer = get_stemmer("auto", "english")
-report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
-
-print(report["total_words"])   # 4
-print(report["successful"])    # 4 (ou moins en cas d'erreur)
-print(report["failed"])        # 0
-print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
-```
-
-### Structure du rapport de compatibilité
-
-| Champ         | Type       | Description                          |
-|---------------|------------|--------------------------------------|
-| `provider`    | `str`      | Nom du provider de stemming          |
-| `language`    | `str`      | Code de langue                       |
-| `total_words` | `int`      | Nombre total de mots de test         |
-| `successful`  | `int`      | Mots stemmés avec succès             |
-| `failed`      | `int`      | Mots en échec                        |
-| `results`     | `list[dict]` | Résultats par mot avec `word`, `stemmed`, `success` |
 
 ## Intégration avec StemmingMiddleware
 
@@ -52626,48 +52468,6 @@ middleware = StemmingMiddleware(
     fields=["title", "content"],  # Stemme uniquement ces champs
     stem_query=True,              # Stemme aussi la requête de recherche
 )
-```
-
-## Migration depuis le Whoosh classique
-
-### Ancienne API (Whoosh 1.x/2.x)
-
-```python
-from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
-analyzer = OldAnalyzer("en")  # Code en dur sur "english"
-```
-
-### Nouvelle API (Whoosh-NG 2.0)
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer
-
-# Auto-détecte le backend (recommandé)
-analyzer = StemmingAnalyzer("auto", language="en")
-
-# Ou utilisez un analyseur spécifique à une langue
-from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
-analyzer = EnglishAnalyzer()
-```
-
-> **Note** : l'ancien `StemmingAnalyzer("en")` codait en dur la langue sur
-> `"english"`. Le nouveau paramètre `StemmingAnalyzer(stemmer, language)` est
-> explicite et prend en charge toutes les langues Snowball via PyStemmer.
-
-## Installation
-
-```bash
-# Sans PyStemmer (utilise le stemmer interne, plus lent)
-pip install whoosh-ng
-
-# Avec PyStemmer (recommandé, plus rapide)
-pip install whoosh-ng[fast-stemming]
-
-# Avec les stemmers Snowball officiels en Python pur
-pip install whoosh-ng[snowball]
-
-# Analyse moderne complète
-pip install whoosh-ng[modern]
 ```
 
 ## Intégration des providers de stemming dans le pipeline
@@ -52846,6 +52646,63 @@ class MyStemmer:
 stemmer = get_stemmer("my_stemmer", "english")
 analyzer = StemmingAnalyzer(stemmer=stemmer)
 ```
+
+## Validation de compatibilité des stemmers
+
+Validez qu'un provider de stemmer fonctionne correctement avec un ensemble de
+mots de test :
+
+```python
+from whoosh_modern.analysis.stemmer_providers import (
+    get_stemmer,
+    validate_stemmer_compatibility,
+)
+
+stemmer = get_stemmer("auto", "english")
+report = validate_stemmer_compatibility(stemmer, ["running", "cats", "jumps", "houses"])
+
+print(report["total_words"])   # 4
+print(report["successful"])    # 4 (ou moins en cas d'erreur)
+print(report["failed"])        # 0
+print(report["results"])       # [{'word': 'running', 'stemmed': 'run', 'success': True}, ...]
+```
+
+### Structure du rapport de compatibilité
+
+| Champ         | Type       | Description                          |
+|---------------|------------|--------------------------------------|
+| `provider`    | `str`      | Nom du provider de stemming          |
+| `language`    | `str`      | Code de langue                       |
+| `total_words` | `int`      | Nombre total de mots de test         |
+| `successful`  | `int`      | Mots stemmés avec succès             |
+| `failed`      | `int`      | Mots en échec                        |
+| `results`     | `list[dict]` | Résultats par mot avec `word`, `stemmed`, `success` |
+
+## Migration depuis le Whoosh classique
+
+### Ancienne API (Whoosh 1.x/2.x)
+
+```python
+from whoosh.analysis import StemmingAnalyzer as OldAnalyzer
+analyzer = OldAnalyzer("en")  # Code en dur sur "english"
+```
+
+### Nouvelle API (Whoosh-NG 2.0)
+
+```python
+from whoosh_modern.analysis import StemmingAnalyzer
+
+# Auto-détecte le backend (recommandé)
+analyzer = StemmingAnalyzer("auto", language="en")
+
+# Ou utilisez un analyseur spécifique à une langue
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
+analyzer = EnglishAnalyzer()
+```
+
+> **Note** : l'ancien `StemmingAnalyzer("en")` codait en dur la langue sur
+> `"english"`. Le nouveau paramètre `StemmingAnalyzer(stemmer, language)` est
+> explicite et prend en charge toutes les langues Snowball via PyStemmer.
 
 ## Voir aussi
 
