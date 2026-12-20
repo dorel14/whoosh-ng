@@ -467,3 +467,41 @@ pour une table vide. Avec de simples dicts, rien n'est garanti. `id_candidates` 
 clés garanties, puis les champs uniques et sans null dans l'échantillon, puis les simples
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
+
+## Datasets et mapping de champs
+
+`whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
+réutilisable : un `Dataset` regroupe une référence de source, un champ id, un `MappingSpec` et des
+paramètres d'index. Tout est en données JSON simples (ni callables, ni instances Whoosh).
+
+```python
+from whoosh_modern.datasets import Dataset, FileDatasetStore, MappingSpec, SourceRef
+from whoosh_modern.discovery import analyze
+
+mapping = MappingSpec.from_report(analyze(rows))  # proposition à relire
+ds = Dataset(
+    name="books",
+    source_ref=SourceRef("csv", {"path": "books.csv"}),
+    id_field="isbn",
+    mapping=mapping,
+)
+assert ds.validate() == []          # liste de DatasetIssue, vide si utilisable
+schema = ds.build_schema()
+saved = FileDatasetStore("datasets").save(ds)   # version 1
+```
+
+Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`, `keyword`,
+`numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
+`COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
+des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
+La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+`dimension` et `model` et ne crée aucun champ d'index.
+
+Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références
+`env:` / `keyring:`. Un mot de passe en clair, une URL avec identifiants ou une chaîne
+`password=...` lève `DatasetError`. `validate()` signale un connecteur inconnu, un champ id absent
+ou sans rôle `id`, des cibles en double, etc., avant toute création.
+
+`FileDatasetStore` écrit un fichier `<name>.json` par dataset, de façon atomique. `save()` stocke
+`version + 1` ; sauvegarder depuis une version périmée lève `DatasetConflictError` : rechargez et
+recommencez.

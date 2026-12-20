@@ -444,3 +444,40 @@ empty table. With plain dicts nothing is guaranteed. `id_candidates` lists guara
 then fields unique without nulls in the sample, then name-only guesses. The sample size defaults
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
+
+## Datasets and field mapping
+
+`whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
+holds a source reference, an id field, a `MappingSpec` and index parameters. Everything is plain
+JSON data (no callables, no Whoosh instances).
+
+```python
+from whoosh_modern.datasets import Dataset, FileDatasetStore, MappingSpec, SourceRef
+from whoosh_modern.discovery import analyze
+
+mapping = MappingSpec.from_report(analyze(rows))  # proposal to review
+ds = Dataset(
+    name="books",
+    source_ref=SourceRef("csv", {"path": "books.csv"}),
+    id_field="isbn",
+    mapping=mapping,
+)
+assert ds.validate() == []          # list of DatasetIssue, empty when usable
+schema = ds.build_schema()
+saved = FileDatasetStore("datasets").save(ds)   # version 1
+```
+
+Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyword`, `numeric`,
+`date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
+`COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
+JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
+Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+and `model` and creates no index field.
+
+A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
+references. An inline password, a URL with credentials or a `password=...` string raises
+`DatasetError`. `validate()` reports an unknown connector, a missing or non-`id` id field,
+duplicate targets and similar issues before anything is created.
+
+`FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
+`version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.

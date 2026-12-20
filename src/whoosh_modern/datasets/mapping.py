@@ -1,0 +1,323 @@
+"""Declarative, serializable field mapping from a source to an index.
+
+A :class:`MappingSpec` lists :class:`FieldMapping` entries (source field,
+target field, role, conversion). Everything is plain JSON data: conversions are
+referenced by the name of an entry of :data:`whoosh_modern.schema_contract.COERCIONS`
+and analyzers by a short name, so a mapping can be stored, diffed and reloaded
+without pickling callables or Whoosh instances.
+
+Out of scope here: concatenating several source fields and extracting a part of
+a value (regex, JSON path). The ``vector`` role is declarative metadata only
+(``options["dimension"]``, ``options["model"]``); it is not wired to any
+embedding pipeline and produces no Whoosh field.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, cast
+
+from whoosh.fields import BOOLEAN, DATETIME, ID, KEYWORD, NUMERIC, STORED, TEXT, Schema
+from whoosh_modern.schema_contract import COERCIONS, FieldSpec
+
+if TYPE_CHECKING:
+    from whoosh_modern.discovery.report import SchemaReport
+
+__all__ = ["ANALYZERS", "ON_ERROR", "ROLES", "FieldMapping", "MappingError", "MappingSpec"]
+
+ROLES: tuple[str, ...] = (
+    "id",
+    "text",
+    "keyword",
+    "numeric",
+    "date",
+    "boolean",
+    "metadata",
+    "stored",
+    "vector",
+    "exclude",
+)
+"""Closed vocabulary of mapping roles."""
+
+ON_ERROR: tuple[str, ...] = ("null", "default", "skip_document", "raise")
+"""Policies for a value that cannot be converted (see ``FieldSpec``)."""
+
+ANALYZERS: tuple[str, ...] = ("standard", "simple", "keyword", "stemming", "fancy")
+"""Analyzer names accepted in ``FieldMapping.analyzer``."""
+
+_OPTION_KEYS = frozenset(
+    {"sortable", "unique", "field_boost", "commas", "lowercase", "scorable", "phrase", "numtype"}
+)
+_VECTOR_KEYS = frozenset({"dimension", "model"})
+
+
+class MappingError(ValueError):
+    """A mapping is malformed (unknown role, conversion, option...)."""
+
+
+def _analyzer(name: str) -> Any:
+    from whoosh import analysis
+
+    factories = {
+        "standard": analysis.StandardAnalyzer,
+        "simple": analysis.SimpleAnalyzer,
+        "keyword": analysis.KeywordAnalyzer,
+        "stemming": analysis.StemmingAnalyzer,
+        "fancy": analysis.FancyAnalyzer,
+    }
+    return factories[name]()
+
+
+@dataclass(frozen=True)
+class FieldMapping:
+    """How one source field becomes one index field.
+
+    Attributes:
+        source: Field name in the source.
+        target: Field name in the index (rename = ``source`` -> ``target``).
+        role: One of :data:`ROLES`. ``exclude`` drops the field.
+        convert: Name of a coercion in ``COERCIONS``, or ``None``.
+        on_error: One of :data:`ON_ERROR`.
+        default: JSON value used when ``on_error="default"``.
+        stored: Whether the value is kept in the stored fields.
+        required: Whether the source must provide the field.
+        analyzer: Optional name from :data:`ANALYZERS` (text-like roles).
+        options: Plain JSON options: Whoosh field options (``sortable``,
+            ``unique``, ``field_boost``, ``commas``, ``lowercase``...) or, for
+            the ``vector`` role, ``dimension`` and ``model``.
+    """
+
+    source: str
+    target: str = ""
+    role: str = "text"
+    convert: str | None = None
+    on_error: str = "null"
+    default: Any = None
+    stored: bool = True
+    required: bool = False
+    analyzer: str | None = None
+    options: dict[str, Any] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        """Default the target to the source and validate every attribute.
+
+        Raises:
+            MappingError: On an empty name, unknown role, conversion, policy,
+                analyzer or option, or a non-JSON default or option value.
+        """
+        if not isinstance(self.source, str) or not self.source:
+            raise MappingError("source must be a non-empty string")
+        if not self.target:
+            object.__setattr__(self, "target", self.source)
+        if self.role not in ROLES:
+            raise MappingError(f"unknown role {self.role!r}; use one of {list(ROLES)}")
+        if self.convert is not None and self.convert not in COERCIONS:
+            raise MappingError(
+                f"unknown conversion {self.convert!r}; use one of {sorted(COERCIONS)}"
+            )
+        if self.on_error not in ON_ERROR:
+            raise MappingError(f"on_error must be one of {list(ON_ERROR)}, got {self.on_error!r}")
+        if self.analyzer is not None and self.analyzer not in ANALYZERS:
+            raise MappingError(f"unknown analyzer {self.analyzer!r}; use one of {list(ANALYZERS)}")
+        allowed = _VECTOR_KEYS if self.role == "vector" else _OPTION_KEYS
+        for key in self.options:
+            if key not in allowed:
+                raise MappingError(f"unknown option {key!r} for role {self.role!r}")
+        try:
+            json.dumps([self.default, self.options])
+        except (TypeError, ValueError) as exc:
+            raise MappingError("default and options must be JSON data") from exc
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable view of the mapping."""
+        return {
+            "source": self.source,
+            "target": self.target,
+            "role": self.role,
+            "convert": self.convert,
+            "on_error": self.on_error,
+            "default": self.default,
+            "stored": self.stored,
+            "required": self.required,
+            "analyzer": self.analyzer,
+            "options": dict(self.options),
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FieldMapping:
+        """Rebuild a mapping from :meth:`to_dict` output.
+
+        Args:
+            data: Dictionary with at least ``source``.
+
+        Returns:
+            The validated mapping.
+
+        Raises:
+            MappingError: If a key is unknown or a value is invalid.
+        """
+        known = set(cls.__dataclass_fields__)
+        extra = set(data) - known
+        if extra:
+            raise MappingError(f"unknown mapping keys: {sorted(extra)}")
+        if "source" not in data:
+            raise MappingError("mapping needs a 'source'")
+        return cls(**{**data, "options": dict(data.get("options") or {})})
+
+    def whoosh_field(self) -> Any:
+        """Build the Whoosh field for this mapping.
+
+        Returns:
+            A field instance, or ``None`` for ``exclude`` and ``vector``.
+        """
+        role = self.role
+        if role in ("exclude", "vector"):
+            return None
+        opts = dict(self.options)
+        stored = self.stored
+        analyzer = _analyzer(self.analyzer) if self.analyzer else None
+        if role == "id":
+            return ID(stored=stored, **opts)
+        if role == "text":
+            return TEXT(stored=stored, **({"analyzer": analyzer} if analyzer else {}), **opts)
+        if role == "keyword":
+            opts.setdefault("commas", True)
+            opts.setdefault("lowercase", True)
+            return KEYWORD(stored=stored, **opts)
+        if role == "numeric":
+            numtype = {"int": int, "float": float}.get(str(opts.pop("numtype", "")))
+            if numtype is None:
+                numtype = float if self.convert == "float" else int
+            return NUMERIC(numtype=cast(Any, numtype), stored=stored, **opts)
+        if role == "date":
+            return DATETIME(stored=stored, **opts)
+        if role == "boolean":
+            return BOOLEAN(stored=stored)
+        return STORED()  # metadata, stored
+
+    def field_spec(self) -> FieldSpec | None:
+        """Return the matching ``FieldSpec`` contract, or ``None`` if dropped."""
+        whoosh_field = self.whoosh_field()
+        if whoosh_field is None:
+            return None
+        return FieldSpec(
+            field=whoosh_field,
+            coerce=self.convert,
+            on_error=self.on_error,  # type: ignore[arg-type]
+            default=self.default,
+            required=self.required,
+        )
+
+
+@dataclass(frozen=True)
+class MappingSpec:
+    """An ordered list of :class:`FieldMapping`.
+
+    Attributes:
+        fields: The mappings, in schema order.
+    """
+
+    fields: tuple[FieldMapping, ...] = ()
+
+    def __post_init__(self) -> None:
+        """Normalize ``fields`` to a tuple."""
+        object.__setattr__(self, "fields", tuple(self.fields))
+
+    @property
+    def targets(self) -> list[str]:
+        """Target names of the kept (non-excluded) mappings."""
+        return [m.target for m in self.fields if m.role != "exclude"]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable view of the mapping."""
+        return {"fields": [m.to_dict() for m in self.fields]}
+
+    def to_json(self, **kwargs: Any) -> str:
+        """Serialize to JSON (extra keyword arguments go to ``json.dumps``)."""
+        return json.dumps(self.to_dict(), **kwargs)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> MappingSpec:
+        """Rebuild a spec from :meth:`to_dict` output.
+
+        Raises:
+            MappingError: If an entry is invalid.
+        """
+        return cls(tuple(FieldMapping.from_dict(item) for item in data.get("fields", [])))
+
+    @classmethod
+    def from_json(cls, text: str) -> MappingSpec:
+        """Rebuild a spec from :meth:`to_json` output."""
+        return cls.from_dict(json.loads(text))
+
+    def compile(self) -> dict[str, FieldSpec]:
+        """Compile to the ``FieldSpec`` contract, keyed by target name.
+
+        Excluded and ``vector`` mappings produce no entry.
+
+        Raises:
+            MappingError: If two kept mappings share a target.
+        """
+        out: dict[str, FieldSpec] = {}
+        for mapping in self.fields:
+            spec = mapping.field_spec()
+            if spec is None:
+                continue
+            if mapping.target in out:
+                raise MappingError(f"duplicate target {mapping.target!r}")
+            out[mapping.target] = spec
+        return out
+
+    def build_schema(self) -> Schema:
+        """Build the Whoosh schema of the kept fields.
+
+        Raises:
+            MappingError: If two kept mappings share a target.
+        """
+        return Schema(**{name: spec.field for name, spec in self.compile().items()})
+
+    @classmethod
+    def from_report(cls, report: SchemaReport) -> MappingSpec:
+        """Propose a default mapping from a discovery report.
+
+        The first id candidate gets the ``id`` role; other fields follow their
+        normalized type (numbers -> ``numeric``, dates -> ``date``, booleans ->
+        ``boolean``, strings -> ``text`` or ``keyword``, ``json``/``mixed`` ->
+        ``stored``, ``binary``/``null`` -> ``exclude``). Fields are kept under
+        their own name; a non-nullable field is ``required``.
+
+        Args:
+            report: A :class:`SchemaReport` from ``whoosh_modern.discovery``.
+
+        Returns:
+            The proposed mapping, to be reviewed by the user.
+        """
+        id_name = report.id_candidates[0] if report.id_candidates else None
+        mappings: list[FieldMapping] = []
+        for fr in report.fields:
+            kind = fr.normalized_type
+            if fr.name == id_name:
+                role = "id"
+            elif kind in ("int", "float"):
+                role = "numeric"
+            elif kind in ("date", "datetime"):
+                role = "date"
+            elif kind == "bool":
+                role = "boolean"
+            elif kind == "string":
+                role = "keyword" if fr.roles[:1] == ("metadata",) else "text"
+            elif kind in ("json", "mixed"):
+                role = "stored"
+            else:
+                role = "exclude"
+            options = {"numtype": "float"} if role == "numeric" and kind == "float" else {}
+            mappings.append(
+                FieldMapping(
+                    source=fr.name,
+                    role=role,
+                    required=role == "id" or not fr.nullable,
+                    options=options,
+                )
+            )
+        return cls(tuple(mappings))
