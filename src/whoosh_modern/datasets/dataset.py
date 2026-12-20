@@ -46,7 +46,7 @@ def _check_no_secret(value: Any, path: str) -> None:
                     f"{where}: secrets must be env:/keyring: references, not inline values"
                 )
             _check_no_secret(item, where)
-    elif isinstance(value, (list, tuple)):
+    elif isinstance(value, list | tuple):
         for i, item in enumerate(value):
             _check_no_secret(item, f"{path}[{i}]")
     elif isinstance(value, str) and not is_secret_ref(value) and redact(value) != value:
