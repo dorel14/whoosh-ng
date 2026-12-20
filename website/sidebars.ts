@@ -79,6 +79,7 @@ const sidebars: SidebarsConfig = {
       'modern/facets',
       'modern/aggregations',
       'modern/storage-providers',
+      'modern/backup',
       'modern/embeddings',
       'modern/cache',
       'modern/data-sources-async',
