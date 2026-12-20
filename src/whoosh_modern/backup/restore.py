@@ -211,7 +211,10 @@ def restore_index(
         SignatureError: Missing or wrong signature.
         IntegrityError: A file does not match the manifest.
         TargetBusyError: The target is locked or its files cannot be replaced.
-        RestoreError: Any other failure; the target is left untouched.
+        RestoreError: Any other failure; the target is left untouched,
+            except when the swap and its rollback both fail: the target is
+            then absent and the message names the ``.old-*`` directory that
+            keeps the original index (move it back by hand).
     """
     manifest = load_manifest(destination, backup_id, hmac_key=hmac_key)
     target = Path(target_dir).absolute()

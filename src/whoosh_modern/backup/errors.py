@@ -49,7 +49,12 @@ class IndexLockedError(SnapshotError):
 
 
 class RestoreError(BackupError):
-    """The backup could not be restored. The target was left untouched."""
+    """The backup could not be restored.
+
+    The target is left untouched, except when the swap and its rollback both
+    fail: the target is then absent and the message names the ``.old-*``
+    directory that keeps the original index.
+    """
 
 
 class TargetBusyError(RestoreError):
