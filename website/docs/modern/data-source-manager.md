@@ -481,3 +481,40 @@ duplicate targets and similar issues before anything is created.
 
 `FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
 `version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.
+
+## Synchronization
+
+`whoosh_modern.sync` runs a dataset's source into its index and keeps the history. A `SyncManager`
+needs a `DatasetStore`, the index (or a callable returning it for a dataset), a `JobStore`
+(`FileJobStore`, JSON files) and a `CheckpointStore` (`FileCheckpointStore`).
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+
+manager = SyncManager(
+    FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
+)
+run = manager.run("books", "full")          # or "incremental" (default)
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+manager.history("books")                    # latest runs, newest first
+```
+
+- **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
+  saved checkpoint, through the source's `iter_changes(since)` (for example `sql_table` with an
+  `incremental_field`) or `iter_change_events(since)`; a source with neither is refused with a
+  clear error, use `full`.
+- **An absence is not a deletion.** Documents missing from the source are never removed. Only
+  explicit delete events (a source `Change` of kind `delete`, such as a soft-deleted row) delete.
+- **Idempotence and delivery.** Writes go through `BatchIndexWriter.apply_changes`, so replaying
+  the same rows is harmless. The checkpoint is saved only after the commit succeeded
+  (at-least-once): a failed run leaves it untouched. A successful `full` run clears it, so the
+  next incremental run starts from the beginning of the changes.
+- **Mapping.** Rows go through the dataset `MappingSpec` (renames, `COERCIONS`, `on_error`). A
+  rejected row counts as an error and the run ends `partial`; a source or commit failure ends
+  `failed`. Error samples are bounded (10) and redacted: secrets (`env:` / `keyring:`) are
+  resolved only when the source is built and masked in every stored message.
+- **One run at a time per dataset.** A concurrent `run()` raises `SyncError`.
+- **Scheduling.** `manager.schedule("books", 3600, "incremental")` stores a `SyncJob`;
+  `manager.due()` lists the jobs due and `manager.run_due()` runs them (trigger `scheduled`).
+  The manager starts no thread: call `run_due()` from cron, APScheduler or a simple loop.
