@@ -113,7 +113,7 @@ def take_snapshot(
     lock = storage.lock(f"{name}_WRITELOCK")
     if not try_for(lock.acquire, timeout=lock_timeout, delay=0.02):
         raise IndexLockedError(f"Index {name!r} write lock not acquired within {lock_timeout}s")
-    staging = folder / f"{_STAGING_PREFIX}{uuid.uuid4().hex[:8]}"
+    staging = folder / f"{_STAGING_PREFIX}{uuid.uuid4().hex}"
     try:
         try:
             gen = latest_generation(storage, name)

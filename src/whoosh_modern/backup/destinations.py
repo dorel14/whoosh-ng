@@ -107,7 +107,7 @@ class LocalDestination:
         """Write ``key`` through a temporary file, renamed on success."""
         path = self._path(key)
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".{path.name}.tmp-{uuid.uuid4().hex[:8]}")
+        tmp = path.with_name(f".{path.name}.tmp-{uuid.uuid4().hex}")
         try:
             with open(tmp, "wb") as fh:
                 yield fh

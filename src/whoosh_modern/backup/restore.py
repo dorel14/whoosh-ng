@@ -217,7 +217,7 @@ def restore_index(
     target = Path(target_dir).absolute()
     _check_target(target, manifest.index_name)
     target.parent.mkdir(parents=True, exist_ok=True)
-    tag = uuid.uuid4().hex[:8]
+    tag = uuid.uuid4().hex
     tmp = target.with_name(f".{target.name}.restore-{tag}")
     old = target.with_name(f".{target.name}.old-{tag}")
     tmp.mkdir()
