@@ -3,133 +3,152 @@ title: "Développement de Plugins"
 sidebar_position: 246
 ---
 
-# Développement de Plugins
+# Développement de plugins
 
-Guide complet pour créer, enregistrer et tester vos propres plugins Whoosh-NG.
+Guide pour construire, enregistrer et tester des plugins Whoosh-NG.
 
 ## 1. Classe de base des Plugins
 
-Tous les plugins héritent de `whoosh.plugins.base.Plugin` :
+Tous les plugins héritent de `whoosh.plugins.manager.Plugin` :
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
-class MyPlugin(Plugin):
-    name = "my_plugin"
+class MonPlugin(Plugin):
+    name = "mon_plugin"
     version = "1.0.0"
-    depends_on = []
-    conflicts_with = []
-    priority = 0
-    middleware = []
+    depends_on = []       # Autres plugins requis (déclaratif)
+    conflicts_with = []   # Plugins en conflit (voir detect_conflicts)
+    middleware = []       # Chemins pointés des classes de middleware
 
     def register(self, manager):
-        """Appelé quand le plugin est chargé."""
-        manager.register("my_handler", MyHandler())
+        """Appelée à l'enregistrement du plugin. Enregistrez vos providers ici."""
+        manager.register_datasource("ma_source", object())
 
     def register_hooks(self):
-        """Enregistrer les hooks avec le décorateur hookimpl."""
+        """Enregistre des hooks avec le décorateur hookimpl."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
             pass
 
         register_hook("on_search", hookimpl(on_search))
 ```
 
-## 2. Enregistrement d’un Plugin
+## 2. Enregistrement d'un Plugin
 
 ### Enregistrement manuel
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MonPlugin())
 ```
 
-### Auto-découverte via Entry Points
+### Découverte via entry points
 
 Dans `pyproject.toml` :
 
 ```toml
 [project]
-name = "whoosh-ng-my-plugin"
+name = "whoosh-ng-mon-plugin"
 
 [project.entry-points."whoosh_ng.plugins"]
-my_plugin = "my_package.plugin:MyPlugin"
+mon_plugin = "mon_package.plugin:MonPlugin"
 ```
 
-Auto-chargement :
+Charger tous les plugins installés :
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()
+PluginManager.load_plugins()  # Analyse 'whoosh_ng.plugins' et les anciens groupes dépréciés
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Exemple de Plugin Provider
 
+Un plugin provider enregistre une nouvelle implémentation dans un registre :
+
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
-class MyVectorProvider:
+class MonProviderVectoriel:
     def search(self, query_vector, k=10):
+        # Votre logique de similarité vectorielle
         return [{"doc_id": "1", "score": 0.95}]
 
-class MyVectorPlugin(Plugin):
-    name = "my_vector"
+class MonPluginVectoriel(Plugin):
+    name = "mon_vecteur"
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("mon_vecteur", MonProviderVectoriel(), self.name)
 ```
 
 ## 4. Tester son Plugin
 
 ```python
-import pytest
 from whoosh.plugins.manager import PluginManager
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    assert "mon_plugin" in manager.list_plugins()
+    assert "mon_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Autre(MonPlugin):
+        name = "autre"
+        conflicts_with = ["mon_plugin"]
+
+    manager = PluginManager()
+    manager.register(MonPlugin())
+    manager.register(Autre())
+    assert manager.detect_conflicts("autre", "mon_plugin")
 ```
 
-## 5. API du PluginManager
+## 5. `register()` asynchrone
+
+`register()` peut être une coroutine ; le manager l'exécute jusqu'au bout :
+
+```python
+class PluginAsync(Plugin):
+    name = "plugin_async"
+    version = "1.0.0"
+
+    async def register(self, manager):
+        ...  # initialisation asynchrone
+```
+
+## 6. API du PluginManager
+
+```python
+manager = PluginManager()
+manager.register(MonPlugin())
+
+manager.disable("mon_plugin")
+manager.enable("mon_plugin")
+
+manager.list_plugins()   # Tous les enregistrés
+manager.list_enabled()   # Plugins activés
+plugin = manager.get("mon_plugin")
+manager.validate_version("mon_plugin", "1.0.0")
+```
+
+## 7. Plugins intégrés
+
+Whoosh-NG fournit cinq plugins, tous déclarés dans le groupe `whoosh_ng.plugins` : `whoosh_vector` (provider NumPy), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` et `whoosh_observability` (middleware Prometheus). Les trois derniers sont de fins wrappers dans `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
+
+PluginManager.load_plugins()  # Charge automatiquement les entry points
+# Ou manuellement :
+from whoosh_modern.vector.plugin import VectorPlugin
 
 manager = PluginManager()
-manager.register(MyPlugin())
-manager.enable("my_plugin")
-manager.disable("my_plugin")
-manager.list_plugins()
-manager.list_enabled()
-plugin = manager.get("my_plugin")
-```
-
-## 6. Plugins Intégrés
-
-- `whoosh_modern.vector` - Recherche vectorielle (NumPy)
-- `whoosh_modern.autocomplete` - Autocomplétion par index inversé
-- `whoosh_fastapi` - Endpoints REST FastAPI
-
-```python
-from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
-
-PluginManager.load_plugins()
+manager.register(VectorPlugin())
 ```
