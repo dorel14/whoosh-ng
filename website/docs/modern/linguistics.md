@@ -239,62 +239,14 @@ PluginManager._default.register_middleware("synonym", middleware)
 
 ## Language-Specific Stemming Analyzers
 
-Located in `whoosh_modern.linguistics.stemmers`, these analyzers combine tokenization, stemming, and stop-word removal:
+`whoosh_modern.linguistics.stemmers` provides ready-made `EnglishAnalyzer`, `FrenchAnalyzer`, `GermanAnalyzer`, `SpanishAnalyzer` and `ItalianAnalyzer`, which combine tokenization, stemming and stop-word removal. Backend selection (`get_stemmer`, `register_stemmer`, `list_available_backends`) is covered in [Stemmer Providers](./stemming-providers.md).
 
 ```python
-from whoosh_modern.linguistics.stemmers import (
-    EnglishAnalyzer,
-    FrenchAnalyzer,
-    GermanAnalyzer,
-    SpanishAnalyzer,
-    ItalianAnalyzer,
-)
+from whoosh_modern.linguistics.stemmers import EnglishAnalyzer
 
-# Each analyzer is an instance of LanguageAnalyzer and is callable: it returns a list of tokens
-analyzer = EnglishAnalyzer
-tokens = analyzer("The running cats")
-# tokens are stemmed: ["run", "cat"] (stop words removed)
-
-# Backward-compatible "class-style" usage also works: calling the analyzer
-# with no arguments returns a fresh analyzer instance, so historical code
-# written as EnglishAnalyzer()(text) keeps working unchanged.
-tokens = EnglishAnalyzer()("The running cats")
+tokens = EnglishAnalyzer("The running cats")
+# ["run", "cat"] (stop words removed)
 ```
-
-### Stemmer Backend Selection
-
-Under the hood, the stemmers use `whoosh_modern.analysis.stemmer_providers`:
-
-```python
-from whoosh_modern.analysis.stemmer_providers import (
-    get_stemmer,
-    register_stemmer,
-    list_available_backends,
-)
-
-# Auto-detect best available stemmer (PyStemmer preferred)
-stemmer = get_stemmer("auto", "english")
-
-# Explicit backend
-stemmer = get_stemmer("internal", "english")   # Whoosh's built-in stemmer
-stemmer = get_stemmer("pystemmer", "english")   # PyStemmer (faster)
-
-# List available backends
-print(list_available_backends())
-# {'internal': 'available', 'pystemmer': 'available', ...}
-
-# Register a custom stemmer
-@register_stemmer("my_stemmer")
-class MyStemmer:
-    def stem(self, word: str) -> str:
-        return word.lower()
-```
-
-| Backend       | Requires                          | Speed   |
-|---------------|-----------------------------------|---------|
-| `auto`        | None (falls back automatically)  | Fastest available |
-| `internal`    | None (built-in Porter stemmer)   | Medium  |
-| `pystemmer`   | `pip install whoosh-ng[fast-stemming]` | Fast |
 
 ## Integration Example: Full Pipeline
 
@@ -526,7 +478,6 @@ analyzer = RegexTokenizer() | LowercaseFilter() | OverrideStemFilter(
 )
 [t.text for t in analyzer("Mice running")]  # ["mouse", "run"]
 ```
-
 
 ## Cached Stemming Analyzer
 

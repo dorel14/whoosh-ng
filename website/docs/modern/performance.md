@@ -152,40 +152,7 @@ The Token gain is small and within noise, since `Token` already uses `__slots__`
 
 ## Stemmer providers
 
-Whoosh-NG has a pluggable stemmer system, documented in [Stemmer Providers](./stemming-providers.md). In short:
-
-```python
-from whoosh_modern.analysis import StemmingAnalyzer, list_available_backends
-from whoosh_modern.analysis.stemmer_providers import StemmerProvider
-
-# Backends installed here, for example
-# {'internal': 'available', 'pystemmer': 'available', 'snowballstemmer': 'available'}
-print(list_available_backends())
-
-analyzer = StemmingAnalyzer(stemmer="auto")          # default
-analyzer = StemmingAnalyzer(stemmer="internal")
-analyzer = StemmingAnalyzer(stemmer="pystemmer")     # pip install whoosh-ng[fast-stemming]
-analyzer = StemmingAnalyzer(stemmer="snowballstemmer")  # pip install whoosh-ng[snowball]
-
-
-class MyStemmer(StemmerProvider):
-    def __init__(self, language="english"):
-        self._lang = language
-
-    def stem(self, word):
-        return word.lower()
-
-    @property
-    def name(self):
-        return "my_stemmer"
-
-    @property
-    def language(self):
-        return self._lang
-
-
-analyzer = StemmingAnalyzer(stemmer=MyStemmer())
-```
+The pluggable stemmer system (backends, `StemmingAnalyzer`, custom providers) is documented only in [Stemmer Providers](./stemming-providers.md).
 
 ## Running the tests
 

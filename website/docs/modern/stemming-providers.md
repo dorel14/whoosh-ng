@@ -63,6 +63,12 @@ print(stemmer.name)             # "pystemmer" or "internal"
 1. **PyStemmer** (fastest, requires `pip install whoosh-ng[fast-stemming]`)
 2. **Internal** stemmer (built-in Porter stemmer, always available)
 
+| Backend     | Requires                               | Speed             |
+|-------------|----------------------------------------|-------------------|
+| `auto`      | None (falls back automatically)        | Fastest available |
+| `internal`  | None (built-in Porter stemmer)         | Medium            |
+| `pystemmer` | `pip install whoosh-ng[fast-stemming]` | Fast              |
+
 ### Explicit Backend Selection
 
 ```python
@@ -262,6 +268,8 @@ en = EnglishAnalyzer()
 tokens = en("The quick brown foxes")
 # tokens are stemmed: ["quick", "brown", "fox"] (stop words like "the" removed)
 ```
+
+Each analyzer is a `LanguageAnalyzer` instance and is callable directly (`EnglishAnalyzer("The running cats")`). Calling it with no arguments returns a fresh analyzer instance, so historical code written as `EnglishAnalyzer()(text)` keeps working unchanged.
 
 ### Available Language Analyzers
 
