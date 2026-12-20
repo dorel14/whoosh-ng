@@ -36,7 +36,6 @@ Both versions are kept synchronized, with code examples remaining in English for
 - **[Glossary](/core/glossary)** — Key terms and definitions
 - **[Migration](/core/migration)** — Migrating from classic Whoosh
 - **[Legacy Cleanup](/core/legacy-cleanup)** — Legacy code removal
-- **[Translation Status](/core/translation-status)** — i18n progress
 
 ### Modern (New Features)
 
