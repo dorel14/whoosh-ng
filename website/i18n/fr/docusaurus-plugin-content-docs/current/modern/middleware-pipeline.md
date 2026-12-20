@@ -393,7 +393,7 @@ chain = manager.get_middleware_chain()
 
 ## Voir Aussi
 
-- [Guide Système de Plugins](plugins-avances.md) — Enregistrement et entry points des plugins
+- [Guide Système de Plugins](plugins-advanced.md) — Enregistrement et entry points des plugins
 - [Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [Exemples: Middleware](../examples/middleware.md) — Patterns de middleware pratiques
 - [API: Middleware](../api/middleware.md) — Référence complète de l'API

@@ -37,17 +37,17 @@ pipeline de middleware, linguistique et stockage cloud enfichable.
 | Guide | Description |
 |-------|-------------|
 | [Plugins](/modern/plugins) | L'architecture à plugins et l'enregistrement d'extensions |
-| [Système de Plugins](/modern/plugins-avances) | API `PluginManager` et cycle de vie |
+| [Système de Plugins](/modern/plugins-advanced) | API `PluginManager` et cycle de vie |
 | [Middleware](/modern/middleware) | Classes de base et contexte middleware |
 | [Middleware & Pipeline de Plugins](/modern/middleware-pipeline) | Composez des préoccupations transverses |
 | [Autocomplétion](/modern/autocomplete) | Fournisseurs d'autocomplétion |
-| [Fournisseurs d'Autocomplétion](/modern/autocomplete-fournisseurs) | Backends NGram, Fuzzy, InvertedIndex |
+| [Fournisseurs d'Autocomplétion](/modern/autocomplete-providers) | Backends NGram, Fuzzy, InvertedIndex |
 | [Recherche Vectorielle](/modern/vector) | Recherche sémantique par embeddings |
 | [Indexation Moderne](/modern/modern-indexing) | `BatchIndexWriter`, `AnalyzerCache` |
 | [Monitoring](/modern/monitoring) | Métriques et observabilité |
 | [Performance](/modern/performance) | Benchmarking et optimisation |
-| [Synonymes & Linguistique](/modern/linguistique) | `SynonymManager` et moteur linguistique |
-| [Fournisseurs de Stemmers](/modern/stemmers-fournisseurs) | Backends PyStemmer et auto-détection |
+| [Synonymes & Linguistique](/modern/linguistics) | `SynonymManager` et moteur linguistique |
+| [Fournisseurs de Stemmers](/modern/stemming-providers) | Backends PyStemmer et auto-détection |
 | [Providers de Stockage](/modern/storage-providers) | Backends hybrides, S3 et asynchrones |
 | [Embeddings](/modern/embeddings) | Provider d'embeddings ONNX Runtime compatible CPU |
 | [Auto-indexation](/modern/auto-indexing) | Découverte de schéma et indexation pilotée par une source de données |
