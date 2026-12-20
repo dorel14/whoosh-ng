@@ -711,3 +711,8 @@ Supported `type` values: `sql`, `sqlalchemy`, `rest`, `csv`, `json`, `graphql`,
 | `AsyncIterableSource` | Rows produced by the application (asyncio) | none |
 
 For the shared contract (capabilities, `validate()`, `get()`, `close()`), the error codes and the connector registry, including how to publish your own connector, see [Data source contract and connector registry](../modern/data-source-manager.md).
+
+## See also
+
+- [CSV source](../modern/csv-source.md) — options, types and checkpoints
+- [Provider Integration](../modern/provider-integration.md) — pipeline guide for all providers

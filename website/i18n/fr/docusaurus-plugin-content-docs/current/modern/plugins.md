@@ -113,3 +113,10 @@ class MonPlugin(Plugin):
 ## Guide Système de Plugins
 
 Le `PluginManager` gère des registres pour les sources de données, les fournisseurs de vecteurs, les embeddings et les middlewares. Pour plus de détails sur l'architecture moderne des plugins, les groupes d'entry points et le déploiement, consultez le [Guide Système de Plugins](plugins-advanced.md).
+
+## Voir aussi
+
+- [Système de Plugins](./plugins-advanced.md) — enregistrement et découverte
+- [Middleware & Pipeline de Plugins](./middleware-pipeline.md) — hooks du pipeline
+- [Développement de Plugins](../examples/plugin-dev.md) — tutoriel pas à pas
+- [API Plugins](../api/plugins.md) — référence complète de l'API

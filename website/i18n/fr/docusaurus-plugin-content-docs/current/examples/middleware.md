@@ -97,3 +97,10 @@ with ix.searcher() as base_searcher:
 | `after_search` | Recherche | Après le retour des résultats |
 | `on_error` | Erreur | En cas d'exception |
 | `on_commit` | Commit | Après writer.commit() |
+
+## Voir aussi
+
+- [Middleware](../modern/middleware.md) — concepts et utilisation
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [API Middleware](../api/middleware.md) — référence complète de l'API
+- [Pipeline de middleware](./middleware-pipeline.md) — exemple de pipeline avec cache

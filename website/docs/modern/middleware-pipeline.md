@@ -398,3 +398,5 @@ chain = manager.get_middleware_chain()
 - [Middleware Examples](../examples/middleware.md) — Practical middleware patterns
 - [API: Middleware](../api/middleware.md) — Full API reference
 - [API: Middleware Pipeline (modern)](../api/modern.md) — Modern middleware extensions
+- [Middleware](./middleware.md) — concepts and usage
+- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware

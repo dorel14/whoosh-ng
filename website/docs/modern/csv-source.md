@@ -184,3 +184,9 @@ show deletions, so none are reported. `incremental_field` must be a column
   only reported when `incremental_field` is set.
 - `FastCSVSource` now implements `get`, so it reports `GET_BY_ID`; ids are
   strings unless `infer_types` converts them.
+
+## See also
+
+- [Data source contract and connector registry](./data-source-manager.md) — contract shared by all sources
+- [Async SQLAlchemy source](./data-sources-async.md) — async database source
+- [Data Sources](../examples/data-sources.md) — examples for every source

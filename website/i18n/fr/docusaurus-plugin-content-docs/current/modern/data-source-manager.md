@@ -546,3 +546,11 @@ manager.history("books")                    # dernières exécutions, la plus r�
   `manager.due()` liste les jobs à lancer et `manager.run_due()` les exécute (déclencheur
   `scheduled`). Le manager ne démarre aucun thread : appelez `run_due()` depuis cron, APScheduler
   ou une simple boucle.
+
+## Voir aussi
+
+- [Source CSV](./csv-source.md) — options, types et points de reprise
+- [Source SQLAlchemy asynchrone](./data-sources-async.md) — source base de données asynchrone
+- [Intégration des providers](./provider-integration.md) — guide du pipeline pour tous les providers
+- [Configuration Engine](./configuration-engine.md) — couche de configuration
+- [Sources de données](../examples/data-sources.md) — exemples pour chaque source

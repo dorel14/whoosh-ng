@@ -91,3 +91,10 @@ class TimingMiddleware(Middleware):
                 raise
         return wrapped
 ```
+
+## See also
+
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware Examples](./middleware.md) — practical patterns
+- [Middleware API](../api/middleware.md) — full API reference
+- [Middleware](../modern/middleware.md) — concepts and usage

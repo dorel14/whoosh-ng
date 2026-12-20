@@ -114,3 +114,10 @@ class LifecycleMiddleware(Middleware):
 | `after_search` | Search | After results returned |
 | `on_error` | Error | When exception occurs |
 | `on_commit` | Commit | After writer.commit() |
+
+## See also
+
+- [Middleware](../modern/middleware.md) — concepts and usage
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware API](../api/middleware.md) — full API reference
+- [Middleware Pipeline](./middleware-pipeline.md) — pipeline example with cache middleware

@@ -286,3 +286,4 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [Plugin Development Example](../examples/plugin-dev.md) — Step-by-step plugin tutorial
 - [API: Plugins](../api/plugins.md) — Full API reference
+- [Plugins](./plugins.md) — usage guide
