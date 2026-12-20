@@ -129,16 +129,23 @@ def take_snapshot(
             names.extend(sorted(seg.list_files(storage)))
         staging.mkdir()
         linked = True
+        missing = [fname for fname in names if not (folder / fname).is_file()]
+        if missing:
+            raise SnapshotError(f"Index files listed by the TOC are missing: {missing}")
         try:
             for fname in names:
                 os.link(folder / fname, staging / fname)
         except OSError:
-            # Hard links unsupported here: copy under the lock instead.
+            # Hard links unsupported here (other volume, FAT, share...):
+            # copy under the lock instead.
             linked = False
             shutil.rmtree(staging, ignore_errors=True)
             staging.mkdir()
-            for fname in names:
-                shutil.copyfile(folder / fname, staging / fname)
+            try:
+                for fname in names:
+                    shutil.copyfile(folder / fname, staging / fname)
+            except OSError as exc:
+                raise SnapshotError(f"Cannot copy index file: {exc}") from exc
         return Snapshot(
             directory=staging,
             index_name=name,
@@ -194,7 +201,7 @@ def backup_index(
     """
     snap = take_snapshot(index_or_dir, indexname=indexname, lock_timeout=lock_timeout)
     now = datetime.now(UTC)
-    backup_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-g{snap.generation}-{uuid.uuid4().hex[:6]}"
+    backup_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-g{snap.generation}-{uuid.uuid4().hex}"
     written: list[str] = []
     try:
         files: list[ManifestFile] = []

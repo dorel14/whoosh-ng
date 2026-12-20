@@ -17,7 +17,9 @@ from whoosh_modern.backup import (
     IntegrityError,
     LocalDestination,
     ManifestError,
+    RestoreError,
     SignatureError,
+    SnapshotError,
     TargetBusyError,
     backup_index,
     restore_index,
@@ -318,3 +320,44 @@ def test_open_write_discards_on_error(dest: LocalDestination) -> None:
     dest.delete("a/b")
     dest.delete("a/b")
     assert dest.list() == []
+
+
+def test_failed_rollback_keeps_original_index(
+    tmp_path: Path, dest: LocalDestination, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _make_index(tmp_path / "src", n=3)
+    m = backup_index(str(tmp_path / "src"), dest)
+    _make_index(tmp_path / "target", n=7)
+    before = _search(tmp_path / "target")
+    real = os.rename
+    calls = {"n": 0}
+
+    def flaky(a: object, b: object) -> None:
+        calls["n"] += 1
+        if calls["n"] >= 2:  # swap and rollback both fail
+            raise PermissionError("in use")
+        real(a, b)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "rename", flaky)
+    with pytest.raises(RestoreError, match="original index is kept at") as info:
+        restore_index(dest, m.backup_id, tmp_path / "target")
+    monkeypatch.undo()
+    assert not isinstance(info.value, TargetBusyError)
+    olds = [p for p in tmp_path.iterdir() if ".old-" in p.name]
+    assert len(olds) == 1
+    assert _search(olds[0]) == before
+
+
+def test_snapshot_copy_failure_is_snapshot_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ix = _make_index(tmp_path / "src")
+
+    def boom(*a: object, **k: object) -> None:
+        raise OSError("boom")
+
+    monkeypatch.setattr(os, "link", boom)
+    monkeypatch.setattr("shutil.copyfile", boom)
+    with pytest.raises(SnapshotError, match="Cannot copy"):
+        take_snapshot(ix)
+    assert not [p for p in (tmp_path / "src").iterdir() if p.name.startswith(".bkp-staging")]

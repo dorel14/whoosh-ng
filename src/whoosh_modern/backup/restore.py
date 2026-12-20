@@ -239,7 +239,14 @@ def restore_index(
                 os.rename(tmp, target)
             except OSError:
                 if had_old:
-                    os.rename(old, target)
+                    try:
+                        os.rename(old, target)
+                    except OSError as rollback_exc:
+                        # Never delete ``old``: it holds the original index.
+                        raise RestoreError(
+                            f"Restore of {target} failed and the rollback failed too; "
+                            f"the original index is kept at {old}: {rollback_exc}"
+                        ) from rollback_exc
                 raise
         except OSError as exc:
             raise TargetBusyError(
