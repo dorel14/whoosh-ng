@@ -30,11 +30,12 @@ class DataSourceConfig:
     Args:
         type: The data source type (``"sql"``, ``"rest"``, ``"csv"``,
             ``"json"``, ``"graphql"``, ``"pydantic"``, ``"pandas"``,
-            ``"polars"``, ``"parquet"``, ``"peewee"``, ``"sqlalchemy"``, ``"sqlalchemy_async"``,
-            ``"tortoise"``, ``"iterable"`` or ``"async_iterable"``).
+            ``"polars"``, ``"parquet"``, ``"peewee"``, ``"sqlalchemy"``, ``"sql_table"``,
+            ``"sqlalchemy_async"``, ``"tortoise"``, ``"iterable"`` or ``"async_iterable"``).
         path: Filesystem path (used by CSV, JSON, Parquet).
         url: Endpoint URL (used by REST, GraphQL).
-        query: SQL query string (used by SQL, SQLAlchemy).
+        query: SQL query string (used by SQL, SQLAlchemy). ``sql_table`` takes
+            ``options["table"]`` instead.
         connection: Database connection or engine (used by SQL,
             SQLAlchemy, Peewee). For ``sql`` a string is opened: ``sqlite:///file``
             or a ``.db``/``.sqlite`` path with :mod:`sqlite3`, any other URL

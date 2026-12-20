@@ -329,5 +329,105 @@ Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la pol
   réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes
   libres.
 
-Après une version mineure, le défaut deviendra le refus. Le mode table (SQL généré à partir
-d'une table et de colonnes) est le chemin normal et arrive au prochain sprint.
+Après une version mineure, le défaut deviendra le refus. Le mode table ci-dessous (SQL généré
+à partir d'une table et de colonnes) est le chemin normal.
+
+## Mode table SQL
+
+> **Modules :** `whoosh_modern.data_sources.sql_table`, `sql_introspection`, `secrets`
+> (extra `sql` : `pip install "whoosh-ng[sql]"`)
+
+`SQLTableSource` lit une table sans aucun texte SQL fourni par l'utilisateur. Les requêtes sont
+construites avec `select()` de SQLAlchemy sur la table réfléchie : les noms sont quotés par le
+dialecte, les valeurs sont des paramètres liés, et les noms de table, de schéma et de colonne
+doivent aussi respecter `[A-Za-z_][A-Za-z0-9_]*` (tout le reste, comme `a; DROP TABLE x`, est
+refusé avant toute connexion). Les sessions sont en lecture seule et utilisent le même délai
+d'instruction que le mode requête.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.data_sources.sql_table import SQLTableSource
+
+source = SQLTableSource(
+    "postgresql://app:${env:DB_PASSWORD}@db/shop",
+    table="articles",
+    schema="public",                  # optionnel
+    columns=["id", "title", "updated_at"],  # sous-ensemble optionnel ; doit contenir la clé
+    incremental_field="updated_at",   # optionnel
+    batch_size=1000,
+)
+for doc in source.scan_from(store=FileCheckpointStore(".checkpoints")):
+    ...
+```
+
+La même source via le registre : `DataSourceConfig(type="sql_table", connection=url,
+id_field=..., incremental_field=..., options={"table": "articles", "schema": ..., "columns":
+[...], "batch_size": 500, "statement_timeout_ms": 30000}).create()`.
+
+### Pagination par clé (keyset) et clé de la table
+
+Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
+LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
+`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
+acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
+refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
+`id_field` unique.
+
+`scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
+`Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
+enregistrée toutes les `save_every` lignes et à la fin ou à la fermeture du scan : un scan
+interrompu repart là où il s'est arrêté (au moins une fois : la ligne en cours est livrée de
+nouveau). Un checkpoint écrit pour une autre table ou une autre clé est refusé.
+
+`iter_changes(since)` trie par `(incremental_field, clé)` : les lignes qui partagent la dernière
+valeur de l'exécution précédente ne sont ni perdues ni répétées. Les lignes dont la valeur
+incrémentale est `NULL` ne sont pas retournées (utilisez un scan complet) ; les suppressions ne
+sont pas détectées. `since` vaut `None`, un scalaire, un tuple `(valeur, clé)` ou un
+`Checkpoint` ; `source.checkpoint` contient la position à repasser la fois suivante. Les valeurs
+sont comparées telles que la base les stocke : les dates SQLite gardées en texte fonctionnent.
+
+`get(id)` exige une clé d'une seule colonne ; `document_count()`, `discover_schema()` (types
+Whoosh d'après les types des colonnes), `validate()` et `health_check()` existent comme pour les
+autres sources.
+
+### Découvrir les tables et les colonnes
+
+`sql_introspection` interroge le catalogue de la base via `sqlalchemy.inspect`, de la même façon
+sur SQLite, PostgreSQL et MySQL :
+
+```python
+from sqlalchemy import create_engine
+from whoosh_modern.data_sources.sql_introspection import describe_table, list_tables
+
+engine = create_engine("sqlite:///shop.db")
+list_tables(engine)                       # ('articles', 'tags')  (vues exclues)
+info = describe_table(engine, "articles")
+info.primary_key                          # ('id',)
+info.columns[1]                           # ColumnInfo(name='slug', type='VARCHAR(40)', nullable=False, ...)
+info.unique_keys, info.single_column_keys()
+```
+
+`list_schemas`, `list_tables(bind, schema=None)` et `describe_table(bind, table, schema=None)`
+renvoient des dataclasses figées (`TableInfo`, `ColumnInfo`, `UniqueKey`) ; `alist_tables`,
+`alist_schemas` et `adescribe_table` font de même sur un `AsyncEngine`.
+
+### Références de secrets
+
+whoosh-NG ne stocke jamais de secret. Une chaîne de connexion peut contenir une référence,
+résolue seulement à l'ouverture de la première connexion :
+
+| Forme | Signification |
+|---|---|
+| `env:DB_URL` (valeur entière) | la variable d'environnement `DB_URL` |
+| `keyring:whoosh/db` (valeur entière) | l'entrée du trousseau, service `whoosh`, utilisateur `db` |
+| `postgresql://u:${env:DB_PASSWORD}@db/app` | en ligne, encodée en pourcentage dans l'URL |
+
+`keyring` est optionnel (`pip install "whoosh-ng[keyring]"`) ; sans lui, une référence
+`keyring:` lève `ConnectorUnavailable` qui nomme l'extra. Une variable ou une entrée absente
+lève `SecretResolutionError` (`code = "secret_unresolved"`) qui nomme la référence, jamais une
+valeur. `repr()`, `metadata()`, `name` et les messages d'erreur montrent la référence ou l'URL
+masquée (`user:***@host`), jamais le mot de passe. `SecretRef("env:VAR").resolve()` et
+`resolve_secrets(texte)` sont disponibles pour votre propre code.
+
+Le mode table est testé sur SQLite ; PostgreSQL a un test facultatif (`WHOOSH_NG_POSTGRES_URL`
+et un pilote synchrone) et MySQL n'est pas testé en CI.

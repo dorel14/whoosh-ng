@@ -24,6 +24,8 @@ __all__ = [
     "ConnectorNotFound",
     "ConnectorUnavailable",
     "DataSourceSecurityError",
+    "NoUsableKeyError",
+    "SecretResolutionError",
     "SourceValidationError",
     "UnsafeQueryError",
 ]
@@ -141,3 +143,22 @@ class UnsafeQueryError(DataSourceSecurityError):
     """A SQL query is not a single read-only SELECT (see ``sql_safety``)."""
 
     code = "unsafe_sql"
+
+
+class NoUsableKeyError(ConnectorConfigError):
+    """A table has no unique, sortable key, so it cannot be paginated safely.
+
+    Table mode scans with keyset pagination, which needs a unique key to
+    order rows and to resume after an interruption.
+    """
+
+    code = "no_usable_key"
+
+
+class SecretResolutionError(ConnectorConfigError):
+    """A secret reference (``env:``, ``keyring:``) could not be resolved.
+
+    The message names the reference, never a secret value.
+    """
+
+    code = "secret_unresolved"
