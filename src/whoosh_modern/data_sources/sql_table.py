@@ -547,32 +547,35 @@ class SQLTableSource:
         raw_cols = [
             type_coerce(c, NullType()).label(f"{_RAW_PREFIX}{i}") for i, c in enumerate(order)
         ]
-        with self._get_engine().connect() as conn:
-            while True:
-                stmt = self._select().add_columns(*raw_cols).order_by(*order).limit(size)
-                if not_null is not None:
-                    stmt = stmt.where(not_null.is_not(None))
-                if floor is not None:
-                    stmt = stmt.where(self._cmp(order[0], floor) > floor)
-                if position is not None:
-                    stmt = stmt.where(self._after(order, position))
-                try:
+        engine = self._get_engine()
+        while True:
+            stmt = self._select().add_columns(*raw_cols).order_by(*order).limit(size)
+            if not_null is not None:
+                stmt = stmt.where(not_null.is_not(None))
+            if floor is not None:
+                stmt = stmt.where(self._cmp(order[0], floor) > floor)
+            if position is not None:
+                stmt = stmt.where(self._after(order, position))
+            # One connection per page: it goes back to the pool before the
+            # caller processes the page, however slow that is.
+            try:
+                with engine.connect() as conn:
                     rows = [dict(r) for r in conn.execute(stmt).mappings()]
-                except sa_exc.SQLAlchemyError as exc:
-                    raise ConnectionFailed(
-                        f"Query on {self._qualified!r} failed: {type(exc).__name__}",
-                        source="sql_table",
-                    ) from None
-                if not rows:
-                    return
-                page: list[tuple[dict[str, Any], list[Any]]] = []
-                for row in rows:
-                    raw = [row.pop(f"{_RAW_PREFIX}{i}") for i in range(len(order))]
-                    page.append((row, raw))
-                yield page
-                if len(rows) < size:
-                    return
-                position = page[-1][1]
+            except sa_exc.SQLAlchemyError as exc:
+                raise ConnectionFailed(
+                    f"Query on {self._qualified!r} failed: {type(exc).__name__}",
+                    source="sql_table",
+                ) from None
+            if not rows:
+                return
+            page: list[tuple[dict[str, Any], list[Any]]] = []
+            for row in rows:
+                raw = [row.pop(f"{_RAW_PREFIX}{i}") for i in range(len(order))]
+                page.append((row, raw))
+            yield page
+            if len(rows) < size:
+                return
+            position = page[-1][1]
 
     def _decode_all(self, values: Any, names: Sequence[str]) -> list[Any]:
         """Decode checkpoint ``values`` (scalar or list) for the columns ``names``."""
