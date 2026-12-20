@@ -200,3 +200,9 @@ triées. Un fichier CSV ne montre pas les suppressions : aucune n'est signalée.
   renseigné.
 - `FastCSVSource` implémente maintenant `get` et signale donc `GET_BY_ID` ; les
   identifiants sont des chaînes, sauf conversion par `infer_types`.
+
+## Voir aussi
+
+- [Contrat des sources et registre de connecteurs](./data-source-manager.md) — contrat commun à toutes les sources
+- [Source SQLAlchemy asynchrone](./data-sources-async.md) — source base de données asynchrone
+- [Sources de données](../examples/data-sources.md) — exemples pour chaque source

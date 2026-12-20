@@ -85,3 +85,7 @@ from whoosh.registry import VectorRegistry
 VectorRegistry.register("my_vector", object(), "mon_app")
 print(VectorRegistry.list_keys(), VectorRegistry.owner("my_vector"))
 ```
+
+## Voir aussi
+
+- [Développement de Plugins](../examples/plugin-dev.md) — tutoriel pas à pas

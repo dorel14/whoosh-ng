@@ -49,3 +49,10 @@ logging_mw = LoggingMiddleware(logger=logger)
 def tracked():
     return fetch_data()
 ```
+
+## Voir aussi
+
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [Exemples Middleware](./middleware.md) — patterns pratiques
+- [API Middleware](../api/middleware.md) — référence complète de l'API
+- [Middleware](../modern/middleware.md) — concepts et utilisation

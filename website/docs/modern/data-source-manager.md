@@ -518,3 +518,11 @@ manager.history("books")                    # latest runs, newest first
 - **Scheduling.** `manager.schedule("books", 3600, "incremental")` stores a `SyncJob`;
   `manager.due()` lists the jobs due and `manager.run_due()` runs them (trigger `scheduled`).
   The manager starts no thread: call `run_due()` from cron, APScheduler or a simple loop.
+
+## See also
+
+- [CSV source](./csv-source.md) — options, types and checkpoints
+- [Async SQLAlchemy source](./data-sources-async.md) — async database source
+- [Provider Integration](./provider-integration.md) — pipeline guide for all providers
+- [Configuration Engine](./configuration-engine.md) — configuration layer
+- [Data Sources](../examples/data-sources.md) — examples for every source

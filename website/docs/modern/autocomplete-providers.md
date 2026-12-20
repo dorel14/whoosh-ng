@@ -294,3 +294,5 @@ pip install whoosh-ng[fuzzy]
 - [Middleware Guide](middleware-pipeline.md) — Middleware pipeline integration
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [API: Modern](../api/modern.md) — Full API reference for autocomplete extensions
+- [Autocomplete](./autocomplete.md) — overview and pipeline integration
+- [Autocomplete examples](../examples/autocomplete.md) — examples
