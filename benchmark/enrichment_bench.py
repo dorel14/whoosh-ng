@@ -3,8 +3,8 @@
 Scenarios: A lexical only (``BatchIndexWriter``), B synchronous embedding
 (``EmbeddingBatchWriter`` with a fake provider of fixed cost), C outbox +
 lexical indexing, no worker (``EnrichingBatchWriter``), D outbox with
-saturated workers (TODO ENR-2: no worker runner exists yet; reported as
-skipped). A and B/C process different workloads, so compare each only with its
+saturated workers (a runner thread polls the outbox while documents are
+written). A and B/C process different workloads, so compare each only with its
 own scenario and read B as "cost if embedding were synchronous".
 
 Each scenario runs ``--runs`` times (>= 3); the output gives the median and
@@ -19,6 +19,7 @@ import argparse
 import json
 import statistics
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -26,7 +27,12 @@ from pathlib import Path
 from whoosh import fields
 from whoosh.filedb.filestore import RamStorage
 from whoosh.index import Index
-from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
+from whoosh_modern.enrichment import (
+    EnrichingBatchWriter,
+    EnrichmentRunner,
+    SqliteEnrichmentStore,
+    SqliteVectorStore,
+)
 from whoosh_modern.indexing.batch_writer import BatchIndexWriter
 from whoosh_modern.indexing.embedding_writer import EmbeddingBatchWriter
 
@@ -85,11 +91,34 @@ def scenario_c(docs: list[dict[str, str]], tmp: Path, _: float) -> None:
         w.add_batch(docs)
 
 
-# shortcut: no worker runner before ENR-2, so scenario D is not measured; add it there.
+def scenario_d(docs: list[dict[str, str]], tmp: Path, cost: float) -> None:
+    """Outbox with a saturated worker: the runner polls without pause while the writer works."""
+    db = tmp / f"d{time.perf_counter_ns()}.sqlite"
+    store, index = SqliteEnrichmentStore(db), _index()
+    runner = EnrichmentRunner(
+        index, store, SqliteVectorStore(db), FakeProvider(cost), index_id="bench", fields=["body"]
+    )
+    stop = threading.Event()
+
+    def work() -> None:
+        while not stop.is_set():
+            runner.run_once()
+
+    t = threading.Thread(target=work)
+    t.start()
+    try:
+        with EnrichingBatchWriter(index, store, index_id="bench", fields=["body"]) as w:
+            w.add_batch(docs)
+    finally:
+        stop.set()
+        t.join()
+
+
 SCENARIOS: dict[str, Callable[[list[dict[str, str]], Path, float], None]] = {
     "A_lexical": scenario_a,
     "B_sync_embedding": scenario_b,
     "C_outbox_no_worker": scenario_c,
+    "D_outbox_saturated_workers": scenario_d,
 }
 
 
@@ -110,7 +139,6 @@ def run(docs: int, runs: int, cost: float) -> dict[str, object]:
                 "max": round(max(rates), 1),
                 "stdev": round(statistics.stdev(rates), 1),
             }
-    result["D_outbox_saturated_workers"] = "skipped: TODO ENR-2 (no worker runner yet)"
     return result
 
 

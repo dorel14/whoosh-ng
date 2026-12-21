@@ -5,11 +5,12 @@ enriching batch writer.
 No broker or worker lives here; stdlib only.
 
 Author: dorel14
-Version: 0.1.0
+Version: 0.2.0
 """
 
 from __future__ import annotations
 
+from whoosh_modern.enrichment.backup import enrichment_state_store
 from whoosh_modern.enrichment.dispatch import LocalDispatcher, NoOpDispatcher
 from whoosh_modern.enrichment.models import (
     EnrichmentDispatchResult,
@@ -23,6 +24,7 @@ from whoosh_modern.enrichment.models import (
     VectorRecord,
 )
 from whoosh_modern.enrichment.protocols import EnrichmentDispatcher, EnrichmentStore, VectorStore
+from whoosh_modern.enrichment.runner import EnrichmentRunner, embed_texts
 from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
 from whoosh_modern.enrichment.writer import EnrichingBatchWriter, content_hash
 
@@ -31,6 +33,7 @@ __all__ = [
     "EnrichmentDispatchResult",
     "EnrichmentDispatcher",
     "EnrichmentRequest",
+    "EnrichmentRunner",
     "EnrichmentStore",
     "EnrichmentTask",
     "IllegalTransitionError",
@@ -45,4 +48,6 @@ __all__ = [
     "VectorRecord",
     "VectorStore",
     "content_hash",
+    "embed_texts",
+    "enrichment_state_store",
 ]
