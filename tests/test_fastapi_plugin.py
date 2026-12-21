@@ -251,3 +251,68 @@ def test_search_covers_every_text_field():
     client = TestClient(create_app(ix))
     for q in ("alpha", "beta"):
         assert client.post("/api/v1/search", json={"q": q}).json()["total"] == 1
+
+
+def test_mount_serves_routes_under_prefix():
+    pytest.importorskip("fastapi")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from whoosh_fastapi import mount
+
+    app = FastAPI()
+    mount(app, _make_index())
+    client = TestClient(app)
+    assert client.get("/api/v1/health").status_code == 200
+    assert client.post("/api/v1/search", json={"q": "hello"}).status_code == 200
+    assert client.get("/api/v1/api/v1/health").status_code == 404
+
+
+
+def test_http_connection_auth_guards_http_and_websocket():
+    pytest.importorskip("fastapi")
+    from fastapi import HTTPException
+    from fastapi.requests import HTTPConnection
+    from starlette.websockets import WebSocketDisconnect
+
+    def key_auth(conn):
+        if conn.headers.get("x-key") != "secret":
+            raise HTTPException(status_code=401)
+
+    # Set at runtime: the string annotation of this module cannot see a local import.
+    key_auth.__annotations__ = {"conn": HTTPConnection, "return": None}
+    client = _client(autocomplete=_provider(), auth=key_auth)
+    ok = {"x-key": "secret"}
+    assert client.get("/api/v1/autocomplete?q=ma", headers=ok).status_code == 200
+    assert client.get("/api/v1/autocomplete?q=ma").status_code == 401
+    with client.websocket_connect("/api/v1/autocomplete/ws", headers=ok) as ws:
+        ws.send_json({"q": "mach"})
+        assert "suggestions" in ws.receive_json()
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/v1/autocomplete/ws"):
+        pass
+
+
+def test_blocking_routes_run_off_the_event_loop():
+    import asyncio
+
+    loops = []
+
+    class Provider:
+        def search(self, q, limit=10):
+            try:
+                loops.append(asyncio.get_running_loop())
+            except RuntimeError:
+                loops.append(None)  # worker thread: no event loop here
+            return []
+
+    client = _client(autocomplete=Provider())
+    assert client.get("/api/v1/autocomplete?q=ma").status_code == 200
+    assert client.get("/api/v1/suggest?q=helo").status_code == 200
+    assert loops == [None]
+
+
+def test_openapi_version_is_the_package_version():
+    pytest.importorskip("fastapi")
+    from whoosh import __version_string__
+
+    assert _client().get("/openapi.json").json()["info"]["version"] == __version_string__

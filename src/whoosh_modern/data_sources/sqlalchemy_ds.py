@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
 from typing import Any
 
 from whoosh.fields import TEXT, Schema
+from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.secrets import redact
 from whoosh_modern.data_sources.sql import (
@@ -599,16 +600,16 @@ class SQLAlchemySource:
         return await asyncio.to_thread(self.discover_schema)
 
     async def aiter_documents(self) -> AsyncIterator[Document]:
-        """Async document streaming via ``asyncio.to_thread``.
+        """Stream documents from a worker thread, a chunk at a time.
 
         Yields:
             Document dictionaries, one per non-deleted row.
         """
-        for doc in await asyncio.to_thread(list, self.iter_documents()):
+        async for doc in iter_in_thread(self.iter_documents()):
             yield doc
 
     async def astream_batches(self, batch_size: int = 1000) -> AsyncIterator[list[dict[str, Any]]]:
-        """Async batch streaming via ``asyncio.to_thread``.
+        """Stream batches from a worker thread, one batch at a time.
 
         Args:
             batch_size: Maximum number of rows per batch.
@@ -617,5 +618,5 @@ class SQLAlchemySource:
             Lists of document dictionaries, each list containing at
             most ``batch_size`` items.
         """
-        for batch in await asyncio.to_thread(list, self.stream_batches(batch_size)):
+        async for batch in iter_in_thread(self.stream_batches(batch_size), chunk_size=1):
             yield batch

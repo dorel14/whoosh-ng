@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
+from whoosh import __version_string__
 from whoosh.index import Index
 from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh_modern.linguistics.synonyms.manager import SynonymManager
@@ -95,7 +96,7 @@ try:
             finally:
                 searchers.close()
 
-        app = FastAPI(title="Whoosh-NG Admin", version="7.1.0", lifespan=lifespan)
+        app = FastAPI(title="Whoosh-NG Admin", version=__version_string__, lifespan=lifespan)
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
         # One manager per app so POSTed synonyms survive across requests.
@@ -112,7 +113,9 @@ try:
             return "<h1>Whoosh-NG Admin</h1>"
 
         @app.get(f"{prefix}/stats", dependencies=guard)
-        async def stats() -> dict[str, Any]:
+        # Plain def for routes that read the index: FastAPI runs them in its
+        # thread pool, so a slow read does not block the event loop.
+        def stats() -> dict[str, Any]:
             """Retrieve high-level index statistics.
 
             Returns:
@@ -127,7 +130,7 @@ try:
             }
 
         @app.get(f"{prefix}/explore", dependencies=guard)
-        async def explore() -> dict[str, Any]:
+        def explore() -> dict[str, Any]:
             """Browse documents in the index.
 
             Returns:
@@ -153,7 +156,7 @@ try:
             }
 
         @app.post(f"{prefix}/query", dependencies=guard)
-        async def query_playground(request: QueryRequest) -> dict[str, Any]:
+        def query_playground(request: QueryRequest) -> dict[str, Any]:
             """Execute a query against the index.
 
             Args:

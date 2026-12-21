@@ -44,7 +44,18 @@ To fall back to the standard unpickler, set `WHOOSH_NG_UNSAFE_PICKLE=1` (also `t
 
 `create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` and `mount(app, index, *, prefix, auth, max_limit, search_timeout)`:
 
-- `auth`: a FastAPI dependency applied to every route except the health check; raise `HTTPException` to reject.
+- `auth`: a FastAPI dependency applied to every route except the health check; raise `HTTPException` to reject. It also guards the autocomplete WebSocket: type its argument as `HTTPConnection`, not `Request`, or the WebSocket fails.
+
+```python
+from fastapi import HTTPException
+from fastapi.requests import HTTPConnection
+
+def require_key(conn: HTTPConnection) -> None:
+    if conn.headers.get("x-api-key") != API_KEY:
+        raise HTTPException(status_code=401)
+
+app = create_app(ix, auth=require_key)
+```
 - `max_limit`: a `limit` outside `1..max_limit` is rejected (HTTP 422).
 - `search_timeout`: seconds allowed per search (`None` disables it). On expiry the answer is HTTP 504 `search_timeout`.
 

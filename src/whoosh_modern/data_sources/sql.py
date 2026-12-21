@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
 from whoosh_modern.data_sources.secrets import redact
@@ -111,6 +112,24 @@ def _dbapi_dialect_name(connection: Any) -> str:
     """
     module = type(connection).__module__.lower()
     return "mysql" if any(m in module for m in ("mysql", "mariadb")) else ""
+
+
+def _paramstyle(connection: Any) -> str:
+    """Return the DB-API ``paramstyle`` of a connection's driver.
+
+    A SQLAlchemy ``raw_connection()`` is unwrapped to its driver connection.
+
+    Args:
+        connection: A DB-API connection.
+
+    Returns:
+        The driver module's ``paramstyle`` (``"qmark"`` when unknown).
+    """
+    import sys
+
+    conn = getattr(connection, "dbapi_connection", None) or connection
+    module = sys.modules.get(type(conn).__module__.split(".")[0])
+    return getattr(module, "paramstyle", "qmark")
 
 
 def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
@@ -719,14 +738,18 @@ class SQLSource:
 
         self._ensure_safe()
         cursor = self.connection.cursor()
-        placeholder = "?"
+        style = _paramstyle(self.connection)
         base = self.query.strip().rstrip(";")
+        if style in ("format", "pyformat"):
+            base = base.replace("%", "%%")  # a literal % would read as a placeholder
+        placeholder = {"qmark": "?", "numeric": ":1", "named": ":since"}.get(style, "%s")
+        params: Any = {"since": since} if style == "named" else (since,)
         column = quote_identifier(self.incremental_field, _dbapi_dialect_name(self.connection))
         query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > {placeholder}"
         if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
-            since = since.isoformat(" ")  # type: ignore[assignment]
-        cursor.execute(query, (since,))
+            params = (since.isoformat(" "),)
+        cursor.execute(query, params)
         columns = self._cursor_columns(cursor)
 
         for row in cursor:
@@ -742,7 +765,8 @@ class SQLSource:
         """
         self._ensure_safe()
         cursor = self.connection.cursor()
-        cursor.execute(f"SELECT COUNT(*) FROM ({self.query})")
+        base = self.query.strip().rstrip(";")
+        cursor.execute(f"SELECT COUNT(*) FROM ({base}) AS _whoosh_count")
         result = cursor.fetchone()
         return result[0] if result else 0
 
@@ -780,12 +804,12 @@ class SQLSource:
         return await asyncio.to_thread(self.discover_schema)
 
     async def aiter_documents(self) -> AsyncIterator[Document]:
-        """Async document streaming via ``asyncio.to_thread``.
+        """Stream documents from a worker thread, a chunk at a time.
 
         Yields:
             Document dictionaries, one per row in the result set.
         """
-        for doc in await asyncio.to_thread(list, self.iter_documents()):
+        async for doc in iter_in_thread(self.iter_documents()):
             yield doc
 
     def metadata(self) -> dict[str, Any]:
