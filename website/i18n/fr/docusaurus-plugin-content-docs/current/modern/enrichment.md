@@ -82,9 +82,9 @@ protocole `EnrichmentDispatcher`.
 
 ## Writer d'indexation enrichi
 
-`EnrichingBatchWriter` enveloppe `BatchIndexWriter` (même comportement, la
-recherche lexicale est disponible dès le commit) et enregistre les intentions
-de l'outbox. Aucun embedding n'est calculé dans le chemin d'écriture.
+`EnrichingBatchWriter` enveloppe `BatchIndexWriter` (mÃªme comportement, la
+recherche lexicale est disponible dÃ¨s le commit) et enregistre les intentions
+de l'outbox. Aucun embedding n'est calculÃ© dans le chemin d'Ã©criture.
 
 ```python
 from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
@@ -92,30 +92,31 @@ from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
 outbox = SqliteEnrichmentStore("enrichment.sqlite")
 with EnrichingBatchWriter(index, outbox, index_id="products", fields=["body"]) as w:
     w.add_batch(docs)          # intentions pending_commit, puis documents
-# commit -> reconcile -> jobs ready -> dispatcher (optionnel) notifié
+# commit -> reconcile -> jobs ready -> dispatcher (optionnel) notifiÃ©
 ```
 
-Le schéma doit déclarer un champ stocké `enr_hash` (`fields.STORED()`, nom
-réglable avec `hash_field`) : il contient le SHA-256 des champs à enrichir
-(`content_hash`) du texte réellement indexé, que `reconcile` compare. Les
-intentions sont écrites en une transaction par lot, avant les documents ;
-`apply_changes` n'enregistre que l'état final de chaque identifiant.
+Le schÃ©ma doit dÃ©clarer un champ stockÃ© `enr_hash` (`fields.STORED()`, nom
+rÃ©glable avec `hash_field`) : il contient le SHA-256 des champs Ã  enrichir
+(`content_hash`) du texte rÃ©ellement indexÃ©, que `reconcile` compare. Les
+intentions sont Ã©crites en une transaction par lot, avant les documents ;
+`apply_changes` n'enregistre que l'Ã©tat final de chaque identifiant.
 
-- **Commit** (`commit()`/`close()`) : réconciliation, puis notification du
+- **Commit** (`commit()`/`close()`) : rÃ©conciliation, puis notification du
   dispatcher pour les documents `ready`. Une erreur du dispatcher est
-  journalisée, jamais levée.
-- **Suppressions** : tombstone et génération de suppression écrits après le
-  commit. `delete_by_term`/`delete_by_query` ne sont pas proposés (ils ne
+  journalisÃ©e, jamais levÃ©e.
+- **Suppressions** : tombstone et gÃ©nÃ©ration de suppression Ã©crits aprÃ¨s le
+  commit. `delete_by_term`/`delete_by_query` ne sont pas proposÃ©s (ils ne
   nomment pas d'identifiants).
-- **Échec / `cancel()`** : rien n'est tombstoné ; les intentions restent
-  `pending_commit` et la prochaine réconciliation les supprime (document absent)
-  ou les écarte (hash différent). Rien ne devient `ready` sans commit.
-  `reconcile` traite toute l'outbox : une outbox par index.
+- **Ã‰chec / `cancel()`** : rien n'est tombstonÃ© ; les intentions restent
+  `pending_commit` et la prochaine rÃ©conciliation les supprime (document absent)
+  ou les Ã©carte (hash diffÃ©rent). Rien ne devient `ready` sans commit.
+  Le writer ne rÃ©concilie que les entrÃ©es de son propre `index_id` : plusieurs
+  index peuvent partager une mÃªme outbox.
 
 `SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
-permet aux synchronisations de datasets de l'utiliser ; le défaut est inchangé.
+permet aux synchronisations de datasets de l'utiliser ; le dÃ©faut est inchangÃ©.
 
 `benchmark/enrichment_bench.py` compare lexical seul (A), embedding synchrone
-avec un faux fournisseur (B) et outbox sans worker (C) ; le scénario D (workers
-saturés) attend les workers d'ENR-2. Au moins 3 passages, médiane et
+avec un faux fournisseur (B) et outbox sans worker (C) ; le scÃ©nario D (workers
+saturÃ©s) attend les workers d'ENR-2. Au moins 3 passages, mÃ©diane et
 dispersion, sortie JSON.

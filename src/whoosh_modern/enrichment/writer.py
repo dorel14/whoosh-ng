@@ -207,7 +207,9 @@ class EnrichingBatchWriter:
         self._deletes.clear()
         jobs, self._jobs = self._jobs, []
         with self._index.searcher() as searcher:
-            self._store.reconcile(lambda i, d: self._stored_hash(searcher, i, d))
+            self._store.reconcile(
+                lambda i, d: self._stored_hash(searcher, i, d), index_id=self._index_id
+            )
         if self._dispatcher is None:
             return
         by_kind: dict[str, list[str]] = {}

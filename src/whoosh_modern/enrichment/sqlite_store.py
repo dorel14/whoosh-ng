@@ -238,12 +238,17 @@ class SqliteEnrichmentStore(_SqliteBase):
                 ids.append(self._enqueue(con, key, digest).job_id)
         return ids
 
-    def reconcile(self, indexed_hash: Callable[[str, str], str | None]) -> dict[str, int]:
+    def reconcile(
+        self, indexed_hash: Callable[[str, str], str | None], index_id: str | None = None
+    ) -> dict[str, int]:
         """Resolve every ``PENDING_COMMIT`` entry against the index.
 
         Args:
             indexed_hash: ``(index_id, doc_id) -> content_hash`` of the content
                 actually indexed, or None when the document is absent.
+            index_id: Only resolve the entries of this index (None: all). A
+                writer must pass its own id, or it would drop the pending
+                entries of other indexes sharing the outbox.
 
         Returns:
             Counts under ``dropped`` (document absent: the entry is deleted),
@@ -253,8 +258,9 @@ class SqliteEnrichmentStore(_SqliteBase):
         counts = {"dropped": 0, "ready": 0, "discarded": 0}
         with self._tx() as con:
             rows = con.execute(
-                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=?",
-                (JobStatus.PENDING_COMMIT.value,),
+                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=?"
+                + ("" if index_id is None else " AND index_id=?"),
+                (JobStatus.PENDING_COMMIT.value, *(() if index_id is None else (index_id,))),
             ).fetchall()
             for task in map(_task, rows):
                 found = indexed_hash(task.key.index_id, task.key.doc_id)

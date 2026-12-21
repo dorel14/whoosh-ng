@@ -108,7 +108,8 @@ documents; `apply_changes` records only the final state of each id.
 - **Failure / `cancel()`**: nothing is tombstoned; the intents stay
   `pending_commit` and the next reconcile drops them (document absent) or
   discards them (hash differs). Nothing becomes `ready` without a commit.
-  `reconcile` resolves the whole outbox: share one outbox per index.
+  The writer reconciles only the entries of its own `index_id`, so several
+  indexes can share one outbox.
 
 `SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
 lets dataset syncs use it; the default is unchanged.

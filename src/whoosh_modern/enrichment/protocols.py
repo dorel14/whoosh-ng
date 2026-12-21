@@ -38,8 +38,10 @@ class EnrichmentStore(Protocol):
         """Record a job as ``PENDING_COMMIT``; an existing key returns the existing task."""
         ...
 
-    def reconcile(self, indexed_hash: Callable[[str, str], str | None]) -> dict[str, int]:
-        """Resolve ``PENDING_COMMIT`` entries against the index (see the store docs)."""
+    def reconcile(
+        self, indexed_hash: Callable[[str, str], str | None], index_id: str | None = None
+    ) -> dict[str, int]:
+        """Resolve ``PENDING_COMMIT`` entries (of ``index_id``) against the index."""
         ...
 
     def record_delete(self, index_id: str, doc_id: str) -> int:
