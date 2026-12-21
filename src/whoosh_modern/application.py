@@ -552,21 +552,21 @@ class SearchApplication:
             # a provider error leaves them to be replayed by the next call.
             applied, batch, last = 0, [], self._vector_seq
 
-            def flush() -> None:
+            def flush(upto: int) -> None:
                 nonlocal batch
                 if batch:
                     provider.add(batch)
                     self._refreshed_ids.update(doc_id for doc_id, _ in batch)
                     batch = []
-                self._vector_seq = last
+                self._vector_seq = upto
 
             for rec in store.iter_changes(self._vector_seq):
-                last = rec.seq
+                prev, last = last, rec.seq
                 if rec.index_id != self._enrichment_index_id or rec.kind != "dense":
                     continue
                 applied += 1
                 if rec.vector is None:
-                    flush()
+                    flush(prev)  # the delete itself is not applied yet
                     provider.remove([rec.doc_id])
                     self._refreshed_ids.discard(rec.doc_id)
                     self._vector_seq = last
@@ -576,8 +576,8 @@ class SearchApplication:
                     self._refreshed_ids.discard(rec.doc_id)
                 batch.append((rec.doc_id, rec.vector))
                 if len(batch) >= _VECTOR_LOAD_BATCH:
-                    flush()
-            flush()
+                    flush(last)
+            flush(last)
         return applied
 
     def _start_periodic_refresh(self) -> None:

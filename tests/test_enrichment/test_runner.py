@@ -261,6 +261,29 @@ def test_provider_error_keeps_events_for_next_refresh(
     assert env.ids([1, 0, 0, 0]) == ["a"]
 
 
+def test_provider_error_on_delete_keeps_the_delete(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with env.writer() as w:
+        w.add_document(id="a", body="alpha")
+    env.runner().run_until_idle()
+    env.app.refresh_vectors()
+    with env.writer() as w:
+        w.delete_document("a")
+    env.runner().run_until_idle()
+    real = env.provider.remove
+
+    def boom(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(env.provider, "remove", boom)
+    with pytest.raises(RuntimeError):
+        env.app.refresh_vectors()
+    monkeypatch.setattr(env.provider, "remove", real)
+    assert env.app.refresh_vectors() == 1  # the delete is replayed
+    assert env.ids([1, 0, 0, 0]) == []
+
+
 def test_second_instance_has_own_watermark(env: Env, tmp_path: Path) -> None:
     with env.writer() as w:
         w.add_document(id="a", body="alpha")
