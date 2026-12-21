@@ -154,7 +154,19 @@ Never restore an archive you did not make, or whose HMAC you cannot check: the T
 python benchmark/bench_backup.py 2000
 ```
 
-Prints JSON: full backup, incremental backup after a small commit, snapshot (write-lock) time, verify and restore. Results on large indexes: pending.
+Prints JSON: full backup, incremental backup after a small commit, snapshot (write-lock) time, verify and restore.
+
+Results (2026-12-22, idle machine, 3 runs, 50,000 small synthetic documents: an `id` and a one-line `body`; snapshots use hard links). Median [min-max], seconds:
+
+| Step | Time |
+|---|---|
+| Full backup | 0.1085 [0.1011-0.1152] |
+| Incremental backup | 0.0492 [0.0423-0.0516] |
+| Snapshot (upper bound of the write-lock hold) | 0.0088 [0.0081-0.0101] |
+| Verify | 0.0291 [0.0278-0.0295] |
+| Restore | 0.0324 [0.0313-0.0357] |
+
+Raw data: `benchmark/results/bench_backup_2026-12-22.json`. Documents this small make the index small; larger documents will take longer.
 
 ## Errors
 

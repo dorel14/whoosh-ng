@@ -154,7 +154,19 @@ Ne restaurez jamais une archive que vous n'avez pas créée, ou dont vous ne pou
 python benchmark/bench_backup.py 2000
 ```
 
-Affiche du JSON : sauvegarde complète, sauvegarde incrémentale après un petit commit, durée du snapshot (verrou d'écriture), vérification et restauration. Résultats sur gros index : en attente.
+Affiche du JSON : sauvegarde complète, sauvegarde incrémentale après un petit commit, durée du snapshot (verrou d'écriture), vérification et restauration.
+
+Résultats (22/12/2026, machine au repos, 3 passes, 50 000 petits documents synthétiques : un `id` et un `body` d'une ligne ; les snapshots utilisent des liens physiques). Médiane [min-max], en secondes :
+
+| Étape | Durée |
+|---|---|
+| Sauvegarde complète | 0,1085 [0,1011-0,1152] |
+| Sauvegarde incrémentale | 0,0492 [0,0423-0,0516] |
+| Snapshot (borne haute de la tenue du verrou d'écriture) | 0,0088 [0,0081-0,0101] |
+| Vérification | 0,0291 [0,0278-0,0295] |
+| Restauration | 0,0324 [0,0313-0,0357] |
+
+Données brutes : `benchmark/results/bench_backup_2026-12-22.json`. Des documents aussi petits donnent un index petit ; des documents plus gros prendront plus de temps.
 
 ## Erreurs
 
