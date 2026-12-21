@@ -71,7 +71,7 @@ class VectorStore(Protocol):
         ...
 
     def delete(self, index_id: str, doc_id: str, kind: str, generation: int) -> int:
-        """Write a tombstone event and return its ``seq``."""
+        """Write a tombstone event and return its ``seq`` (0 if a newer generation refuses it)."""
         ...
 
     def current_seq(self) -> int:

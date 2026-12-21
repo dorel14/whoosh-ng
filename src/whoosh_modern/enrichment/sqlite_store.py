@@ -421,8 +421,19 @@ class SqliteVectorStore(_SqliteBase):
         return bool(row and row[0])
 
     def delete(self, index_id: str, doc_id: str, kind: str, generation: int) -> int:
-        """Replace the vector by a tombstone of ``generation``; return the event ``seq``."""
+        """Replace the vector by a tombstone of ``generation``.
+
+        Returns:
+            The event ``seq``, or 0 when a newer generation refuses the delete
+            (stale worker).
+        """
         with self._tx() as con:
+            row = con.execute(
+                "SELECT generation FROM vector_records WHERE index_id=? AND doc_id=? AND kind=?",
+                (index_id, doc_id, kind),
+            ).fetchone()
+            if row and row[0] > generation:
+                return 0
             seq = self._next_seq(con)
             con.execute(
                 "INSERT OR REPLACE INTO vector_records "

@@ -215,6 +215,8 @@ def test_vector_stale_and_resurrection(vectors: SqliteVectorStore) -> None:
     assert not vectors.put("i", "a", "dense", 2, "m", [3.0, 3.0])  # late result after delete
     assert vectors.put("i", "a", "dense", 3, "m", [4.0, 4.0])  # re-added document
     assert vectors.get("i", "a", "dense").vector == (4.0, 4.0)
+    assert vectors.delete("i", "a", "dense", 2) == 0  # stale delete refused
+    assert vectors.get("i", "a", "dense").vector == (4.0, 4.0)
     assert vectors.get("i", "zz", "dense") is None
 
 
