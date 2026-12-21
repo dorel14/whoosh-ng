@@ -87,7 +87,11 @@ def _req(data: dict[str, Any], key: str, kind: type, where: str) -> Any:
     if key not in data:
         raise ManifestError(f"{where}: missing required field {key!r}")
     value = data[key]
-    if not isinstance(value, kind) or (kind is str and not value.strip()):
+    if (
+        not isinstance(value, kind)
+        or (kind is int and isinstance(value, bool))
+        or (kind is str and not value.strip())
+    ):
         raise ManifestError(f"{where}.{key}: expected a non-empty {kind.__name__}, got {value!r}")
     return value
 

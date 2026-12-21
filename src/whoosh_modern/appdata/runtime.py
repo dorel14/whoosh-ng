@@ -97,6 +97,8 @@ def sample_documents(
     """
 
     def key(item: tuple[int, dict[str, Any]]) -> bytes:
+        if id_field not in item[1]:
+            raise ValueError(f"document #{item[0]} has no id field {id_field!r}")
         return hashlib.sha256(f"{seed}:{item[1][id_field]}".encode()).digest()
 
     picked = heapq.nsmallest(size, enumerate(docs), key=key)
@@ -143,6 +145,8 @@ def import_dataset(
     source, _ = _documents(manifest, Path(cache_dir))
     schema = source.discover_schema()
     # The id must be a stored term so search hits can be matched to qrels.
+    if manifest.id_field not in schema:
+        raise ValueError(f"id field {manifest.id_field!r} not found in the dataset documents")
     schema.remove(manifest.id_field)
     schema.add(manifest.id_field, ID(stored=True, unique=True))
     sample = sample_documents(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -79,6 +80,7 @@ def test_load_manifest(dataset: tuple[Path, dict]) -> None:
         (lambda d: d.update(queries="nope.tsv"), "not listed"),
         (lambda d: d.pop("date"), "date"),
         (lambda d: d.update(files=[]), "at least one"),
+        (lambda d: d["sampling"].update(seed=True), "seed"),
     ],
 )
 def test_manifest_errors(dataset: tuple[Path, dict], mutate, message: str) -> None:
@@ -147,7 +149,7 @@ def test_import_and_report(dataset: tuple[Path, dict], tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="unknown tier"):
         import_dataset(m, "huge", tmp_path / "c", make)
     # Full tier keeps d3 so the report can find it.
-    big = type(m)(**{**m.__dict__, "sampling": type(m.sampling)(7, {"all": N})})
+    big = dataclasses.replace(m, sampling=dataclasses.replace(m.sampling, seed=7, tiers={"all": N}))
     assert import_dataset(big, "all", tmp_path / "c", make) == N
     with holder["ix"].searcher() as s:
         parser = QueryParser("body", holder["ix"].schema, group=OrGroup)
@@ -159,6 +161,11 @@ def test_import_and_report(dataset: tuple[Path, dict], tmp_path: Path) -> None:
 
 def test_report_requires_queries(dataset: tuple[Path, dict], tmp_path: Path) -> None:
     m = load_manifest(dataset[0])
-    bare = type(m)(**{**m.__dict__, "queries": "", "qrels": ""})
+    bare = dataclasses.replace(m, queries="", qrels="")
     with pytest.raises(ValueError, match="no queries"):
         evaluate_dataset(bare, tmp_path, lambda q: [])
+
+
+def test_sampling_requires_the_id_field() -> None:
+    with pytest.raises(ValueError, match="no id field 'id'"):
+        sample_documents([{"id": "a"}, {"title": "x"}], "id", 1, seed=1)
