@@ -216,6 +216,61 @@ def test_incremental_field_excluded_from_schema(conn):
         list(s.iter_changes(datetime(2024, 1, 1)))
 
 
+class _PyformatConn:
+    """sqlite3 connection posing as a ``pyformat`` driver (psycopg, pymysql)."""
+
+    __module__ = "fake_pyformat_driver"
+
+    def __init__(self, inner):
+        self.inner = inner
+        self.queries = []
+
+    def cursor(self):
+        conn = self
+
+        class _Cursor:
+            def __init__(self):
+                self._c = conn.inner.cursor()
+
+            def execute(self, query, params=()):
+                conn.queries.append(query)
+                assert "?" not in query, "qmark sent to a pyformat driver"
+                return self._c.execute(query.replace("%s", "?").replace("%%", "%"), params)
+
+            def __getattr__(self, name):
+                return getattr(self._c, name)
+
+            def __iter__(self):
+                return iter(self._c)
+
+        return _Cursor()
+
+
+def test_iter_changes_uses_driver_paramstyle(conn, monkeypatch):
+    import sys
+    import types
+
+    driver = types.ModuleType("fake_pyformat_driver")
+    driver.paramstyle = "pyformat"  # pyright: ignore[reportAttributeAccessIssue]
+    monkeypatch.setitem(sys.modules, "fake_pyformat_driver", driver)
+    fake = _PyformatConn(conn)
+    src = SQLSource(fake, "SELECT * FROM t WHERE title LIKE 't%'", incremental_field="updated")
+    ids = [d["id"] for d in src.iter_changes(20)]  # pyright: ignore[reportArgumentType]
+    assert ids == [3, 4]
+    assert "%s" in fake.queries[-1]
+    assert "LIKE 't%%'" in fake.queries[-1]
+
+
+def test_document_count_aliases_subquery(conn):
+    src = SQLSource(conn, "SELECT * FROM t;")
+    assert src.document_count() == 4
+    # PostgreSQL and MySQL reject a FROM subquery without an alias.
+    cursor = MagicMock()
+    cursor.fetchone.return_value = (4,)
+    SQLSource(MagicMock(cursor=MagicMock(return_value=cursor)), "SELECT * FROM t").document_count()
+    assert "AS _whoosh_count" in cursor.execute.call_args[0][0]
+
+
 def test_aiter_documents_streams_in_chunks(conn, monkeypatch):
     from whoosh_modern.data_sources import _async_bridge
 
