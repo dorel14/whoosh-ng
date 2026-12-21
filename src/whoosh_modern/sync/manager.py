@@ -97,6 +97,9 @@ class SyncManager:
         checkpoints: Checkpoint store (key = dataset name).
         registry: Connector registry; the default one if omitted.
         batch_size: Changes applied per ``apply_changes`` call.
+        writer_factory: ``(index, id_field) -> writer`` replacing ``BatchIndexWriter``
+            (for example an ``EnrichingBatchWriter``); the writer needs
+            ``apply_changes``, ``close`` and ``cancel``.
     """
 
     def __init__(
@@ -108,6 +111,7 @@ class SyncManager:
         *,
         registry: ConnectorRegistry | None = None,
         batch_size: int = 1000,
+        writer_factory: Callable[[Index, str], Any] | None = None,
     ) -> None:
         if batch_size < 1:
             raise ValueError("batch_size must be >= 1")
@@ -117,6 +121,7 @@ class SyncManager:
         self.checkpoints = checkpoints
         self._registry = registry
         self._batch_size = batch_size
+        self._writer_factory = writer_factory
         self._running: set[str] = set()
         self._guard = threading.Lock()
 
@@ -219,7 +224,11 @@ class SyncManager:
         index = self._index(ds) if callable(self._index) else self._index
         mapper = DocumentMapper(ds.mapping, ds.id_field)
         since = self.checkpoints.load(ds.name) if run.mode is SyncMode.INCREMENTAL else None
-        writer = BatchIndexWriter(index, unique_field=ds.id_field)
+        writer = (
+            self._writer_factory(index, ds.id_field)
+            if self._writer_factory
+            else BatchIndexWriter(index, unique_field=ds.id_field)
+        )
         try:
             batch: list[IndexChange] = []
             for event in self._events(source, run.mode, since):
@@ -250,7 +259,7 @@ class SyncManager:
 
     @staticmethod
     def _apply(
-        writer: BatchIndexWriter,
+        writer: Any,
         index: Index,
         ds: Dataset,
         batch: list[IndexChange],

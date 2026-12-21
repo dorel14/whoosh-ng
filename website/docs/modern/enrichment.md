@@ -9,7 +9,7 @@ sidebar_position: 62
 
 > **Preview: core stores only, pipeline in later sprints.** This page covers the
 > job model, the SQLite outbox, the vector side store and the dispatchers. No
-> worker, broker or writer integration exists yet.
+> worker or broker exists yet.
 
 Enrichment (dense or sparse embeddings, classification...) is slow. The goal is
 that a document is searchable as soon as it is indexed, and enriched later by
@@ -79,3 +79,42 @@ in the caller's task (deterministic, for tests). Both implement the
 `EmbeddingProvider.embed_batch(texts)` is additive; the default loops over
 `embed`. For providers that only define `embed`, use
 `whoosh_modern.embeddings.protocol.embed_batch(provider, texts)`.
+
+## Enriching batch writer
+
+`EnrichingBatchWriter` wraps `BatchIndexWriter` (same behaviour, lexical search
+is available right after the commit) and records the outbox intents. No
+embedding is computed in the write path.
+
+```python
+from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+with EnrichingBatchWriter(index, outbox, index_id="products", fields=["body"]) as w:
+    w.add_batch(docs)          # intents written as pending_commit, then documents
+# commit -> reconcile -> ready jobs -> dispatcher (optional) notified
+```
+
+The schema must declare a stored field `enr_hash` (`fields.STORED()`, name
+configurable with `hash_field`): it holds the SHA-256 of the enrichment fields
+(`content_hash`) of the text actually indexed, which is what `reconcile`
+compares. Intents are written in one transaction per batch, before the
+documents; `apply_changes` records only the final state of each id.
+
+- **Commit** (`commit()`/`close()`): reconcile, then notify the dispatcher of the
+  `ready` documents. A dispatcher error is logged, never raised.
+- **Deletes**: tombstone and deletion generation are written after the commit.
+  `delete_by_term`/`delete_by_query` are not offered (they name no ids).
+- **Failure / `cancel()`**: nothing is tombstoned; the intents stay
+  `pending_commit` and the next reconcile drops them (document absent) or
+  discards them (hash differs). Nothing becomes `ready` without a commit.
+  The writer reconciles only the entries of its own `index_id`, so several
+  indexes can share one outbox.
+
+`SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
+lets dataset syncs use it; the default is unchanged.
+
+`benchmark/enrichment_bench.py` compares lexical only (A), synchronous
+embedding with a fake provider (B) and outbox without worker (C); scenario D
+(saturated workers) waits for the ENR-2 workers. At least 3 runs, median and
+spread, JSON output.

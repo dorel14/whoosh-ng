@@ -1,6 +1,7 @@
 """Asynchronous enrichment, core stores (preview).
 
-Job vocabulary, the SQLite outbox and vector side store, and the dispatchers.
+Job vocabulary, the SQLite outbox and vector side store, the dispatchers and the
+enriching batch writer.
 No broker or worker lives here; stdlib only.
 
 Author: dorel14
@@ -23,8 +24,10 @@ from whoosh_modern.enrichment.models import (
 )
 from whoosh_modern.enrichment.protocols import EnrichmentDispatcher, EnrichmentStore, VectorStore
 from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
+from whoosh_modern.enrichment.writer import EnrichingBatchWriter, content_hash
 
 __all__ = [
+    "EnrichingBatchWriter",
     "EnrichmentDispatchResult",
     "EnrichmentDispatcher",
     "EnrichmentRequest",
@@ -41,4 +44,5 @@ __all__ = [
     "SqliteVectorStore",
     "VectorRecord",
     "VectorStore",
+    "content_hash",
 ]

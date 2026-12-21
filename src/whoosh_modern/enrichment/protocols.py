@@ -24,12 +24,24 @@ __all__ = ["EnrichmentDispatcher", "EnrichmentStore", "VectorStore"]
 class EnrichmentStore(Protocol):
     """Durable outbox of enrichment jobs."""
 
+    def enqueue_next(
+        self,
+        index_id: str,
+        entries: Sequence[tuple[str, str, str]],
+        model_revision: str = "",
+        profile_version: str = "",
+    ) -> list[int]:
+        """Enqueue ``(doc_id, kind, content_hash)`` entries at their next generation."""
+        ...
+
     def enqueue(self, key: JobIdempotencyKey, content_hash: str) -> EnrichmentTask:
         """Record a job as ``PENDING_COMMIT``; an existing key returns the existing task."""
         ...
 
-    def reconcile(self, indexed_hash: Callable[[str, str], str | None]) -> dict[str, int]:
-        """Resolve ``PENDING_COMMIT`` entries against the index (see the store docs)."""
+    def reconcile(
+        self, indexed_hash: Callable[[str, str], str | None], index_id: str | None = None
+    ) -> dict[str, int]:
+        """Resolve ``PENDING_COMMIT`` entries (of ``index_id``) against the index."""
         ...
 
     def record_delete(self, index_id: str, doc_id: str) -> int:

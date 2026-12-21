@@ -180,36 +180,75 @@ class SqliteEnrichmentStore(_SqliteBase):
         ).fetchone()
         return row[0] if row else 0
 
-    def enqueue(self, key: JobIdempotencyKey, content_hash: str) -> EnrichmentTask:
-        """Record a job as ``PENDING_COMMIT``; an existing key returns the existing task."""
+    def _enqueue(
+        self, con: sqlite3.Connection, key: JobIdempotencyKey, content_hash: str
+    ) -> EnrichmentTask:
+        row = con.execute(
+            f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE idem_key=?", (str(key),)
+        ).fetchone()
+        if row:
+            return _task(row)
         now = self._clock()
-        with self._tx() as con:
-            row = con.execute(
-                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE idem_key=?", (str(key),)
-            ).fetchone()
-            if row:
-                return _task(row)
-            cur = con.execute(
-                "INSERT INTO enrichment_tasks (idem_key, index_id, doc_id, kind, generation, "
-                "model_revision, profile_version, content_hash, deletion_generation, status, "
-                "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (
-                    str(key), key.index_id, key.doc_id, key.kind, key.generation,
-                    key.model_revision, key.profile_version, content_hash,
-                    self._dgen(con, key.index_id, key.doc_id),
-                    JobStatus.PENDING_COMMIT.value, now, now,
-                ),
-            )  # fmt: skip
-            task = self._fetch(con, cur.lastrowid or 0)
+        cur = con.execute(
+            "INSERT INTO enrichment_tasks (idem_key, index_id, doc_id, kind, generation, "
+            "model_revision, profile_version, content_hash, deletion_generation, status, "
+            "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                str(key), key.index_id, key.doc_id, key.kind, key.generation,
+                key.model_revision, key.profile_version, content_hash,
+                self._dgen(con, key.index_id, key.doc_id),
+                JobStatus.PENDING_COMMIT.value, now, now,
+            ),
+        )  # fmt: skip
+        task = self._fetch(con, cur.lastrowid or 0)
         assert task is not None
         return task
 
-    def reconcile(self, indexed_hash: Callable[[str, str], str | None]) -> dict[str, int]:
+    def enqueue(self, key: JobIdempotencyKey, content_hash: str) -> EnrichmentTask:
+        """Record a job as ``PENDING_COMMIT``; an existing key returns the existing task."""
+        with self._tx() as con:
+            return self._enqueue(con, key, content_hash)
+
+    def enqueue_next(
+        self,
+        index_id: str,
+        entries: Sequence[tuple[str, str, str]],
+        model_revision: str = "",
+        profile_version: str = "",
+    ) -> list[int]:
+        """Enqueue ``(doc_id, kind, content_hash)`` entries in one transaction.
+
+        Each entry takes the next generation of its document and kind (1 for
+        the first), so a document repeated in ``entries`` gets increasing ones.
+
+        Returns:
+            The job ids, in order.
+        """
+        ids: list[int] = []
+        with self._tx() as con:
+            for doc_id, kind, digest in entries:
+                row = con.execute(
+                    "SELECT MAX(generation) FROM enrichment_tasks "
+                    "WHERE index_id=? AND doc_id=? AND kind=?",
+                    (index_id, doc_id, kind),
+                ).fetchone()
+                key = JobIdempotencyKey(
+                    index_id, doc_id, (row[0] or 0) + 1, kind, model_revision, profile_version
+                )
+                ids.append(self._enqueue(con, key, digest).job_id)
+        return ids
+
+    def reconcile(
+        self, indexed_hash: Callable[[str, str], str | None], index_id: str | None = None
+    ) -> dict[str, int]:
         """Resolve every ``PENDING_COMMIT`` entry against the index.
 
         Args:
             indexed_hash: ``(index_id, doc_id) -> content_hash`` of the content
                 actually indexed, or None when the document is absent.
+            index_id: Only resolve the entries of this index (None: all). A
+                writer must pass its own id, or it would drop the pending
+                entries of other indexes sharing the outbox.
 
         Returns:
             Counts under ``dropped`` (document absent: the entry is deleted),
@@ -219,8 +258,9 @@ class SqliteEnrichmentStore(_SqliteBase):
         counts = {"dropped": 0, "ready": 0, "discarded": 0}
         with self._tx() as con:
             rows = con.execute(
-                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=?",
-                (JobStatus.PENDING_COMMIT.value,),
+                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=?"
+                + ("" if index_id is None else " AND index_id=?"),
+                (JobStatus.PENDING_COMMIT.value, *(() if index_id is None else (index_id,))),
             ).fetchall()
             for task in map(_task, rows):
                 found = indexed_hash(task.key.index_id, task.key.doc_id)
