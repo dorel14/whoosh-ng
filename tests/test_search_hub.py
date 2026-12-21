@@ -136,3 +136,31 @@ def test_auto_discover_skips_an_index_that_fails_to_open(
     monkeypatch.setattr(whoosh.index, "open_dir", open_dir)
     assert SearchHub().auto_discover(tmp_path) == ["alpha"]
     assert "broken" in caplog.text
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_search_reuses_searchers_between_calls(monkeypatch, parallel):
+    a = _index([("1", "alpha beta")])
+    b = _index([("2", "alpha gamma")])
+    opened: list[str] = []
+    for name, ix in (("a", a), ("b", b)):
+        original = ix.searcher
+
+        def counting(*args, _name=name, _original=original, **kwargs):
+            opened.append(_name)
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(ix, "searcher", counting)
+    hub = SearchHub()
+    hub.register("a", a)
+    hub.register("b", b)
+    for _ in range(5):
+        assert len(hub.search("alpha", parallel=parallel).hits) == 2
+    # One searcher per index and thread, not one per search (that would be 10).
+    if parallel:
+        assert len(opened) < 10
+    else:
+        assert sorted(opened) == ["a", "b"]
+    hub.close()
+    assert len(hub.search("alpha", parallel=parallel).hits) == 2  # usable after close
+    hub.close()

@@ -25,7 +25,8 @@ document of the indexes that have that field.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Executor, ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -166,12 +167,23 @@ class MultiIndexSearcher:
       alike.
     """
 
-    def __init__(self, targets: Mapping[str, Any], rrf_k: int = 60) -> None:
+    def __init__(
+        self,
+        targets: Mapping[str, Any],
+        rrf_k: int = 60,
+        *,
+        searchers: Mapping[str, Any] | None = None,
+        executor: Executor | None = None,
+    ) -> None:
         """Create the searcher.
 
         Args:
             targets: Index name -> Whoosh ``Index`` or ``SearchApplication``.
             rrf_k: The ``k`` constant of Reciprocal Rank Fusion.
+            searchers: Index name -> ``ThreadLocalSearchers`` to reuse; an
+                index without one opens a searcher per search.
+            executor: Thread pool for ``parallel`` searches, kept open; a
+                pool is made per search without it.
 
         Raises:
             ValueError: If ``targets`` is empty or ``rrf_k`` is not positive.
@@ -182,6 +194,8 @@ class MultiIndexSearcher:
             raise ValueError(f"rrf_k must be positive, got {rrf_k}")
         self.targets = dict(targets)
         self.rrf_k = rrf_k
+        self._searchers = dict(searchers or {})
+        self._executor = executor
 
     def search(
         self,
@@ -250,13 +264,25 @@ class MultiIndexSearcher:
 
         def run(name: str) -> _IndexHits:
             return _search_one(
-                name, self.targets[name], query, take, fields.get(name), explain, facet_names
+                name,
+                self.targets[name],
+                query,
+                take,
+                fields.get(name),
+                explain,
+                facet_names,
+                self._searchers.get(name),
             )
 
         results = MultiResults(fusion=fusion)
         collected: list[_IndexHits] = []
         if parallel and len(names) > 1:
-            with ThreadPoolExecutor(max_workers=len(names)) as pool:
+            pool_cm: Any = (
+                nullcontext(self._executor)
+                if self._executor is not None
+                else ThreadPoolExecutor(max_workers=len(names))
+            )
+            with pool_cm as pool:
                 futures = {name: pool.submit(run, name) for name in names}
                 outcomes = [(name, futures[name]) for name in names]
                 for name, future in outcomes:
@@ -331,6 +357,7 @@ def _search_one(
     fields: Sequence[str] | None,
     explain: bool = False,
     facets: Sequence[str] = (),
+    searchers: Any = None,
 ) -> _IndexHits:
     """Search one target and copy its hits.
 
@@ -343,6 +370,8 @@ def _search_one(
         explain: Explain each hit's score.
         facets: Fields to count values of; those missing from the schema
             are skipped.
+        searchers: ``ThreadLocalSearchers`` of an ``Index`` target to reuse
+            instead of opening a searcher.
 
     Returns:
         The index's hits, match count and facet counts.
@@ -359,7 +388,8 @@ def _search_one(
     if hasattr(target, "searcher") and hasattr(target, "schema"):
         q = parse_query(query, target.schema, fields)
         kwargs = _facet_kwargs(target.schema, facets)
-        with target.searcher() as searcher:
+        opened: Any = nullcontext(searchers.get()) if searchers is not None else target.searcher()
+        with opened as searcher:
             results = searcher.search(q, limit=limit, **kwargs)
             return _copy_hits(name, results, q, explain, kwargs, limit)
     raise TypeError(f"index {name!r}: expected an Index or a SearchApplication, got {target!r}")
