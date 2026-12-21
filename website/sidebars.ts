@@ -60,6 +60,7 @@ const sidebars: SidebarsConfig = {
           'modern/modern-indexing',
           'modern/data-sources-async',
           'modern/data-source-manager',
+          'modern/app-datasets',
           'modern/csv-source',
           'modern/provider-integration',
           'modern/configuration-engine',
