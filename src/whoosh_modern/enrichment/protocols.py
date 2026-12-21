@@ -24,6 +24,16 @@ __all__ = ["EnrichmentDispatcher", "EnrichmentStore", "VectorStore"]
 class EnrichmentStore(Protocol):
     """Durable outbox of enrichment jobs."""
 
+    def enqueue_next(
+        self,
+        index_id: str,
+        entries: Sequence[tuple[str, str, str]],
+        model_revision: str = "",
+        profile_version: str = "",
+    ) -> list[int]:
+        """Enqueue ``(doc_id, kind, content_hash)`` entries at their next generation."""
+        ...
+
     def enqueue(self, key: JobIdempotencyKey, content_hash: str) -> EnrichmentTask:
         """Record a job as ``PENDING_COMMIT``; an existing key returns the existing task."""
         ...
