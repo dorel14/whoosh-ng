@@ -175,6 +175,7 @@ whoosh_observability = "whoosh_modern.api_plugins:ObservabilityPlugin"
 whoosh_admin = "whoosh_modern.api_plugins:AdminPlugin"
 
 [project.scripts]
+whoosh-ng-backup = "whoosh_modern.backup.cli:main"
 whoosh-ng-models = "whoosh_modern.embeddings.cli:main"
 whoosh-ng-upgrade-index = "whoosh.upgrade:main"
 

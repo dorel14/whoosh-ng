@@ -118,6 +118,44 @@ backup_index(ix, dest)
 
 Les écritures passent par un fichier temporaire et ne sont envoyées (multipart) que si le bloc réussit : une sauvegarde en échec ne laisse ni objet ni manifeste. Les objets sont adressés par contenu : une sauvegarde incrémentale n'envoie que les nouveaux fichiers. `lock()` est un objet `.lock` au mieux, créé par écriture conditionnelle (`IfNoneMatch="*"`), périmé après 60 s et non renouvelé ; il exige un stockage gérant les écritures conditionnelles (AWS S3, MinIO récent).
 
+## Ligne de commande
+
+`whoosh-ng-backup` (bibliothèque standard uniquement) enveloppe les fonctions ci-dessus. `<dest>` est un répertoire ou une URI `s3://bucket/prefix`.
+
+```bash
+whoosh-ng-backup create indexdir /backups
+whoosh-ng-backup list /backups
+whoosh-ng-backup verify <backup_id> /backups
+whoosh-ng-backup restore <backup_id> /backups indexdir-restored
+whoosh-ng-backup prune /backups --keep-last 7 --keep-daily 30 --keep-weekly 8
+```
+
+Pour signer et vérifier les archives, nommez une variable d'environnement avec `--hmac-key-env VAR` (avant la sous-commande). La clé n'est jamais acceptée en clair sur la ligne de commande. Codes de sortie : 0 succès, 1 erreur de sauvegarde (`BackupError`, variable absente), 2 erreur d'usage (dont `prune` sans aucun `--keep-*`).
+
+## Routes d'administration
+
+`create_admin_app(index, auth=..., backup_config=config.backup)` ajoute :
+
+| Route | Action |
+|---|---|
+| `POST /admin/backups` | Sauvegarde l'index (et les stores de `backup.include`) |
+| `GET /admin/backups` | Liste les sauvegardes complètes |
+| `POST /admin/backups/verify` | Vérifie la sauvegarde la plus récente |
+
+L'authentification est obligatoire : sans `auth`, ces routes répondent HTTP 403 alors que le reste de l'admin reste ouvert (et sans `backup_config` elles n'existent pas). La destination, la clé HMAC et les délais viennent uniquement du bloc `backup:`, jamais de la requête : HTTP ne peut ni lire ni écrire un chemin arbitraire. Il n'y a volontairement pas de route de restauration : restaurer ferme puis rouvre l'index de l'application en marche ; utilisez `SearchApplication.restore()` ou la CLI.
+
+:::warning Les données restaurées restent une entrée de confiance
+Ne restaurez jamais une archive que vous n'avez pas créée, ou dont vous ne pouvez pas vérifier le HMAC : le TOC et les codecs sont picklés. La restauration n'active jamais `allow_legacy_pickle` pour le cache d'embeddings ; un `.npz` picklé hérité contenu dans une archive n'est pas chargé pour vous.
+:::
+
+## Benchmark
+
+```bash
+python benchmark/bench_backup.py 2000
+```
+
+Affiche du JSON : sauvegarde complète, sauvegarde incrémentale après un petit commit, durée du snapshot (verrou d'écriture), vérification et restauration. Résultats sur gros index : en attente.
+
 ## Erreurs
 
 Toutes dérivent de `BackupError` : `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
