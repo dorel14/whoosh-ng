@@ -14,7 +14,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.secrets import is_secret_ref, redact
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
 
@@ -414,6 +414,67 @@ class RerankingConfig(BaseModel):
     chunk: RerankChunkConfig | None = None
 
 
+class BackupStoreConfig(BaseModel):
+    """One state store of the ``backup.include`` list.
+
+    Attributes:
+        name: Store name in the backup (letters, digits, ``_ . -``).
+        path: Directory, SQLite database or file to capture.
+        kind: ``"directory"`` (JSON stores such as checkpoints, datasets and
+            sync jobs), ``"sqlite"`` (copied with the SQLite online backup
+            API; for example EPIC 24's ``enrichment.sqlite``) or ``"file"``.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.\-]*$")
+    path: str
+    kind: Literal["directory", "sqlite", "file"] = "directory"
+
+
+class BackupConfig(BaseModel):
+    """Application backup configuration (``backup:`` block).
+
+    Attributes:
+        destination: Local directory receiving the backups.
+        include: State stores captured in the same backup as the index.
+        include_embedding_cache: Also archive the embedding cache file
+            (``embedding_cache_path``). Off by default: it can be recomputed.
+        embedding_cache_path: Path of the embedding cache (``.npz``).
+        hmac_key: Reference (``env:VAR`` or ``keyring:service/user``) of the
+            key signing backups with HMAC-SHA256. Inline keys are refused.
+        lock_timeout: Seconds to wait for the index write lock.
+        staging_max_age: Age in seconds after which a leftover snapshot
+            staging directory is removed at the start of a backup.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    destination: str | None = None
+    include: list[BackupStoreConfig] = Field(default_factory=list)
+    include_embedding_cache: bool = False
+    embedding_cache_path: str | None = None
+    hmac_key: str | None = None
+    lock_timeout: float = Field(default=30.0, gt=0)
+    staging_max_age: float = Field(default=3600.0, ge=0)
+
+    @field_validator("hmac_key")
+    @classmethod
+    def _hmac_key_is_a_reference(cls, value: str | None) -> str | None:
+        if value is not None and not is_secret_ref(value):
+            raise ValueError("backup.hmac_key must be an env:VAR or keyring:service/user reference")
+        return value
+
+    @model_validator(mode="after")
+    def _cache_needs_path(self) -> BackupConfig:
+        if self.include_embedding_cache and not self.embedding_cache_path:
+            raise ValueError("backup.include_embedding_cache requires backup.embedding_cache_path")
+        names = [st.name for st in self.include]
+        if len(set(names)) != len(names):
+            raise ValueError("backup.include store names must be unique")
+        return self
+
+
 class WhooshNGConfig(BaseModel):
     """Top-level Whoosh-NG application configuration.
 
@@ -435,6 +496,7 @@ class WhooshNGConfig(BaseModel):
             (the default) adds no cache layer.
         reranking: Optional reranker configuration. ``None`` (the default)
             leaves ``hybrid_search`` without a reranking stage.
+        backup: Optional application backup configuration (EPIC 23).
     """
 
     index: str = "default"
@@ -449,11 +511,14 @@ class WhooshNGConfig(BaseModel):
     query_expansion: QueryExpansionConfig | None = None
     cache: CacheConfig | None = None
     reranking: RerankingConfig | None = None
+    backup: BackupConfig | None = None
 
 
 __all__ = [
     "CacheConfig",
     "AIConfig",
+    "BackupConfig",
+    "BackupStoreConfig",
     "DataSourceConfigModel",
     "EmbeddingConfig",
     "FieldConfig",

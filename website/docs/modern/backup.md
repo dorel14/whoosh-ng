@@ -45,6 +45,48 @@ Rules for the target directory:
 - It must not exist, be empty, or hold the index being replaced; any other directory is refused.
 - It is replaced as a whole. Close every reader and writer first. A locked index, or (on Windows) open files, raises `TargetBusyError` and leaves the target intact.
 
+## Application backup
+
+`SearchApplication.backup()` saves the index **and** the application state in one backup id. The index is snapshotted first, then each state store, then the configuration; a checkpoint can therefore be ahead of the index but never behind it, and replaying a few rows is idempotent (upsert).
+
+```yaml
+backup:
+  destination: /var/backups/whoosh
+  include:
+    - {name: checkpoints, path: state/checkpoints}       # FileCheckpointStore
+    - {name: datasets,    path: state/datasets}          # FileDatasetStore
+    - {name: jobs,        path: state/jobs}              # FileJobStore
+    - {name: enrichment,  path: state/enrichment.sqlite, kind: sqlite}
+  include_embedding_cache: false      # true needs embedding_cache_path
+  embedding_cache_path: cache/emb.npz
+  hmac_key: env:WHOOSH_BACKUP_KEY     # env: / keyring: reference only
+  lock_timeout: 30
+  staging_max_age: 3600
+```
+
+| Key | Meaning |
+|---|---|
+| `destination` | Local directory receiving the backups. |
+| `include` | State stores: `name`, `path`, `kind` (`directory` default, `sqlite`, `file`). |
+| `include_embedding_cache` | Archive the embedding cache. Off by default (it can be recomputed). |
+| `hmac_key` | `env:VAR` or `keyring:service/user`. An inline key is refused. |
+| `staging_max_age` | Leftover `.bkp-staging-*` directories of crashed snapshots older than this (seconds) are removed at the start of a backup. |
+
+```python
+manifest = app.backup()                      # uses the backup: block
+app.restore(manifest.backup_id)              # or None for the latest
+```
+
+`restore()` closes the open searchers (on Windows, open files block the swap), restores into a temporary directory, verifies everything, swaps, then reopens the index and reloads the vector provider. If the restore is refused, the previous index is reopened untouched. The restore is all-or-nothing across the index and the stores: every previous version is kept as `.old-*` until all swaps succeeded; if a swap fails, everything already swapped is moved back and `RestoreError` is raised. If a rollback itself fails, nothing is deleted and the error names the `.old-*` paths to recover by hand. The low-level `restore_index` keeps refusing a busy target.
+
+**State store kinds.** `DirectoryStore` copies a directory of JSON files (lock and temporary files skipped). `SQLiteStore` copies a database with SQLite's online backup API, so it is consistent while a writer is active; never copy such a file with `cp`. `FileStore` copies one file. All can be passed to `backup_index(..., stores=[...])` and `restore_index(..., stores=[...])` without an application.
+
+**Consistency hook.** After the files are fetched and verified, and before anything is replaced, each store's `verify_restored(index_dir, store_dir, manifest)` runs against the restored index (or the `check=` callable given to the store). The default does nothing; an exception refuses the whole restore and nothing is touched. EPIC 24's `enrichment.sqlite` (vector side store, outbox, resume state) will plug in as a `SQLiteStore` captured in the same backup, with a hook checking that no vector refers to a generation missing from the restored index.
+
+**Secrets.** The archived `app/config.json` has every inline secret masked (`***`, also credentials inside URLs); `env:` and `keyring:` references are kept as references. The signing key is never archived.
+
+**Manifest format.** Format 2 adds the `stores` and `config` sections. Format 1 backups stay readable and restorable.
+
 ## Destinations
 
 A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stores files under a directory; remote adapters are planned.

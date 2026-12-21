@@ -45,6 +45,48 @@ Règles pour le répertoire cible :
 - Il ne doit pas exister, être vide, ou contenir l'index à remplacer ; tout autre répertoire est refusé.
 - Il est remplacé en entier. Fermez d'abord tous les lecteurs et écrivains. Un index verrouillé, ou (sous Windows) des fichiers ouverts, lève `TargetBusyError` et laisse la cible intacte.
 
+## Sauvegarde de l'application
+
+`SearchApplication.backup()` sauvegarde l'index **et** l'état applicatif sous un seul identifiant. L'index est figé d'abord, puis chaque magasin d'état, puis la configuration : un point de reprise peut donc être en avance sur l'index mais jamais en retard, et rejouer quelques lignes est idempotent (upsert).
+
+```yaml
+backup:
+  destination: /var/backups/whoosh
+  include:
+    - {name: checkpoints, path: state/checkpoints}       # FileCheckpointStore
+    - {name: datasets,    path: state/datasets}          # FileDatasetStore
+    - {name: jobs,        path: state/jobs}              # FileJobStore
+    - {name: enrichment,  path: state/enrichment.sqlite, kind: sqlite}
+  include_embedding_cache: false      # true exige embedding_cache_path
+  embedding_cache_path: cache/emb.npz
+  hmac_key: env:WHOOSH_BACKUP_KEY     # référence env: / keyring: uniquement
+  lock_timeout: 30
+  staging_max_age: 3600
+```
+
+| Clé | Rôle |
+|---|---|
+| `destination` | Répertoire local qui reçoit les sauvegardes. |
+| `include` | Magasins d'état : `name`, `path`, `kind` (`directory` par défaut, `sqlite`, `file`). |
+| `include_embedding_cache` | Archive le cache d'embeddings. Désactivé par défaut (recalculable). |
+| `hmac_key` | `env:VAR` ou `keyring:service/user`. Une clé en clair est refusée. |
+| `staging_max_age` | Les répertoires `.bkp-staging-*` laissés par un snapshot interrompu, plus vieux que cette durée (secondes), sont supprimés au début d'une sauvegarde. |
+
+```python
+manifest = app.backup()                      # utilise le bloc backup:
+app.restore(manifest.backup_id)              # ou None pour la dernière
+```
+
+`restore()` ferme les searchers ouverts (sous Windows, les fichiers ouverts bloquent l'échange), restaure dans un répertoire temporaire, vérifie tout, échange, puis rouvre l'index et recharge le fournisseur de vecteurs. Si la restauration est refusée, l'ancien index est rouvert intact. La restauration est tout ou rien sur l'index et les magasins : chaque version précédente est gardée en `.old-*` jusqu'à ce que tous les échanges aient réussi ; si l'un échoue, tout ce qui a été échangé est remis en place et `RestoreError` est levée. Si le retour arrière échoue aussi, rien n'est supprimé et l'erreur nomme les chemins `.old-*` à récupérer à la main. `restore_index`, de bas niveau, continue de refuser une cible occupée.
+
+**Types de magasins.** `DirectoryStore` copie un répertoire de fichiers JSON (verrous et fichiers temporaires ignorés). `SQLiteStore` copie une base avec l'API de sauvegarde en ligne de SQLite : la copie est cohérente même si un writer est actif ; ne copiez jamais un tel fichier avec `cp`. `FileStore` copie un fichier. Tous se passent à `backup_index(..., stores=[...])` et `restore_index(..., stores=[...])` sans application.
+
+**Hook de cohérence.** Une fois les fichiers récupérés et vérifiés, et avant tout remplacement, `verify_restored(index_dir, store_dir, manifest)` de chaque magasin s'exécute contre l'index restauré (ou le `check=` fourni au magasin). Par défaut il ne fait rien ; une exception refuse toute la restauration sans rien toucher. Le `enrichment.sqlite` de l'EPIC 24 (magasin latéral des vecteurs, outbox, états de reprise) s'y branchera comme un `SQLiteStore` capturé dans la même sauvegarde, avec un hook vérifiant qu'aucun vecteur ne renvoie à une génération absente de l'index restauré.
+
+**Secrets.** Le `app/config.json` archivé masque tout secret en clair (`***`, y compris les identifiants dans les URL) ; les références `env:` et `keyring:` restent des références. La clé de signature n'est jamais archivée.
+
+**Format du manifeste.** Le format 2 ajoute les sections `stores` et `config`. Les sauvegardes au format 1 restent lisibles et restaurables.
+
 ## Destinations
 
 Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stocke des fichiers dans un répertoire ; des adaptateurs distants sont prévus.
