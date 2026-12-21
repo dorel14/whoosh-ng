@@ -520,7 +520,9 @@ try:
                 endpoint.
             auth: Optional FastAPI dependency applied to every route except
                 ``/health``. It should raise ``HTTPException`` (401/403) to
-                reject a request.
+                reject a request. It also guards the autocomplete
+                WebSocket, so take ``HTTPConnection``, not ``Request``
+                (FastAPI cannot give a ``Request`` to a WebSocket route).
             max_limit: Upper bound for ``limit`` parameters; larger or
                 non-positive values are rejected with HTTP 422.
             search_timeout: Seconds allowed for a search (default 10.0,

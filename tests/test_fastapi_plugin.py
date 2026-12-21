@@ -266,3 +266,27 @@ def test_mount_serves_routes_under_prefix():
     assert client.get("/api/v1/health").status_code == 200
     assert client.post("/api/v1/search", json={"q": "hello"}).status_code == 200
     assert client.get("/api/v1/api/v1/health").status_code == 404
+
+
+
+def test_http_connection_auth_guards_http_and_websocket():
+    pytest.importorskip("fastapi")
+    from fastapi import HTTPException
+    from fastapi.requests import HTTPConnection
+    from starlette.websockets import WebSocketDisconnect
+
+    def key_auth(conn):
+        if conn.headers.get("x-key") != "secret":
+            raise HTTPException(status_code=401)
+
+    # Set at runtime: the string annotation of this module cannot see a local import.
+    key_auth.__annotations__ = {"conn": HTTPConnection, "return": None}
+    client = _client(autocomplete=_provider(), auth=key_auth)
+    ok = {"x-key": "secret"}
+    assert client.get("/api/v1/autocomplete?q=ma", headers=ok).status_code == 200
+    assert client.get("/api/v1/autocomplete?q=ma").status_code == 401
+    with client.websocket_connect("/api/v1/autocomplete/ws", headers=ok) as ws:
+        ws.send_json({"q": "mach"})
+        assert "suggestions" in ws.receive_json()
+    with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/v1/autocomplete/ws"):
+        pass
