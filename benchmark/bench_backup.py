@@ -79,4 +79,7 @@ def main(n: int) -> dict:
 
 
 if __name__ == "__main__":
-    print(json.dumps(main(int(sys.argv[1]) if len(sys.argv) > 1 else 2000), indent=2))
+    arg = sys.argv[1] if len(sys.argv) > 1 else "2000"
+    if not arg.isdigit():
+        sys.exit(f"usage: {sys.argv[0]} [N_DOCS]  (positive integer, got {arg!r})")
+    print(json.dumps(main(int(arg)), indent=2))
