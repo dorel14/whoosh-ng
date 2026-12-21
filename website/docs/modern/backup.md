@@ -27,7 +27,7 @@ print(manifest.backup_id, manifest.generation, len(manifest.files))
 
 How the snapshot stays consistent while writers commit: the index write lock is held for a few milliseconds, the latest TOC generation and the exact files it references are hard-linked into a hidden staging directory, then the lock is released. The files are hashed and uploaded from the links, which survive Whoosh's post-commit cleanup. Readers are never blocked. If hard links are impossible (FAT, network share, other volume), files are copied while the lock is held, so writers wait longer. If a writer keeps the lock beyond `lock_timeout` (30 s by default), `IndexLockedError` is raised.
 
-The archive is `<backup_id>/index/<files>`, then `manifest.sig` (if signed), then `manifest.json` last: a backup without a manifest is partial and can never be restored.
+Files are stored as content-addressed objects `objects/<2 hex>/<sha256>`, shared between backups. Then come `<backup_id>/manifest.sig` (if signed) and `<backup_id>/manifest.json` last: a backup without a manifest is partial and can never be restored. The manifest (format 3) lists every file of the backup, so each backup is complete, but an object already in the destination is not uploaded again: a second backup only writes the new segments, the TOC and the changed state files. Formats 1 and 2 (one directory per backup) are still read, verified and restored.
 
 ## Verify and restore
 
@@ -87,9 +87,23 @@ app.restore(manifest.backup_id)              # or None for the latest
 
 **Manifest format.** Format 2 adds the `stores` and `config` sections. Format 1 backups stay readable and restorable.
 
+## Retention
+
+```python
+from whoosh_modern.backup import apply_retention, list_backups
+
+for m in list_backups(dest):          # oldest first
+    print(m.backup_id, m.created_at)
+deleted = apply_retention(dest, keep_last=3, keep_daily=7, keep_weekly=4)  # ids deleted
+```
+
+A backup is kept if it is among the `keep_last` newest, the newest of one of the `keep_daily` most recent days, or the newest of one of the `keep_weekly` most recent ISO weeks (UTC, from `created_at`). At least one rule is required. Deleting a backup removes its manifest first, then a mark-and-sweep garbage collection (`collect_garbage`) deletes the objects no remaining manifest references, under the destination lock.
+
+A running backup writes its objects before its manifest, so for a while they are unreferenced. The sweep therefore only deletes objects older than `grace` seconds (one hour by default). Never run a backup longer than `grace` while a retention runs, or raise `grace`.
+
 ## Destinations
 
-A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stores files under a directory; remote adapters are planned.
+A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stores files under a directory; remote adapters are planned.
 
 ## Errors
 

@@ -27,7 +27,7 @@ print(manifest.backup_id, manifest.generation, len(manifest.files))
 
 Comment l'instantané reste cohérent pendant que des écrivains valident : le verrou d'écriture de l'index est tenu quelques millisecondes, la dernière génération de TOC et les fichiers exacts qu'elle référence sont liés (liens physiques) dans un répertoire de travail caché, puis le verrou est relâché. Les fichiers sont hachés et envoyés depuis ces liens, qui survivent au nettoyage de Whoosh après commit. Les lecteurs ne sont jamais bloqués. Si les liens physiques sont impossibles (FAT, partage réseau, autre volume), les fichiers sont copiés verrou tenu, donc les écrivains attendent plus longtemps. Si un écrivain garde le verrou au-delà de `lock_timeout` (30 s par défaut), `IndexLockedError` est levée.
 
-L'archive est `<backup_id>/index/<fichiers>`, puis `manifest.sig` (si signée), puis `manifest.json` en dernier : une sauvegarde sans manifeste est partielle et ne peut jamais être restaurée.
+Les fichiers sont stockés comme objets adressés par leur contenu, `objects/<2 hex>/<sha256>`, partagés entre sauvegardes. Viennent ensuite `<backup_id>/manifest.sig` (si signée) et `<backup_id>/manifest.json` en dernier : une sauvegarde sans manifeste est partielle et ne peut jamais être restaurée. Le manifeste (format 3) liste tous les fichiers de la sauvegarde, donc chaque sauvegarde est complète, mais un objet déjà présent dans la destination n'est pas renvoyé : une deuxième sauvegarde n'écrit que les nouveaux segments, le TOC et les fichiers d'état modifiés. Les formats 1 et 2 (un répertoire par sauvegarde) restent lisibles, vérifiables et restaurables.
 
 ## Vérifier et restaurer
 
@@ -87,9 +87,23 @@ app.restore(manifest.backup_id)              # ou None pour la dernière
 
 **Format du manifeste.** Le format 2 ajoute les sections `stores` et `config`. Les sauvegardes au format 1 restent lisibles et restaurables.
 
+## Rétention
+
+```python
+from whoosh_modern.backup import apply_retention, list_backups
+
+for m in list_backups(dest):          # de la plus ancienne à la plus récente
+    print(m.backup_id, m.created_at)
+deleted = apply_retention(dest, keep_last=3, keep_daily=7, keep_weekly=4)  # ids supprimés
+```
+
+Une sauvegarde est conservée si elle fait partie des `keep_last` plus récentes, ou si c'est la plus récente de l'un des `keep_daily` derniers jours, ou la plus récente de l'une des `keep_weekly` dernières semaines ISO (UTC, d'après `created_at`). Au moins une règle est obligatoire. Supprimer une sauvegarde retire d'abord son manifeste, puis un ramasse-miettes marque-et-balaie (`collect_garbage`) supprime, sous le verrou de la destination, les objets qu'aucun manifeste restant ne référence.
+
+Une sauvegarde en cours écrit ses objets avant son manifeste : pendant ce temps ils ne sont référencés par personne. Le balayage ne supprime donc que les objets plus vieux que `grace` secondes (une heure par défaut). Ne lancez pas de rétention pendant une sauvegarde plus longue que `grace`, ou augmentez `grace`.
+
 ## Destinations
 
-Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stocke des fichiers dans un répertoire ; des adaptateurs distants sont prévus.
+Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stocke des fichiers dans un répertoire ; des adaptateurs distants sont prévus.
 
 ## Erreurs
 

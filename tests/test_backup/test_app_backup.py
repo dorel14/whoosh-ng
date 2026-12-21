@@ -30,7 +30,7 @@ from whoosh_modern.backup import (
     sweep_staging,
     verify_backup,
 )
-from whoosh_modern.backup.manifest import BackupManifest
+from whoosh_modern.backup.manifest import BackupManifest, object_key
 from whoosh_modern.config.models import WhooshNGConfig
 from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
 from whoosh_modern.datasets import Dataset, FieldMapping, FileDatasetStore, MappingSpec, SourceRef
@@ -149,7 +149,7 @@ def test_app_roundtrip_then_incremental_resumes(env: _Env, dest: LocalDestinatio
     assert env.titles() == {"alpha", "beta", "gamma"}
     manifest = env.app.backup(dest, stores=env.stores())
     assert {s.name for s in manifest.stores} == {"checkpoints", "datasets", "jobs"}
-    assert manifest.format == 2
+    assert manifest.format == 3
     verify_backup(dest, manifest.backup_id)
 
     # Things move on after the backup: a new row is synced, the state advances.
@@ -219,9 +219,8 @@ def test_secrets_never_in_backup(tmp_path: Path) -> None:
         blob = b"".join(p.read_bytes() for p in (tmp_path / "arch").rglob("*") if p.is_file())
         for secret in (b"hunter2", b"sk-inline-secret", b"super-secret-hmac"):
             assert secret not in blob
-        doc = json.loads(
-            (tmp_path / "arch" / manifest.backup_id / "app" / "config.json").read_text()
-        )
+        cfg_file = next(f for f in manifest.files if f.path == "app/config.json")
+        doc = json.loads((tmp_path / "arch" / object_key(cfg_file.sha256)).read_text())
         assert doc["languages"]["token"] == "env:MY_TOKEN"
         assert doc["languages"]["api_key"] == "***"
         assert doc["backup"]["hmac_key"] == "env:BKP_KEY"
@@ -376,6 +375,12 @@ def test_format_1_manifest_still_readable(env: _Env, dest: LocalDestination) -> 
     key = f"{manifest.backup_id}/manifest.json"
     with dest.open_read(key) as fh:
         doc = json.loads(fh.read())
+    for f in manifest.files:  # rebuild the legacy per-backup layout
+        with (
+            dest.open_read(object_key(f.sha256)) as src,
+            dest.open_write(f"{manifest.backup_id}/{f.path}") as legacy,
+        ):
+            legacy.write(src.read())
     doc["format"] = 1
     for k in ("stores", "config"):
         doc.pop(k)
