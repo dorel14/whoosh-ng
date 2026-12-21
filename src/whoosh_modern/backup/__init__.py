@@ -33,6 +33,7 @@ from whoosh_modern.backup.errors import (
 from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, StoreEntry
 from whoosh_modern.backup.restore import load_config, load_manifest, restore_index, verify_backup
 from whoosh_modern.backup.retention import apply_retention, collect_garbage, list_backups
+from whoosh_modern.backup.s3 import S3Destination
 from whoosh_modern.backup.snapshot import Snapshot, backup_index, sweep_staging, take_snapshot
 from whoosh_modern.backup.stores import DirectoryStore, FileStore, SQLiteStore, StateStore
 
@@ -50,6 +51,7 @@ __all__ = [
     "ManifestError",
     "ManifestFile",
     "RestoreError",
+    "S3Destination",
     "SQLiteStore",
     "SignatureError",
     "Snapshot",
