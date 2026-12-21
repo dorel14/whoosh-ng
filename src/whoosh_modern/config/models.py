@@ -436,7 +436,7 @@ class BackupConfig(BaseModel):
     """Application backup configuration (``backup:`` block).
 
     Attributes:
-        destination: Local directory receiving the backups.
+        destination: Local directory, or ``s3://bucket/prefix``, receiving the backups.
         include: State stores captured in the same backup as the index.
         include_embedding_cache: Also archive the embedding cache file
             (``embedding_cache_path``). Off by default: it can be recomputed.

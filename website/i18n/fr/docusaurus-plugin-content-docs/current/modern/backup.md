@@ -103,7 +103,20 @@ Une sauvegarde en cours écrit ses objets avant son manifeste : pendant ce temps
 
 ## Destinations
 
-Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stocke des fichiers dans un répertoire ; des adaptateurs distants sont prévus.
+Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stocke des fichiers dans un répertoire.
+
+### S3
+
+`S3Destination(bucket, prefix="", client=None, **client_kwargs)` stocke les archives dans un bucket S3 ou compatible S3 (`pip install whoosh-ng[s3]` ; `boto3` n'est importé que si aucun `client` n'est fourni). Un `backup.destination` de la forme `s3://bucket/prefix` en construit une, avec les identifiants de la chaîne boto3 habituelle (environnement, profil, rôle) : ils ne sont jamais écrits dans un manifeste.
+
+```python
+from whoosh_modern.backup import S3Destination, backup_index
+
+dest = S3Destination("my-bucket", "backups/prod", endpoint_url="http://minio:9000")
+backup_index(ix, dest)
+```
+
+Les écritures passent par un fichier temporaire et ne sont envoyées (multipart) que si le bloc réussit : une sauvegarde en échec ne laisse ni objet ni manifeste. Les objets sont adressés par contenu : une sauvegarde incrémentale n'envoie que les nouveaux fichiers. `lock()` est un objet `.lock` au mieux, créé par écriture conditionnelle (`IfNoneMatch="*"`), périmé après 60 s et non renouvelé ; il exige un stockage gérant les écritures conditionnelles (AWS S3, MinIO récent).
 
 ## Erreurs
 

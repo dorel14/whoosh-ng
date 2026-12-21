@@ -103,7 +103,20 @@ A running backup writes its objects before its manifest, so for a while they are
 
 ## Destinations
 
-A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stores files under a directory; remote adapters are planned.
+A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stores files under a directory.
+
+### S3
+
+`S3Destination(bucket, prefix="", client=None, **client_kwargs)` stores the archives in an S3 or S3-compatible bucket (`pip install whoosh-ng[s3]`; `boto3` is imported only when no `client` is given). A `backup.destination` of the form `s3://bucket/prefix` builds one, with credentials taken from the usual boto3 chain (environment, profile, role): they are never written to a manifest.
+
+```python
+from whoosh_modern.backup import S3Destination, backup_index
+
+dest = S3Destination("my-bucket", "backups/prod", endpoint_url="http://minio:9000")
+backup_index(ix, dest)
+```
+
+Writes are spooled to a temporary file and uploaded (multipart) only when the block succeeds, so a failed backup leaves no object and no manifest. Objects are content-addressed: an incremental backup uploads only new files. `lock()` is a best-effort `.lock` object created with a conditional put (`IfNoneMatch="*"`), considered stale after 60 s and not renewed; it needs a store supporting conditional writes (AWS S3, recent MinIO).
 
 ## Errors
 

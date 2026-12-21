@@ -98,6 +98,11 @@ def resolve_destination(
         destination = getattr(backup_config, "destination", None)
     if destination is None:
         raise BackupError("No backup destination: pass one or set backup.destination")
+    if isinstance(destination, str) and destination.startswith("s3://"):
+        from whoosh_modern.backup.s3 import S3Destination
+
+        bucket, _, prefix = destination[5:].partition("/")
+        return S3Destination(bucket, prefix)
     if isinstance(destination, str | os.PathLike):
         return LocalDestination(destination)
     return destination
