@@ -58,7 +58,13 @@ TRANSITIONS: dict[JobStatus, frozenset[JobStatus]] = {
     ),
     JobStatus.READY: frozenset({JobStatus.LEASED, JobStatus.DISCARDED, JobStatus.CANCELLED}),
     JobStatus.LEASED: frozenset(
-        {JobStatus.DONE, JobStatus.FAILED, JobStatus.READY, JobStatus.CANCELLED}
+        {
+            JobStatus.DONE,
+            JobStatus.FAILED,
+            JobStatus.READY,
+            JobStatus.DISCARDED,
+            JobStatus.CANCELLED,
+        }
     ),
     JobStatus.FAILED: frozenset({JobStatus.READY, JobStatus.CANCELLED}),
     JobStatus.DONE: frozenset(),

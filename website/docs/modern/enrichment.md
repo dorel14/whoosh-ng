@@ -114,7 +114,53 @@ documents; `apply_changes` records only the final state of each id.
 `SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
 lets dataset syncs use it; the default is unchanged.
 
+## Runner and vector refresh
+
+`EnrichmentRunner` turns `ready` jobs into vectors, synchronously and without a broker:
+
+```python
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="products", fields=["body"])
+runner.run_until_idle()          # or run_once(); LocalDispatcher(runner) runs it after each commit
+```
+
+Each round claims a batch by lease, reads the text from the stored fields of the
+index, calls `embed_batch` (a provider with only `embed` is looped over), checks
+the dimensions and writes through `SqliteVectorStore.put`, guarded by the job
+generation, then completes the job.
+
+- **Stale job**: if the stored `enr_hash` differs from the job's `content_hash`
+  the document was updated again; the job becomes `discarded` without writing a vector.
+- **Failure**: an embedding error releases the job as `ready` (the attempt is
+  logged) until `max_attempts`, then it becomes `failed`. A dimension mismatch or
+  a missing document fails at once.
+- **Deletes**: a vector tombstone is written for each deleted document.
+- **Lease**: a crashed worker's lease expires; another runner reclaims the job.
+
+Documents are searchable lexically right after the commit. Vectors reach the
+vector provider through `SearchApplication.refresh_vectors()`:
+
+```python
+app = SearchApplication(..., vector_provider=provider, vector_store=vectors,
+                        enrichment_index_id="products", vector_refresh_interval=30.0)
+app.refresh_vectors()            # incremental, from this instance's watermark (seq)
+app.refresh_vectors(force=True)  # reload everything
+```
+
+It applies change and delete events since the instance's own watermark, so
+several applications can read one store. `vector_refresh_interval` (default
+`None`, off) starts a daemon thread, stopped by `close()`. `build()` and
+`restore()` force a refresh.
+
+## Backup
+
+`enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when
+`vector_store` is set, `app.backup()` captures it in the same snapshot as the
+index (a `backup.include` entry with the same path takes precedence; use
+`enrichment_state_store(path, index_id=..., id_field=...)` for `backup_index`).
+On restore, a check refuses the restore with a clear error when a live vector
+refers to a document missing from the restored index or to a generation the
+outbox never recorded.
+
 `benchmark/enrichment_bench.py` compares lexical only (A), synchronous
-embedding with a fake provider (B) and outbox without worker (C); scenario D
-(saturated workers) waits for the ENR-2 workers. At least 3 runs, median and
-spread, JSON output.
+embedding with a fake provider (B), outbox without worker (C) and outbox with a
+saturated worker thread (D). At least 3 runs, median and spread, JSON output.

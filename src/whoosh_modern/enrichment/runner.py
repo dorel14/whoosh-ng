@@ -1,0 +1,180 @@
+"""Local enrichment runner: outbox jobs to vectors, without a broker.
+
+``EnrichmentRunner`` claims ``READY`` jobs by lease, reads the text to embed
+from the stored fields of the index, embeds a batch, validates dimensions and
+persists each vector in the side store, guarded by the job generation. A job
+whose ``content_hash`` no longer matches the indexed hash is stale: it is
+completed without writing anything (a newer job covers the document). Deleted
+documents get a vector tombstone. The runner is synchronous; wire it to
+``LocalDispatcher(runner)`` to run after each commit.
+
+Author: dorel14
+Version: 0.1.0
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+from whoosh.index import Index
+from whoosh_modern.enrichment.models import EnrichmentRequest, EnrichmentTask
+from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
+
+logger = logging.getLogger(__name__)
+
+__all__ = ["EnrichmentRunner", "embed_texts"]
+
+
+def embed_texts(provider: Any, texts: Sequence[str]) -> list[Sequence[float]]:
+    """Embed with ``embed_batch`` when the provider has it, else loop on ``embed``."""
+    if hasattr(provider, "embed_batch"):
+        return list(provider.embed_batch(list(texts)))
+    return [provider.embed(t) for t in texts]
+
+
+class EnrichmentRunner:
+    """Process the outbox of one index.
+
+    Args:
+        index: Index holding the documents (fields to embed must be stored).
+        store: The outbox.
+        vectors: The vector side store.
+        provider: Embedding provider (``embed`` and optionally ``embed_batch``).
+        index_id: Identifier of the index in the outbox.
+        fields: Fields whose text is embedded, joined by newlines.
+        unique_field: Schema unique field (auto-detected if single).
+        hash_field: Stored field holding the content hash.
+        owner: Lease owner name; use a distinct one per runner.
+        batch_size: Jobs claimed and embedded per round.
+        lease_seconds: Lease duration.
+        max_attempts: Attempts after which a failing job becomes ``FAILED``.
+        model_id: Model id stored with vectors (default: provider ``model_name``).
+    """
+
+    def __init__(
+        self,
+        index: Index,
+        store: SqliteEnrichmentStore,
+        vectors: SqliteVectorStore,
+        provider: Any,
+        *,
+        index_id: str,
+        fields: Iterable[str],
+        unique_field: str | None = None,
+        hash_field: str = "enr_hash",
+        owner: str = "runner",
+        batch_size: int = 32,
+        lease_seconds: float = 60.0,
+        max_attempts: int = 3,
+        model_id: str | None = None,
+    ) -> None:
+        self._index = index
+        self._store = store
+        self._vectors = vectors
+        self._provider = provider
+        self._index_id = index_id
+        self._fields = tuple(fields)
+        self._hash_field = hash_field
+        self._owner = owner
+        self._batch = batch_size
+        self._lease = lease_seconds
+        self._max_attempts = max_attempts
+        self._model = model_id or str(getattr(provider, "model_name", "default"))
+        if unique_field is None:
+            unique_field = next(
+                (n for n, f in index.schema.items() if getattr(f, "unique", False)), None
+            )
+        if unique_field is None:
+            raise ValueError("unique_field is required: the schema declares none")
+        self._uid = unique_field
+
+    def __call__(self, request: EnrichmentRequest | None = None) -> None:
+        """``LocalDispatcher`` handler: drain the outbox (the request is only a nudge)."""
+        self.run_until_idle()
+
+    def run_once(self) -> dict[str, int]:
+        """Claim one batch and process it, then propagate deletions.
+
+        Returns:
+            Counts: ``claimed``, ``done``, ``stale``, ``retried``, ``failed``, ``deleted``.
+        """
+        stats: dict[str, int] = dict.fromkeys(
+            ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
+        )
+        tasks = self._store.claim(self._owner, self._batch, self._lease)
+        stats["claimed"] = len(tasks)
+        if tasks:
+            self._process(tasks, stats)
+        stats["deleted"] = self._propagate_deletes()
+        return stats
+
+    def run_until_idle(self, max_rounds: int = 10_000) -> dict[str, int]:
+        """Run rounds until nothing is claimed; return the summed counts."""
+        total: dict[str, int] = {}
+        for _ in range(max_rounds):
+            stats = self.run_once()
+            for k, v in stats.items():
+                total[k] = total.get(k, 0) + v
+            if not stats["claimed"]:
+                break
+        return total
+
+    # -- internals -------------------------------------------------------
+
+    def _fail(
+        self, task: EnrichmentTask, error: str, stats: dict[str, int], *, final: bool = False
+    ) -> None:
+        retry = not final and task.attempts < self._max_attempts
+        self._store.fail(task.job_id, self._owner, error, retry=retry)
+        stats["retried" if retry else "failed"] += 1
+        logger.warning("enrichment job %s attempt %s failed: %s", task.job_id, task.attempts, error)
+
+    def _process(self, tasks: list[EnrichmentTask], stats: dict[str, int]) -> None:
+        texts: list[str] = []
+        live: list[EnrichmentTask] = []
+        with self._index.searcher() as searcher:
+            for task in tasks:
+                stored = searcher.document(**{self._uid: task.key.doc_id})
+                if stored is None:
+                    self._fail(task, "document missing from the index", stats, final=True)
+                elif stored.get(self._hash_field) != task.content_hash:
+                    self._store.discard(task.job_id, self._owner, "stale content_hash")
+                    stats["stale"] += 1
+                else:
+                    live.append(task)
+                    texts.append("\n".join(str(stored.get(f, "")) for f in self._fields))
+        if not live:
+            return
+        try:
+            vecs = embed_texts(self._provider, texts)
+            if len(vecs) != len(live):
+                raise ValueError(f"provider returned {len(vecs)} vectors for {len(live)} texts")
+        except Exception as exc:
+            for task in live:
+                self._fail(task, f"embedding failed: {exc}", stats)
+            return
+        dim = getattr(self._provider, "dimension", None)
+        for task, vec in zip(live, vecs, strict=True):
+            try:
+                if dim is not None and len(vec) != dim:
+                    raise ValueError(f"expected {dim} dimensions, got {len(vec)}")
+                self._vectors.put(
+                    task.key.index_id, task.key.doc_id, task.key.kind,
+                    task.key.generation, self._model, vec,
+                )  # fmt: skip
+            except ValueError as exc:  # a retry cannot fix a dimension mismatch
+                self._fail(task, str(exc), stats, final=True)
+                continue
+            # put() returning False means a newer generation won: nothing to retry.
+            self._store.complete(task.job_id, self._owner)
+            stats["done"] += 1
+
+    def _propagate_deletes(self) -> int:
+        count = 0
+        for doc_id, kind, generation in self._store.deleted_docs(self._index_id):
+            rec = self._vectors.get(self._index_id, doc_id, kind)
+            if rec is not None and not rec.deleted and rec.generation <= generation:
+                count += bool(self._vectors.delete(self._index_id, doc_id, kind, generation))
+        return count

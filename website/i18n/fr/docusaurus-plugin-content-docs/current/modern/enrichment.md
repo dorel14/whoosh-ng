@@ -116,7 +116,53 @@ intentions sont écrites en une transaction par lot, avant les documents ;
 `SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
 permet aux synchronisations de datasets de l'utiliser ; le défaut est inchangé.
 
+## Runner et rafraîchissement des vecteurs
+
+`EnrichmentRunner` transforme les jobs `ready` en vecteurs, de façon synchrone et sans courtier :
+
+```python
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="products", fields=["body"])
+runner.run_until_idle()          # ou run_once() ; LocalDispatcher(runner) le lance après chaque commit
+```
+
+Chaque tour réclame un lot par bail, lit le texte dans les champs stockés de
+l'index, appelle `embed_batch` (un fournisseur qui n'a que `embed` est appelé en
+boucle), vérifie les dimensions et écrit via `SqliteVectorStore.put`, gardé par
+la génération du job, puis termine le job.
+
+- **Job périmé** : si le `enr_hash` stocké diffère du `content_hash` du job, le
+  document a été mis à jour entre-temps ; le job passe `discarded` sans écrire de vecteur.
+- **Échec** : une erreur d'embedding remet le job `ready` (la tentative est
+  journalisée) jusqu'à `max_attempts`, puis il passe `failed`. Une dimension
+  incorrecte ou un document absent échoue immédiatement.
+- **Suppressions** : une pierre tombale de vecteur est écrite pour chaque document supprimé.
+- **Bail** : le bail d'un worker planté expire ; un autre runner reprend le job.
+
+Les documents sont cherchables en lexical dès le commit. Les vecteurs arrivent
+dans le fournisseur de vecteurs par `SearchApplication.refresh_vectors()` :
+
+```python
+app = SearchApplication(..., vector_provider=provider, vector_store=vectors,
+                        enrichment_index_id="products", vector_refresh_interval=30.0)
+app.refresh_vectors()            # incrémental, depuis le watermark (seq) de cette instance
+app.refresh_vectors(force=True)  # recharge tout
+```
+
+Les événements de modification et de suppression sont appliqués depuis le
+watermark propre à l'instance : plusieurs applications peuvent lire un même
+magasin. `vector_refresh_interval` (défaut `None`, désactivé) démarre un thread
+daemon, arrêté par `close()`. `build()` et `restore()` forcent un rafraîchissement.
+
+## Sauvegarde
+
+`enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la
+sauvegarde : quand `vector_store` est défini, `app.backup()` le capture dans le
+même snapshot que l'index (une entrée `backup.include` de même chemin est
+prioritaire ; utilisez `enrichment_state_store(path, index_id=..., id_field=...)`
+avec `backup_index`). À la restauration, un contrôle refuse la restauration avec
+une erreur explicite si un vecteur vivant référence un document absent de
+l'index restauré ou une génération que l'outbox n'a jamais enregistrée.
+
 `benchmark/enrichment_bench.py` compare lexical seul (A), embedding synchrone
-avec un faux fournisseur (B) et outbox sans worker (C) ; le scénario D (workers
-saturés) attend les workers d'ENR-2. Au moins 3 passages, médiane et
-dispersion, sortie JSON.
+avec un faux fournisseur (B), outbox sans worker (C) et outbox avec un thread
+worker saturé (D). Au moins 3 passages, médiane et dispersion, sortie JSON.

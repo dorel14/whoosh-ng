@@ -298,6 +298,31 @@ class SqliteEnrichmentStore(_SqliteBase):
                     _move(con, task.job_id, task.status, JobStatus.CANCELLED, now)
         return gen
 
+    def deleted_docs(self, index_id: str) -> list[tuple[str, str, int]]:
+        """Return ``(doc_id, kind, generation)`` of deleted documents with no later re-add.
+
+        ``generation`` is the highest job generation seen for the document and
+        kind: the generation a vector tombstone must carry to win over its vector.
+        """
+        with self._tx() as con:
+            rows = con.execute(
+                "SELECT k.doc_id, k.kind, MAX(k.generation) FROM doc_tombstones t "
+                "JOIN enrichment_tasks k ON k.index_id=t.index_id AND k.doc_id=t.doc_id "
+                "WHERE t.index_id=? GROUP BY k.doc_id, k.kind "
+                "HAVING MAX(k.deletion_generation) < MAX(t.generation)",
+                (index_id,),
+            ).fetchall()
+        return [tuple(r) for r in rows]  # type: ignore[misc]
+
+    def has_generation(self, index_id: str, doc_id: str, generation: int) -> bool:
+        """True when a job of that generation was ever recorded for the document."""
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT 1 FROM enrichment_tasks WHERE index_id=? AND doc_id=? AND generation=?",
+                (index_id, doc_id, generation),
+            ).fetchone()
+        return row is not None
+
     def reclaim_expired(self) -> int:
         """Return jobs whose lease expired to ``READY``; return how many."""
         with self._tx() as con:
@@ -373,6 +398,10 @@ class SqliteEnrichmentStore(_SqliteBase):
     def complete(self, job_id: int, owner: str) -> bool:
         """Mark a leased job done; False when the lease is lost or the document was deleted."""
         return self._finish(job_id, owner, JobStatus.DONE, None)
+
+    def discard(self, job_id: int, owner: str, reason: str) -> bool:
+        """Mark a leased job ``DISCARDED`` (stale: the indexed content changed)."""
+        return self._finish(job_id, owner, JobStatus.DISCARDED, reason)
 
     def fail(self, job_id: int, owner: str, error: str, *, retry: bool = True) -> bool:
         """Release a leased job as ``READY`` (retry) or ``FAILED``."""

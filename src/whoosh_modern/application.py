@@ -69,6 +69,9 @@ class SearchApplication:
         fields: dict[str, Any] | None = None,
         on_schema_change: str = "error",
         vector_provider: Any | None = None,
+        vector_store: Any | None = None,
+        enrichment_index_id: str = "default",
+        vector_refresh_interval: float | None = None,
         plugin_manager: Any | None = None,
         reranker: Any | None = None,
         rerank_field: str | None = None,
@@ -110,6 +113,12 @@ class SearchApplication:
                 :meth:`build` fills it with the stored embedding vectors of the
                 index (documents need a stored id field), and
                 :meth:`hybrid_search` fuses it with the text search.
+            vector_store: Optional ``SqliteVectorStore`` (EPIC 24). Its vectors
+                reach ``vector_provider`` through :meth:`refresh_vectors`, and its
+                database joins :meth:`backup` / :meth:`restore`.
+            enrichment_index_id: Index id of this application in the outbox.
+            vector_refresh_interval: Seconds between automatic
+                :meth:`refresh_vectors` calls (default ``None``: off).
             plugin_manager: Optional :class:`whoosh.plugins.manager.PluginManager`
                 holding the components of this application (vector and
                 embedding providers, middlewares) under the name ``"default"``.
@@ -132,6 +141,14 @@ class SearchApplication:
         self._embedding_provider = embedding_provider
         self._embedding_fields = embedding_fields
         self._vector_provider = vector_provider
+        self._vector_store = vector_store
+        self._enrichment_index_id = enrichment_index_id
+        self._vector_refresh_interval = vector_refresh_interval
+        self._vector_seq = 0  # watermark of this instance
+        self._refreshed_ids: set[str] = set()
+        self._refresh_lock = threading.Lock()
+        self._refresh_stop = threading.Event()
+        self._refresh_thread: threading.Thread | None = None
         self._reranker = reranker
         self._rerank_field = rerank_field
         # Ids loaded into the vector provider by the last build(), removed on rebuild.
@@ -157,6 +174,10 @@ class SearchApplication:
         Closes the searcher kept open for :meth:`search` and the embedding
         provider. Results returned by :meth:`search` cannot be read after this.
         """
+        self._refresh_stop.set()
+        thread = self._refresh_thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=5)
         with self._searcher_lock:
             searchers, self._open_searchers = list(self._open_searchers.values()), {}
         for searcher in searchers:
@@ -231,7 +252,7 @@ class SearchApplication:
             indexname=name,
             hmac_key=resolve_hmac_key(hmac_key, cfg),
             lock_timeout=getattr(cfg, "lock_timeout", 30.0),
-            stores=build_stores(cfg, stores),
+            stores=build_stores(cfg, self._with_enrichment_store(stores)),
             config=config_document(self._config),
             staging_max_age=getattr(cfg, "staging_max_age", 3600.0),
         )
@@ -279,7 +300,7 @@ class SearchApplication:
         cfg = getattr(self._config, "backup", None)
         dest = resolve_destination(destination, cfg)
         key = resolve_hmac_key(hmac_key, cfg)
-        state = build_stores(cfg, stores)
+        state = build_stores(cfg, self._with_enrichment_store(stores))
         with self._build_lock:
             with self._searcher_lock:
                 stale, self._open_searchers = list(self._open_searchers.values()), {}
@@ -293,6 +314,7 @@ class SearchApplication:
                     self._facet_manager = None
                 self._schema = index.schema
                 self._fill_vector_provider(index)
+                self.refresh_vectors(force=True)
 
             try:
                 manifest = restore_index(
@@ -469,6 +491,8 @@ class SearchApplication:
         self._schema = index.schema
         self._view = view
         self._fill_vector_provider(index)
+        self.refresh_vectors(force=True)
+        self._start_periodic_refresh()
         if self._config is not None:
             from whoosh_modern.config.engines.query_expansion import QueryExpansionEngine
 
@@ -485,6 +509,93 @@ class SearchApplication:
         """Return the field holding the document embedding."""
         embedding = getattr(self._config, "embedding", None)
         return getattr(embedding, "target_field", None) or "embedding"
+
+    def _with_enrichment_store(self, stores: Sequence[Any] | None) -> list[Any]:
+        """Add the enrichment database to the state stores unless already declared."""
+        out = list(stores or ())
+        path = getattr(self._vector_store, "path", None)
+        if path is None or any(getattr(s, "path", None) == path for s in out):
+            return out
+        from whoosh_modern.enrichment.backup import enrichment_state_store
+
+        return [
+            *out,
+            enrichment_state_store(
+                path, index_id=self._enrichment_index_id, id_field=self._id_field()
+            ),
+        ]
+
+    def refresh_vectors(self, force: bool = False) -> int:
+        """Apply the vector store changes since this instance's watermark.
+
+        Change events add or replace a vector in the vector provider, delete
+        events (tombstones) remove it. Each instance keeps its own watermark
+        (the store ``seq``), so several applications can read one store.
+
+        Args:
+            force: Drop every vector this method loaded and replay the store
+                from the start.
+
+        Returns:
+            The number of events applied (0 without a vector store or provider).
+        """
+        provider, store = self._vector_provider, self._vector_store
+        if provider is None or store is None:
+            return 0
+        with self._refresh_lock:
+            if force:
+                if self._refreshed_ids and hasattr(provider, "remove"):
+                    provider.remove(sorted(self._refreshed_ids))
+                self._refreshed_ids = set()
+                self._vector_seq = 0
+            # The watermark only moves past events the provider has applied, so
+            # a provider error leaves them to be replayed by the next call.
+            applied, batch, last = 0, [], self._vector_seq
+
+            def flush(upto: int) -> None:
+                nonlocal batch
+                if batch:
+                    provider.add(batch)
+                    self._refreshed_ids.update(doc_id for doc_id, _ in batch)
+                    batch = []
+                self._vector_seq = upto
+
+            for rec in store.iter_changes(self._vector_seq):
+                prev, last = last, rec.seq
+                if rec.index_id != self._enrichment_index_id or rec.kind != "dense":
+                    continue
+                applied += 1
+                if rec.vector is None:
+                    flush(prev)  # the delete itself is not applied yet
+                    provider.remove([rec.doc_id])
+                    self._refreshed_ids.discard(rec.doc_id)
+                    self._vector_seq = last
+                    continue
+                if rec.doc_id in self._refreshed_ids:
+                    provider.remove([rec.doc_id])
+                    self._refreshed_ids.discard(rec.doc_id)
+                batch.append((rec.doc_id, rec.vector))
+                if len(batch) >= _VECTOR_LOAD_BATCH:
+                    flush(last)
+            flush(last)
+        return applied
+
+    def _start_periodic_refresh(self) -> None:
+        """Start the refresh daemon thread once, when an interval is configured."""
+        interval = self._vector_refresh_interval
+        if not interval or self._vector_store is None or self._refresh_thread is not None:
+            return
+        self._refresh_stop.clear()
+
+        def loop() -> None:
+            while not self._refresh_stop.wait(interval):
+                try:
+                    self.refresh_vectors()
+                except Exception:
+                    logger.exception("periodic vector refresh failed")
+
+        self._refresh_thread = threading.Thread(target=loop, name="vector-refresh", daemon=True)
+        self._refresh_thread.start()
 
     def _fill_vector_provider(self, index: Index) -> None:
         """Load the stored embedding vectors of ``index`` into the vector provider.
