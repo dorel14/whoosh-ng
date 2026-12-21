@@ -214,3 +214,23 @@ def test_incremental_field_excluded_from_schema(conn):
     s = SQLSource(conn, "SELECT * FROM t", incremental_field="updated", exclude=["updated"])
     with pytest.raises(DataSourceError):
         list(s.iter_changes(datetime(2024, 1, 1)))
+
+
+def test_aiter_documents_streams_in_chunks(conn, monkeypatch):
+    from whoosh_modern.data_sources import _async_bridge
+
+    read = []
+
+    def rows():
+        for i in range(1200):
+            read.append(i)
+            yield {"id": i}
+
+    async def first():
+        gen = _async_bridge.iter_in_thread(rows(), chunk_size=500)
+        item = await gen.__anext__()
+        await gen.aclose()
+        return item
+
+    assert asyncio.run(first()) == {"id": 0}
+    assert len(read) == 500  # not the whole iterable

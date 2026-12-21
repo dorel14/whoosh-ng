@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
 from whoosh_modern.data_sources.secrets import redact
@@ -780,12 +781,12 @@ class SQLSource:
         return await asyncio.to_thread(self.discover_schema)
 
     async def aiter_documents(self) -> AsyncIterator[Document]:
-        """Async document streaming via ``asyncio.to_thread``.
+        """Stream documents from a worker thread, a chunk at a time.
 
         Yields:
             Document dictionaries, one per row in the result set.
         """
-        for doc in await asyncio.to_thread(list, self.iter_documents()):
+        async for doc in iter_in_thread(self.iter_documents()):
             yield doc
 
     def metadata(self) -> dict[str, Any]:

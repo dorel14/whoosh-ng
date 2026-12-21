@@ -21,12 +21,19 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import threading
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Iterator
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+)
 from typing import Any, TypeVar
 
 from whoosh.fields import Schema
 
-__all__ = ["AsyncBridge", "SyncSourceAdapter", "iter_async_batches"]
+__all__ = ["AsyncBridge", "SyncSourceAdapter", "iter_async_batches", "iter_in_thread"]
 
 T = TypeVar("T")
 
@@ -71,6 +78,40 @@ async def close_async_iterator(iterator: Any) -> None:
     aclose = getattr(iterator, "aclose", None)
     if aclose is not None:
         await aclose()
+
+
+async def iter_in_thread(iterable: Iterable[T], chunk_size: int = 500) -> AsyncGenerator[T, None]:
+    """Yield the items of a blocking iterable without blocking the event loop.
+
+    Items are read ``chunk_size`` at a time in one dedicated thread, so
+    memory stays bounded and a thread-bound driver connection (sqlite3)
+    always sees the same thread. The iterator is closed when the consumer
+    stops early, which releases its cursor.
+
+    Args:
+        iterable: A blocking iterable, such as ``source.iter_documents()``.
+        chunk_size: Items read per thread hop.
+
+    Yields:
+        The items of ``iterable``, in order.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    from itertools import islice
+
+    iterator = iter(iterable)
+    loop = asyncio.get_running_loop()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="whoosh-aiter")
+    try:
+        while chunk := await loop.run_in_executor(
+            executor, lambda: list(islice(iterator, chunk_size))
+        ):
+            for item in chunk:
+                yield item
+    finally:
+        close = getattr(iterator, "close", None)
+        if close is not None:
+            await loop.run_in_executor(executor, close)
+        executor.shutdown(wait=False)
 
 
 async def iter_async_batches(
