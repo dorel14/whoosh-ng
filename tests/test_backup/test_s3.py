@@ -223,9 +223,9 @@ def test_real_s3_roundtrip(tmp_path: Path) -> None:
     d.delete("k")
     assert not d.exists("k")
 
-    with d.lock(timeout=5), pytest.raises(DestinationError):  # conditional put refuses a 2nd lock
-        with d.lock(timeout=0.5):
-            pass
+    # the conditional put refuses a second lock
+    with d.lock(timeout=5), pytest.raises(DestinationError), d.lock(timeout=0.5):
+        pass
 
     ix = _ix(tmp_path)
     _commit(ix, "a")
