@@ -9,7 +9,7 @@ sidebar_position: 185
 `whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
 :::
 
-Storage backend abstractions.
+Module: `whoosh.backends`. Guide: [Backends](../core/backends.md).
 
 ## Backend (ABC)
 
@@ -17,87 +17,46 @@ Storage backend abstractions.
 class whoosh.backends.abc.Backend
 ```
 
-Abstract base class for storage backends.
+Abstract base class. Subclasses set a `name` and implement:
 
-### Methods
-
-#### `create()`
-
-Create a new segment.
-
-#### `open()`
-
-Open an existing segment.
-
-#### `close()`
-
-Close the backend.
-
-#### `commit()`
-
-Commit changes.
-
-#### `startup()`
-
-Called on backend startup.
-
-#### `shutdown()`
-
-Called on backend shutdown.
-
----
+| Method | Description |
+|---|---|
+| `create(schema) -> Index` | Create a new empty index (abstract) |
+| `open(schema=None) -> Index` | Open an existing index; `schema` overrides the stored one. Raises `EmptyIndexError` if there is none (abstract) |
+| `exists() -> bool` | Tell whether a non-empty index exists (abstract) |
+| `destroy()` | Remove the index; raises `NotImplementedError` unless overridden |
+| `async startup()`, `async shutdown()` | Optional hooks, no-ops by default |
 
 ## FileBackend
 
 ```python
-class whoosh.backends.file.FileBackend
+class whoosh.backends.file.FileBackend(path, readonly=False, supports_mmap=True)
 ```
 
-Default backend storing index as files.
+Registry name `file`. Stores the index as files in `path`, with the same `FileStorage` as `create_in`.
 
 ```python
-from whoosh.backends.file import FileBackend
-from whoosh.store.filestore import FileStorage
+from whoosh.backends import FileBackend
 
-storage = FileStorage("indexdir")
-backend = FileBackend(storage=storage)
+backend = FileBackend("indexdir")
+ix = backend.create(schema) if not backend.exists() else backend.open()
 ```
 
----
+## LmdbBackend
+
+```python
+class whoosh.backends.lmdb.LmdbBackend(path, readonly=False, map_size=1 << 30)
+```
+
+Registry name `lmdb`. Needs the `lmdb` extra.
 
 ## SQLiteBackend
 
 ```python
-class whoosh.backends.sqlite.SQLiteBackend
+class whoosh.backends.sqlite.SQLiteBackend(path)
 ```
 
-Stores index in SQLite database.
-
-```python
-from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
-
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
-```
-
----
-
-## MemoryBackend
-
-```python
-class whoosh.backends.memory.MemoryBackend
-```
-
-In-memory backend for testing.
-
-```python
-from whoosh.backends.memory import MemoryBackend
-
-backend = MemoryBackend()
-```
-
----
+Registry name `sqlite`, registered when `whoosh.backends.sqlite` is imported. `path` is a file path or `":memory:"`. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError`. Do not use it in production.
 
 ## BackendRegistry
 
@@ -105,9 +64,11 @@ backend = MemoryBackend()
 class whoosh.registry.BackendRegistry
 ```
 
-Register backends:
-
 ```python
-BackendRegistry.register("my_backend", MyBackendClass, "my_package")
-backend = BackendRegistry.get("my_backend")
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("my_backend", MyBackend, "my_package")
+backend_class = BackendRegistry.get("my_backend")
 ```
+
+There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
