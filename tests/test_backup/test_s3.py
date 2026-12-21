@@ -212,12 +212,30 @@ def test_resolve_s3_uri(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.skipif(os.environ.get("WHOOSH_NG_RUN_S3_TESTS") != "1", reason="real S3 opt-in")
-def test_real_s3_roundtrip() -> None:
+def test_real_s3_roundtrip(tmp_path: Path) -> None:
+    # Endpoint and credentials come from the boto3 chain (AWS_ENDPOINT_URL for MinIO).
     bucket = os.environ["WHOOSH_NG_S3_BUCKET"]
-    d = S3Destination(bucket, f"whoosh-ng-test/{int(time.time())}")
+    d = S3Destination(bucket, f"whoosh-ng-test/{time.time_ns()}")
     with d.open_write("k") as fh:
         fh.write(b"x")
     assert d.open_read("k").read() == b"x"
-    with d.lock(timeout=5):
-        pass
+    assert d.mtime("k") > 0
     d.delete("k")
+    assert not d.exists("k")
+
+    with d.lock(timeout=5), pytest.raises(DestinationError):  # conditional put refuses a 2nd lock
+        with d.lock(timeout=0.5):
+            pass
+
+    ix = _ix(tmp_path)
+    _commit(ix, "a")
+    m1 = backup_index(ix, d)
+    _commit(ix, "b")
+    m2 = backup_index(ix, d)
+    verify_backup(d, m2.backup_id)
+    restore_index(d, m2.backup_id, tmp_path / "out")
+    assert [m.backup_id for m in list_backups(d)] == [m1.backup_id, m2.backup_id]
+    assert apply_retention(d, keep_last=1, grace=0) == [m1.backup_id]
+    verify_backup(d, m2.backup_id)
+    for key in d.list():
+        d.delete(key)
