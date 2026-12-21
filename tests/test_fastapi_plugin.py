@@ -290,3 +290,22 @@ def test_http_connection_auth_guards_http_and_websocket():
         assert "suggestions" in ws.receive_json()
     with pytest.raises(WebSocketDisconnect), client.websocket_connect("/api/v1/autocomplete/ws"):
         pass
+
+
+def test_blocking_routes_run_off_the_event_loop():
+    import asyncio
+
+    loops = []
+
+    class Provider:
+        def search(self, q, limit=10):
+            try:
+                loops.append(asyncio.get_running_loop())
+            except RuntimeError:
+                loops.append(None)  # worker thread: no event loop here
+            return []
+
+    client = _client(autocomplete=Provider())
+    assert client.get("/api/v1/autocomplete?q=ma").status_code == 200
+    assert client.get("/api/v1/suggest?q=helo").status_code == 200
+    assert loops == [None]

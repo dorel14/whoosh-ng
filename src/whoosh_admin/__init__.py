@@ -112,7 +112,9 @@ try:
             return "<h1>Whoosh-NG Admin</h1>"
 
         @app.get(f"{prefix}/stats", dependencies=guard)
-        async def stats() -> dict[str, Any]:
+        # Plain def for routes that read the index: FastAPI runs them in its
+        # thread pool, so a slow read does not block the event loop.
+        def stats() -> dict[str, Any]:
             """Retrieve high-level index statistics.
 
             Returns:
@@ -127,7 +129,7 @@ try:
             }
 
         @app.get(f"{prefix}/explore", dependencies=guard)
-        async def explore() -> dict[str, Any]:
+        def explore() -> dict[str, Any]:
             """Browse documents in the index.
 
             Returns:
@@ -153,7 +155,7 @@ try:
             }
 
         @app.post(f"{prefix}/query", dependencies=guard)
-        async def query_playground(request: QueryRequest) -> dict[str, Any]:
+        def query_playground(request: QueryRequest) -> dict[str, Any]:
             """Execute a query against the index.
 
             Args:

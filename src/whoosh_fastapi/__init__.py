@@ -779,7 +779,8 @@ try:
                 }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
-        async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
+        # Plain def: FastAPI runs it in its thread pool, off the event loop.
+        def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
             """Autocomplete endpoint.
 
             summary: Autocomplete
@@ -849,7 +850,7 @@ try:
                     await websocket.send_json({"error": "Internal server error"})
 
         @app.get(f"{prefix}/suggest", dependencies=guard)
-        async def suggest_endpoint(q: str) -> Any:
+        def suggest_endpoint(q: str) -> Any:  # plain def: runs off the event loop
             """Suggest endpoint.
 
             summary: Suggest

@@ -144,3 +144,25 @@ def test_admin_uses_injected_synonym_manager() -> None:
     client = _client(_build_index(), auth=lambda: None, allow_write=True, synonym_manager=manager)
     client.post("/admin/synonyms", json={"word": "k", "synonyms": ["v"]})
     assert "v" in manager.get_synonyms("k")
+
+
+def test_index_routes_run_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    from whoosh.searching.thread_local import ThreadLocalSearchers
+
+    original = ThreadLocalSearchers.get
+    loops = []
+
+    def spy(self):
+        try:
+            loops.append(asyncio.get_running_loop())
+        except RuntimeError:
+            loops.append(None)  # worker thread: no event loop here
+        return original(self)
+
+    monkeypatch.setattr(ThreadLocalSearchers, "get", spy)
+    client = _client(_build_index(), auth=lambda: None)
+    assert client.get("/admin/explore").status_code == 200
+    assert client.post("/admin/query", json={"q": "hello"}).status_code == 200
+    assert loops == [None, None]
