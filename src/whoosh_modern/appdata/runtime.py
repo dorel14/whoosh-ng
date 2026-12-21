@@ -72,7 +72,7 @@ def fetch_file(entry: DatasetFile, cache_dir: str | Path) -> Path:
     fd, tmp_name = tempfile.mkstemp(dir=cache, suffix=".part")
     tmp = Path(tmp_name)
     try:
-        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url) as resp:  # noqa: S310 - scheme checked above
+        with os.fdopen(fd, "wb") as out, urllib.request.urlopen(url, timeout=60) as resp:  # noqa: S310 - scheme checked above
             while chunk := resp.read(1 << 20):
                 out.write(chunk)
         actual = _sha256(tmp)
