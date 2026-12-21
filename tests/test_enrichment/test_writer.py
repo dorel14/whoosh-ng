@@ -237,3 +237,23 @@ def test_outbox_failure_after_commit_is_logged_and_retried(
     w.commit()  # tombstone retried
     assert outbox.deletion_generation("ix", "a") == 1
     w.close()
+
+
+def test_reconcile_by_lookup_in_large_index_and_generations(
+    index: Index, outbox: SqliteEnrichmentStore
+) -> None:
+    # 1 pending intent in 40 documents: the per-document lookup path (not the scan).
+    with _writer(index, outbox) as w:
+        w.add_batch([{"id": str(i), "body": f"text {i}"} for i in range(40)])
+    with _writer(index, outbox) as w:
+        w.update_batch([{"id": "3", "body": "changed"}])
+    gens = sorted((t.key.generation, t.status) for t in outbox.list_by_status(JobStatus.READY)
+                  if t.key.doc_id == "3")  # fmt: skip
+    assert gens == [(1, JobStatus.READY), (2, JobStatus.READY)]
+    # a document repeated in one batch gets increasing generations; only the last is indexed
+    with _writer(index, outbox) as w:
+        w.update_batch([{"id": "3", "body": "x"}, {"id": "3", "body": "y"}])
+    by_gen = {t.key.generation: t.status for s in JobStatus for t in outbox.list_by_status(s)
+              if t.key.doc_id == "3"}  # fmt: skip
+    assert by_gen == {1: JobStatus.READY, 2: JobStatus.READY, 3: JobStatus.DISCARDED,
+                      4: JobStatus.READY}  # fmt: skip

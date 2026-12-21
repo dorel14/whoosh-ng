@@ -62,6 +62,8 @@ CREATE INDEX IF NOT EXISTS ix_vectors_seq ON vector_records(seq);
 CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """
 
+_CHUNK = 500  # ids per IN (...) query, well under SQLite's variable limit
+
 _TASK_COLS = (
     "job_id, index_id, doc_id, kind, generation, model_revision, profile_version, "
     "content_hash, deletion_generation, status, attempts, lease_owner, lease_expires, last_error"
@@ -224,19 +226,51 @@ class SqliteEnrichmentStore(_SqliteBase):
         Returns:
             The job ids, in order.
         """
-        ids: list[int] = []
+        now = self._clock()
+        docs = sorted({e[0] for e in entries})
+        gens: dict[tuple[str, str], int] = {}
+        dgens: dict[str, int] = {}
+        rows: list[tuple] = []
         with self._tx() as con:
-            for doc_id, kind, digest in entries:
-                row = con.execute(
-                    "SELECT MAX(generation) FROM enrichment_tasks "
-                    "WHERE index_id=? AND doc_id=? AND kind=?",
-                    (index_id, doc_id, kind),
-                ).fetchone()
-                key = JobIdempotencyKey(
-                    index_id, doc_id, (row[0] or 0) + 1, kind, model_revision, profile_version
+            for i in range(0, len(docs), _CHUNK):
+                part = docs[i : i + _CHUNK]
+                marks = ",".join("?" * len(part))
+                for d, k, g in con.execute(
+                    "SELECT doc_id, kind, MAX(generation) FROM enrichment_tasks "
+                    f"WHERE index_id=? AND doc_id IN ({marks}) GROUP BY doc_id, kind",
+                    (index_id, *part),
+                ):
+                    gens[d, k] = g
+                dgens.update(
+                    con.execute(
+                        "SELECT doc_id, generation FROM doc_tombstones "
+                        f"WHERE index_id=? AND doc_id IN ({marks})",
+                        (index_id, *part),
+                    )
                 )
-                ids.append(self._enqueue(con, key, digest).job_id)
-        return ids
+            first = con.execute("SELECT COALESCE(MAX(job_id), 0) FROM enrichment_tasks").fetchone()[
+                0
+            ]
+            for doc_id, kind, digest in entries:
+                gen = gens[doc_id, kind] = gens.get((doc_id, kind), 0) + 1
+                key = JobIdempotencyKey(
+                    index_id, doc_id, gen, kind, model_revision, profile_version
+                )
+                rows.append(
+                    (str(key), index_id, doc_id, kind, gen, model_revision, profile_version, digest,
+                     dgens.get(doc_id, 0), JobStatus.PENDING_COMMIT.value, now, now)
+                )  # fmt: skip
+            # A fresh generation never collides with an existing idempotency key.
+            con.executemany(
+                "INSERT INTO enrichment_tasks (idem_key, index_id, doc_id, kind, generation, "
+                "model_revision, profile_version, content_hash, deletion_generation, status, "
+                "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
+            # Under the write lock the new rows are the ones above ``first``, in insertion order.
+            return [r[0] for r in con.execute(
+                "SELECT job_id FROM enrichment_tasks WHERE job_id>? ORDER BY job_id", (first,)
+            )]  # fmt: skip
 
     def reconcile(
         self, indexed_hash: Callable[[str, str], str | None], index_id: str | None = None
@@ -258,21 +292,32 @@ class SqliteEnrichmentStore(_SqliteBase):
         counts = {"dropped": 0, "ready": 0, "discarded": 0}
         with self._tx() as con:
             rows = con.execute(
-                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=?"
+                "SELECT job_id, index_id, doc_id, content_hash FROM enrichment_tasks WHERE status=?"
                 + ("" if index_id is None else " AND index_id=?"),
                 (JobStatus.PENDING_COMMIT.value, *(() if index_id is None else (index_id,))),
             ).fetchall()
-            for task in map(_task, rows):
-                found = indexed_hash(task.key.index_id, task.key.doc_id)
+            dropped: list[tuple[int]] = []
+            moves: dict[JobStatus, list[tuple]] = {JobStatus.READY: [], JobStatus.DISCARDED: []}
+            for job_id, idx, doc_id, chash in rows:
+                found = indexed_hash(idx, doc_id)
                 if found is None:
-                    con.execute("DELETE FROM enrichment_tasks WHERE job_id=?", (task.job_id,))
-                    counts["dropped"] += 1
-                elif found == task.content_hash:
-                    _move(con, task.job_id, task.status, JobStatus.READY, now)
-                    counts["ready"] += 1
+                    dropped.append((job_id,))
+                elif found == chash:
+                    moves[JobStatus.READY].append((JobStatus.READY.value, now, job_id))
                 else:
-                    _move(con, task.job_id, task.status, JobStatus.DISCARDED, now)
-                    counts["discarded"] += 1
+                    moves[JobStatus.DISCARDED].append((JobStatus.DISCARDED.value, now, job_id))
+            con.executemany("DELETE FROM enrichment_tasks WHERE job_id=?", dropped)
+            for new, params in moves.items():
+                if not JobStatus.PENDING_COMMIT.can_become(new):
+                    raise IllegalTransitionError(f"pending_commit -> {new.value}")
+                con.executemany(
+                    "UPDATE enrichment_tasks SET status=?, updated_at=?, lease_owner=NULL, "
+                    "lease_expires=NULL WHERE job_id=?",
+                    params,
+                )
+            counts["dropped"] = len(dropped)
+            counts["ready"] = len(moves[JobStatus.READY])
+            counts["discarded"] = len(moves[JobStatus.DISCARDED])
         return counts
 
     def record_delete(self, index_id: str, doc_id: str) -> int:
