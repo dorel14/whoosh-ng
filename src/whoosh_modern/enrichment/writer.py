@@ -107,6 +107,8 @@ class EnrichingBatchWriter:
 
     def _intend(self, docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Record the intents of ``docs`` (one transaction); return them with the hash set."""
+        if missing := sum(self._uid not in d for d in docs):
+            raise ValueError(f"{missing} document(s) lack the unique field {self._uid!r}")
         digests = [content_hash(d, self._fields) for d in docs]
         ids = [str(d[self._uid]) for d in docs]
         entries = [(i, k, h) for i, h in zip(ids, digests, strict=True) for k in self._kinds]
@@ -202,14 +204,22 @@ class EnrichingBatchWriter:
         return None if stored is None else stored.get(self._hash_field)
 
     def _after_commit(self) -> None:
-        for doc_id in self._deletes:
-            self._store.record_delete(self._index_id, doc_id)
-        self._deletes.clear()
+        # The index commit already succeeded: outbox errors are logged, never
+        # raised. Unwritten tombstones are retried at the next commit; pending
+        # intents stay for the next reconcile.
+        try:
+            for doc_id in list(self._deletes):
+                self._store.record_delete(self._index_id, doc_id)
+                del self._deletes[doc_id]
+            with self._index.searcher() as searcher:
+                self._store.reconcile(
+                    lambda i, d: self._stored_hash(searcher, i, d), index_id=self._index_id
+                )
+        except Exception:
+            logger.exception("enrichment outbox update failed after commit; will retry")
+            self._jobs.clear()
+            return
         jobs, self._jobs = self._jobs, []
-        with self._index.searcher() as searcher:
-            self._store.reconcile(
-                lambda i, d: self._stored_hash(searcher, i, d), index_id=self._index_id
-            )
         if self._dispatcher is None:
             return
         by_kind: dict[str, list[str]] = {}

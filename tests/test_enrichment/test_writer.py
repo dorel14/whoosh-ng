@@ -209,3 +209,31 @@ def test_sync_manager_writer_factory(tmp_path: Path) -> None:
     run = manager.run("items", SyncMode.FULL)
     assert run.status is RunStatus.SUCCEEDED
     assert sorted(t.key.doc_id for t in outbox.list_by_status(JobStatus.READY)) == ["1", "2"]
+
+
+def test_missing_unique_field_is_a_clear_error(index: Index, outbox: SqliteEnrichmentStore) -> None:
+    w = _writer(index, outbox)
+    with pytest.raises(ValueError, match="unique field 'id'"):
+        w.add_batch([{"body": "no id"}])
+    w.cancel()
+
+
+def test_outbox_failure_after_commit_is_logged_and_retried(
+    index: Index, outbox: SqliteEnrichmentStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    w = _writer(index, outbox)
+    w.add_batch([{"id": "a", "body": "hello"}])
+    w.commit()
+    w.delete_batch(["a"])
+
+    def boom(*_a: Any, **_k: Any) -> int:
+        raise sqlite3.OperationalError("database is locked")
+
+    real = outbox.record_delete
+    monkeypatch.setattr(outbox, "record_delete", boom)
+    w.commit()  # index commit succeeded: no exception
+    assert outbox.deletion_generation("ix", "a") == 0
+    monkeypatch.setattr(outbox, "record_delete", real)
+    w.commit()  # tombstone retried
+    assert outbox.deletion_generation("ix", "a") == 1
+    w.close()

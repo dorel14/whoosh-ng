@@ -73,8 +73,10 @@ def scenario_a(docs: list[dict[str, str]], _: Path, __: float) -> None:
 def scenario_b(docs: list[dict[str, str]], _: Path, cost: float) -> None:
     index = _index(("body_vector", fields.STORED()))
     w = EmbeddingBatchWriter(index, embedding_provider=FakeProvider(cost), text_field="body")
-    w.add_batch(docs)
-    w.close()
+    try:
+        w.add_batch(docs)
+    finally:
+        w.close()
 
 
 def scenario_c(docs: list[dict[str, str]], tmp: Path, _: float) -> None:
@@ -106,7 +108,7 @@ def run(docs: int, runs: int, cost: float) -> dict[str, object]:
                 "docs_per_s_median": round(statistics.median(rates), 1),
                 "min": round(min(rates), 1),
                 "max": round(max(rates), 1),
-                "stdev": round(statistics.pstdev(rates), 1),
+                "stdev": round(statistics.stdev(rates), 1),
             }
     result["D_outbox_saturated_workers"] = "skipped: TODO ENR-2 (no worker runner yet)"
     return result
