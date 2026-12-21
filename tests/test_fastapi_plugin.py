@@ -251,3 +251,18 @@ def test_search_covers_every_text_field():
     client = TestClient(create_app(ix))
     for q in ("alpha", "beta"):
         assert client.post("/api/v1/search", json={"q": q}).json()["total"] == 1
+
+
+def test_mount_serves_routes_under_prefix():
+    pytest.importorskip("fastapi")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from whoosh_fastapi import mount
+
+    app = FastAPI()
+    mount(app, _make_index())
+    client = TestClient(app)
+    assert client.get("/api/v1/health").status_code == 200
+    assert client.post("/api/v1/search", json={"q": "hello"}).status_code == 200
+    assert client.get("/api/v1/api/v1/health").status_code == 404

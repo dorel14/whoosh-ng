@@ -883,8 +883,9 @@ try:
             max_limit: Upper bound for ``limit`` parameters.
             search_timeout: Search time budget, see :func:`create_app`.
         """
+        # The sub-app routes have no prefix: the mount point provides it.
         api_app = create_app(
-            index, prefix=prefix, auth=auth, max_limit=max_limit, search_timeout=search_timeout
+            index, prefix="", auth=auth, max_limit=max_limit, search_timeout=search_timeout
         )
         app.mount(prefix, api_app)
 
