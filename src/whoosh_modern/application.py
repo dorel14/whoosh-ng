@@ -548,25 +548,36 @@ class SearchApplication:
                     provider.remove(sorted(self._refreshed_ids))
                 self._refreshed_ids = set()
                 self._vector_seq = 0
-            applied, batch = 0, []
+            # The watermark only moves past events the provider has applied, so
+            # a provider error leaves them to be replayed by the next call.
+            applied, batch, last = 0, [], self._vector_seq
+
+            def flush() -> None:
+                nonlocal batch
+                if batch:
+                    provider.add(batch)
+                    self._refreshed_ids.update(doc_id for doc_id, _ in batch)
+                    batch = []
+                self._vector_seq = last
+
             for rec in store.iter_changes(self._vector_seq):
-                self._vector_seq = rec.seq
+                last = rec.seq
                 if rec.index_id != self._enrichment_index_id or rec.kind != "dense":
                     continue
                 applied += 1
                 if rec.vector is None:
+                    flush()
                     provider.remove([rec.doc_id])
                     self._refreshed_ids.discard(rec.doc_id)
+                    self._vector_seq = last
                     continue
                 if rec.doc_id in self._refreshed_ids:
                     provider.remove([rec.doc_id])
+                    self._refreshed_ids.discard(rec.doc_id)
                 batch.append((rec.doc_id, rec.vector))
-                self._refreshed_ids.add(rec.doc_id)
                 if len(batch) >= _VECTOR_LOAD_BATCH:
-                    provider.add(batch)
-                    batch = []
-            if batch:
-                provider.add(batch)
+                    flush()
+            flush()
         return applied
 
     def _start_periodic_refresh(self) -> None:
