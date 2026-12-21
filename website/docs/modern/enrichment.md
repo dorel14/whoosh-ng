@@ -129,7 +129,7 @@ the dimensions and writes through `SqliteVectorStore.put`, guarded by the job
 generation, then completes the job.
 
 - **Stale job**: if the stored `enr_hash` differs from the job's `content_hash`
-  the document was updated again; the job is completed without writing a vector.
+  the document was updated again; the job becomes `discarded` without writing a vector.
 - **Failure**: an embedding error releases the job as `ready` (the attempt is
   logged) until `max_attempts`, then it becomes `failed`. A dimension mismatch or
   a missing document fails at once.

@@ -399,6 +399,10 @@ class SqliteEnrichmentStore(_SqliteBase):
         """Mark a leased job done; False when the lease is lost or the document was deleted."""
         return self._finish(job_id, owner, JobStatus.DONE, None)
 
+    def discard(self, job_id: int, owner: str, reason: str) -> bool:
+        """Mark a leased job ``DISCARDED`` (stale: the indexed content changed)."""
+        return self._finish(job_id, owner, JobStatus.DISCARDED, reason)
+
     def fail(self, job_id: int, owner: str, error: str, *, retry: bool = True) -> bool:
         """Release a leased job as ``READY`` (retry) or ``FAILED``."""
         return self._finish(job_id, owner, JobStatus.READY if retry else JobStatus.FAILED, error)

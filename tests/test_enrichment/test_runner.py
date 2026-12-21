@@ -158,6 +158,7 @@ def test_stale_when_index_changed_behind_job(env: Env) -> None:
         w2.update_document(id="a", body="beta")
     stats = env.runner(batch_size=1).run_until_idle()
     assert stats["stale"] == 1
+    assert len(env.outbox.list_by_status(JobStatus.DISCARDED)) == 1
 
 
 def test_delete_propagates(env: Env) -> None:

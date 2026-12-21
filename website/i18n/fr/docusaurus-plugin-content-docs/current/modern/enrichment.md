@@ -131,7 +131,7 @@ boucle), vérifie les dimensions et écrit via `SqliteVectorStore.put`, gardé p
 la génération du job, puis termine le job.
 
 - **Job périmé** : si le `enr_hash` stocké diffère du `content_hash` du job, le
-  document a été mis à jour entre-temps ; le job est terminé sans écrire de vecteur.
+  document a été mis à jour entre-temps ; le job passe `discarded` sans écrire de vecteur.
 - **Échec** : une erreur d'embedding remet le job `ready` (la tentative est
   journalisée) jusqu'à `max_attempts`, puis il passe `failed`. Une dimension
   incorrecte ou un document absent échoue immédiatement.

@@ -140,7 +140,7 @@ class EnrichmentRunner:
                 if stored is None:
                     self._fail(task, "document missing from the index", stats, final=True)
                 elif stored.get(self._hash_field) != task.content_hash:
-                    self._store.complete(task.job_id, self._owner)  # stale: a newer job covers it
+                    self._store.discard(task.job_id, self._owner, "stale content_hash")
                     stats["stale"] += 1
                 else:
                     live.append(task)
