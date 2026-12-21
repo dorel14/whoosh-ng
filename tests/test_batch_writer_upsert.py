@@ -207,3 +207,15 @@ def test_exit_on_exception_still_commits(tmp_path: Path) -> None:
     with BatchIndexWriter(ix) as w:
         w.add_batch([{"id": "b", "body": "word"}])
     assert ix.doc_count() == 2
+
+
+def test_repeated_close_merges_small_segments(tmp_path: Path):
+    ix = _make(tmp_path)
+    for i in range(30):
+        bw = BatchIndexWriter(ix)
+        bw.update_batch([{"id": str(i), "body": "x"}])
+        bw.close()
+    with ix.reader() as reader:
+        # Without merging, 30 syncs leave 30 segments.
+        assert len(ix._segments()) < 10  # pyright: ignore[reportPrivateUsage]
+        assert reader.doc_count() == 30

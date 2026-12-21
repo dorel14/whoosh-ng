@@ -306,13 +306,18 @@ class BatchIndexWriter:
             return None
         return field
 
-    def _flush_pending(self) -> None:
-        """Commit the open writer so later updates can see its documents."""
+    def _flush_pending(self, merge: bool = False) -> None:
+        """Commit the open writer so later updates can see its documents.
+
+        Args:
+            merge: Merge small segments. Internal flushes skip it for speed;
+                :meth:`commit` merges so repeated syncs do not pile up segments.
+        """
         if self._writer is not None:
             if self._commit_profiler is not None:
                 self._commit_profiler.profile(self._writer)
             else:
-                self._writer.commit(merge=False, callback=self._callback)
+                self._writer.commit(merge=merge, callback=self._callback)
             self._writer = None
             self._schema_fields = None
         self._pending_ids.clear()
@@ -515,7 +520,7 @@ class BatchIndexWriter:
         counters are kept; the next operation opens a new core writer.
         """
         self._flush_buffer()
-        self._flush_pending()
+        self._flush_pending(merge=True)
 
     def close(self) -> int:
         """Close the writer and commit any pending documents.
@@ -529,7 +534,8 @@ class BatchIndexWriter:
             if self._commit_profiler is not None:
                 self._commit_profiler.profile(self._writer)
             else:
-                self._writer.commit(merge=False, callback=self._callback)
+                # Merge small segments: each close() otherwise leaves one more.
+                self._writer.commit(callback=self._callback)
             self._writer = None
         self._pending_ids.clear()
         total = self._doc_count
