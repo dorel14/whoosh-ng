@@ -118,6 +118,44 @@ backup_index(ix, dest)
 
 Writes are spooled to a temporary file and uploaded (multipart) only when the block succeeds, so a failed backup leaves no object and no manifest. Objects are content-addressed: an incremental backup uploads only new files. `lock()` is a best-effort `.lock` object created with a conditional put (`IfNoneMatch="*"`), considered stale after 60 s and not renewed; it needs a store supporting conditional writes (AWS S3, recent MinIO).
 
+## Command line
+
+`whoosh-ng-backup` (standard library only) wraps the functions above. `<dest>` is a directory or an `s3://bucket/prefix` URI.
+
+```bash
+whoosh-ng-backup create indexdir /backups
+whoosh-ng-backup list /backups
+whoosh-ng-backup verify <backup_id> /backups
+whoosh-ng-backup restore <backup_id> /backups indexdir-restored
+whoosh-ng-backup prune /backups --keep-last 7 --keep-daily 30 --keep-weekly 8
+```
+
+To sign and check archives, name an environment variable with `--hmac-key-env VAR` (before the subcommand). The key is never accepted as a literal on the command line. Exit codes: 0 success, 1 backup error (`BackupError`, missing variable), 2 usage error (including `prune` without any `--keep-*`).
+
+## Admin routes
+
+`create_admin_app(index, auth=..., backup_config=config.backup)` adds:
+
+| Route | Action |
+|---|---|
+| `POST /admin/backups` | Back up the index (and the `backup.include` stores) |
+| `GET /admin/backups` | List the complete backups |
+| `POST /admin/backups/verify` | Verify the most recent backup |
+
+Authentication is mandatory: without `auth`, these routes answer HTTP 403 even though the rest of the admin app stays open (and without `backup_config` they do not exist). The destination, the HMAC key and the lock settings come only from the `backup:` block, never from the request, so HTTP cannot read or write an arbitrary path. There is deliberately no restore route: a restore closes and reopens the index under the running app; use `SearchApplication.restore()` or the CLI.
+
+:::warning Restored data stays trusted input
+Never restore an archive you did not make, or whose HMAC you cannot check: the TOC and codecs are pickled. Restoring never enables `allow_legacy_pickle` for the embedding cache; a legacy pickled `.npz` in an archive is not loaded for you.
+:::
+
+## Benchmark
+
+```bash
+python benchmark/bench_backup.py 2000
+```
+
+Prints JSON: full backup, incremental backup after a small commit, snapshot (write-lock) time, verify and restore. Results on large indexes: pending.
+
 ## Errors
 
 All derive from `BackupError`: `IndexLockedError`, `SnapshotError`, `IntegrityError`, `SignatureError`, `ManifestError`, `BackupNotFoundError`, `RestoreError`, `TargetBusyError`, `DestinationError`.
