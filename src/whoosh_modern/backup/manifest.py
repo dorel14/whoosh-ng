@@ -23,15 +23,23 @@ __all__ = [
     "BackupManifest",
     "ManifestFile",
     "StoreEntry",
+    "object_key",
     "sign",
     "verify_signature",
 ]
 
-FORMAT_VERSION = 2
-"""Manifest format written by this release (2 adds ``stores`` and ``config``)."""
+FORMAT_VERSION = 3
+"""Manifest format written by this release (2 adds ``stores`` and ``config``;
+3 stores every file as a content-addressed object shared between backups)."""
 
-SUPPORTED_FORMATS = (1, 2)
-"""Manifest formats this release can read (format 1 has no application state)."""
+SUPPORTED_FORMATS = (1, 2, 3)
+"""Manifest formats this release can read (format 1 has no application state;
+formats 1 and 2 keep their files under ``<backup_id>/<path>``)."""
+
+
+def object_key(sha256: str) -> str:
+    """Return the destination key of the object holding content ``sha256``."""
+    return f"objects/{sha256[:2]}/{sha256}"
 
 
 @dataclass(frozen=True)
@@ -77,7 +85,7 @@ class BackupManifest:
         toc_version: Whoosh version recorded in that TOC.
         schema_fingerprint: ``schema_fingerprint`` of the index schema.
         files: Archived files.
-        kind: ``"full"`` (incremental backups arrive with BKP-3).
+        kind: ``"full"``: every file is listed, shared objects are not re-uploaded.
         signed: Whether a ``manifest.sig`` accompanies the manifest.
         stores: Application state stores captured with the index (format 2).
         config_path: Archived secret-free configuration, if any (format 2).
@@ -97,6 +105,10 @@ class BackupManifest:
     stores: tuple[StoreEntry, ...] = field(default_factory=tuple)
     config_path: str | None = None
     format: int = FORMAT_VERSION
+
+    def key_of(self, f: ManifestFile) -> str:
+        """Return the destination key of one archived file (old or new layout)."""
+        return object_key(f.sha256) if self.format >= 3 else f"{self.backup_id}/{f.path}"
 
     def to_bytes(self) -> bytes:
         """Serialise to canonical JSON (sorted keys, UTF-8)."""

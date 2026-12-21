@@ -117,7 +117,7 @@ def _fetch(
     destination: BackupDestination, manifest: BackupManifest, f: ManifestFile, out: Path | None
 ) -> None:
     """Stream one file, check size and digest, optionally writing it to ``out``."""
-    key = f"{manifest.backup_id}/{f.path}"
+    key = manifest.key_of(f)
     if not destination.exists(key):
         raise IntegrityError(f"Backup file missing: {f.path}")
     digest = hashlib.sha256()
@@ -168,7 +168,8 @@ def load_config(
     manifest = load_manifest(destination, backup_id, hmac_key=hmac_key)
     if manifest.config_path is None:
         return None
-    with destination.open_read(f"{manifest.backup_id}/{manifest.config_path}") as fh:
+    f = next(f for f in manifest.files if f.path == manifest.config_path)
+    with destination.open_read(manifest.key_of(f)) as fh:
         doc = json.loads(fh.read().decode("utf-8"))
     return doc if isinstance(doc, dict) else None
 
@@ -346,8 +347,7 @@ def restore_index(
             if verify:
                 _fetch(destination, manifest, f, out)
             else:
-                key = f"{manifest.backup_id}/{f.path}"
-                with destination.open_read(key) as src, open(out, "wb") as dst:
+                with destination.open_read(manifest.key_of(f)) as src, open(out, "wb") as dst:
                     copy_and_hash(src, dst)
         _validate_restored(tmp, manifest)
         to_install = [

@@ -26,6 +26,7 @@ from whoosh_modern.backup import (
     take_snapshot,
     verify_backup,
 )
+from whoosh_modern.backup.manifest import object_key
 
 SCHEMA = fields.Schema(id=fields.ID(stored=True, unique=True), body=fields.TEXT(stored=True))
 
@@ -122,7 +123,7 @@ def test_flipped_byte_refused(tmp_path: Path, dest: LocalDestination) -> None:
     ix = _make_index(tmp_path / "src")
     m = backup_index(ix, dest)
     seg = next(f for f in m.files if f.path.endswith(".seg") or not f.path.endswith(".toc"))
-    p = dest.root / m.backup_id / seg.path
+    p = dest.root / object_key(seg.sha256)
     data = bytearray(p.read_bytes())
     data[len(data) // 2] ^= 0xFF
     p.write_bytes(bytes(data))
@@ -167,7 +168,7 @@ def test_target_intact_on_failure(tmp_path: Path, dest: LocalDestination) -> Non
     m = backup_index(str(tmp_path / "src"), dest)
     _make_index(tmp_path / "target", n=7)
     before = _search(tmp_path / "target")
-    p = dest.root / m.backup_id / m.files[0].path
+    p = dest.root / object_key(m.files[0].sha256)
     p.write_bytes(p.read_bytes()[:-1] + b"\x00")
     with pytest.raises(IntegrityError):
         restore_index(dest, m.backup_id, tmp_path / "target")

@@ -18,6 +18,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
 
+from whoosh_modern._atomic import exclusive_lock
 from whoosh_modern.backup.errors import DestinationError
 
 __all__ = ["BackupDestination", "LocalDestination", "copy_and_hash"]
@@ -58,6 +59,18 @@ class BackupDestination(Protocol):
 
     def delete(self, key: str) -> None:
         """Delete ``key``. Deleting a missing key is not an error."""
+        ...
+
+    def mtime(self, key: str) -> float:
+        """Return the last modification time of ``key`` (epoch seconds)."""
+        ...
+
+    def lock(self, timeout: float = 30.0) -> AbstractContextManager[None]:
+        """Return a context manager excluding other holders of the destination lock.
+
+        Raises:
+            DestinationError: On entering, if it stays held beyond ``timeout``.
+        """
         ...
 
 
@@ -154,6 +167,17 @@ class LocalDestination:
             except OSError:
                 break
             parent = parent.parent
+
+    def mtime(self, key: str) -> float:
+        """Return the modification time of ``key``."""
+        try:
+            return self._path(key).stat().st_mtime
+        except OSError as exc:
+            raise DestinationError(f"Cannot stat {key!r}: {exc}") from exc
+
+    def lock(self, timeout: float = 30.0) -> AbstractContextManager[None]:
+        """Lock the destination (``.lock`` file, stale after 60 s)."""
+        return exclusive_lock(self.root / ".lock", timeout, DestinationError)
 
     def delete_tree(self, prefix: str) -> None:
         """Delete every key under the directory ``prefix`` (best effort)."""

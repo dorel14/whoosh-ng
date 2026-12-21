@@ -36,7 +36,7 @@ from whoosh.index import TOC
 from whoosh.util.filelock import try_for
 from whoosh_modern.backup.destinations import BackupDestination, copy_and_hash
 from whoosh_modern.backup.errors import BackupError, IndexLockedError, SnapshotError
-from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, StoreEntry, sign
+from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, StoreEntry, object_key, sign
 from whoosh_modern.backup.stores import StateStore
 from whoosh_modern.schema_discovery import schema_fingerprint
 
@@ -207,6 +207,25 @@ def _version() -> str:
         return "unknown"
 
 
+def _put_object(destination: BackupDestination, src: Path) -> tuple[int, str]:
+    """Store a file as a content-addressed object unless it is already there.
+
+    Returns:
+        ``(size, sha256_hex)`` of the file.
+    """
+    digest = hashlib.sha256()
+    with open(src, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    key = object_key(sha)
+    # shortcut: an existing object is trusted by name; verify_backup rehashes it.
+    if not destination.exists(key):
+        with open(src, "rb") as fh, destination.open_write(key) as dst:
+            copy_and_hash(fh, dst)
+    return src.stat().st_size, sha
+
+
 def backup_index(
     index_or_dir: Any,
     destination: BackupDestination,
@@ -222,10 +241,12 @@ def backup_index(
 
     The index is snapshotted first, then each state store is captured (so a
     checkpoint can be ahead of the index but never behind it). Files go to
-    ``<backup_id>/index/<file>``, ``<backup_id>/stores/<name>/<file>`` and
-    ``<backup_id>/app/config.json``, then ``manifest.sig`` (if a key is given),
-    and ``manifest.json`` last: a backup without a manifest is partial and is
-    removed on a best-effort basis. Staging directories left by crashed
+    content-addressed objects ``objects/<2 hex>/<sha256>`` (an object already
+    in the destination is not uploaded again, so a second backup only writes
+    the new segments, the TOC and the changed state files), then
+    ``<backup_id>/manifest.sig`` (if a key is given), and
+    ``<backup_id>/manifest.json`` last: a backup without a manifest is partial
+    and never restorable. Staging directories left by crashed
     snapshots (older than ``staging_max_age``) are swept first.
 
     Args:
@@ -253,18 +274,15 @@ def backup_index(
         raise BackupError(f"Duplicate state store names: {names}")
     with contextlib.suppress(SnapshotError):
         sweep_staging(index_or_dir, max_age=staging_max_age, indexname=indexname)
+    written: list[str] = []
     snap = take_snapshot(index_or_dir, indexname=indexname, lock_timeout=lock_timeout)
     state_dir = Path(tempfile.mkdtemp(prefix="whoosh-bkp-state-"))
     now = datetime.now(UTC)
     backup_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-g{snap.generation}-{uuid.uuid4().hex}"
-    written: list[str] = []
     try:
         files: list[ManifestFile] = []
         for fname in snap.files:
-            key = f"{backup_id}/index/{fname}"
-            with open(snap.directory / fname, "rb") as src, destination.open_write(key) as dst:
-                size, digest = copy_and_hash(src, dst)
-            written.append(key)
+            size, digest = _put_object(destination, snap.directory / fname)
             files.append(ManifestFile(f"index/{fname}", size, digest))
         entries: list[StoreEntry] = []
         for st in stores:
@@ -272,22 +290,18 @@ def backup_index(
             out.mkdir()
             paths: list[str] = []
             for rel in st.capture(out):
-                key = f"{backup_id}/stores/{st.name}/{rel}"
-                with open(out / rel, "rb") as src, destination.open_write(key) as dst:
-                    size, digest = copy_and_hash(src, dst)
-                written.append(key)
+                size, digest = _put_object(destination, out / rel)
                 files.append(ManifestFile(f"stores/{st.name}/{rel}", size, digest))
                 paths.append(f"stores/{st.name}/{rel}")
             entries.append(StoreEntry(st.name, st.kind, tuple(paths)))
         config_path: str | None = None
         if config is not None:
             raw = json.dumps(config, sort_keys=True, indent=2).encode("utf-8")
-            key = f"{backup_id}/app/config.json"
-            with destination.open_write(key) as dst:
-                dst.write(raw)
-            written.append(key)
+            cfg_file = state_dir / "config.json"
+            cfg_file.write_bytes(raw)
+            size, digest = _put_object(destination, cfg_file)
             config_path = "app/config.json"
-            files.append(ManifestFile(config_path, len(raw), hashlib.sha256(raw).hexdigest()))
+            files.append(ManifestFile(config_path, size, digest))
         manifest = BackupManifest(
             backup_id=backup_id,
             created_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -304,14 +318,14 @@ def backup_index(
         data = manifest.to_bytes()
         if hmac_key is not None:
             key = f"{backup_id}/manifest.sig"
+            written.append(key)
             with destination.open_write(key) as dst:
                 dst.write(sign(data, hmac_key).encode("ascii"))
-            written.append(key)
-        key = f"{backup_id}/manifest.json"
-        with destination.open_write(key) as dst:
+        with destination.open_write(f"{backup_id}/manifest.json") as dst:
             dst.write(data)
         return manifest
     except BaseException:
+        # Objects stay: they may be shared; ``apply_retention`` sweeps orphans.
         for key in written:
             with contextlib.suppress(Exception):
                 destination.delete(key)
