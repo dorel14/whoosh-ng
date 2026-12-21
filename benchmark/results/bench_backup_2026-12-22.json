@@ -1,0 +1,38 @@
+{
+  "docs": 50000,
+  "runs": [
+    {
+      "docs": 50000,
+      "full_backup_s": 0.1085,
+      "incremental_backup_s": 0.0516,
+      "snapshot_s": [
+        0.0101,
+        0.0099
+      ],
+      "verify_s": 0.0295,
+      "restore_s": 0.0324
+    },
+    {
+      "docs": 50000,
+      "full_backup_s": 0.1152,
+      "incremental_backup_s": 0.0492,
+      "snapshot_s": [
+        0.0081,
+        0.0081
+      ],
+      "verify_s": 0.0291,
+      "restore_s": 0.0357
+    },
+    {
+      "docs": 50000,
+      "full_backup_s": 0.1011,
+      "incremental_backup_s": 0.0423,
+      "snapshot_s": [
+        0.0077,
+        0.0088
+      ],
+      "verify_s": 0.0278,
+      "restore_s": 0.0313
+    }
+  ]
+}
