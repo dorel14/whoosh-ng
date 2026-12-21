@@ -93,6 +93,7 @@ const sidebars: SidebarsConfig = {
           'modern/vector',
           'modern/sparse-retrieval',
           'modern/hybrid-search',
+          'modern/enrichment',
           'modern/reranking',
           'modern/query-expansion',
           'modern/evaluation',
