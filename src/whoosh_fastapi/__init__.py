@@ -24,6 +24,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext, suppress
 from typing import Any, Literal
 
+from whoosh import __version_string__
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
 from whoosh.middleware.context import MiddlewareContext
@@ -573,7 +574,7 @@ try:
             finally:
                 searchers.close()
 
-        app = FastAPI(title="Whoosh-NG API", version="7.1.0", lifespan=lifespan)
+        app = FastAPI(title="Whoosh-NG API", version=__version_string__, lifespan=lifespan)
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
@@ -964,7 +965,7 @@ try:
         Returns:
             The FastAPI application.
         """
-        app = FastAPI(title="Whoosh-NG Multi-Index API", version="7.1.0")
+        app = FastAPI(title="Whoosh-NG Multi-Index API", version=__version_string__)
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)

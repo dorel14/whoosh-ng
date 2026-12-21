@@ -309,3 +309,10 @@ def test_blocking_routes_run_off_the_event_loop():
     assert client.get("/api/v1/autocomplete?q=ma").status_code == 200
     assert client.get("/api/v1/suggest?q=helo").status_code == 200
     assert loops == [None]
+
+
+def test_openapi_version_is_the_package_version():
+    pytest.importorskip("fastapi")
+    from whoosh import __version_string__
+
+    assert _client().get("/openapi.json").json()["info"]["version"] == __version_string__
