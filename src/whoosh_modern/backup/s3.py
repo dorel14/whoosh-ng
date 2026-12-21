@@ -108,7 +108,10 @@ class S3Destination:
 
     def delete(self, key: str) -> None:
         """Delete ``key`` (S3 deletes of missing keys succeed)."""
-        self._c.delete_object(Bucket=self.bucket, Key=self._key(key))
+        try:
+            self._c.delete_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:
+            raise DestinationError(f"Cannot delete {key!r}: {exc}") from exc
 
     def mtime(self, key: str) -> float:
         """Return ``LastModified`` of ``key`` as epoch seconds."""
