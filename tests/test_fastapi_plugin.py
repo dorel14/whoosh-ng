@@ -268,7 +268,6 @@ def test_mount_serves_routes_under_prefix():
     assert client.get("/api/v1/api/v1/health").status_code == 404
 
 
-
 def test_http_connection_auth_guards_http_and_websocket():
     pytest.importorskip("fastapi")
     from fastapi import HTTPException
