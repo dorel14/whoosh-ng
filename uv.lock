@@ -1674,20 +1674,6 @@ wheels = [
 ]
 
 [[package]]
-name = "limits"
-version = "5.8.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "deprecated" },
-    { name = "packaging" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/71/69/826a5d1f45426c68d8f6539f8d275c0e4fcaa57f0c017ec3100986558a41/limits-5.8.0.tar.gz", hash = "sha256:c9e0d74aed837e8f6f50d1fcebcf5fd8130957287206bc3799adaee5092655da", size = 226104, upload-time = "2026-02-05T07:17:35.859Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b9/98/cb5ca20618d205a09d5bec7591fbc4130369c7e6308d9a676a28ff3ab22c/limits-5.8.0-py3-none-any.whl", hash = "sha256:ae1b008a43eb43073c3c579398bd4eb4c795de60952532dc24720ab45e1ac6b8", size = 60954, upload-time = "2026-02-05T07:17:34.425Z" },
-]
-
-[[package]]
 name = "lmdb"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3143,21 +3129,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pydantic-settings"
-version = "2.16.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "pydantic" },
-    { name = "python-dotenv" },
-    { name = "typing-extensions" },
-    { name = "typing-inspection" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/5b/4f/bc9ffaa137ad0f0b0391632531e089cb0a6cfc879d7ef3185cfc00af60ab/pydantic_settings-2.16.4.tar.gz", hash = "sha256:673acf91cd87e608bdebb9fe45796ba643714357299f9484642d5601b145b508", size = 318325, upload-time = "2026-12-03T10:49:00.357Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/d3/35/b4540541f66c9bd9508e44e1147af2032a43bed1f279a696c22dfa4e0e4e/pydantic_settings-2.16.4-py3-none-any.whl", hash = "sha256:4847e7bee4579e8cc3c74beb22e462807270811e6aaadb4d07271a481e9daa75", size = 85055, upload-time = "2026-12-03T10:48:59.138Z" },
-]
-
-[[package]]
 name = "pydoctor"
 version = "25.10.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3953,18 +3924,6 @@ wheels = [
 ]
 
 [[package]]
-name = "slowapi"
-version = "0.1.10"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "limits" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/b9/52/24527cf25a8b508926aff53350b0136561dfe86c7125f61526653666e1b2/slowapi-0.1.10.tar.gz", hash = "sha256:d320d5bc04d9f171a77fb16700faf3036d85b00f420f22924c8a225f95bd14f9", size = 13841, upload-time = "2026-06-13T11:59:31.571Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/c4/8b/1d359f38706b4097d9a943bf8bd22599f537de4cbaff1e622d3e3936e164/slowapi-0.1.10-py3-none-any.whl", hash = "sha256:3acb61561dc9d687e3d3669362ff6a439de9ba44e2fed3a9c165da26b4b83e28", size = 14921, upload-time = "2026-06-13T11:59:30.485Z" },
-]
-
-[[package]]
 name = "smmap"
 version = "5.0.3"
 source = { registry = "https://pypi.org/simple" }
@@ -4119,26 +4078,15 @@ wheels = [
 
 [[package]]
 name = "taskiq-flow"
-version = "1.5.0"
+version = "2.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiosqlite" },
-    { name = "fastapi" },
-    { name = "httpx" },
-    { name = "networkx" },
-    { name = "prometheus-client" },
-    { name = "psutil" },
     { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "redis" },
-    { name = "slowapi" },
-    { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "taskiq" },
-    { name = "uvicorn" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/dd/c7/04c22498620a96dc6bf587c89ff8f14757ff33868c6d55bdd097f071e276/taskiq_flow-1.5.0.tar.gz", hash = "sha256:d52a5651ef10e933f587c9fa96b918c349c042e79a293215cacaca8d67f0414d", size = 150079, upload-time = "2026-12-22T18:50:53.529Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/12/0e76adc30d4b3dc90f8e3fce855f787bf064d3dd21228909b9ce8bc22277/taskiq_flow-2.0.0.tar.gz", hash = "sha256:7b68ce39b940399b1c30eb547e529062394c8df6b29428820b63c2dae517ae09", size = 150473, upload-time = "2026-12-22T22:59:18.02Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/1e/da/e97a884fdd12c0a022f2a454e94fb0626dfac7c5a8cd39152db0489f2d4d/taskiq_flow-1.5.0-py3-none-any.whl", hash = "sha256:c4e7c1e13bef669ab1c1712962c6f130dbe5f95d313d275e5e51131b84b81cac", size = 201079, upload-time = "2026-12-22T18:50:52.001Z" },
+    { url = "https://files.pythonhosted.org/packages/f0/35/be56e7dcbae0fd1ff8bb4d90dfc4a1dc4403ab40a39676dbad67e3c7748f/taskiq_flow-2.0.0-py3-none-any.whl", hash = "sha256:0e55c8c007bab388fdd3d35c4083af28af3e14a4d269f8ced75bcb0f08d17224", size = 201568, upload-time = "2026-12-22T22:59:16.768Z" },
 ]
 
 [[package]]
@@ -4879,7 +4827,7 @@ requires-dist = [
     { name = "sqlglot", marker = "extra == 'sql'", specifier = ">=25" },
     { name = "sqlmodel", marker = "extra == 'models'", specifier = ">=0.0.16" },
     { name = "taskiq", marker = "extra == 'enrichment-taskiq'", specifier = ">=0.13,<1" },
-    { name = "taskiq-flow", marker = "extra == 'enrichment-flow'", specifier = ">=1.5,<2" },
+    { name = "taskiq-flow", marker = "extra == 'enrichment-flow'", specifier = ">=2,<3" },
     { name = "tokenizers", marker = "extra == 'embeddings-onnx'" },
     { name = "twine", marker = "extra == 'dev'", specifier = ">=6" },
     { name = "uvicorn", extras = ["standard"], marker = "extra == 'api'" },

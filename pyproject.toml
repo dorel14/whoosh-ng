@@ -76,10 +76,10 @@ redis = [
 enrichment-taskiq = [
   "taskiq>=0.13,<1",
 ]
-# Linear taskiq-flow pipeline over the same outbox.
+# taskiq-flow pipelines (linear, dense ∥ sparse DAG) over the same outbox.
 enrichment-flow = [
   "whoosh-ng[enrichment-taskiq]",
-  "taskiq-flow>=1.5,<2",
+  "taskiq-flow>=2,<3",
 ]
 libembedding = [
   "libembedding-ng>=2.1,<3",
