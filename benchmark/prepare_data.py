@@ -34,6 +34,8 @@ def download(url: str, dst: str, label: str) -> bool:
         return True
     except Exception as e:
         print(f"  Download failed: {e}")
+        if os.path.exists(dst):
+            os.remove(dst)  # a truncated file would be taken as present next time
         return False
 
 
