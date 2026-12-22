@@ -5,7 +5,7 @@ sidebar_position: 76
 
 # Modèles d'application
 
-Un modèle est une `SearchApplication` préconfigurée pour un métier. Le premier, `EcommerceSearchApplication`, recherche dans un catalogue de produits.
+Un modèle est une `SearchApplication` préconfigurée pour un métier. Il en existe deux : `EcommerceSearchApplication` recherche dans un catalogue de produits, `DocumentationSearchApplication` dans une documentation technique.
 
 > **Module:** `whoosh_modern.apps`
 
@@ -24,7 +24,7 @@ facets = app.faceted_search("sofa", facets=FACETS).facets
 titles = app.suggest("oak")              # autocomplétion sur les titres
 ```
 
-`TEMPLATES` associe un nom de modèle à sa classe (`"ecommerce"`).
+`TEMPLATES` associe un nom de modèle à sa classe (`"ecommerce"`, `"documentation"`).
 
 ## Ce que le modèle définit
 
@@ -56,6 +56,37 @@ Le script télécharge les fichiers, vérifie leur checksum, indexe le palier, e
 
 Une des 480 requêtes n'a aucun produit pertinent et est ignorée. Le Recall@100 est bas parce que de nombreuses requêtes ont des centaines de produits pertinents.
 
+## Recherche dans une documentation
+
+`DocumentationSearchApplication` (`"documentation"`) vise la documentation technique. Champs : `id` (unique), `title` (`field_boost=3.0`), `headings` (`2.0`), `body`, et `section`, `product`, `version`, `language` comme facettes (`FACETS`) ; `url` est stocké.
+
+```python
+from whoosh_modern.apps import DocumentationSearchApplication
+from whoosh_modern.apps.documentation import FACETS
+
+app = DocumentationSearchApplication(source=source, storage=storage).build()
+app.search("getElementById")             # trouve aussi "element by id"
+app.faceted_search("map", facets=FACETS, filters={"version": "2.0"})
+```
+
+Les champs texte utilisent `CODE_ANALYZER` (un `FancyAnalyzer` avec fusion des mots) : `getElementById` est indexé en `get element by id getelementbyid`, `my_var` en `my var myvar` et `Array.prototype.map` en `array prototype map`. La requête passe par le même analyseur : un identifiant correspond par ses parties ou en entier.
+
+### Référence MDN
+
+`examples/datasets/mdn/` contient un manifeste, un README et `fetch_mdn.py`, pas le contenu. Le script fait un clone git superficiel et partiel de [mdn/content](https://github.com/mdn/content) figé au commit `c67af599f32b9df8bb049572d2b7e58736e15a5f` (la référence JavaScript, 1 311 pages, environ 13 Mo), vérifie l'identifiant d'arbre git, indexe les pages et exécute 36 recherches d'élément connu (requête, page qui la documente) écrites par nous dans `queries/known_items.tsv`. MDN n'a pas de jugements de pertinence : seuls MRR@10 et success@1 sont donnés.
+
+```bash
+python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
+```
+
+**Référence de départ, pas un benchmark.** BM25F par défaut, groupe OR, sans réglage. Exécuté le 2026-12-22 sur la branche `feat/app-doc` (issue de `dev` à `67c7775b`), Windows 11, Intel Core i7-1065G7 (4 cœurs), 16 Go de RAM, Python 3.12, machine au repos :
+
+| Pages | Requêtes | MRR@10 | success@1 |
+|---|---|---|---|
+| 1 311 | 36 | 0.8829 | 0.8333 |
+
 ## Attribution
 
 Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
+
+Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
