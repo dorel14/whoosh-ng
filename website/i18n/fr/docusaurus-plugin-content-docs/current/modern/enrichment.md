@@ -219,6 +219,40 @@ Garanties :
 - Si le broker est indisponible au commit, le commit réussit quand même et les
   jobs restent dans l'outbox pour la prochaine exécution.
 
+## Fiabilité
+
+**Catégories d'erreurs.** `EnrichmentRunner` classe chaque erreur du fournisseur
+ou du store avec `is_retryable(exc) -> bool` (par défaut `default_is_retryable`) :
+
+| Catégorie | Exemples | Résultat |
+|---|---|---|
+| Permanente | `PermanentEnrichmentError`, `ValueError` (entrée invalide, dimensions incohérentes), `TypeError`, `KeyError` | `FAILED` immédiat, erreur stockée dans `last_error` |
+| Transitoire | `TimeoutError`, `OSError`, SQLite occupé ou verrouillé, `TransientEnrichmentError`, erreurs inconnues | de nouveau `READY` avec un backoff, `FAILED` après `max_attempts` |
+
+Un lot rejeté par une erreur permanente est ré-encodé document par document :
+un document invalide ne fait pas échouer ses voisins.
+
+**Backoff.** Le délai après la tentative `n` vaut `min(backoff_max, backoff_base * 2**(n-1))`,
+réduit d'une fraction aléatoire `jitter` (défauts 1 s, 300 s, 0,5). Le job reste
+non réclamable jusqu'à son heure `not_before`. `backoff_base=0` supprime l'attente.
+
+**Jobs empoisonnés et remise en file.** Après `max_attempts`, un job passe en
+`FAILED` avec sa dernière erreur, y compris un job dont le worker plante à chaque
+fois (un bail expiré compte comme une tentative). Listez les jobs morts avec
+`store.list_by_status(JobStatus.FAILED)` et remettez-les en file avec
+`store.requeue_failed("ix")` (ou `job_ids=[...]`) ; le budget de tentatives
+repart à zéro sauf `reset_attempts=False`.
+
+**Changement de modèle.** `store.reprocess("ix", "model-v2", limit=1000)` crée un
+nouveau job `READY` (même hash de contenu, génération suivante) pour chaque
+document dont le dernier job terminé utilisait un autre `model_revision`, sans
+toucher à l'index. Lancez un runner avec `model_id="model-v2"` : ses vecteurs
+remplacent les anciens. L'appel est idempotent ; répétez-le jusqu'à ce qu'il
+renvoie 0 pour reprendre un traitement par lots.
+
+**Migration du schéma.** `enrichment.sqlite` est versionné par `PRAGMA user_version`.
+Un ancien fichier est mis à niveau à l'ouverture (colonne `not_before`).
+
 ## Sauvegarde
 
 `enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la

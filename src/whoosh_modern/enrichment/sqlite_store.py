@@ -12,6 +12,7 @@ Version: 0.1.0
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import time
 from array import array
@@ -38,7 +39,7 @@ CREATE TABLE IF NOT EXISTS enrichment_tasks (
     generation INTEGER NOT NULL, model_revision TEXT NOT NULL, profile_version TEXT NOT NULL,
     content_hash TEXT NOT NULL, deletion_generation INTEGER NOT NULL,
     status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-    lease_owner TEXT, lease_expires REAL, last_error TEXT,
+    lease_owner TEXT, lease_expires REAL, last_error TEXT, not_before REAL,
     created_at REAL NOT NULL, updated_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_tasks_status ON enrichment_tasks(status);
@@ -62,11 +63,13 @@ CREATE INDEX IF NOT EXISTS ix_vectors_seq ON vector_records(seq);
 CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """
 
+_VERSION = 1  # schema version stored in ``PRAGMA user_version``
 _CHUNK = 500  # ids per IN (...) query, well under SQLite's variable limit
 
 _TASK_COLS = (
     "job_id, index_id, doc_id, kind, generation, model_revision, profile_version, "
-    "content_hash, deletion_generation, status, attempts, lease_owner, lease_expires, last_error"
+    "content_hash, deletion_generation, status, attempts, lease_owner, lease_expires, last_error, "
+    "not_before"
 )
 
 
@@ -80,8 +83,21 @@ class _SqliteBase:
         try:
             con.execute("PRAGMA journal_mode=WAL")
             con.executescript(_SCHEMA)
+            self._migrate(con)
         finally:
             con.close()
+
+    @staticmethod
+    def _migrate(con: sqlite3.Connection) -> None:
+        """Forward migration, versioned by ``PRAGMA user_version`` (1: ``not_before``)."""
+        if con.execute("PRAGMA user_version").fetchone()[0] >= _VERSION:
+            return
+        cols = {r[1] for r in con.execute("PRAGMA table_info(enrichment_tasks)")}
+        if "not_before" not in cols:
+            # the other store of the file may win the race
+            with contextlib.suppress(sqlite3.OperationalError):
+                con.execute("ALTER TABLE enrichment_tasks ADD COLUMN not_before REAL")
+        con.execute(f"PRAGMA user_version={_VERSION}")
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
@@ -114,6 +130,7 @@ def _task(row: tuple) -> EnrichmentTask:
         owner,
         exp,
         err,
+        not_before,
     ) = row
     return EnrichmentTask(
         job_id=job_id,
@@ -124,6 +141,7 @@ def _task(row: tuple) -> EnrichmentTask:
         attempts=attempts,
         lease=JobLease(job_id, owner, exp) if owner is not None else None,
         last_error=err,
+        not_before=not_before,
     )
 
 
@@ -131,8 +149,8 @@ def _move(con: sqlite3.Connection, job_id: int, old: JobStatus, new: JobStatus, 
     if not old.can_become(new):
         raise IllegalTransitionError(f"{old.value} -> {new.value}")
     con.execute(
-        "UPDATE enrichment_tasks SET status=?, updated_at=?, lease_owner=NULL, lease_expires=NULL "
-        "WHERE job_id=?",
+        "UPDATE enrichment_tasks SET status=?, updated_at=?, lease_owner=NULL, lease_expires=NULL, "
+        "not_before=NULL WHERE job_id=?",
         (new.value, now, job_id),
     )
 
@@ -369,12 +387,17 @@ class SqliteEnrichmentStore(_SqliteBase):
             ).fetchone()
         return row is not None
 
-    def reclaim_expired(self) -> int:
-        """Return jobs whose lease expired to ``READY``; return how many."""
-        with self._tx() as con:
-            return self._reclaim(con, self._clock())
+    def reclaim_expired(self, *, max_attempts: int | None = None) -> int:
+        """Return jobs whose lease expired to ``READY``; return how many.
 
-    def _reclaim(self, con: sqlite3.Connection, now: float) -> int:
+        Args:
+            max_attempts: A job that already used this many attempts goes to
+                ``FAILED`` instead (a poison job that keeps crashing its worker).
+        """
+        with self._tx() as con:
+            return self._reclaim(con, self._clock(), max_attempts)
+
+    def _reclaim(self, con: sqlite3.Connection, now: float, max_attempts: int | None = None) -> int:
         rows = con.execute(
             f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? AND lease_expires<=?",
             (JobStatus.LEASED.value, now),
@@ -385,19 +408,36 @@ class SqliteEnrichmentStore(_SqliteBase):
                 "WHERE job_id=? AND attempt=?",
                 (now, task.job_id, task.attempts),
             )
-            _move(con, task.job_id, task.status, JobStatus.READY, now)
+            if max_attempts is not None and task.attempts >= max_attempts:
+                _move(con, task.job_id, task.status, JobStatus.FAILED, now)
+                con.execute(
+                    "UPDATE enrichment_tasks SET last_error=? WHERE job_id=?",
+                    ("lease expired: max attempts reached", task.job_id),
+                )
+            else:
+                _move(con, task.job_id, task.status, JobStatus.READY, now)
         return len(rows)
 
     def claim(
-        self, owner: str, limit: int = 1, lease_seconds: float = 60.0
+        self,
+        owner: str,
+        limit: int = 1,
+        lease_seconds: float = 60.0,
+        *,
+        max_attempts: int | None = None,
     ) -> list[EnrichmentTask]:
-        """Lease up to ``limit`` ready jobs; expired leases are reclaimed first."""
+        """Lease up to ``limit`` ready jobs; expired leases are reclaimed first.
+
+        A job waiting for its retry backoff (``not_before`` in the future) is
+        skipped. ``max_attempts`` is passed to :meth:`reclaim_expired`.
+        """
         now = self._clock()
         with self._tx() as con:
-            self._reclaim(con, now)
+            self._reclaim(con, now, max_attempts)
             rows = con.execute(
-                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? ORDER BY job_id LIMIT ?",
-                (JobStatus.READY.value, limit),
+                f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? "
+                "AND (not_before IS NULL OR not_before<=?) ORDER BY job_id LIMIT ?",
+                (JobStatus.READY.value, now, limit),
             ).fetchall()
             out = []
             for task in map(_task, rows):
@@ -416,7 +456,14 @@ class SqliteEnrichmentStore(_SqliteBase):
                 out.append(fresh)
         return out
 
-    def _finish(self, job_id: int, owner: str, new: JobStatus, error: str | None) -> bool:
+    def _finish(
+        self,
+        job_id: int,
+        owner: str,
+        new: JobStatus,
+        error: str | None,
+        retry_after: float | None = None,
+    ) -> bool:
         now = self._clock()
         with self._tx() as con:
             task = self._fetch(con, job_id)
@@ -438,7 +485,14 @@ class SqliteEnrichmentStore(_SqliteBase):
             ):
                 new = JobStatus.CANCELLED  # deleted while the worker ran
             _move(con, job_id, task.status, new, now)
-            con.execute("UPDATE enrichment_tasks SET last_error=? WHERE job_id=?", (error, job_id))
+            con.execute(
+                "UPDATE enrichment_tasks SET last_error=?, not_before=? WHERE job_id=?",
+                (
+                    error,
+                    now + retry_after if retry_after and new is JobStatus.READY else None,
+                    job_id,
+                ),
+            )
             return new is not JobStatus.CANCELLED
 
     def complete(self, job_id: int, owner: str) -> bool:
@@ -449,9 +503,125 @@ class SqliteEnrichmentStore(_SqliteBase):
         """Mark a leased job ``DISCARDED`` (stale: the indexed content changed)."""
         return self._finish(job_id, owner, JobStatus.DISCARDED, reason)
 
-    def fail(self, job_id: int, owner: str, error: str, *, retry: bool = True) -> bool:
-        """Release a leased job as ``READY`` (retry) or ``FAILED``."""
-        return self._finish(job_id, owner, JobStatus.READY if retry else JobStatus.FAILED, error)
+    def fail(
+        self,
+        job_id: int,
+        owner: str,
+        error: str,
+        *,
+        retry: bool = True,
+        retry_after: float | None = None,
+    ) -> bool:
+        """Release a leased job as ``READY`` (retry) or ``FAILED``.
+
+        Args:
+            job_id: The leased job.
+            owner: The lease owner.
+            error: Error text, kept in ``last_error`` and in the attempt row.
+            retry: False sends the job to ``FAILED`` (permanent error or poison job).
+            retry_after: Backoff in seconds before the job can be claimed again.
+        """
+        return self._finish(
+            job_id, owner, JobStatus.READY if retry else JobStatus.FAILED, error, retry_after
+        )
+
+    def requeue_failed(
+        self,
+        index_id: str | None = None,
+        *,
+        job_ids: Sequence[int] | None = None,
+        reset_attempts: bool = True,
+    ) -> int:
+        """Move ``FAILED`` jobs back to ``READY`` (explicit retry of the dead letters).
+
+        Args:
+            index_id: Only the jobs of this index (None: all).
+            job_ids: Only these jobs (None: all failed ones).
+            reset_attempts: Give the jobs a fresh attempt budget (their attempt
+                history is dropped; ``last_error`` stays).
+
+        Returns:
+            The number of requeued jobs. List them first with
+            ``list_by_status(JobStatus.FAILED)``.
+        """
+        now = self._clock()
+        with self._tx() as con:
+            n = 0
+            for task in self._failed(con, index_id, job_ids):
+                _move(con, task.job_id, task.status, JobStatus.READY, now)
+                if reset_attempts:
+                    con.execute(
+                        "UPDATE enrichment_tasks SET attempts=0 WHERE job_id=?", (task.job_id,)
+                    )
+                    # attempt rows are keyed by number: drop the old history with the count
+                    con.execute("DELETE FROM enrichment_attempts WHERE job_id=?", (task.job_id,))
+                n += 1
+            return n
+
+    def _failed(
+        self, con: sqlite3.Connection, index_id: str | None, job_ids: Sequence[int] | None
+    ) -> list[EnrichmentTask]:
+        rows = con.execute(
+            f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? ORDER BY job_id",
+            (JobStatus.FAILED.value,),
+        ).fetchall()
+        wanted = None if job_ids is None else set(job_ids)
+        return [
+            t
+            for t in map(_task, rows)
+            if (index_id is None or t.key.index_id == index_id)
+            and (wanted is None or t.job_id in wanted)
+        ]
+
+    def reprocess(
+        self, index_id: str, model_revision: str, *, kind: str = "dense", limit: int | None = None
+    ) -> int:
+        """Re-enrich after a model change, without reindexing the text.
+
+        Every document whose latest ``DONE`` job of ``kind`` carries another
+        ``model_revision`` gets a new ``READY`` job at the next generation
+        (same ``content_hash``). Run the runner with ``model_id=model_revision``
+        afterwards: its vectors replace the old ones. The call is idempotent
+        and resumable: documents already requeued or done on the new revision
+        are skipped, so call it again with ``limit`` until it returns 0.
+
+        Returns:
+            The number of jobs created.
+        """
+        now = self._clock()
+        with self._tx() as con:
+            rows = con.execute(
+                f"SELECT {_TASK_COLS} FROM enrichment_tasks t WHERE index_id=? AND kind=? "
+                "AND generation=(SELECT MAX(generation) FROM enrichment_tasks "
+                "WHERE index_id=t.index_id AND doc_id=t.doc_id AND kind=t.kind) "
+                "AND status=? AND model_revision!=? ORDER BY job_id"
+                + ("" if limit is None else " LIMIT ?"),
+                (
+                    index_id,
+                    kind,
+                    JobStatus.DONE.value,
+                    model_revision,
+                    *(() if limit is None else (limit,)),
+                ),
+            ).fetchall()
+            n = 0
+            for old in map(_task, rows):
+                if self._dgen(con, index_id, old.key.doc_id) != old.deletion_generation:
+                    continue  # deleted since
+                key = JobIdempotencyKey(
+                    index_id, old.key.doc_id, old.key.generation + 1, kind,
+                    model_revision, old.key.profile_version,
+                )  # fmt: skip
+                con.execute(
+                    "INSERT INTO enrichment_tasks (idem_key, index_id, doc_id, kind, generation, "
+                    "model_revision, profile_version, content_hash, deletion_generation, status, "
+                    "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (str(key), index_id, key.doc_id, kind, key.generation, model_revision,
+                     key.profile_version, old.content_hash, old.deletion_generation,
+                     JobStatus.READY.value, now, now),
+                )  # fmt: skip
+                n += 1
+            return n
 
     def retry(self, job_id: int) -> None:
         """Explicitly move a ``FAILED`` job back to ``READY``.
