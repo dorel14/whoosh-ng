@@ -1383,7 +1383,7 @@ Raised when operating on a cursor that is not at a valid position.
 `whoosh.backends` is experimental: `create_in` and `open_dir` do not use it, and `SQLiteBackend` is incomplete. The API may change without a deprecation period (see [Stability](../stability.md)).
 :::
 
-Storage backend abstractions.
+Module: `whoosh.backends`. Guide: [Backends](../core/backends.md).
 
 ## Backend (ABC)
 
@@ -1391,87 +1391,46 @@ Storage backend abstractions.
 class whoosh.backends.abc.Backend
 ```
 
-Abstract base class for storage backends.
+Abstract base class. Subclasses set a `name` and implement:
 
-### Methods
-
-#### `create()`
-
-Create a new segment.
-
-#### `open()`
-
-Open an existing segment.
-
-#### `close()`
-
-Close the backend.
-
-#### `commit()`
-
-Commit changes.
-
-#### `startup()`
-
-Called on backend startup.
-
-#### `shutdown()`
-
-Called on backend shutdown.
-
----
+| Method | Description |
+|---|---|
+| `create(schema) -> Index` | Create a new empty index (abstract) |
+| `open(schema=None) -> Index` | Open an existing index; `schema` overrides the stored one. Raises `EmptyIndexError` if there is none (abstract) |
+| `exists() -> bool` | Tell whether a non-empty index exists (abstract) |
+| `destroy()` | Remove the index; raises `NotImplementedError` unless overridden |
+| `async startup()`, `async shutdown()` | Optional hooks, no-ops by default |
 
 ## FileBackend
 
 ```python
-class whoosh.backends.file.FileBackend
+class whoosh.backends.file.FileBackend(path, readonly=False, supports_mmap=True)
 ```
 
-Default backend storing index as files.
+Registry name `file`. Stores the index as files in `path`, with the same `FileStorage` as `create_in`.
 
 ```python
-from whoosh.backends.file import FileBackend
-from whoosh.store.filestore import FileStorage
+from whoosh.backends import FileBackend
 
-storage = FileStorage("indexdir")
-backend = FileBackend(storage=storage)
+backend = FileBackend("indexdir")
+ix = backend.create(schema) if not backend.exists() else backend.open()
 ```
 
----
+## LmdbBackend
+
+```python
+class whoosh.backends.lmdb.LmdbBackend(path, readonly=False, map_size=1 << 30)
+```
+
+Registry name `lmdb`. Needs the `lmdb` extra.
 
 ## SQLiteBackend
 
 ```python
-class whoosh.backends.sqlite.SQLiteBackend
+class whoosh.backends.sqlite.SQLiteBackend(path)
 ```
 
-Stores index in SQLite database.
-
-```python
-from whoosh.backends.sqlite import SQLiteBackend
-from whoosh.store.sqlite import SQLiteStorage
-
-storage = SQLiteStorage("index.db")
-backend = SQLiteBackend(storage=storage)
-```
-
----
-
-## MemoryBackend
-
-```python
-class whoosh.backends.memory.MemoryBackend
-```
-
-In-memory backend for testing.
-
-```python
-from whoosh.backends.memory import MemoryBackend
-
-backend = MemoryBackend()
-```
-
----
+Registry name `sqlite`, registered when `whoosh.backends.sqlite` is imported. `path` is a file path or `":memory:"`. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError`. Do not use it in production.
 
 ## BackendRegistry
 
@@ -1479,12 +1438,14 @@ backend = MemoryBackend()
 class whoosh.registry.BackendRegistry
 ```
 
-Register backends:
-
 ```python
-BackendRegistry.register("my_backend", MyBackendClass, "my_package")
-backend = BackendRegistry.get("my_backend")
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("my_backend", MyBackend, "my_package")
+backend_class = BackendRegistry.get("my_backend")
 ```
+
+There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
 
 
 ## DOCUMENT: Classify
@@ -24474,6 +24435,7 @@ hub.search("iphone")                    # every registered index
 ```
 
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
+- The hub keeps one open searcher per index and thread, refreshed when the index changes, and one thread pool for `parallel` searches. `close()` releases them when you are done with the hub (it stays usable: a later search opens them again).
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
 - `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped, and so is an index that fails to open (the error is logged). Index files use pickle: only point it at directories you control.
 - `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) are passed on to `MultiIndexSearcher.search`.
@@ -28077,7 +28039,18 @@ To fall back to the standard unpickler, set `WHOOSH_NG_UNSAFE_PICKLE=1` (also `t
 
 `create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` and `mount(app, index, *, prefix, auth, max_limit, search_timeout)`:
 
-- `auth`: a FastAPI dependency applied to every route except the health check; raise `HTTPException` to reject.
+- `auth`: a FastAPI dependency applied to every route except the health check; raise `HTTPException` to reject. It also guards the autocomplete WebSocket: type its argument as `HTTPConnection`, not `Request`, or the WebSocket fails.
+
+```python
+from fastapi import HTTPException
+from fastapi.requests import HTTPConnection
+
+def require_key(conn: HTTPConnection) -> None:
+    if conn.headers.get("x-api-key") != API_KEY:
+        raise HTTPException(status_code=401)
+
+app = create_app(ix, auth=require_key)
+```
 - `max_limit`: a `limit` outside `1..max_limit` is rejected (HTTP 422).
 - `search_timeout`: seconds allowed per search (`None` disables it). On expiry the answer is HTTP 504 `search_timeout`.
 
@@ -29541,95 +29514,69 @@ Raised when operating on a cursor that is not at a valid position.
 `whoosh.backends` est expérimental : `create_in` et `open_dir` ne l'utilisent pas, et `SQLiteBackend` est incomplet. L'API peut changer sans période de dépréciation (voir [Stabilité](../stability.md)).
 :::
 
-Architecture de stockage pliable via backends.
+Module : `whoosh.backends`. Guide : [Backends](../core/backends.md).
 
-## FileBackend (défaut)
+## Backend (ABC)
 
 ```python
-class whoosh.backends.file.FileBackend
+class whoosh.backends.abc.Backend
 ```
 
-Backend par défaut stockant les segments comme fichiers sur disque.
+Classe de base abstraite. Une sous-classe définit un `name` et implémente :
 
-### Options
+| Méthode | Description |
+|---|---|
+| `create(schema) -> Index` | Crée un index vide (abstraite) |
+| `open(schema=None) -> Index` | Ouvre un index existant ; `schema` remplace le schéma stocké. Lève `EmptyIndexError` s'il n'y en a pas (abstraite) |
+| `exists() -> bool` | Indique si un index non vide existe (abstraite) |
+| `destroy()` | Supprime l'index ; lève `NotImplementedError` si elle n'est pas redéfinie |
+| `async startup()`, `async shutdown()` | Points d'accroche facultatifs, sans effet par défaut |
 
-| Paramètre | Description |
-|-----------|-------------|
-| `storage` | Instance de storage (FileStorage par défaut) |
-| `limitmb` | Taille maximum des segments (MiB) |
+## FileBackend
 
-**Exemple:**
 ```python
-from whoosh import index
-
-ix = index.create_in("indexdir", schema)
-# Utilise FileBackend implicitement
+class whoosh.backends.file.FileBackend(path, readonly=False, supports_mmap=True)
 ```
+
+Nom dans le registre : `file`. Stocke l'index sous forme de fichiers dans `path`, avec le même `FileStorage` que `create_in`.
+
+```python
+from whoosh.backends import FileBackend
+
+backend = FileBackend("indexdir")
+ix = backend.create(schema) if not backend.exists() else backend.open()
+```
+
+## LmdbBackend
+
+```python
+class whoosh.backends.lmdb.LmdbBackend(path, readonly=False, map_size=1 << 30)
+```
+
+Nom dans le registre : `lmdb`. Nécessite l'extra `lmdb`.
 
 ## SQLiteBackend
 
 ```python
-class whoosh.backends.sqlite.SQLiteBackend
+class whoosh.backends.sqlite.SQLiteBackend(path)
 ```
 
-Stocke l'index entier dans une base de données SQLite.
+Nom dans le registre : `sqlite`, enregistré à l'import de `whoosh.backends.sqlite`. `path` est un chemin de fichier ou `":memory:"`. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError`. Ne pas l'utiliser en production.
 
-### Options
-
-| Paramètre | Description |
-|-----------|-------------|
-| `storage` | `SQLiteStorage(path)` |
-| `writethrough` | Écriture synchrone |
-
-**Exemple:**
-```python
-from whoosh.backends.sqlite import SQLiteStorage, SQLiteBackend
-
-storage = SQLiteStorage("mon_index.db")
-backend = SQLiteBackend(storage=storage)
-
-ix = backend.create_index(schema)
-```
-
-## MemoryBackend
+## BackendRegistry
 
 ```python
-class whoosh.backends.memory.MemoryBackend
+class whoosh.registry.BackendRegistry
 ```
-
-Backend en mémoire (tests uniquement, données perdues au redémarrage).
-
-## Classes Storage
-
-### FileStorage
 
 ```python
-class whoosh.store.FileStorage
+from whoosh.registry import BackendRegistry
+
+BackendRegistry.register("my_backend", MyBackend, "my_package")
+backend_class = BackendRegistry.get("my_backend")
 ```
 
-Gère les fichiers sur disque.
-
-### SQLiteStorage
-
-```python
-class whoosh.store.SQLiteStorage(db_path)
-```
-
-Gère le stockage SQLite.
-
-## ProviderRegistry
-
-```python
-class whoosh.registry.ProviderRegistry
-```
-
-Registre pour les providers de stockage:
-
-```python
-from whoosh.registry import ProviderRegistry
-
-ProviderRegistry.register("sqlite", SQLiteBackend(), "mon_app")
-```
+Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 
 ## DOCUMENT (FR): Classify
@@ -50545,6 +50492,7 @@ hub.search("iphone")                    # tous les index enregistrés
 ```
 
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (retire aussi l'index de ses collections), `names()`, `get(name)`, `weight(name)`.
+- Le hub garde un searcher ouvert par index et par thread, rafraîchi quand l'index change, et un pool de threads pour les recherches `parallel`. `close()` les libère quand vous n'utilisez plus le hub (il reste utilisable : une recherche suivante les rouvre).
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
 - `auto_discover(directory, weight=1.0)` ouvre chaque sous-répertoire contenant un index et l'enregistre sous le nom du sous-répertoire. Les noms déjà enregistrés sont ignorés, tout comme un index qui ne s'ouvre pas (l'erreur est journalisée). Les fichiers d'index utilisent pickle : ne l'utiliser que sur des répertoires de confiance.
 - `search()` prend `collection` ou `indexes`, pas les deux ; sans eux, il interroge tous les index. `weights` remplace les poids enregistrés, et les autres arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) sont transmis à `MultiIndexSearcher.search`.
@@ -54145,7 +54093,18 @@ Pour revenir au désérialiseur standard, définissez `WHOOSH_NG_UNSAFE_PICKLE=1
 
 `create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` et `mount(app, index, *, prefix, auth, max_limit, search_timeout)` :
 
-- `auth` : dépendance FastAPI appliquée à toutes les routes sauf le contrôle de santé ; levez `HTTPException` pour refuser.
+- `auth` : dépendance FastAPI appliquée à toutes les routes sauf le contrôle de santé ; levez `HTTPException` pour refuser. Elle protège aussi le WebSocket d'autocomplétion : typez son argument en `HTTPConnection`, pas en `Request`, sinon le WebSocket échoue.
+
+```python
+from fastapi import HTTPException
+from fastapi.requests import HTTPConnection
+
+def require_key(conn: HTTPConnection) -> None:
+    if conn.headers.get("x-api-key") != API_KEY:
+        raise HTTPException(status_code=401)
+
+app = create_app(ix, auth=require_key)
+```
 - `max_limit` : un `limit` hors de `1..max_limit` est rejeté (HTTP 422).
 - `search_timeout` : secondes allouées par recherche (`None` la désactive). À l'expiration, réponse HTTP 504 `search_timeout`.
 
