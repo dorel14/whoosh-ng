@@ -129,8 +129,12 @@ class FileDatasetStore:
 
     def delete(self, name: str) -> bool:
         """Delete ``name``; return whether it existed."""
-        try:
-            self._path(name).unlink()
-        except FileNotFoundError:
+        path = self._path(name)
+        if not self.directory.is_dir():
             return False
+        with exclusive_lock(path.with_name(path.name + ".lock"), self.lock_timeout, DatasetError):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return False
         return True

@@ -249,3 +249,16 @@ def test_store_removes_stale_lock(tmp_path: Path) -> None:
     os.utime(lock, (0, 0))
     assert store.save(_dataset()).version == 1
     assert not lock.exists()
+
+
+def test_delete_waits_for_the_dataset_lock(tmp_path: Path) -> None:
+    from whoosh_modern._atomic import exclusive_lock
+
+    store = FileDatasetStore(tmp_path / "ds", lock_timeout=0.2)
+    store.save(_dataset())
+    lock = store._path("books").with_name("books.json.lock")
+    with exclusive_lock(lock, 1.0, RuntimeError), pytest.raises(DatasetError):
+        store.delete("books")
+    assert store.get("books") is not None
+    assert store.delete("books") is True
+    assert store.delete("books") is False
