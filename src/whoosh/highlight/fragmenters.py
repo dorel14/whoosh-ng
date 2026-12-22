@@ -169,7 +169,10 @@ def set_matched_filter_phrases(tokens, text, terms, phrases):
     of Token indices (the matches set). The yield loop at the end uses this
     to properly set .matched on the yielded Token objects.
     """
-    text = text.split()
+    # Use the analyzed token texts (the query words are analyzed too), not the raw
+    # text, so case and tokenization line up and indices match the yielded tokens.
+    scanned = [t.copy() for t in tokens]
+    text = [t.text for t in scanned]
     matches = set()
 
     # Match phrases
@@ -236,7 +239,7 @@ def set_matched_filter_phrases(tokens, text, terms, phrases):
                 matches.add(i)
                 break
 
-    for i, t in enumerate(tokens):
+    for i, t in enumerate(scanned):
         t.matched = i in matches
         yield t
 
@@ -507,7 +510,8 @@ class PinpointFragmenter(Fragmenter):
         return False
 
     def fragment_tokens(self, text, tokens):
-        matched = [t for t in tokens if t.matched]
+        # Tokenizers reuse one Token object: snapshot each matched token
+        matched = [t.copy() for t in tokens if t.matched]
         return self.fragment_matches(text, matched)
 
     @staticmethod

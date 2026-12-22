@@ -46,7 +46,7 @@ class RangePlugin(Plugin):
     (?P<start>
         ('[^']*?'\s+)             # single-quoted
         |                         # or
-        ([^\]}]+?(?=[Tt][Oo]))    # everything until "to"
+        ([^\]}]+?\s(?=[Tt][Oo](\s|[\]}])))  # everything until " to"
     )?
     [Tt][Oo]                      # "to"
     (?P<end>

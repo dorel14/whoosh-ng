@@ -229,6 +229,12 @@ class Hit:
 
         raise KeyError(fieldname)
 
+    def get(self, key, default=None):
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
     def __contains__(self, key):
         return key in self.fields() or self.reader.has_column(key)
 

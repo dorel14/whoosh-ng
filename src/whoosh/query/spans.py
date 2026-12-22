@@ -86,7 +86,7 @@ class Span:
         )
 
     def __ne__(self, span):
-        return self.start != span.start or self.end != span.end
+        return not self.__eq__(span)
 
     def __lt__(self, span):
         return self.start < span.start
@@ -829,7 +829,7 @@ class SpanNot(SpanBiQuery):
             super().__init__(amm)
 
         def _get_spans(self):
-            if self.a.id() == self.b.id():
+            if self.b.is_active() and self.a.id() == self.b.id():
                 spans = []
                 bspans = self.b.spans()
                 for aspan in self.a.spans():

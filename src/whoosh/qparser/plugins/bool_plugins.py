@@ -30,6 +30,7 @@
 import copy
 
 from whoosh import query
+from whoosh.formats import Existence
 from whoosh.qparser import syntax
 from whoosh.qparser.common import attach
 from whoosh.qparser.plugins._base import Plugin, TaggingPlugin
@@ -137,7 +138,12 @@ class PhrasePlugin(Plugin):
             sc = self.textstartchar
             if parser.schema and fieldname in parser.schema:
                 field = parser.schema[fieldname]
-                if field.analyzer:
+                if field.self_parsing() and isinstance(field.format, Existence):
+                    # Atomic field (NUMERIC, BOOLEAN, DATETIME...): the quoted
+                    # text is a single value, not a phrase
+                    q = parser.term_query(fieldname, text, query.Term, boost=self.boost)
+                    return attach(q if q is not None else query.NullQuery, self)
+                elif field.analyzer:
                     # We have a field with an analyzer, so use it to parse
                     # the phrase into tokens
                     tokens = field.tokenize(text, mode="query", chars=True)
