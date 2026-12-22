@@ -86,6 +86,7 @@ hub.search("iphone")                    # every registered index
 ```
 
 - `register(name, target, weight=1.0, replace=False)`, `unregister(name)` (also removes the index from its collections), `names()`, `get(name)`, `weight(name)`.
+- The hub keeps one open searcher per index and thread, refreshed when the index changes, and one thread pool for `parallel` searches. `close()` releases them when you are done with the hub (it stays usable: a later search opens them again).
 - `create_collection(name, members, replace=False)`, `delete_collection(name)`, `collections()`.
 - `auto_discover(directory, weight=1.0)` opens every subdirectory that holds an index and registers it under the subdirectory name. Names already registered are skipped, and so is an index that fails to open (the error is logged). Index files use pickle: only point it at directories you control.
 - `search()` takes either `collection` or `indexes`, not both; without them it searches every index. `weights` override the registered defaults, and the other arguments (`fusion`, `per_index_limit`, `fields`, `parallel`, `on_error`, `explain`, `facets`) are passed on to `MultiIndexSearcher.search`.

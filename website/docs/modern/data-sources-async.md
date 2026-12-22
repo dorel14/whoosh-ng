@@ -217,3 +217,5 @@ writes helps most.
 - [SearchView](../examples/search-view.md#async-sources): `abuild`, `arefresh`,
   `areindex`.
 - [Modern indexing](modern-indexing.md): `AsyncBatchIndexWriter`.
+- [Data source contract and connector registry](./data-source-manager.md) — source contract
+- [CSV source](./csv-source.md) — options, types and checkpoints

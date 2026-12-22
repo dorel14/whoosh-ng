@@ -6,7 +6,7 @@ sidebars: docs
 
 # Documentation Whoosh-NG
 
-Bibliothèque d'indexation et de recherche full-text purement Python, modernisée pour 2025+.
+Bibliothèque d'indexation et de recherche full-text purement Python, pour Python 3.11 à 3.14.
 
 ## Vitesse de démarrage
 
@@ -49,7 +49,7 @@ with ix.searcher() as s:
 - **[Recherche](/core/searching)** — Analyse de requêtes et résultats
 - **[Conception de schéma](/core/schema)** — Types de champs et stockage
 - **[Langage de requête](/core/query)** — Syntaxe de requête style Lucene
-- **[Backends](/core/backends)** — Stockage fichier, SQLite, mémoire
+- **[Backends](/core/backends)** — Abstractions de backends expérimentales (stockage fichier par défaut)
 - **[Stemming & Mots Vides](/core/stemming)** — Racines de mots et mots vides
 - **[N-grammes](/core/ngrams)** — Sous-chaînes, préfixes et autocomplétion
 - **[Migration](/core/migration)** — Migration depuis Whoosh classique
@@ -60,15 +60,15 @@ with ix.searcher() as s:
 - **[Middleware](/modern/middleware)** — Hooks de pipeline et middleware
 - **[Middleware & Pipeline de Plugins](/modern/middleware-pipeline)** — Pipeline basé sur hooks
 - **[Plugins](/modern/plugins)** — Extension de Whoosh-NG
-- **[Système de Plugins](/modern/plugins-avances)** — API PluginManager
+- **[Système de Plugins](/modern/plugins-advanced)** — API PluginManager
 - **[Autocomplétion](/modern/autocomplete)** — Fournisseurs d'autocomplétion
-- **[Fournisseurs d'Autocomplétion](/modern/autocomplete-fournisseurs)** — NGram, Fuzzy, InvertedIndex
+- **[Fournisseurs d'Autocomplétion](/modern/autocomplete-providers)** — NGram, Fuzzy, InvertedIndex
 - **[Recherche vectorielle](/modern/vector)** — NumPy, HNSW, Faiss
 - **[Indexation moderne](/modern/modern-indexing)** — BatchIndexWriter, AnalyzerCache
 - **[Monitoring](/modern/monitoring)** — Métriques et observabilité
 - **[Performance](/modern/performance)** — Benchmarking et optimisation
-- **[Synonymes & Linguistique](/modern/linguistique)** — SynonymManager
-- **[Fournisseurs de Stemmers](/modern/stemmers-fournisseurs)** — Backends PyStemmer
+- **[Synonymes & Linguistique](/modern/linguistics)** — SynonymManager
+- **[Fournisseurs de Stemmers](/modern/stemming-providers)** — Backends PyStemmer
 - **[Intégration des Providers](/modern/provider-integration)** — Guide complet du pipeline pour tous les providers
 
 ### API Reference

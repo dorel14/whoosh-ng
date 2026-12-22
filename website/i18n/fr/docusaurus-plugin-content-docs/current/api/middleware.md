@@ -126,3 +126,10 @@ class MiddlewareError(Exception)
 class StopOperation(Exception)
 class SkipOperation(Skip)
 ```
+
+## Voir aussi
+
+- [Middleware](../modern/middleware.md) — concepts et utilisation
+- [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
+- [Exemples Middleware](../examples/middleware.md) — patterns pratiques
+- [Pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware

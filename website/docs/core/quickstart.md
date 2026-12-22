@@ -34,14 +34,14 @@ with ix.searcher() as s:
 ## With Plugins
 
 ```bash
-pip install whoosh-ng[vector,autocomplete,api]
+pip install "whoosh-ng[vector,api]"
 ```
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
 
 PluginManager.load_plugins()
+print(PluginManager.default.list_plugins())
 ```
 
 ## Data Sources
@@ -52,16 +52,20 @@ pip install whoosh-ng
 
 ```python
 import sqlite3
-from whoosh_modern.data_sources import SQLSource
+from whoosh_modern.data_sources.sql import SQLSource
 from whoosh_modern.views import SearchView
 
-# Use existing benchmark data
-conn = sqlite3.connect("benchmark/benchmark_data.db")
+conn = sqlite3.connect(":memory:")
+conn.execute("CREATE TABLE articles (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+conn.execute("INSERT INTO articles VALUES (1, 'Hello', 'hello world')")
+conn.commit()
+
 source = SQLSource(
     connection=conn,
-    query="SELECT * FROM reuters_articles",
+    query="SELECT * FROM articles",
+    allow_free_query=True,  # the free-text query policy must be explicit
 )
 
-view = SearchView(name="reuters", source=source)
+view = SearchView(name="articles", source=source)
 ix = view.build("indexdir")
 ```

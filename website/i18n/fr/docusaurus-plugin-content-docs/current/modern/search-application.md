@@ -316,29 +316,9 @@ son répertoire ou avec `SearchApplication(..., on_schema_change="rebuild")`.
 
 :::
 
-## SearchApplication vs SearchView
-
-`SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
-
-| Fonctionnalité | SearchApplication | SearchView |
-|----------------|-------------------|------------|
-| Découverte de schéma | ✅ automatique | ✅ automatique |
-| Validation | ✅ automatique | ✅ automatique |
-| Rafraîchissement incrémental | ❌ | ✅ `refresh()` |
-| Réindexation complète | ❌ | ✅ `reindex()` |
-| Évolution de schéma | ❌ | ✅ `evolve_schema()` |
-| Middleware personnalisé | ❌ | ✅ `middleware=` |
-| Facettes | ❌ | ✅ `facets=` |
-| Remplacements de champs | ❌ | ✅ `fields=` |
-| Intégration du stockage | ✅ automatique | ✅ via `StorageMiddleware` |
-
-## Fonctionnement de l'intégration du stockage
-
-Lorsque `storage` est un `FileStorageProvider` (exposé sous le nom `FileStorage`), `SearchApplication` utilise son attribut public `root` comme répertoire d'index. Pour tous les autres providers (S3, Hybride, Snapshot), il se rabat sur un répertoire temporaire car Whoosh core nécessite un chemin filesystem pour `create_in()`.
-
-Le routage réel des segments, le pointage de commit et la synchronisation du cache sont gérés par `StorageMiddleware` au niveau middleware, et non par le provider de stockage lui-même.
-
 ## Recherche hybride (BM25 + Vector)
+
+Pour le guide complet, voir [Recherche hybride](./hybrid-search.md).
 
 `SearchApplication` supporte la recherche hybride via `HybridSearcher`, qui fusionne les résultats BM25 par mots-clés avec les résultats de similarité vectorielle.
 
@@ -375,6 +355,8 @@ with app.index.searcher() as searcher:
 
 ## Embedding parallèle avec ProviderPool
 
+Voir [Embeddings](./embeddings.md) pour les providers eux-mêmes.
+
 Pour un indexation à haut débit, utilisez `ProviderPool` pour paralléliser l'embedding across plusieurs instances de provider :
 
 ```python
@@ -395,6 +377,28 @@ app.build("indexdir")
 ```
 
 Amélioration attendue : throughput parallèle vs provider unique (à mesurer sur votre matériel).
+
+## SearchApplication vs SearchView
+
+`SearchApplication` est un wrapper simplifié autour de `SearchView`. Utilisez `SearchApplication` pour la plupart des cas de production. Utilisez `SearchView` directement lorsque vous avez besoin d'un contrôle plus fin du cycle de vie d'indexation.
+
+| Fonctionnalité | SearchApplication | SearchView |
+|----------------|-------------------|------------|
+| Découverte de schéma | ✅ automatique | ✅ automatique |
+| Validation | ✅ automatique | ✅ automatique |
+| Rafraîchissement incrémental | ❌ | ✅ `refresh()` |
+| Réindexation complète | ❌ | ✅ `reindex()` |
+| Évolution de schéma | ❌ | ✅ `evolve_schema()` |
+| Middleware personnalisé | ❌ | ✅ `middleware=` |
+| Facettes | ❌ | ✅ `facets=` |
+| Remplacements de champs | ❌ | ✅ `fields=` |
+| Intégration du stockage | ✅ automatique | ✅ via `StorageMiddleware` |
+
+## Fonctionnement de l'intégration du stockage
+
+Lorsque `storage` est un `FileStorageProvider` (exposé sous le nom `FileStorage`), `SearchApplication` utilise son attribut public `root` comme répertoire d'index. Pour tous les autres providers (S3, Hybride, Snapshot), il se rabat sur un répertoire temporaire car Whoosh core nécessite un chemin filesystem pour `create_in()`.
+
+Le routage réel des segments, le pointage de commit et la synchronisation du cache sont gérés par `StorageMiddleware` au niveau middleware, et non par le provider de stockage lui-même.
 
 ## Voir aussi
 

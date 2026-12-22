@@ -217,3 +217,312 @@ You can also register in code: `get_registry().register(info)`.
   pagination settings. It now supports every registered type and applies them.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
+
+## SQL safety
+
+> **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
+
+A SQL query typed into a user interface or an API is untrusted input. SQL sources now have
+three layers of defence.
+
+### SELECT-only validator
+
+`validate_select_only(sql, dialect=None)` parses the text with `sqlglot` (never a regular
+expression, so `'a;b'` and `/* ; DROP TABLE t */` are handled correctly) and accepts only:
+
+- exactly one statement;
+- a `SELECT`, `WITH ... SELECT` or a set operation (`UNION`, ...) of selects.
+
+It refuses any DML or DDL node anywhere (modifying CTEs, `SELECT INTO`, `INTO OUTFILE`,
+`COPY`, `ATTACH`, `PRAGMA`, `SET`, `FOR UPDATE`) and any call to a function of
+`FORBIDDEN_FUNCTIONS` (`pg_read_file`, `lo_import`, `dblink`, `load_extension`, `LOAD_FILE`,
+`pg_sleep`, ...). It raises `UnsafeQueryError` (`code = "unsafe_sql"`, a `DataSourceError`).
+Without `sqlglot` it raises an `ImportError` that names the install command.
+
+The former check was `query.startswith("SELECT")`: it refused a valid `WITH` query and let
+`SELECT 1; DROP TABLE x` through on drivers that accept several statements.
+
+### Read-only sessions
+
+`SQLSafety(read_only=True)` is applied to every connection the source opens (a connection
+string in a configuration, a URL given to `AsyncSQLAlchemySource`, an engine you pass with
+`safety=`):
+
+| Database | Setting |
+|---|---|
+| SQLite | `PRAGMA query_only = ON` |
+| PostgreSQL | `SET default_transaction_read_only = on` |
+| MySQL / MariaDB | `SET SESSION TRANSACTION READ ONLY` |
+
+A connection object you pass in yourself is left untouched unless you give `safety=`.
+
+### Timeouts and preview
+
+| Database | Statement time limit |
+|---|---|
+| SQLite | `busy_timeout` plus a progress handler that interrupts the statement |
+| PostgreSQL | `statement_timeout` |
+| MySQL / MariaDB | `max_execution_time` (`max_statement_time` on MariaDB) |
+
+`statement_timeout_ms` is a whole number of milliseconds, at least 1 (a fraction is rounded up,
+so it never becomes 0, which means "no limit").
+
+`preview(limit=None)` returns the first rows only, capped by `preview_limit` (default 100).
+
+On async SQLite engines (`aiosqlite`) the session is read-only and `busy_timeout` applies, but
+the statement time limit is not enforced: a warning is logged. Use PostgreSQL or MySQL, or a
+sync SQLite source, when you need a hard limit.
+
+The SQLite time limit counts only the time the statement runs, per thread, so a slow consumer
+between two fetches does not use up the budget.
+
+### Configuration
+
+All settings live in `DataSourceConfig.options` (or `options:` in the YAML/JSON configuration
+read by `ConfigEngine`):
+
+```python
+from whoosh_modern.data_sources.config import DataSourceConfig
+
+source = DataSourceConfig(
+    type="sql",
+    connection="sqlite:///shop.db",
+    query="SELECT * FROM products",
+    options={
+        "read_only": True,            # default
+        # "statement_timeout_ms": 30000,  # opt-in, e.g. 30000; default: no limit
+        "busy_timeout_ms": 5000,      # SQLite only
+        "preview_limit": 100,
+        "allow_free_query": True,     # opt in; default None: allowed with a DeprecationWarning
+    },
+).create()
+```
+
+### Free queries are deprecated
+
+A free `query` is the riskiest input. `allow_free_query` sets the policy:
+
+- `None` (default for direct Python use): the query still runs, with a `DeprecationWarning`
+  saying that free queries will need `allow_free_query=True`. The query is validated on first
+  use and fails closed: an unsafe, empty or unparsable query raises `UnsafeQueryError`. The only
+  leniency is a missing `sqlglot`: the query then runs unvalidated, with the warning and a log
+  message, so installs without the `sql` extra keep working.
+- `True`: allowed, and validated (requires `sqlglot`).
+- `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
+  setting for Studio and API paths, where only administrators may enable free queries.
+
+After one minor version the default will change to refusal. The table mode below (SQL
+generated from a table and columns) is the normal path.
+
+## SQL table mode
+
+> **Modules:** `whoosh_modern.data_sources.sql_table`, `sql_introspection`, `secrets`
+> (extra `sql`: `pip install "whoosh-ng[sql]"`)
+
+`SQLTableSource` reads one table without any SQL text from the user. Statements are built with
+SQLAlchemy `select()` on the reflected table: names are quoted by the dialect, values are bound
+parameters, and table, schema and column names must also match `[A-Za-z_][A-Za-z0-9_]*`
+(anything else, such as `a; DROP TABLE x`, is refused before any connection). Sessions are
+read-only and use the same statement timeout as the query mode.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.data_sources.sql_table import SQLTableSource
+
+source = SQLTableSource(
+    "postgresql://app:${env:DB_PASSWORD}@db/shop",
+    table="articles",
+    schema="public",                  # optional
+    columns=["id", "title", "updated_at"],  # optional subset; must include the key
+    incremental_field="updated_at",   # optional
+    batch_size=1000,
+)
+for doc in source.scan_from(store=FileCheckpointStore(".checkpoints")):
+    ...
+```
+
+The same source through the registry: `DataSourceConfig(type="sql_table", connection=url,
+id_field=..., incremental_field=..., options={"table": "articles", "schema": ..., "columns":
+[...], "batch_size": 500, "statement_timeout_ms": 30000}).create()`.
+
+### Keyset pagination and the key
+
+A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
+cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
+primary key or a non-null unique column), the primary key (a composite key is fine), or the
+first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
+(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+
+`scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
+`Checkpoint` (the key of the last finished row). With a store, progress is saved every
+`save_every` rows and when the scan ends or is closed, so an interrupted scan restarts where
+it stopped (at-least-once: the row being handled is delivered again). A checkpoint written for
+another table or key is refused.
+
+`iter_changes(since)` orders by `(incremental_field, key)`: rows that share the last value of
+the previous run are neither lost nor repeated. Rows whose incremental value is `NULL` are not
+returned (use a full scan); deletions are not detected. `since` is `None`, a scalar, a
+`(value, key)` tuple or a `Checkpoint`; `source.checkpoint` holds the position to pass next
+time. Values are compared as the database stores them, so SQLite dates kept as text work.
+
+`get(id)` needs a single-column key; `document_count()`, `discover_schema()` (Whoosh types from
+the column types), `validate()` and `health_check()` are available as for other sources.
+
+### Discovering tables and columns
+
+`sql_introspection` asks the database catalog through `sqlalchemy.inspect`, on SQLite,
+PostgreSQL and MySQL alike:
+
+```python
+from sqlalchemy import create_engine
+from whoosh_modern.data_sources.sql_introspection import describe_table, list_tables
+
+engine = create_engine("sqlite:///shop.db")
+list_tables(engine)                       # ('articles', 'tags')  (views excluded)
+info = describe_table(engine, "articles")
+info.primary_key                          # ('id',)
+info.columns[1]                           # ColumnInfo(name='slug', type='VARCHAR(40)', nullable=False, ...)
+info.unique_keys, info.single_column_keys()
+```
+
+`list_schemas`, `list_tables(bind, schema=None)` and `describe_table(bind, table, schema=None)`
+return frozen dataclasses (`TableInfo`, `ColumnInfo`, `UniqueKey`); `alist_tables`,
+`alist_schemas` and `adescribe_table` do the same on an `AsyncEngine`.
+
+### Secret references
+
+whoosh-NG never stores a secret. A connection string can hold a reference instead, resolved
+only when the first connection opens:
+
+| Form | Meaning |
+|---|---|
+| `env:DB_URL` (whole value) | the environment variable `DB_URL` |
+| `keyring:whoosh/db` (whole value) | the keyring entry service `whoosh`, user `db` |
+| `postgresql://u:${env:DB_PASSWORD}@db/app` | inline, percent-encoded into the URL |
+
+`keyring` is optional (`pip install "whoosh-ng[keyring]"`); without it a `keyring:` reference
+raises `ConnectorUnavailable` naming the extra. A missing variable or entry raises
+`SecretResolutionError` (`code = "secret_unresolved"`) that names the reference, never a
+value. `repr()`, `metadata()`, `name` and error messages show the reference or the redacted
+URL (`user:***@host`), never the password. `SecretRef("env:VAR").resolve()` and
+`resolve_secrets(text)` are available for your own code.
+
+Table mode is tested on SQLite; PostgreSQL has an opt-in test (`WHOOSH_NG_POSTGRES_URL` plus a
+sync driver) and MySQL is not tested in CI.
+
+## Schema discovery report
+
+`whoosh_modern.discovery.analyze()` reads a bounded sample of any iterable of dicts or any data
+source and returns a `SchemaReport`, before you map anything to an index.
+
+```python
+from whoosh_modern.discovery import analyze
+
+report = analyze(source, sample_size=500)   # default: 1000 rows
+report.id_candidates                        # ("id", "sku", "ext_id")
+report.field("price").normalized_type       # "float"
+report.to_dict()                            # JSON-serializable; SchemaReport.from_dict() reads it back
+```
+
+Each `FieldReport` holds the declared `source_type`, a `normalized_type` from a closed vocabulary
+(`string`, `int`, `float`, `bool`, `date`, `datetime`, `json`, `binary`, `null`, `mixed`), the
+nullability and null rate, the distinct count (a lower bound when `distinct_bounded` is set),
+a few truncated examples (binary values are redacted), candidate roles (`id`, `text`, `numeric`,
+`metadata`, `date`) and a suggested Whoosh field type. ISO 8601 strings count as `date` or
+`datetime`.
+
+Every attribute carries a provenance in `FieldReport.provenance`:
+
+| Provenance | Meaning | Example |
+|---|---|---|
+| `guaranteed` | declared by the source | SQL column type, `NOT NULL`, primary or unique key |
+| `estimated` | computed on the sample | null rate, a field unique in the sample |
+| `inferred` | heuristic | a name ending with `id` |
+
+With a `SQLTableSource` the declared columns and keys are merged in as `guaranteed`, even for an
+empty table. With plain dicts nothing is guaranteed. `id_candidates` lists guaranteed keys first,
+then fields unique without nulls in the sample, then name-only guesses. The sample size defaults
+to the source's `discovery_sample_size` option when it has one; it does not change
+`DataSourceConfig.sample_size`.
+
+## Datasets and field mapping
+
+`whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
+holds a source reference, an id field, a `MappingSpec` and index parameters. Everything is plain
+JSON data (no callables, no Whoosh instances).
+
+```python
+from whoosh_modern.datasets import Dataset, FileDatasetStore, MappingSpec, SourceRef
+from whoosh_modern.discovery import analyze
+
+mapping = MappingSpec.from_report(analyze(rows))  # proposal to review
+ds = Dataset(
+    name="books",
+    source_ref=SourceRef("csv", {"path": "books.csv"}),
+    id_field="isbn",
+    mapping=mapping,
+)
+assert ds.validate() == []          # list of DatasetIssue, empty when usable
+schema = ds.build_schema()
+saved = FileDatasetStore("datasets").save(ds)   # version 1
+```
+
+Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyword`, `numeric`,
+`date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
+`COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
+JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
+Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+and `model` and creates no index field.
+
+A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
+references. An inline password, a URL with credentials or a `password=...` string raises
+`DatasetError`. `validate()` reports an unknown connector, a missing or non-`id` id field,
+duplicate targets and similar issues before anything is created.
+
+`FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
+`version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.
+
+## Synchronization
+
+`whoosh_modern.sync` runs a dataset's source into its index and keeps the history. A `SyncManager`
+needs a `DatasetStore`, the index (or a callable returning it for a dataset), a `JobStore`
+(`FileJobStore`, JSON files) and a `CheckpointStore` (`FileCheckpointStore`).
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+
+manager = SyncManager(
+    FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
+)
+run = manager.run("books", "full")          # or "incremental" (default)
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+manager.history("books")                    # latest runs, newest first
+```
+
+- **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
+  saved checkpoint, through the source's `iter_changes(since)` (for example `sql_table` with an
+  `incremental_field`) or `iter_change_events(since)`; a source with neither is refused with a
+  clear error, use `full`.
+- **An absence is not a deletion.** Documents missing from the source are never removed. Only
+  explicit delete events (a source `Change` of kind `delete`, such as a soft-deleted row) delete.
+- **Idempotence and delivery.** Writes go through `BatchIndexWriter.apply_changes`, so replaying
+  the same rows is harmless. The checkpoint is saved only after the commit succeeded
+  (at-least-once): a failed run leaves it untouched. A successful `full` run clears it, so the
+  next incremental run starts from the beginning of the changes.
+- **Mapping.** Rows go through the dataset `MappingSpec` (renames, `COERCIONS`, `on_error`). A
+  rejected row counts as an error and the run ends `partial`; a source or commit failure ends
+  `failed`. Error samples are bounded (10) and redacted: secrets (`env:` / `keyring:`) are
+  resolved only when the source is built and masked in every stored message.
+- **One run at a time per dataset.** A concurrent `run()` raises `SyncError`.
+- **Scheduling.** `manager.schedule("books", 3600, "incremental")` stores a `SyncJob`;
+  `manager.due()` lists the jobs due and `manager.run_due()` runs them (trigger `scheduled`).
+  The manager starts no thread: call `run_due()` from cron, APScheduler or a simple loop.
+
+## See also
+
+- [CSV source](./csv-source.md) — options, types and checkpoints
+- [Async SQLAlchemy source](./data-sources-async.md) — async database source
+- [Provider Integration](./provider-integration.md) — pipeline guide for all providers
+- [Configuration Engine](./configuration-engine.md) — configuration layer
+- [Data Sources](../examples/data-sources.md) — examples for every source

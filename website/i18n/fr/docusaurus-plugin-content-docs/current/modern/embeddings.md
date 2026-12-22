@@ -554,6 +554,30 @@ Il est recommandé d'utiliser soit `model` pour les modèles gérés par le mana
 soit `model_path` / `tokenizer_dir` pour des chemins locaux personnalisés, afin
 d'éviter toute ambiguïité.
 
+## Protocole
+
+Tout objet implémentant `embed(text: str) -> Sequence[float]` satisfait le
+protocole `EmbeddingProvider` (`whoosh_modern.embeddings.protocol`).
+
+```python
+from whoosh_modern.embeddings.protocol import EmbeddingProvider
+
+class MonProvider:
+    def embed(self, text: str) -> list[float]: ...
+```
+
+### Providers asynchrones
+
+`AsyncEmbeddingProvider` (vérifiable à l'exécution) est la version awaitable : `async def aembed(text)` et `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` enveloppe n'importe quel provider synchrone et exécute chaque appel dans un thread (`asyncio.to_thread`, ou votre `executor`), pour qu'un modèle ne bloque jamais la boucle d'événements. `aembed_batch` utilise `embed_batch` du provider quand il existe. Les appels concurrents s'exécutent dans des threads parallèles : si votre provider n'est pas thread-safe, passez un executor à un seul worker (`ThreadPoolExecutor(max_workers=1)`).
+
+```python
+from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
+
+provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
+vector = await provider.aembed("hello")
+vectors = await provider.aembed_batch(["a", "b"])
+```
+
 ## Gestion des erreurs d'embedding {#error-handling}
 
 > **Décision de conception :** Les erreurs du fournisseur sont **ignorées**
@@ -597,30 +621,6 @@ Le script de benchmark `benchmark/stock_parquet_embedding.py` suit le même
 modèle : les exceptions du provider sont attrapées, un avertissement est
 imprimé sur `stderr`, et le document est ignoré. Les échecs sont suivis dans
 la sortie du benchmark sous la clé `failures`.
-
-## Protocole
-
-Tout objet implémentant `embed(text: str) -> Sequence[float]` satisfait le
-protocole `EmbeddingProvider` (`whoosh_modern.embeddings.protocol`).
-
-```python
-from whoosh_modern.embeddings.protocol import EmbeddingProvider
-
-class MonProvider:
-    def embed(self, text: str) -> list[float]: ...
-```
-
-### Providers asynchrones
-
-`AsyncEmbeddingProvider` (vérifiable à l'exécution) est la version awaitable : `async def aembed(text)` et `async def aembed_batch(texts)`. `AsyncEmbeddingAdapter(provider, executor=None)` enveloppe n'importe quel provider synchrone et exécute chaque appel dans un thread (`asyncio.to_thread`, ou votre `executor`), pour qu'un modèle ne bloque jamais la boucle d'événements. `aembed_batch` utilise `embed_batch` du provider quand il existe. Les appels concurrents s'exécutent dans des threads parallèles : si votre provider n'est pas thread-safe, passez un executor à un seul worker (`ThreadPoolExecutor(max_workers=1)`).
-
-```python
-from whoosh_modern.embeddings import AsyncEmbeddingAdapter, LibEmbeddingProvider
-
-provider = AsyncEmbeddingAdapter(LibEmbeddingProvider())
-vector = await provider.aembed("hello")
-vectors = await provider.aembed_batch(["a", "b"])
-```
 
 ## Exemples
 

@@ -1,0 +1,193 @@
+---
+title: "Asynchronous Enrichment"
+sidebar_position: 62
+---
+
+# Asynchronous Enrichment
+
+> **Module:** `whoosh_modern.enrichment`
+
+> **Preview: core stores only, pipeline in later sprints.** This page covers the
+> job model, the SQLite outbox, the vector side store and the dispatchers. No
+> worker or broker exists yet.
+
+Enrichment (dense or sparse embeddings, classification...) is slow. The goal is
+that a document is searchable as soon as it is indexed, and enriched later by
+workers. Everything here uses the standard library only (`sqlite3`).
+
+## One file: `enrichment.sqlite`
+
+`SqliteEnrichmentStore` (outbox) and `SqliteVectorStore` (vectors) share one
+SQLite file, so a single backup captures both. Use
+`whoosh_modern.backup.SQLiteStore("enrichment", store.path)` to back it up in
+the same snapshot as the index.
+
+```python
+from whoosh_modern.enrichment import (
+    JobIdempotencyKey, SqliteEnrichmentStore, SqliteVectorStore,
+)
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+vectors = SqliteVectorStore("enrichment.sqlite")
+
+key = JobIdempotencyKey("products", "doc-1", generation=1, kind="dense")
+outbox.enqueue(key, content_hash="abc")        # before the index commit
+outbox.reconcile(lambda index, doc: lookup_hash(index, doc))  # after a crash or commit
+
+(task,) = outbox.claim("worker-1", lease_seconds=60)
+vectors.put("products", "doc-1", "dense", 1, "bge-base", [0.1, 0.2])
+outbox.complete(task.job_id, "worker-1")
+```
+
+## Job states
+
+`pending_commit -> ready -> leased -> done`, with `failed` (explicit
+`retry()` back to `ready`), `discarded` and `cancelled`. Any other transition
+raises `IllegalTransitionError`. A lease that expires returns the job to `ready`
+(next `claim`), and the stale worker's `complete()` returns `False`.
+
+## Reconciliation
+
+A `pending_commit` entry is resolved against the index with the `content_hash`
+of the content actually indexed: document absent, the entry is deleted;
+hash equal, `ready`; hash different (update recorded, crash before commit),
+`discarded`. The hash must be stored in the index (stored field) or computable
+from stored fields. Deletes write a tombstone and bump a deletion generation;
+open jobs of the document are cancelled and a worker finishing later cannot
+complete.
+
+## Vector store and incremental refresh
+
+Every put and every delete gets a monotonic `seq`. Deletes are kept as
+tombstones, so a reader holding a watermark calls `iter_changes(since_seq)`
+and receives both changes and deletions. A put with an older generation, or
+with a generation not above a tombstone's, is refused. Dimensions are
+validated per index, kind and model.
+
+After a restore, `find_orphans(generation_exists)` lists vectors that refer to
+a generation missing from the index; `generation_exists(index_id, doc_id, kind, generation)`
+returns whether it exists (use it in the `check` hook of
+`SQLiteStore`).
+
+## Dispatchers
+
+`NoOpDispatcher` accepts nothing. `LocalDispatcher(handler)` runs the handler
+in the caller's task (deterministic, for tests). Both implement the
+`EnrichmentDispatcher` protocol.
+
+## Batch embedding
+
+`EmbeddingProvider.embed_batch(texts)` is additive; the default loops over
+`embed`. For providers that only define `embed`, use
+`whoosh_modern.embeddings.protocol.embed_batch(provider, texts)`.
+
+## Enriching batch writer
+
+`EnrichingBatchWriter` wraps `BatchIndexWriter` (same behaviour, lexical search
+is available right after the commit) and records the outbox intents. No
+embedding is computed in the write path.
+
+```python
+from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+with EnrichingBatchWriter(index, outbox, index_id="products", fields=["body"]) as w:
+    w.add_batch(docs)          # intents written as pending_commit, then documents
+# commit -> reconcile -> ready jobs -> dispatcher (optional) notified
+```
+
+The schema must declare a stored field `enr_hash` (`fields.STORED()`, name
+configurable with `hash_field`): it holds the SHA-256 of the enrichment fields
+(`content_hash`) of the text actually indexed, which is what `reconcile`
+compares. Intents are written in one transaction per batch, before the
+documents; `apply_changes` records only the final state of each id.
+
+- **Commit** (`commit()`/`close()`): reconcile, then notify the dispatcher of the
+  `ready` documents. A dispatcher error is logged, never raised.
+- **Deletes**: tombstone and deletion generation are written after the commit.
+  `delete_by_term`/`delete_by_query` are not offered (they name no ids).
+- **Failure / `cancel()`**: nothing is tombstoned; the intents stay
+  `pending_commit` and the next reconcile drops them (document absent) or
+  discards them (hash differs). Nothing becomes `ready` without a commit.
+  The writer reconciles only the entries of its own `index_id`, so several
+  indexes can share one outbox.
+
+`SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
+lets dataset syncs use it; the default is unchanged.
+
+## Runner and vector refresh
+
+`EnrichmentRunner` turns `ready` jobs into vectors, synchronously and without a broker:
+
+```python
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="products", fields=["body"])
+runner.run_until_idle()          # or run_once(); LocalDispatcher(runner) runs it after each commit
+```
+
+Each round claims a batch by lease, reads the text from the stored fields of the
+index, calls `embed_batch` (a provider with only `embed` is looped over), checks
+the dimensions and writes through `SqliteVectorStore.put`, guarded by the job
+generation, then completes the job.
+
+- **Stale job**: if the stored `enr_hash` differs from the job's `content_hash`
+  the document was updated again; the job becomes `discarded` without writing a vector.
+- **Failure**: an embedding error releases the job as `ready` (the attempt is
+  logged) until `max_attempts`, then it becomes `failed`. A dimension mismatch or
+  a missing document fails at once.
+- **Deletes**: a vector tombstone is written for each deleted document.
+- **Lease**: a crashed worker's lease expires; another runner reclaims the job.
+
+Documents are searchable lexically right after the commit. Vectors reach the
+vector provider through `SearchApplication.refresh_vectors()`:
+
+```python
+app = SearchApplication(..., vector_provider=provider, vector_store=vectors,
+                        enrichment_index_id="products", vector_refresh_interval=30.0)
+app.refresh_vectors()            # incremental, from this instance's watermark (seq)
+app.refresh_vectors(force=True)  # reload everything
+```
+
+It applies change and delete events since the instance's own watermark, so
+several applications can read one store. `vector_refresh_interval` (default
+`None`, off) starts a daemon thread, stopped by `close()`. `build()` and
+`restore()` force a refresh.
+
+## Backup
+
+`enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when
+`vector_store` is set, `app.backup()` captures it in the same snapshot as the
+index (a `backup.include` entry with the same path takes precedence; use
+`enrichment_state_store(path, index_id=..., id_field=...)` for `backup_index`).
+On restore, a check refuses the restore with a clear error when a live vector
+refers to a document missing from the restored index or to a generation the
+outbox never recorded.
+
+`benchmark/enrichment_bench.py` compares lexical only (A), synchronous
+embedding with a fake provider (B), outbox without worker (C) and outbox with a
+saturated worker thread (D). At least 3 runs, median and spread, JSON output.
+
+## Performance baseline
+
+The outbox has a cost on the write path. `benchmark/enrichment_bench.py` measures it (20,000 documents, 3 runs, medians, idle machine, 2026-12-22):
+
+| Scenario | Documents/s |
+|---|---|
+| A. Lexical indexing only (`BatchIndexWriter`) | 11,194 |
+| C. Outbox + lexical indexing, no worker (`EnrichingBatchWriter`) | 7,576 |
+| D. Outbox with a runner polling at the same time | 4,710 |
+
+Writing through the outbox is about 32 % slower than lexical indexing alone. The RFC's preliminary target was 5 %.
+
+This 32 % is a **provisional ENR-1 baseline**, not a met performance goal. It pays for the guarantees the design keeps:
+
+- each job is written durably to SQLite;
+- lexical indexing does not wait for enrichment workers;
+- enrichment stays asynchronous and idempotent, and survives a crash.
+
+Next steps, before any architecture change:
+
+1. Profile the write path: SQLite transactions, outbox writes, disk syncs.
+2. Measure the three cases (indexing only, with outbox, with outbox and workers) over several batch sizes and corpus sizes.
+3. Optimize locally (transactions, batching) without changing the consistency model, and check crash recovery and idempotence after each change.
+
+The architecture changes only if profiling shows the cost is structural.

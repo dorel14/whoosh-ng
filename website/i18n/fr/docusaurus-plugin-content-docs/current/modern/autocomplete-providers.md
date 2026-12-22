@@ -303,8 +303,6 @@ pip install whoosh-ng
 # Avec correspondance floue
 pip install whoosh-ng[fuzzy]
 
-# Analyse moderne complète
-pip install whoosh-ng[modern]
 ```
 
 ## Voir aussi
@@ -313,3 +311,5 @@ pip install whoosh-ng[modern]
 - [Guide du Middleware](middleware-pipeline.md) — Intégration du pipeline de middleware
 - [Guide d'Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [API : Linguistique](../api/modern.md) — Référence complète de l'API pour les extensions d'autocomplétion
+- [Autocomplétion](./autocomplete.md) — vue d'ensemble et intégration au pipeline
+- [Exemples d'autocomplétion](../examples/autocomplete.md) — exemples

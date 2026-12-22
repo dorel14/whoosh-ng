@@ -17,9 +17,12 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Iterable, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+from whoosh.index import Index
+from whoosh.searching.thread_local import ThreadLocalSearchers
 from whoosh_modern.searching.multi import MultiIndexSearcher, MultiResults
 
 logger = logging.getLogger(__name__)
@@ -45,6 +48,9 @@ class SearchHub:
         self._weights: dict[str, float] = {}
         self._collections: dict[str, list[str]] = {}
         self._lock = threading.Lock()
+        # Reused across searches: opening a searcher costs a few ms per segment.
+        self._searchers: dict[str, ThreadLocalSearchers] = {}
+        self._executor: ThreadPoolExecutor | None = None
 
     def register(self, name: str, target: Any, weight: float = 1.0, replace: bool = False) -> None:
         """Add an index under ``name``.
@@ -66,6 +72,9 @@ class SearchHub:
                 raise ValueError(f"index {name!r} is already registered")
             self._targets[name] = target
             self._weights[name] = float(weight)
+            stale = self._searchers.pop(name, None)
+        if stale is not None:
+            stale.close()
 
     def unregister(self, name: str) -> None:
         """Remove an index, also from every collection.
@@ -84,6 +93,23 @@ class SearchHub:
             for members in self._collections.values():
                 if name in members:
                     members.remove(name)
+            stale = self._searchers.pop(name, None)
+        if stale is not None:
+            stale.close()
+
+    def close(self) -> None:
+        """Close the searchers and the thread pool kept between searches.
+
+        The hub stays usable: a later search opens them again.
+        """
+        with self._lock:
+            searchers = list(self._searchers.values())
+            self._searchers.clear()
+            executor, self._executor = self._executor, None
+        for searchers_of_index in searchers:
+            searchers_of_index.close()
+        if executor is not None:
+            executor.shutdown(wait=False)
 
     def names(self) -> list[str]:
         """Return the registered index names, in registration order."""
@@ -240,8 +266,16 @@ class SearchHub:
                 names = list(self._collections[collection])
             else:
                 names = list(indexes) if indexes is not None else list(targets)
+            for name in names:
+                target = targets.get(name)
+                if isinstance(target, Index) and name not in self._searchers:
+                    self._searchers[name] = ThreadLocalSearchers(target)
+            reuse = {name: self._searchers[name] for name in names if name in self._searchers}
+            if kwargs.get("parallel") and self._executor is None:
+                self._executor = ThreadPoolExecutor(thread_name_prefix="whoosh-hub")
+            executor = self._executor
         if not targets:
             raise ValueError("the hub has no index")
         merged.update(weights or {})
-        searcher = MultiIndexSearcher(targets, rrf_k=self.rrf_k)
+        searcher = MultiIndexSearcher(targets, rrf_k=self.rrf_k, searchers=reuse, executor=executor)
         return searcher.search(query, limit, indexes=names, weights=merged, **kwargs)

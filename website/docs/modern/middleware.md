@@ -397,3 +397,10 @@ handles the lifecycle integration (when and how to apply the provider).
 ## Modern Middleware (Whoosh-NG 2.0)
 
 Whoosh-NG 2.0 adds a modern middleware package (`whoosh_modern.middleware`) with wrap-style resilience middleware (retry, caching, logging) and hook-based middleware for storage, search, and analysis. For full details on the modern middleware architecture, plugin integration, and deployment, see the [Middleware & Plugin Pipeline Guide](middleware-pipeline.md).
+
+## See also
+
+- [Middleware & Plugin Pipeline](./middleware-pipeline.md) — pipeline and plugin hooks
+- [Plugin System](./plugins-advanced.md) — plugin registration
+- [Middleware Examples](../examples/middleware.md) — practical patterns
+- [Middleware API](../api/middleware.md) — full API reference

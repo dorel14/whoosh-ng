@@ -312,3 +312,10 @@ def apply_middleware_to_searcher(
     middleware: list[Middleware] = None
 ) -> MiddlewareSearcher
 ```
+
+## See also
+
+- [Middleware](../modern/middleware.md) — concepts and usage
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
+- [Middleware Examples](../examples/middleware.md) — practical patterns
+- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware

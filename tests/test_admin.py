@@ -144,3 +144,70 @@ def test_admin_uses_injected_synonym_manager() -> None:
     client = _client(_build_index(), auth=lambda: None, allow_write=True, synonym_manager=manager)
     client.post("/admin/synonyms", json={"word": "k", "synonyms": ["v"]})
     assert "v" in manager.get_synonyms("k")
+
+
+def test_index_routes_run_off_the_event_loop(monkeypatch):
+    import asyncio
+
+    from whoosh.searching.thread_local import ThreadLocalSearchers
+
+    original = ThreadLocalSearchers.get
+    loops = []
+
+    def spy(self):
+        try:
+            loops.append(asyncio.get_running_loop())
+        except RuntimeError:
+            loops.append(None)  # worker thread: no event loop here
+        return original(self)
+
+    monkeypatch.setattr(ThreadLocalSearchers, "get", spy)
+    client = _client(_build_index(), auth=lambda: None)
+    assert client.get("/admin/explore").status_code == 200
+    assert client.post("/admin/query", json={"q": "hello"}).status_code == 200
+    assert loops == [None, None]
+
+
+def _backup_app(tmp_path, auth):
+    from whoosh_modern.config.models import BackupConfig
+
+    ix = open_dir(_build_index())
+    cfg = BackupConfig(destination=str(tmp_path / "bkp"))
+    if auth is None:
+        with pytest.warns(UserWarning, match="without authentication"):
+            return create_admin_app(ix, backup_config=cfg)
+    return create_admin_app(ix, auth=auth, backup_config=cfg)
+
+
+@pytest.mark.asyncio
+async def test_backup_routes_refused_without_auth(tmp_path) -> None:
+    app = _backup_app(tmp_path, None)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        assert (await c.post("/admin/backups")).status_code == 403
+        assert (await c.get("/admin/backups")).status_code == 403
+        assert (await c.post("/admin/backups/verify")).status_code == 403
+    app.state.searchers.close()
+
+
+@pytest.mark.asyncio
+async def test_backup_routes_with_auth(tmp_path) -> None:
+    from fastapi import Header, HTTPException
+
+    async def auth(x_token: str = Header(default="")) -> None:
+        if x_token != "ok":
+            raise HTTPException(status_code=401)
+
+    app = _backup_app(tmp_path, auth)
+    transport = httpx.ASGITransport(app=app)
+    h = {"x-token": "ok"}
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        assert (await c.post("/admin/backups")).status_code == 401
+        created = await c.post("/admin/backups", headers=h)
+        assert created.status_code == 200
+        bid = created.json()["backup_id"]
+        listed = await c.get("/admin/backups", headers=h)
+        assert [b["backup_id"] for b in listed.json()["backups"]] == [bid]
+        verified = await c.post("/admin/backups/verify", headers=h)
+        assert verified.json() == {"status": "ok", "backup_id": bid}
+    app.state.searchers.close()

@@ -5,34 +5,31 @@ sidebar_position: 246
 
 # Plugin Development
 
-Complete guide to building, registering, and testing custom Whoosh-NG plugins.
+Guide to building, registering, and testing custom Whoosh-NG plugins.
 
 ## 1. Plugin Base Class
 
-All plugins inherit from `whoosh.plugins.base.Plugin`:
+All plugins inherit from `whoosh.plugins.manager.Plugin`:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 
 class MyPlugin(Plugin):
     name = "my_plugin"
     version = "1.0.0"
-    depends_on = []  # Other plugins this requires
-    conflicts_with = []  # Plugins that conflict
-    priority = 0  # Load order (higher = later)
-    middleware = []  # List of middleware class names
+    depends_on = []       # Other plugins this requires (declarative)
+    conflicts_with = []   # Plugins that conflict (see detect_conflicts)
+    middleware = []       # Dotted paths of middleware classes
 
     def register(self, manager):
-        """Called when plugin is loaded. Register your handlers here."""
-        manager.register("my_handler", MyHandler())
+        """Called when the plugin is registered. Register your providers here."""
+        manager.register_datasource("my_source", object())
 
     def register_hooks(self):
-        """Register hooks using hookimpl decorator."""
+        """Register hooks using the hookimpl decorator."""
         from whoosh.hooks import hookimpl, register_hook
 
-        @hookimpl
         def on_search(request, response):
-            # Hook logic here
             pass
 
         register_hook("on_search", hookimpl(on_search))
@@ -45,8 +42,8 @@ class MyPlugin(Plugin):
 ```python
 from whoosh.plugins.manager import PluginManager
 
-plugin = MyPlugin()
-PluginManager.register(plugin)
+manager = PluginManager()
+manager.register(MyPlugin())
 ```
 
 ### Auto-Discovery via Entry Points
@@ -61,20 +58,21 @@ name = "whoosh-ng-my-plugin"
 my_plugin = "my_package.plugin:MyPlugin"
 ```
 
-Auto-load all registered plugins:
+Auto-load all installed plugins:
 
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Uses 'whoosh.plugins' group by default
+PluginManager.load_plugins()  # Scans 'whoosh_ng.plugins' and the deprecated legacy groups
+print(PluginManager.default.list_plugins())
 ```
 
 ## 3. Provider Plugin Example
 
-A provider plugin registers a new implementation for a registry:
+A provider plugin registers a new implementation in a registry:
 
 ```python
-from whoosh.plugins.base import Plugin
+from whoosh.plugins.manager import Plugin
 from whoosh.registry import VectorRegistry
 
 class MyVectorProvider:
@@ -87,123 +85,77 @@ class MyVectorPlugin(Plugin):
     version = "1.0.0"
 
     def register(self, manager):
-        provider = MyVectorProvider()
-        VectorRegistry.register("my_vector", provider, self.name)
+        VectorRegistry.register("my_vector", MyVectorProvider(), self.name)
 ```
 
-## 4. Creating a Custom Field Type
+## 4. Testing Your Plugin
 
 ```python
-from whoosh.fields import FieldType, TEXT
-from whoosh.formats import Postings
-
-class TagField(FieldType):
-    scorable = True
-    stored = True
-    indexed = True
-    format = Postings()
-
-    def __init__(self, stored=True, scorable=True):
-        super().__init__(format=Postings(), analyzer=None,
-                        scorable=scorable, stored=stored)
-```
-
-## 5. Testing Your Plugin
-
-```python
-import pytest
 from whoosh.plugins.manager import PluginManager
-from whoosh.registry.base import Registry
 
-class TestMyPlugin:
-    def test_register(self):
-        plugin = MyPlugin()
-        manager = PluginManager()
-        plugin.register(manager)
-        assert "my_handler" in manager._plugins
+def test_register():
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    assert "my_plugin" in manager.list_plugins()
+    assert "my_plugin" in manager.list_enabled()
 
-    def test_entry_point(self):
-        """Test that entry point loading works."""
-        manager = PluginManager()
-        manager.register(MyPlugin())
-        assert "my_plugin" in manager.list_enabled()
+def test_conflict_detection():
+    class Other(MyPlugin):
+        name = "other"
+        conflicts_with = ["my_plugin"]
 
-    def test_conflict_detection(self):
-        plugin1 = MyPlugin()
-        plugin2 = ConflictingPlugin()
-        manager = PluginManager()
-        manager.register(plugin1)
-        assert manager.detect_conflicts("my_plugin", "conflicting_plugin")
+    manager = PluginManager()
+    manager.register(MyPlugin())
+    manager.register(Other())
+    assert manager.detect_conflicts("other", "my_plugin")
 ```
 
-## 6. Async Plugin Methods
+## 5. Async `register()`
 
-Plugins support async methods:
+`register()` may be a coroutine function; the manager runs it to completion:
 
 ```python
-from whoosh.plugins.base import Plugin
-from typing import Awaitable
-
 class AsyncPlugin(Plugin):
     name = "async_plugin"
     version = "1.0.0"
 
     async def register(self, manager):
-        # Async initialization
-        await some_async_setup()
-
-    def register_hooks(self):
-        from whoosh.hooks import hookimpl
-
-        @hookimpl
-        async def on_search(request, response):
-            # Async hook
-            await log_search_async(request)
+        ...  # async initialisation
 ```
 
-## 7. Plugin Manager API
+## 6. Plugin Manager API
 
 ```python
-from whoosh.plugins.manager import PluginManager
-
 manager = PluginManager()
-
-# Register a plugin instance
 manager.register(MyPlugin())
 
-# Enable/disable
-manager.enable("my_plugin")
 manager.disable("my_plugin")
+manager.enable("my_plugin")
 
-# Check status
 manager.list_plugins()   # All registered
 manager.list_enabled()   # Enabled plugins
-
-# Get plugin
 plugin = manager.get("my_plugin")
-
-# Version checking
 manager.validate_version("my_plugin", "1.0.0")
 ```
 
-## 8. Built-in Plugins
+## 7. Built-in Plugins
 
-Whoosh-NG includes several built-in plugins:
-
-- `whoosh_modern.vector` - Vector similarity search (NumPy provider)
-- `whoosh_modern.autocomplete` - Inverted index autocomplete
-- `whoosh_fastapi` - FastAPI REST endpoints
-
-Load them:
+Whoosh-NG ships five plugins, all declared in the `whoosh_ng.plugins` group: `whoosh_vector` (NumPy provider), `whoosh_autocomplete`, `whoosh_fastapi`, `whoosh_admin` and `whoosh_observability` (Prometheus middleware). The last three are thin wrappers in `whoosh_modern.api_plugins`.
 
 ```python
 from whoosh.plugins.manager import PluginManager
-from whoosh_modern.vector.plugin import VectorPlugin
-from whoosh_modern.autocomplete.plugin import AutocompletePlugin
 
 PluginManager.load_plugins()  # Auto-loads entry points
 # Or manually:
+from whoosh_modern.vector.plugin import VectorPlugin
+
 manager = PluginManager()
 manager.register(VectorPlugin())
-manager.register(AutocompletePlugin())
 ```
+
+## See also
+
+- [Plugins](../modern/plugins.md) — usage guide
+- [Plugin System](../modern/plugins-advanced.md) — registration and discovery
+- [Plugins & Registry](../api/plugins.md) — full API reference
+- [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline hooks

@@ -23,7 +23,11 @@ __all__ = [
     "ConnectorError",
     "ConnectorNotFound",
     "ConnectorUnavailable",
+    "DataSourceSecurityError",
+    "NoUsableKeyError",
+    "SecretResolutionError",
     "SourceValidationError",
+    "UnsafeQueryError",
 ]
 
 
@@ -127,3 +131,34 @@ class SourceValidationError(ConnectorError):
         """
         super().__init__(message, source=source)
         self.report = report
+
+
+class DataSourceSecurityError(ConnectorError):
+    """An operation was refused for security reasons (policy, read-only mode)."""
+
+    code = "security_violation"
+
+
+class UnsafeQueryError(DataSourceSecurityError):
+    """A SQL query is not a single read-only SELECT (see ``sql_safety``)."""
+
+    code = "unsafe_sql"
+
+
+class NoUsableKeyError(ConnectorConfigError):
+    """A table has no unique, sortable key, so it cannot be paginated safely.
+
+    Table mode scans with keyset pagination, which needs a unique key to
+    order rows and to resume after an interruption.
+    """
+
+    code = "no_usable_key"
+
+
+class SecretResolutionError(ConnectorConfigError):
+    """A secret reference (``env:``, ``keyring:``) could not be resolved.
+
+    The message names the reference, never a secret value.
+    """
+
+    code = "secret_unresolved"

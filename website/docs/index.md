@@ -8,7 +8,7 @@ sidebars: docs
 
 > **Latest release**: v7.1.0 | [View releases on GitHub](https://github.com/dorel14/whoosh-ng/releases) | Last updated: 2026-12-20
 
-Welcome to the official documentation for **Whoosh-NG**, a pure-Python full-text indexing and search library modernized for 2025+.
+Welcome to the official documentation for **Whoosh-NG**, a pure-Python full-text indexing and search library for Python 3.11 to 3.14.
 
 ## Language Selection
 
@@ -30,13 +30,12 @@ Both versions are kept synchronized, with code examples remaining in English for
 - **[Searching](/core/searching)** — Query parsing and results
 - **[Schema Design](/core/schema)** — Field types and storage
 - **[Query Language](/core/query)** — Lucene-like query syntax
-- **[Backends](/core/backends)** — File, SQLite, memory storage
+- **[Backends](/core/backends)** — Experimental backend abstractions (file storage is the default)
 - **[Dates](/core/dates)** — Date field handling
 - **[Nested Documents](/core/nested)** — Nested document support
 - **[Glossary](/core/glossary)** — Key terms and definitions
 - **[Migration](/core/migration)** — Migrating from classic Whoosh
 - **[Legacy Cleanup](/core/legacy-cleanup)** — Legacy code removal
-- **[Translation Status](/core/translation-status)** — i18n progress
 
 ### Modern (New Features)
 
@@ -132,4 +131,4 @@ Contributions are welcome! Please read our contributing guide for details on how
 
 ## License
 
-This project is licensed under the MIT License.
+This project is licensed under `MIT AND BSD-2-Clause AND Apache-2.0` (see `LICENSES/` in the repository).

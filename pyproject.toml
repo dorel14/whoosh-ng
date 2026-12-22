@@ -83,6 +83,15 @@ sqlalchemy-async = [
 async = []
 # Kept for backward compatibility: sqlite3 is in the stdlib.
 sqlite = []
+# Secret references keyring:service/user (secrets.py).
+keyring = [
+  "keyring",
+]
+# SQL sources: query validation (sqlglot) and SQLAlchemy 2.
+sql = [
+  "sqlalchemy>=2",
+  "sqlglot>=25",
+]
 s3 = [
   "boto3",
 ]
@@ -130,6 +139,7 @@ dev = [
   "pydoctor>=25.5",
   "sqlalchemy[asyncio]>=2",
   "aiosqlite",
+  "sqlglot>=25",
   "asyncpg",
 ]
 benchmark = [
@@ -165,6 +175,7 @@ whoosh_observability = "whoosh_modern.api_plugins:ObservabilityPlugin"
 whoosh_admin = "whoosh_modern.api_plugins:AdminPlugin"
 
 [project.scripts]
+whoosh-ng-backup = "whoosh_modern.backup.cli:main"
 whoosh-ng-models = "whoosh_modern.embeddings.cli:main"
 whoosh-ng-upgrade-index = "whoosh.upgrade:main"
 

@@ -67,3 +67,8 @@ print(suggestions)  # ['python', 'programming']
 - Utilisez des champs `KEYWORD` pour les tags/mots-clés.
 - Enregistrez `AutocompletePlugin` pour activer les suggestions.
 - Le provider inverted supporte les correspondances floues (`maxdist`).
+
+## Voir aussi
+
+- [Autocomplétion](../modern/autocomplete.md) — vue d'ensemble et intégration au pipeline
+- [Providers d'Autocomplétion](../modern/autocomplete-providers.md) — providers disponibles

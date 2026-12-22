@@ -41,9 +41,8 @@ whoosh-ng-models list
 from pathlib import Path
 
 from whoosh.fields import Schema, TEXT
-from whoosh.index import create_in
 from whoosh_modern import SearchApplication
-from whoosh_modern.data_sources.in_memory import InMemorySource
+from whoosh_modern.data_sources.iterable import IterableSource
 from whoosh_modern.embeddings import EmbeddingModelManager, ONNXEmbeddingProvider
 
 # Download the model (skipped if already cached)
@@ -59,8 +58,8 @@ provider = ONNXEmbeddingProvider(
     pooling="mean",
     normalize=True,
 )
-source = InMemorySource(
-    documents=[
+source = IterableSource(
+    lambda: [
         {"title": "Whoosh-NG", "body": "Modern Python full-text search."},
         {"title": "ONNX", "body": "Lightweight model runtime."},
     ],
@@ -70,17 +69,15 @@ source = InMemorySource(
 app = SearchApplication(
     source=source,
     embedding_provider=provider,
-    source_field="body",
-    target_field="body_vector",
+    embedding_fields=[{"source_field": "body", "target_field": "body_vector"}],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 4. Multi-Field Vectorization
 
-When `embedding_fields` is provided, the root-level `source_field` /
-`target_field` defaults are ignored — each mapping is processed
-independently. Omit the root-level fields to avoid confusion:
+Each entry of `embedding_fields` is processed independently, so you can
+vectorize several fields in the same run:
 
 ```python
 app = SearchApplication(
@@ -91,7 +88,7 @@ app = SearchApplication(
         {"source_field": "body", "target_field": "body_vector"},
     ],
 )
-app.build("indexdir")
+app.build()
 ```
 
 ## 5. Inspect Stored Vectors

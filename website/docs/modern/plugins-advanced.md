@@ -6,7 +6,6 @@ sidebar_position: 51
 # Plugin System
 
 Module: `whoosh.plugins.manager`
-Version: 2.0.0
 
 Whoosh-NG's plugin architecture enables external packages to extend the core indexing, search, and analysis pipeline. Plugins are discovered via Python [entry points](https://docs.python.org/3/library/importlib.metadata.html#entry-points) declared in `pyproject.toml` and managed by the `PluginManager`.
 
@@ -92,16 +91,17 @@ A dataclass describing plugin metadata:
 | `name`        | `str`             | Unique plugin name                     |
 | `version`     | `str`             | SemVer version string                  |
 | `depends_on`  | `list[str]`       | Names of required plugins              |
-| `priority`    | `int`             | Load ordering priority (higher = later)|
+| `priority`    | `int`             | Declared priority (informational: the middleware chain follows registration order) |
 | `middleware`  | `list[str]`       | Dotted paths to middleware classes     |
 
 ## Entry Point Groups
 
-The `PluginManager` discovers plugins from these standard entry-point groups:
+The `PluginManager` discovers plugins from the canonical group `whoosh_ng.plugins`, and still scans the legacy groups below. A legacy group that contains entries emits a `DeprecationWarning`: declare your plugins under `whoosh_ng.plugins`.
 
 | Group                | Purpose                              |
 |----------------------|--------------------------------------|
-| `whoosh.plugins`     | General plugins                      |
+| `whoosh_ng.plugins`  | Canonical group (all plugin types)   |
+| `whoosh.plugins` (legacy) | General plugins                 |
 | `whoosh.datasources` | Data source providers                |
 | `whoosh.vector.providers` | Vector similarity providers     |
 | `whoosh.middlewares` | Middleware classes                    |
@@ -144,7 +144,7 @@ In your `pyproject.toml`:
 [project]
 name = "whoosh-ng-my-vector"
 version = "1.0.0"
-dependencies = ["whoosh-ng>=2.0"]
+dependencies = ["whoosh-ng>=7.0"]
 
 [project.entry-points."whoosh_ng.plugins"]
 my_vector = "my_plugin.plugin:MyVectorPlugin"
@@ -162,14 +162,14 @@ from whoosh.plugins.manager import PluginManager
 
 PluginManager.load_plugins()  # Auto-discovers all entry points
 
-manager = PluginManager._default
+manager = PluginManager.default
 print(manager.list_plugins())
 # ['whoosh_autocomplete', 'whoosh_vector', ..., 'my_vector']
 
 # Check the registry
 from whoosh.registry import VectorRegistry
 print(VectorRegistry.list_keys())
-# ['my_vector', 'numpy']
+# ['numpy', 'my_vector']
 ```
 
 ## Manual Registration (No Entry Point)
@@ -198,7 +198,7 @@ manager.enable("my_vector")
 ```python
 from whoosh.plugins.manager import PluginManager
 
-manager = PluginManager._default
+manager = PluginManager.default
 
 manager.enable("my_vector")    # Activate a plugin
 manager.disable("my_vector")   # Deactivate a plugin
@@ -229,7 +229,7 @@ Load all plugins from entry-point groups. If `group` is `None`, loads from all s
 
 ### `PluginManager.register(plugin)`
 
-Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. Supports async `register()` via `asyncio`.
+Register a plugin instance. Calls `plugin.register(self)` and `plugin.register_hooks()`. An async `register()` is also supported.
 
 ### `PluginManager.get_middleware_chain()`
 
@@ -265,10 +265,10 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 
 | Plugin            | Module                  | Entry-point Group       |
 |-------------------|-------------------------|-------------------------|
-| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh.plugins` |
+| `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
 | `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
 | `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
-| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh.middlewares` |
+| `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
 | `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
 
 ## Best Practices
@@ -286,3 +286,4 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [Plugin Development Example](../examples/plugin-dev.md) — Step-by-step plugin tutorial
 - [API: Plugins](../api/plugins.md) — Full API reference
+- [Plugins](./plugins.md) — usage guide

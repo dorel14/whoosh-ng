@@ -1,6 +1,12 @@
-"""Masking of secrets in data source representations and logs.
+"""Secret references and masking of secrets in representations and logs.
 
-Provides :func:`redact`, which hides passwords, tokens and API keys in
+Credentials are never stored by whoosh-NG: a configuration holds a reference
+(``env:VAR`` or ``keyring:service/user``) that :func:`resolve_secret` turns
+into the value only when a connection is opened. A reference may be the whole
+value or sit inside a longer string as ``${env:VAR}``, which is how a password
+goes into a database URL.
+
+Also provides :func:`redact`, which hides passwords, tokens and API keys in
 URLs, mappings and sequences, and :class:`RedactedDict`, a ``dict`` whose
 ``repr`` never shows secret values. Data sources and configuration objects
 use them in ``__repr__``, ``metadata()``, ``name`` and log messages.
@@ -11,12 +17,26 @@ Version: 1.0.0
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-__all__ = ["MASK", "RedactedDict", "is_sensitive_key", "redact", "redact_url"]
+from whoosh_modern.data_sources.errors import ConnectorUnavailable, SecretResolutionError
+
+__all__ = [
+    "MASK",
+    "RedactedDict",
+    "SecretRef",
+    "is_secret_ref",
+    "is_sensitive_key",
+    "redact",
+    "redact_url",
+    "resolve_secret",
+    "resolve_secrets",
+]
 
 MASK = "***"
 
@@ -129,3 +149,142 @@ class RedactedDict(dict[str, Any]):
         return repr(redact(dict(self)))
 
     __str__ = __repr__
+
+
+_ENV_REF = re.compile(r"env:([A-Za-z_][A-Za-z0-9_]*)")
+_KEYRING_REF = re.compile(r"keyring:([^/\s]+)/(\S+)")
+_INLINE_REF = re.compile(r"\$\{((?:env|keyring):[^}]+)\}")
+
+
+@dataclass(frozen=True)
+class SecretRef:
+    """A reference to a secret kept outside the configuration.
+
+    The reference text (``env:DB_PASSWORD``, ``keyring:whoosh/db``) is not
+    secret and is shown by ``repr``; the value is read only by
+    :meth:`resolve`.
+
+    Attributes:
+        ref: ``env:VAR`` or ``keyring:service/user``.
+    """
+
+    ref: str
+
+    def __post_init__(self) -> None:
+        """Check the reference syntax.
+
+        Raises:
+            SecretResolutionError: If ``ref`` is neither ``env:`` nor ``keyring:``.
+        """
+        if not is_secret_ref(self.ref):
+            raise SecretResolutionError(
+                f"Invalid secret reference {self.ref!r}: use env:VAR or keyring:service/user",
+                field="secret",
+            )
+
+    def resolve(self) -> str:
+        """Return the secret value.
+
+        Returns:
+            The value of the environment variable or keyring entry.
+
+        Raises:
+            SecretResolutionError: If the variable or entry is missing.
+            ConnectorUnavailable: If ``keyring:`` is used and the ``keyring``
+                package is not installed.
+        """
+        return resolve_secret(self.ref)
+
+
+def is_secret_ref(value: Any) -> bool:
+    """Return whether ``value`` is a whole ``env:`` or ``keyring:`` reference.
+
+    Args:
+        value: Any object; only strings can be references.
+
+    Returns:
+        ``True`` for ``env:VAR`` and ``keyring:service/user``.
+    """
+    return isinstance(value, str) and bool(
+        _ENV_REF.fullmatch(value) or _KEYRING_REF.fullmatch(value)
+    )
+
+
+def resolve_secret(ref: str | SecretRef) -> str:
+    """Resolve one reference to its value.
+
+    Args:
+        ref: ``env:VAR``, ``keyring:service/user`` or a :class:`SecretRef`.
+
+    Returns:
+        The secret value.
+
+    Raises:
+        SecretResolutionError: If the reference is malformed or the secret
+            is missing or empty. The message holds the reference only.
+        ConnectorUnavailable: If ``keyring`` is needed but not installed.
+    """
+    text = ref.ref if isinstance(ref, SecretRef) else ref
+    match = _ENV_REF.fullmatch(text) if isinstance(text, str) else None
+    if match:
+        value = os.environ.get(match.group(1))
+        if not value:
+            raise SecretResolutionError(
+                f"Environment variable {match.group(1)!r} is not set (secret {text!r})",
+                field="secret",
+            )
+        return value
+    match = _KEYRING_REF.fullmatch(text) if isinstance(text, str) else None
+    if match:
+        try:
+            import keyring
+        except ImportError as exc:
+            raise ConnectorUnavailable(
+                f"Secret {text!r} needs the keyring package: pip install 'whoosh-ng[keyring]'",
+                extra="keyring",
+            ) from exc
+        try:
+            value = keyring.get_password(match.group(1), match.group(2))
+        except Exception as exc:
+            raise SecretResolutionError(
+                f"Cannot read secret {text!r} from the keyring: {type(exc).__name__}",
+                field="secret",
+            ) from exc
+        if not value:
+            raise SecretResolutionError(f"No keyring entry for secret {text!r}", field="secret")
+        return str(value)
+    raise SecretResolutionError(
+        f"Invalid secret reference {str(text)[:40]!r}: use env:VAR or keyring:service/user",
+        field="secret",
+    )
+
+
+def resolve_secrets(value: str | SecretRef, *, encode: bool = True) -> str:
+    """Resolve a whole reference, or every ``${env:VAR}`` inside a string.
+
+    Inline values are percent-encoded, so a password holding ``@`` or ``/``
+    stays valid inside a URL. A string without references is returned as is.
+
+    Args:
+        value: A reference, a URL or DSN with ``${...}`` placeholders, or
+            plain text.
+        encode: Percent-encode inline values. Pass ``False`` for a file
+            path, which is not a URL.
+
+    Returns:
+        The text with every reference replaced by its secret.
+
+    Raises:
+        SecretResolutionError: If a reference cannot be resolved.
+        ConnectorUnavailable: If ``keyring`` is needed but missing.
+
+    Example:
+        >>> os.environ["DB_PASS"] = "p@ss"
+        >>> resolve_secrets("postgresql://bob:${env:DB_PASS}@db/app")
+        'postgresql://bob:p%40ss@db/app'
+    """
+    if isinstance(value, SecretRef) or is_secret_ref(value):
+        return resolve_secret(value)
+    if not encode:
+        return _INLINE_REF.sub(lambda m: resolve_secret(m.group(1)), value)
+    return _INLINE_REF.sub(lambda m: quote(resolve_secret(m.group(1)), safe=""), value)

@@ -5,7 +5,7 @@ sidebar_position: 1
 
 # Stabilité de l'API et politique de dépréciation
 
-Whoosh-NG suit le [versionnage sémantique](https://semver.org). La prochaine version majeure est **6.0.0**. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
+Whoosh-NG suit le [versionnage sémantique](https://semver.org). Les suppressions n'interviennent que dans une version majeure. Chaque nom public appartient à l'un des trois niveaux ci-dessous. Les paquets qui déclarent `__all__` (par exemple `whoosh` et `whoosh_modern.data_sources`) définissent ainsi leurs noms publics.
 
 ## Niveaux
 

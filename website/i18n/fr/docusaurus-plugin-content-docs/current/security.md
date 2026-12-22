@@ -44,7 +44,18 @@ Pour revenir au désérialiseur standard, définissez `WHOOSH_NG_UNSAFE_PICKLE=1
 
 `create_app(index, prefix="/api/v1", *, auth=None, max_limit=100, search_timeout=10.0)` et `mount(app, index, *, prefix, auth, max_limit, search_timeout)` :
 
-- `auth` : dépendance FastAPI appliquée à toutes les routes sauf le contrôle de santé ; levez `HTTPException` pour refuser.
+- `auth` : dépendance FastAPI appliquée à toutes les routes sauf le contrôle de santé ; levez `HTTPException` pour refuser. Elle protège aussi le WebSocket d'autocomplétion : typez son argument en `HTTPConnection`, pas en `Request`, sinon le WebSocket échoue.
+
+```python
+from fastapi import HTTPException
+from fastapi.requests import HTTPConnection
+
+def require_key(conn: HTTPConnection) -> None:
+    if conn.headers.get("x-api-key") != API_KEY:
+        raise HTTPException(status_code=401)
+
+app = create_app(ix, auth=require_key)
+```
 - `max_limit` : un `limit` hors de `1..max_limit` est rejeté (HTTP 422).
 - `search_timeout` : secondes allouées par recherche (`None` la désactive). À l'expiration, réponse HTTP 504 `search_timeout`.
 

@@ -14,9 +14,20 @@ from datetime import datetime
 from typing import Any
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
-from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.secrets import redact, resolve_secrets
+from whoosh_modern.data_sources.sql_safety import (
+    DEFAULT_PREVIEW_LIMIT,
+    SQLSafety,
+    check_query,
+    configure_connection,
+    dbapi_dialect,
+    install_engine_safety,
+    validate_select_only,
+    warn_free_query,
+)
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -103,7 +114,25 @@ def _dbapi_dialect_name(connection: Any) -> str:
     return "mysql" if any(m in module for m in ("mysql", "mariadb")) else ""
 
 
-def open_connection(connection: Any) -> Any:
+def _paramstyle(connection: Any) -> str:
+    """Return the DB-API ``paramstyle`` of a connection's driver.
+
+    A SQLAlchemy ``raw_connection()`` is unwrapped to its driver connection.
+
+    Args:
+        connection: A DB-API connection.
+
+    Returns:
+        The driver module's ``paramstyle`` (``"qmark"`` when unknown).
+    """
+    import sys
+
+    conn = getattr(connection, "dbapi_connection", None) or connection
+    module = sys.modules.get(type(conn).__module__.split(".")[0])
+    return getattr(module, "paramstyle", "qmark")
+
+
+def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
     """Turn a connection string into a DB-API connection.
 
     Non-string values are returned unchanged. ``sqlite:///path``, a bare
@@ -112,8 +141,12 @@ def open_connection(connection: Any) -> Any:
     as :class:`SQLSource` reads from worker threads). Any other URL goes
     through SQLAlchemy ``create_engine(url).raw_connection()``.
 
+    With ``safety``, the connections this function opens (never one passed
+    in) are put in read-only mode with the configured timeouts.
+
     Args:
         connection: A DB-API connection, an engine, or a string.
+        safety: Optional :class:`~whoosh_modern.data_sources.sql_safety.SQLSafety`.
 
     Returns:
         An object exposing ``cursor()``.
@@ -121,6 +154,8 @@ def open_connection(connection: Any) -> Any:
     Raises:
         DataSourceError: If the string is empty or SQLAlchemy is missing
             for a non-SQLite URL.
+        SecretResolutionError: If a ``${env:VAR}`` or ``${keyring:...}``
+            reference in the string cannot be resolved.
     """
     if not isinstance(connection, str):
         return connection
@@ -128,15 +163,18 @@ def open_connection(connection: Any) -> Any:
     if not target:
         raise DataSourceError("SQL connection string is empty")
     lowered = target.lower()
+    is_file = target == ":memory:" or lowered.endswith((".db", ".sqlite", ".sqlite3"))
+    # A SQLite path is not a URL: substitute secrets without percent-encoding.
+    target = resolve_secrets(target, encode=not (is_file or lowered.startswith("sqlite:")))
     if lowered.startswith("sqlite:"):
         path = target[len("sqlite:") :]
         if path.startswith("//"):
             path = path[2:]
             # sqlite:///rel.db -> "rel.db"; sqlite:////abs.db -> "/abs.db"
             path = path[1:] if path.startswith("/") else path
-        return sqlite3.connect(path or ":memory:", check_same_thread=False)
-    if target == ":memory:" or lowered.endswith((".db", ".sqlite", ".sqlite3")):
-        return sqlite3.connect(target, check_same_thread=False)
+        return _safe_sqlite(path or ":memory:", safety)
+    if is_file:
+        return _safe_sqlite(target, safety)
     try:
         from sqlalchemy import create_engine
     except ImportError as exc:
@@ -144,7 +182,22 @@ def open_connection(connection: Any) -> Any:
             "Opening a non-SQLite connection URL requires SQLAlchemy: "
             "pip install 'whoosh-ng[models]' (or pip install sqlalchemy)"
         ) from exc
-    return create_engine(target).raw_connection()
+    engine = create_engine(target)
+    if safety is not None:
+        install_engine_safety(engine, safety)
+    return engine.raw_connection()
+
+
+def _safe_sqlite(path: str, safety: SQLSafety | None) -> sqlite3.Connection:
+    """Open a SQLite file shareable between threads, applying ``safety``."""
+    conn = sqlite3.connect(path, check_same_thread=False)
+    if safety is not None:
+        try:
+            configure_connection(conn, "sqlite", safety)
+        except Exception:
+            conn.close()
+            raise
+    return conn
 
 
 class _ConnectionPool:
@@ -230,6 +283,15 @@ class SQLSource:
             by :meth:`iter_documents`, :meth:`stream_batches` and
             :meth:`iter_changes`, and reported as deletions by
             :meth:`iter_change_events`. Requires ``id_field``.
+        safety: Optional :class:`~whoosh_modern.data_sources.sql_safety.SQLSafety`
+            applied to ``connection`` (read-only mode, timeouts). Not applied
+            by default to a connection passed in; connections opened from a
+            configuration string always get it.
+        allow_free_query: Policy for the free ``query`` text. ``None``
+            (default) warns with ``DeprecationWarning`` that it will need
+            ``True``; ``False`` refuses it; ``True`` allows it. The query must
+            be a single read-only ``SELECT`` (checked with sqlglot, extra
+            ``sql``) except when the policy is ``None`` and sqlglot is absent.
     """
 
     def __init__(
@@ -243,6 +305,8 @@ class SQLSource:
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
         deleted_column: str | None = None,
+        safety: SQLSafety | None = None,
+        allow_free_query: bool | None = None,
     ) -> None:
         for kind, column in (
             ("incremental_field", incremental_field),
@@ -256,6 +320,21 @@ class SQLSource:
                 "deleted_column requires id_field to identify deleted documents",
                 field=deleted_column,
             )
+        policy = allow_free_query
+        if policy is None and safety is not None:
+            policy = safety.allow_free_query
+        self._policy = policy
+        self._safe_checked = False
+        if policy is None:
+            # Legacy use: the text is checked on first use, so that validate()
+            # can still report a bad query instead of the constructor raising.
+            warn_free_query(stacklevel=3)
+        else:
+            check_query(query, dbapi_dialect(connection), allow_free_query=policy, source="sql")
+            self._safe_checked = True
+        if safety is not None and not owns_connection:
+            configure_connection(connection, dbapi_dialect(connection), safety)
+        self.safety = safety
         self.deleted_column = deleted_column
         self.connection = connection
         self.query = query
@@ -312,8 +391,8 @@ class SQLSource:
         if not report.add("connection", self.connection is not None, "'connection' is required"):
             return report
         try:
-            _validate_query_is_select(self.query)
-        except DataSourceError as e:
+            validate_select_only(self.query, dbapi_dialect(self.connection))
+        except (ImportError, DataSourceError) as e:
             report.add("query_select", False, str(e), field="query")
             return report
         try:
@@ -351,6 +430,7 @@ class SQLSource:
         """
         if not self.id_field:
             raise DataSourceError("get() requires id_field to be set", source=self.name)
+        self._ensure_safe()
         base = self.query.strip().rstrip(";")
         column = quote_identifier(self.id_field, _dbapi_dialect_name(self.connection))
         cursor = self.connection.cursor()
@@ -382,6 +462,23 @@ class SQLSource:
             except Exception:
                 logger.debug("SQLSource.close: connection already closed", exc_info=True)
 
+    def _ensure_safe(self) -> None:
+        """Check a legacy (policy ``None``) query once, before it first runs.
+
+        Raises:
+            UnsafeQueryError: If the query is not a safe single SELECT.
+        """
+        if self._safe_checked:
+            return
+        check_query(
+            self.query,
+            dbapi_dialect(self.connection),
+            allow_free_query=None,
+            source="sql",
+            warn=False,
+        )
+        self._safe_checked = True
+
     def _get_connection(self) -> Any:
         """Get a connection, using the pool if available.
 
@@ -405,6 +502,7 @@ class SQLSource:
         if self._columns is not None:
             return self._columns
 
+        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         self._columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -467,6 +565,7 @@ class SQLSource:
             SchemaDiscoveryError: If duplicate column names are
                 detected.
         """
+        self._ensure_safe()
         schema_query = self.query.rstrip(";")
         if not schema_query.upper().endswith("LIMIT"):
             schema_query = self._append_limit_zero(schema_query)
@@ -518,6 +617,7 @@ class SQLSource:
         Yields:
             Document dictionaries, one per row in the result set.
         """
+        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         columns = self._cursor_columns(cursor)
@@ -550,6 +650,7 @@ class SQLSource:
             Lists of document dictionaries, each list containing at
             most ``batch_size`` items.
         """
+        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         columns = self._cursor_columns(cursor)
@@ -640,15 +741,20 @@ class SQLSource:
             )
         _validate_identifier(self.incremental_field)
 
+        self._ensure_safe()
         cursor = self.connection.cursor()
-        placeholder = "?"
+        style = _paramstyle(self.connection)
         base = self.query.strip().rstrip(";")
+        if style in ("format", "pyformat"):
+            base = base.replace("%", "%%")  # a literal % would read as a placeholder
+        placeholder = {"qmark": "?", "numeric": ":1", "named": ":since"}.get(style, "%s")
+        params: Any = {"since": since} if style == "named" else (since,)
         column = quote_identifier(self.incremental_field, _dbapi_dialect_name(self.connection))
         query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > {placeholder}"
         if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
-            since = since.isoformat(" ")  # type: ignore[assignment]
-        cursor.execute(query, (since,))
+            params = (since.isoformat(" "),)
+        cursor.execute(query, params)
         columns = self._cursor_columns(cursor)
 
         for row in cursor:
@@ -661,16 +767,37 @@ class SQLSource:
 
         Returns:
             The number of rows returned by the base query.
-
-        Raises:
-            DataSourceError: If the query is not a ``SELECT``
-                statement.
         """
-        _validate_query_is_select(self.query)
+        self._ensure_safe()
         cursor = self.connection.cursor()
-        cursor.execute(f"SELECT COUNT(*) FROM ({self.query})")
+        base = self.query.strip().rstrip(";")
+        cursor.execute(f"SELECT COUNT(*) FROM ({base}) AS _whoosh_count")
         result = cursor.fetchone()
         return result[0] if result else 0
+
+    def preview(self, limit: int | None = None) -> list[dict[str, Any]]:
+        """Return the first rows of the query, never more than ``preview_limit``.
+
+        Args:
+            limit: Rows wanted; defaults to ``safety.preview_limit`` (100 when
+                no safety settings are set) and is capped by it.
+
+        Returns:
+            Up to ``limit`` rows as documents.
+
+        Raises:
+            ValueError: If ``limit`` is lower than 1.
+        """
+        cap = self.safety.preview_limit if self.safety else DEFAULT_PREVIEW_LIMIT
+        self._ensure_safe()
+        count = cap if limit is None else min(limit, cap)
+        if count < 1:
+            raise ValueError("preview limit must be >= 1")
+        base = self.query.strip().rstrip(";")
+        cursor = self.connection.cursor()
+        cursor.execute(f"SELECT * FROM ({base}) AS _whoosh_preview LIMIT {int(count)}")
+        columns = self._cursor_columns(cursor)
+        return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
 
     async def adiscover_schema(self) -> Schema:
         """Async equivalent of :meth:`discover_schema` via ``asyncio.to_thread``.
@@ -682,12 +809,12 @@ class SQLSource:
         return await asyncio.to_thread(self.discover_schema)
 
     async def aiter_documents(self) -> AsyncIterator[Document]:
-        """Async document streaming via ``asyncio.to_thread``.
+        """Stream documents from a worker thread, a chunk at a time.
 
         Yields:
             Document dictionaries, one per row in the result set.
         """
-        for doc in await asyncio.to_thread(list, self.iter_documents()):
+        async for doc in iter_in_thread(self.iter_documents()):
             yield doc
 
     def metadata(self) -> dict[str, Any]:
@@ -712,19 +839,3 @@ class SQLSource:
             A string such as ``SQLSource(name='sql:ab12...')``.
         """
         return f"SQLSource(name={self.name!r}, incremental_field={self.incremental_field!r})"
-
-
-def _validate_query_is_select(query: str) -> None:
-    """Validate that a query is a SELECT statement before wrapping it.
-
-    Args:
-        query: The SQL query string to validate.
-
-    Raises:
-        DataSourceError: If the query does not start with ``SELECT``.
-    """
-    stripped = query.strip().lstrip("(").strip()
-    if not stripped.upper().startswith("SELECT"):
-        raise DataSourceError(
-            f"document_count() requires a SELECT query, got: {stripped[:50]!r}",
-        )
