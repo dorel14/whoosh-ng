@@ -24,7 +24,8 @@ def test_pinpoint_multiterm_retokenize():
         )
         assert not hi.can_load_chars(r, "text")
         out = hi.highlight_hit(r[0], "text", top=1)
-        assert "BROWN" in out and "FOX" in out
+        assert "BROWN" in out
+        assert "FOX" in out
         assert "DOG" not in out
 
 
