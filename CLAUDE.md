@@ -54,14 +54,7 @@ Do not regress any of these. Fix the warnings you touch.
 - Production readiness review and fix plan: `.kilo/plans/1786400000000-production-readiness-review.md`.
 - Specs per sprint: `.kilo/plans/specs/`.
 
-## Design system (interface NiceGUI)
+## Search Studio (UI)
 
-Toute interface de ce projet est en NiceGUI et suit le design system whoosh-ng, dans `design/whoosh-ng-design-system/`.
-- Lis `design/whoosh-ng-design-system/README.md` avant tout travail d'interface (couleurs, typographie, ton, logo), puis le guide du composant concerné dans `components/`.
-- Le thème est dans `whoosh_theme.py` : appelle `whoosh_theme.apply()` une fois avant `ui.run(dark=True)`. Thème sombre uniquement.
-- Construis les écrans avec ses helpers : `header()`, `logo()`, `icon()`, `primary_button()` (une seule action principale par vue), `secondary_button()`, `search_field()`, `tag()`, `eyebrow()`, `code_block()`.
-- Pages de résultats : panneau de facettes à gauche, avec `facets_panel()` contenant `active_filters()`, puis `terms_facet()`, `range_facet()` (curseur min / max pour les valeurs numériques : taille, score, prix… ; avec `buckets=`, les comptes par intervalle, un histogramme cliquable s'affiche au-dessus), `date_range_facet()` (plages prédéfinies + plage personnalisée) et `date_facet()` ; règles dans `components/Facets.md`. Les dates restent en ISO (AAAA-MM-JJ) dans le code et s'affichent en JJ/MM/AAAA (`fr_date()`). Recalcule les comptes après chaque sélection avec `@ui.refreshable`, comme dans `demo.py`. Un composant qui manque s'ajoute dans `whoosh_theme.py`, pas en style local dans une page.
-- Couleurs Quasar disponibles : `primary` (bleu), `secondary` (cyan), `accent` (sky), `positive`, `negative`, `warning`, `muted`. Jamais de couleur hexadécimale en dur dans `.style()` : utilise ces couleurs ou les variables CSS (`var(--surface)`, `var(--space-4)`, `var(--radius-xl)`…).
-- Styles de texte : classes `display`, `h1` à `h4`, `subtitle`, `body`, `body-sm`, `label`, `caption`, `eyebrow`, `code` (par ex. `ui.label('…').classes('h1')`).
-- Logo : `whoosh_theme.logo()` ou `icon()` — ne jamais le redessiner. Pas d'emoji dans l'interface.
-- Démo de référence : `demo.py`.
+- `studio/` holds the Search Studio design system (NiceGUI theme, tokens, component guides, demo). Its rules are in `studio/CLAUDE.md`, loaded when working there: read it before any UI work.
+- The Studio ships as a separate distribution (`whoosh-ng-studio`, module `whoosh_ng_studio`) from 8.0.0. It uses only the public whoosh-ng API; the core never imports it.
