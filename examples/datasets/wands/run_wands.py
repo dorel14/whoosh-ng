@@ -49,7 +49,8 @@ def main() -> None:
     sample = [{k: v for k, v in d.items() if v not in ("", None)} for d in sample]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         sample_file = Path(tmp) / "sample.jsonl"
-        sample_file.write_text("\n".join(json.dumps(d, default=str) for d in sample), "utf-8")
+        lines = (json.dumps(d, default=str) for d in sample)
+        sample_file.write_text("\n".join(lines), encoding="utf-8")
         from whoosh_modern.storage import FileStorage
 
         out = args.out or str(Path(tmp) / "index")

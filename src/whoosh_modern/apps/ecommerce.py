@@ -7,6 +7,7 @@ Version: 1.0.0
 from __future__ import annotations
 
 import re
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -71,6 +72,7 @@ class EcommerceSearchApplication(SearchApplication):
         self._synonyms = {k.lower(): [s.lower() for s in v] for k, v in (synonyms or {}).items()}
         self._title_field = title_field
         self._suggest: InvertedIndexAutocomplete | None = None
+        self._suggest_lock = threading.Lock()
 
     def _expand(self, text: str) -> str:
         """Rewrite each word with synonyms as ``(word OR syn ...)``."""
@@ -94,17 +96,18 @@ class EcommerceSearchApplication(SearchApplication):
 
     def suggest(self, prefix: str, limit: int = 10) -> list[str]:
         """Return product titles starting with ``prefix`` (built on first use)."""
-        if self._suggest is None:
-            provider = InvertedIndexAutocomplete()
-            with self.index.searcher() as searcher:
-                provider.add(
-                    {
-                        str(d[self._title_field])
-                        for d in searcher.documents()
-                        if self._title_field in d
-                    }
-                )
-            self._suggest = provider
+        with self._suggest_lock:
+            if self._suggest is None:
+                provider = InvertedIndexAutocomplete()
+                with self.index.searcher() as searcher:
+                    provider.add(
+                        {
+                            str(title)
+                            for d in searcher.documents()
+                            if (title := d.get(self._title_field)) not in (None, "")
+                        }
+                    )
+                self._suggest = provider
         return [hit.text for hit in self._suggest.search(prefix, limit)]
 
     def build(self) -> EcommerceSearchApplication:
