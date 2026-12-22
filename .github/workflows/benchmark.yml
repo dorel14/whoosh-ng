@@ -79,6 +79,8 @@ jobs:
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - name: Install dependencies
         run: |
@@ -91,6 +93,17 @@ jobs:
           name: benchmark-results
           path: previous_artifacts
         continue-on-error: true
+
+      # The data ZIPs (stock_etab is ~2.9 GB) are downloaded once and reused:
+      # prepare_data.py skips a ZIP that is already present. A cache is only
+      # saved when the job succeeds, so a truncated download is never kept.
+      - name: Cache benchmark data
+        uses: actions/cache@v6
+        with:
+          path: |
+            benchmark/customers-2000000/customers-2000000.zip
+            benchmark/stock_etab/StockEtablissement_utf8.zip
+          key: benchmark-data-${{ vars.CUSTOMERS_URL }}-${{ vars.STOCK_URL }}
 
       - name: Prepare benchmark data
         shell: bash
