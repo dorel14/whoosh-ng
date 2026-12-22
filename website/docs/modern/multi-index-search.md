@@ -40,6 +40,22 @@ BM25 scores of different indexes are not comparable, because idf and average fie
 
 `limit` caps the fused list (None for all). `per_index_limit` sets how many hits each index contributes (default `limit`).
 
+## Filters
+
+`filter` keeps only the documents that match it, and `mask` leaves out the documents that match it. Each one takes either a single query, applied to every index, or a mapping of index name to query, so each index gets its own filter:
+
+```python
+from whoosh.query import Term
+
+results = searcher.search(
+    "iphone",
+    filter={"products": Term("in_stock", "yes")},  # docs is not filtered
+    mask={"docs": Term("status", "draft")},
+)
+```
+
+An index missing from the mapping is not filtered. An unknown index name raises `KeyError`. A single query is applied as is: an index without its field returns no hits.
+
 ## Results
 
 Each `MultiHit` has `index`, `docnum`, `score` (fused), `raw_score`, `rank` (global, from 0), `index_rank` and `fields` (a copy of the stored fields, readable after the searchers close). `MultiResults` is iterable and has `counts`, `total`, `errors`, `fusion` and `to_dict()` (JSON-ready).
