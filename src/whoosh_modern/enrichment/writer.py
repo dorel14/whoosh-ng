@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
@@ -199,9 +199,27 @@ class EnrichingBatchWriter:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def _stored_hash(self, searcher: Any, _index_id: str, doc_id: str) -> str | None:
-        stored = searcher.document(**{self._uid: doc_id})
-        return None if stored is None else stored.get(self._hash_field)
+    def _hash_lookup(self, searcher: Any, pending: int) -> Callable[[str, str], str | None]:
+        """Return ``(index_id, doc_id) -> indexed hash``.
+
+        A per-document term lookup costs ~100x one stored-field read, so when
+        the pending intents are a sizeable part of the index (1/16 or more) one
+        scan of the stored fields replaces them. The first document with a
+        given id wins, as with ``searcher.document``.
+        """
+        reader = searcher.reader()
+        if self._index.schema[self._uid].stored and pending * 16 >= reader.doc_count():
+            seen: dict[str, str | None] = {}
+            for stored in reader.all_stored_fields():
+                if (uid := stored.get(self._uid)) is not None:
+                    seen.setdefault(str(uid), stored.get(self._hash_field))
+            return lambda _i, d: seen.get(d)
+
+        def lookup(_index_id: str, doc_id: str) -> str | None:
+            stored = searcher.document(**{self._uid: doc_id})
+            return None if stored is None else stored.get(self._hash_field)
+
+        return lookup
 
     def _after_commit(self) -> None:
         # The index commit already succeeded: outbox errors are logged, never
@@ -213,7 +231,7 @@ class EnrichingBatchWriter:
                 del self._deletes[doc_id]
             with self._index.searcher() as searcher:
                 self._store.reconcile(
-                    lambda i, d: self._stored_hash(searcher, i, d), index_id=self._index_id
+                    self._hash_lookup(searcher, len(self._jobs)), index_id=self._index_id
                 )
         except Exception:
             logger.exception("enrichment outbox update failed after commit; will retry")
