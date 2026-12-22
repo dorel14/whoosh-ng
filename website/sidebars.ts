@@ -11,6 +11,7 @@ const sidebars: SidebarsConfig = {
       },
       {type: 'doc', id: 'core/index', label: 'Core'},
       'stability',
+      'upstream-fixes',
       'core/quickstart',
       'core/installation',
       {
