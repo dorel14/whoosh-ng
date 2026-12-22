@@ -5,7 +5,7 @@ sidebar_position: 76
 
 # Modèles d'application
 
-Un modèle est une `SearchApplication` préconfigurée pour un métier. Il en existe deux : `EcommerceSearchApplication` recherche dans un catalogue de produits, `DocumentationSearchApplication` dans une documentation technique.
+Un modèle est une `SearchApplication` préconfigurée pour un métier. Il en existe trois : `EcommerceSearchApplication` recherche dans un catalogue de produits, `DocumentationSearchApplication` dans une documentation technique, `LogSearchApplication` dans des logs.
 
 > **Module:** `whoosh_modern.apps`
 
@@ -24,7 +24,7 @@ facets = app.faceted_search("sofa", facets=FACETS).facets
 titles = app.suggest("oak")              # autocomplétion sur les titres
 ```
 
-`TEMPLATES` associe un nom de modèle à sa classe (`"ecommerce"`, `"documentation"`).
+`TEMPLATES` associe un nom de modèle à sa classe (`"ecommerce"`, `"documentation"`, `"logs"`).
 
 ## Ce que le modèle définit
 
@@ -85,8 +85,40 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 |---|---|---|---|
 | 1 311 | 36 | 0.8829 | 0.8333 |
 
+## Recherche de logs
+
+`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
+
+```python
+from datetime import datetime
+from whoosh_modern.apps import LogSearchApplication
+from whoosh_modern.apps.logs import FACETS, date_range
+
+app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
+app.search("173.234.31.186")
+app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12, 10), None))
+```
+
+**Analyseurs.** Un `LogFormat` est une regex à groupes nommés (`timestamp` obligatoire ; `level`, `host`, `component`, `message`... facultatifs) et un format `strptime`. `FORMATS` contient `"apache"` (journal d'erreurs Apache) et `"openssh"` (syslog ; la ligne n'a pas de niveau : échecs, utilisateurs invalides et refus sont `warning`, le reste `info`). Un format dont l'horodatage n'a pas d'année prend `year=`. Passez votre propre `LogFormat` à `from_lines` pour un autre format.
+
+**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `173.234.31.186` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+
+### Référence LogHub (données de recherche et d'enseignement)
+
+> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à <https://github.com/logpai/loghub> et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
+
+Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
+
+```bash
+python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```
+
+**Référence, pas un benchmark.** Mesure du 2026-12-22 sur la branche `feat/app-log` (depuis `dev` à `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 coeurs), 16 Go de RAM, Python 3.12 (machine en usage léger : les latences sont indicatives) : 20 requêtes sur 2 x 2 000 lignes, précision 1,000 et rappel 1,000 sur les 20 (avant les morceaux de `key=value`, `rhost=173.234.31.186` n'était pas trouvé par son IP : rappel 0,80 sur deux requêtes d'IP). Latence de 0,6 à 31 ms (médiane environ 6 ms), toutes les réponses renvoyées.
+
 ## Attribution
 
 Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
 
 Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
+
+Données LogHub : [LogHub](https://github.com/logpai/loghub), pour la recherche ou l'enseignement selon ses propres conditions (voir plus haut). Citez Zhu et al., « Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics », ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
