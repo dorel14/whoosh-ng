@@ -306,6 +306,42 @@ idempotent; repeat it until it returns 0 to resume a batched run.
 **Schema migration.** `enrichment.sqlite` is versioned with `PRAGMA user_version`.
 An older file is upgraded on open (column `not_before`).
 
+## Status, pause and metrics (ENR-7)
+
+`store.status(index_id=None)` returns one `QueueStatus` per index and kind:
+`counts` per job state, `depth` (jobs `ready`), `oldest_ready_age` (backlog age in
+seconds), `failed`, `progress` (`done / total`), `paused` and the last `errors`.
+`status.report()` gives the generic `JobReport(type, target, state, progress, errors)`
+(`state`: `idle`, `running`, `paused`, `failed`) that other job clients (sync,
+backup) can publish in the same shape.
+
+```python
+store.pause("ix")              # or store.pause("ix", "sparse")
+store.enqueue(key, "hash")     # still accepted: nothing is dropped
+store.resume("ix")             # clears every pause of the index
+```
+
+The pause is stored in `enrichment.sqlite`. Runners do not claim a paused queue;
+jobs already leased finish normally.
+
+**Metrics.** `EnrichmentRunner(..., metrics=EnrichmentMetrics(registry))` updates,
+per `index` and `kind`: `whoosh_enrichment_requests_total`, `_completed_total`,
+`_failed_total`, `_retries_total`, `_stale_total`, `whoosh_enrichment_queue_depth`,
+`whoosh_enrichment_processing_seconds` and `whoosh_enrichment_batch_size`. Without
+`prometheus_client` (`pip install whoosh-ng[metrics]`) the object is a no-op.
+
+**HTTP.** `create_app(index, enrichment=store, auth=...)` mounts, behind `auth`,
+under `{prefix}/enrichment`:
+
+| Route | Result |
+|---|---|
+| `GET /status?index_id=` | `{"queues": [QueueStatus...], "jobs": [JobReport...]}` |
+| `POST /pause?index_id=&kind=` | `{"index_id", "kind", "paused": true}` |
+| `POST /resume?index_id=&kind=` | `{"index_id", "kind", "paused": false}` |
+| `POST /retry-failed?index_id=` | `{"index_id", "requeued": n}` |
+
+Without `enrichment=` the routes do not exist (404).
+
 ## Backup
 
 `enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when

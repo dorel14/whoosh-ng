@@ -314,6 +314,42 @@ renvoie 0 pour reprendre un traitement par lots.
 **Migration du schéma.** `enrichment.sqlite` est versionné par `PRAGMA user_version`.
 Un ancien fichier est mis à niveau à l'ouverture (colonne `not_before`).
 
+## Statut, pause et métriques (ENR-7)
+
+`store.status(index_id=None)` renvoie un `QueueStatus` par index et par kind :
+`counts` par état, `depth` (jobs `ready`), `oldest_ready_age` (âge du backlog en
+secondes), `failed`, `progress` (`done / total`), `paused` et les dernières `errors`.
+`status.report()` donne le `JobReport(type, target, state, progress, errors)`
+générique (`state` : `idle`, `running`, `paused`, `failed`) que les autres clients
+de jobs (sync, sauvegarde) peuvent publier sous la même forme.
+
+```python
+store.pause("ix")              # ou store.pause("ix", "sparse")
+store.enqueue(key, "hash")     # toujours accepté : rien n'est perdu
+store.resume("ix")             # lève toutes les pauses de l'index
+```
+
+La pause est stockée dans `enrichment.sqlite`. Les runners ne prennent plus de job
+d'une file en pause ; les jobs déjà loués se terminent normalement.
+
+**Métriques.** `EnrichmentRunner(..., metrics=EnrichmentMetrics(registry))` met à jour,
+par `index` et `kind` : `whoosh_enrichment_requests_total`, `_completed_total`,
+`_failed_total`, `_retries_total`, `_stale_total`, `whoosh_enrichment_queue_depth`,
+`whoosh_enrichment_processing_seconds` et `whoosh_enrichment_batch_size`. Sans
+`prometheus_client` (`pip install whoosh-ng[metrics]`), l'objet ne fait rien.
+
+**HTTP.** `create_app(index, enrichment=store, auth=...)` monte, derrière `auth`,
+sous `{prefix}/enrichment` :
+
+| Route | Résultat |
+|---|---|
+| `GET /status?index_id=` | `{"queues": [QueueStatus...], "jobs": [JobReport...]}` |
+| `POST /pause?index_id=&kind=` | `{"index_id", "kind", "paused": true}` |
+| `POST /resume?index_id=&kind=` | `{"index_id", "kind", "paused": false}` |
+| `POST /retry-failed?index_id=` | `{"index_id", "requeued": n}` |
+
+Sans `enrichment=`, les routes n'existent pas (404).
+
 ## Sauvegarde
 
 `enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la
