@@ -548,6 +548,12 @@ class FileIndex(Index):
 
     def writer(self, procs=1, **kwargs):
         if procs > 1:
+            from whoosh.filedb.filestore import RamStorage
+
+            if isinstance(self.storage, RamStorage):
+                raise ValueError(
+                    "procs > 1 is not supported with RamStorage (not shareable across processes)"
+                )
             from whoosh.multiproc import MpWriter
 
             return MpWriter(self, procs=procs, **kwargs)
