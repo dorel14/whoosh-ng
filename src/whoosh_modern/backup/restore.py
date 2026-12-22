@@ -168,7 +168,9 @@ def load_config(
     manifest = load_manifest(destination, backup_id, hmac_key=hmac_key)
     if manifest.config_path is None:
         return None
-    f = next(f for f in manifest.files if f.path == manifest.config_path)
+    f = next((f for f in manifest.files if f.path == manifest.config_path), None)
+    if f is None:
+        raise RestoreError(f"Config file {manifest.config_path!r} is not listed in the manifest")
     with destination.open_read(manifest.key_of(f)) as fh:
         doc = json.loads(fh.read().decode("utf-8"))
     return doc if isinstance(doc, dict) else None
@@ -200,7 +202,11 @@ def _check_target(target: Path, indexname: str) -> None:
     if not entries:
         return
     storage = FileStorage(str(target))
-    if latest_generation(storage, indexname) < 0:
+    try:
+        generation = latest_generation(storage, indexname)
+    except Exception as exc:
+        raise RestoreError(f"Target {target} holds unreadable index files: {exc!r}") from exc
+    if generation < 0:
         raise RestoreError(
             f"Target {target} is not empty and holds no index {indexname!r}: refusing to replace it"
         )

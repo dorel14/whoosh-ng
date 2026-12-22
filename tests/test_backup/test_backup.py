@@ -362,3 +362,43 @@ def test_snapshot_copy_failure_is_snapshot_error(
     with pytest.raises(SnapshotError, match="Cannot copy"):
         take_snapshot(ix)
     assert not [p for p in (tmp_path / "src").iterdir() if p.name.startswith(".bkp-staging")]
+
+
+def test_load_config_missing_listed_file_is_restore_error(
+    monkeypatch: pytest.MonkeyPatch, dest: LocalDestination
+) -> None:
+    from types import SimpleNamespace
+
+    from whoosh_modern.backup import RestoreError, restore
+
+    manifest = SimpleNamespace(config_path="config.json", files=[])
+    monkeypatch.setattr(restore, "load_manifest", lambda *_a, **_k: manifest)
+    with pytest.raises(RestoreError, match="config.json"):
+        restore.load_config(dest)
+
+
+def test_unreadable_target_index_is_restore_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from whoosh_modern.backup import RestoreError, restore
+
+    (tmp_path / "junk.txt").write_text("x")
+
+    def boom(*_a: object) -> int:
+        raise ValueError("corrupt")
+
+    monkeypatch.setattr(restore, "latest_generation", boom)
+    with pytest.raises(RestoreError, match="unreadable"):
+        restore._check_target(tmp_path, "MAIN")
+
+
+def test_unresolvable_hmac_key_is_backup_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from whoosh_modern.backup import BackupError
+    from whoosh_modern.backup.app_state import resolve_hmac_key
+
+    monkeypatch.delenv("WHOOSH_TEST_NO_SUCH_KEY", raising=False)
+    cfg = SimpleNamespace(hmac_key="env:WHOOSH_TEST_NO_SUCH_KEY")
+    with pytest.raises(BackupError, match="hmac_key"):
+        resolve_hmac_key(None, cfg)

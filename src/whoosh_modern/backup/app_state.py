@@ -25,6 +25,7 @@ from whoosh_modern.data_sources.secrets import (
     redact_url,
     resolve_secret,
 )
+from whoosh_modern.data_sources.errors import SecretResolutionError
 
 __all__ = ["build_stores", "resolve_destination", "resolve_hmac_key", "scrub_config"]
 
@@ -117,7 +118,10 @@ def resolve_hmac_key(hmac_key: bytes | str | None, backup_config: Any) -> bytes 
     ref = getattr(backup_config, "hmac_key", None)
     if ref is None:
         return None
-    return resolve_secret(ref).encode("utf-8")
+    try:
+        return resolve_secret(ref).encode("utf-8")
+    except SecretResolutionError as exc:
+        raise BackupError(f"Cannot resolve backup.hmac_key: {exc}") from exc
 
 
 def build_stores(backup_config: Any, extra: Sequence[StateStore] | None = None) -> list[StateStore]:
