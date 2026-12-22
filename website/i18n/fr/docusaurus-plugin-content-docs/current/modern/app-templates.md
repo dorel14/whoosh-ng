@@ -56,6 +56,32 @@ Le script télécharge les fichiers, vérifie leur checksum, indexe le palier, e
 
 Une des 480 requêtes n'a aucun produit pertinent et est ignorée. Le Recall@100 est bas parce que de nombreuses requêtes ont des centaines de produits pertinents.
 
+## Amazon Video Games et catalogue Shopify
+
+Deux autres jeux de données produits, sous forme de manifestes et de scripts seulement (aucune donnée dans le dépôt). Aucun n'a de jugements de pertinence : les scripts affichent des comptes de facettes et des requêtes de démonstration filtrées (prix, note, catégorie, occasion), pas un nDCG.
+
+### Amazon Reviews 2023, Video Games (conditions non précisées)
+
+> **Conditions.** Les pages du McAuley Lab n'indiquent aucune licence, seulement « Copyright (c) 2024, McAuley Lab », et les données produit viennent d'Amazon. Traitez-les comme des données de recherche ou de démonstration ; l'usage commercial n'est pas accordé. `examples/datasets/amazon_videogames/run_amazon.py` affiche les conditions et la citation, et ne télécharge qu'avec `--accept-amazon-terms`.
+
+Le manifeste fige le fichier `meta_Video_Games.jsonl.gz` (103 Mo) par sha256 (`ced9696b...fc9`, Last-Modified 2025-01-16). `parent_asin` devient `product_id`, `title` le nom, `description` et `features` (listes) sont joints, `store` est `brand`, `main_category` est `product_class`, `categories` est le chemin `category_hierarchy`, plus `average_rating` et `rating_number` (`rating_count`). Le prix peut être absent : seuls 61 972 des 137 269 produits (45,1 %) ont un prix numérique ; les autres n'ont pas de champ `price`, et les 36 prix en texte (« from 29.99 ») sont ignorés.
+
+```bash
+python examples/datasets/amazon_videogames/run_amazon.py --cache amazon-cache --accept-amazon-terms --size 20000
+```
+
+L'échantillon est déterministe (`sample_documents`, graine 42 ; 20 000 produits par défaut, 45,7 % avec prix). Le script ajoute `brand` et `price` via `fields=` et facette sur des intervalles de prix et de note, par exemple `filters={"price": (0, 25), "average_rating": (4, 5)}`.
+
+### Catalogue Shopify (Apache-2.0)
+
+[Shopify/product-catalogue](https://huggingface.co/datasets/Shopify/product-catalogue) est sous licence Apache-2.0, qui autorise la redistribution ; le dépôt ne stocke tout de même aucune donnée. Les shards parquet contiennent aussi les images (environ 9,5 Go) : `examples/datasets/shopify_catalogue/run_shopify.py` ne lit donc que les cinq colonnes de texte par requêtes HTTP partielles (`pyarrow` et `huggingface_hub`), à la révision figée dans le manifeste (`002ca15536bb015ebc47b99cc2d716d7040bb09e`), et les garde en JSON lines dans le cache (48 289 lignes).
+
+```bash
+python examples/datasets/shopify_catalogue/run_shopify.py --cache shopify-cache --size 5000
+```
+
+`ground_truth_category` (« Electronics > Computers > Laptops ») est indexé sous forme de tous ses préfixes dans le champ mot-clé `category_path`. Facettez-le avec `FieldFacet("category_path", allow_overlap=True)` : chaque niveau est une valeur, et `filters={"category_path": "Electronics > Computers"}` sélectionne un sous-arbre. `ground_truth_is_secondhand` est une facette `BOOLEAN` et `ground_truth_brand` devient `brand`. Les virgules des noms de catégorie sont remplacées par des espaces.
+
 ## Recherche dans une documentation
 
 `DocumentationSearchApplication` (`"documentation"`) vise la documentation technique. Champs : `id` (unique), `title` (`field_boost=3.0`), `headings` (`2.0`), `body`, et `section`, `product`, `version`, `language` comme facettes (`FACETS`) ; `url` est stocké.
@@ -122,3 +148,7 @@ Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyr
 Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
 
 Données LogHub : [LogHub](https://github.com/logpai/loghub), pour la recherche ou l'enseignement selon ses propres conditions (voir plus haut). Citez Zhu et al., « Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics », ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+
+Données Amazon : [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, sans licence indiquée (voir plus haut). Citez Hou et al., « Bridging Language and Items for Retrieval and Recommendation », arXiv:2403.03952 (2024).
+
+Données Shopify : [Shopify/product-catalogue](https://huggingface.co/datasets/Shopify/product-catalogue), Apache-2.0, Shopify.

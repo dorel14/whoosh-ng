@@ -1,0 +1,37 @@
+# Amazon Reviews 2023 (McAuley Lab), product metadata of the Video Games category. Not loadable
+# with whoosh_modern.appdata.load_manifest (no open license): run_amazon.py reads this file
+# itself and refuses to run without --accept-amazon-terms.
+name: ecommerce-amazon-videogames
+date: "2026-12-22"
+source:
+  provider: mcauley_lab_amazon_reviews_2023
+  url: https://amazon-reviews-2023.github.io/
+  paper: https://arxiv.org/abs/2403.03952
+  version: "meta_Video_Games.jsonl.gz, Last-Modified 2025-01-16"
+files:
+  - name: meta_Video_Games.jsonl.gz
+    url: https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/raw/meta_categories/meta_Video_Games.jsonl.gz
+    sha256: ced9696b0874121327a438bfe9d3d01aba45da158e58f94f4920352d75fc1fc9
+    size: 103096082
+    format: jsonl.gz
+license:
+  name: not stated (Copyright (c) 2024, McAuley Lab)
+  terms: |
+    Amazon Reviews 2023, McAuley Lab (UCSD). The dataset pages state no license, only
+    "Copyright (c) 2024, McAuley Lab". The product data originates from Amazon.com. Treat it as
+    research or demonstration data: do not redistribute it and do not assume commercial use is
+    allowed. If you use it, cite:
+
+    Yupeng Hou, Jiacheng Li, Zhankui He, An Yan, Xiusi Chen, Julian McAuley.
+    Bridging Language and Items for Retrieval and Recommendation. arXiv:2403.03952, 2024.
+  attribution: "Amazon Reviews 2023, McAuley Lab, https://amazon-reviews-2023.github.io/, Hou et al. 2024 (arXiv 2403.03952)"
+  commercial_use: not granted; do not assume it
+  redistribution_reviewed: false
+sampling:
+  seed: 42
+  default: 20000
+id_field: product_id
+coverage:
+  # Measured on the pinned file: 137,269 products, 61,972 with a numeric price (45.1 %).
+  products: 137269
+  priced: 61972

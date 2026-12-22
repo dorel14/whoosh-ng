@@ -1,0 +1,89 @@
+# Shopify/product-catalogue ("The Catalogue"), text columns only. Apache-2.0 (dataset card).
+# Not loadable with whoosh_modern.appdata.load_manifest: the parquet shards also hold the product
+# images (about 9.5 GB), so run_shopify.py reads only the text columns over HTTP range requests
+# (pyarrow + huggingface_hub) and caches them as JSON lines. The sha256 below is the LFS hash of
+# each shard at the pinned revision (published by Hugging Face), not checked after download.
+name: ecommerce-shopify-catalogue
+date: "2026-12-22"
+source:
+  provider: huggingface
+  url: https://huggingface.co/datasets/Shopify/product-catalogue
+  commit: 002ca15536bb015ebc47b99cc2d716d7040bb09e
+columns:
+  - product_title
+  - product_description
+  - ground_truth_brand
+  - ground_truth_is_secondhand
+  - ground_truth_category
+files:
+  - name: data/test-00000-of-00005.parquet
+    sha256: 7ed14e760d9d879a3fc25aec0466997e068dea3a03fb6db5dc8e85fbad9c7d32
+    size: 421327327
+  - name: data/test-00001-of-00005.parquet
+    sha256: cacdcfcbf608dbe873cb542b7222038a2c0aae86f0016beba3b5fb7d36932141
+    size: 383746612
+  - name: data/test-00002-of-00005.parquet
+    sha256: 9a46ffd4a6dafa8f2bfc03ded46da5d65cedaed0d41f70523f84f3b3a166086e
+    size: 377646277
+  - name: data/test-00003-of-00005.parquet
+    sha256: 9bbd69012d2a586daf4917cc600282515de9e1cecc1bd8462c50da73347bb2c0
+    size: 380444166
+  - name: data/test-00004-of-00005.parquet
+    sha256: f638327f84ad749dee73a7ad867ddf9146c877c2a81119e5bd77f2770351ffdf
+    size: 354477773
+  - name: data/train-00000-of-00015.parquet
+    sha256: 6ecb8da7f551ef0fbda305f6352ce4e96ac43f1c02d26bbf4870a52d6f458f88
+    size: 503726506
+  - name: data/train-00001-of-00015.parquet
+    sha256: 3269d7159c99e6b9fc8d76ef8bea8582b1d58a142de298dcceae3a60c66fdce9
+    size: 520278040
+  - name: data/train-00002-of-00015.parquet
+    sha256: e97aa615f8fddf6ac62bf1c3324f87b5870976cb8d0877965203c6587ebacd3a
+    size: 515239613
+  - name: data/train-00003-of-00015.parquet
+    sha256: f9528c96850c2ead086079b9ae45fefcd25959ef6a0ef63e0f3bbceb634d3f91
+    size: 497497890
+  - name: data/train-00004-of-00015.parquet
+    sha256: 40cf0825f7e360c9ce0cb003d6877b6e2b6356b6a4b850abf768abc601cd18ef
+    size: 515621914
+  - name: data/train-00005-of-00015.parquet
+    sha256: d2b7917ab4ff829c8e85865deaeb543b81e24b0677f4a545328cb13d760186f0
+    size: 490269450
+  - name: data/train-00006-of-00015.parquet
+    sha256: 168673f56658ec6b00c8a46eb2fad3d8232316ffa4e373904ce3e90bb9363d79
+    size: 547480337
+  - name: data/train-00007-of-00015.parquet
+    sha256: 4581750598636dbc7f100aa0a2842ab5107913e48b6a329fcfd14483b978dc33
+    size: 478866637
+  - name: data/train-00008-of-00015.parquet
+    sha256: 1489d1ae712b8fcb039b3eba998caec6f839414d3b188b49a6a5c3ca696cf151
+    size: 505629872
+  - name: data/train-00009-of-00015.parquet
+    sha256: a106666138311260ec7ab226931b6a564098f905e3b474043bc11b308b005aa7
+    size: 484171932
+  - name: data/train-00010-of-00015.parquet
+    sha256: 72537642ebf2c5121c08ae643817559c11934e0434cb9c0f1663284bd615419b
+    size: 521487950
+  - name: data/train-00011-of-00015.parquet
+    sha256: 9307d2c68872ea63022b83466664567c49dbf86d443977339461f8d51096d83f
+    size: 514457271
+  - name: data/train-00012-of-00015.parquet
+    sha256: 477f1b00e7cccb13c90019dad41148735dc93b9e1f3e7e6027a4a0dcc37dfe40
+    size: 508913925
+  - name: data/train-00013-of-00015.parquet
+    sha256: cffd7398de2ee8568139da4857f3278bdf114e374bed8bf7e86fb56211847f49
+    size: 477681393
+  - name: data/train-00014-of-00015.parquet
+    sha256: 6b699ef6f1dad92883ff366728af91d0b40ebdaf508d3f0c0aefd8cf257336a0
+    size: 498009196
+license:
+  name: Apache-2.0
+  attribution: "Shopify, The Catalogue (Shopify/product-catalogue), https://huggingface.co/datasets/Shopify/product-catalogue, Apache-2.0"
+  redistribution_reviewed: true
+  notes: >
+    Apache-2.0 per the dataset card at the pinned revision (checked 2026-12-22), which allows
+    redistribution. No raw data is committed here anyway: it is read from Hugging Face at run time.
+sampling:
+  seed: 42
+  default: 5000
+id_field: product_id
