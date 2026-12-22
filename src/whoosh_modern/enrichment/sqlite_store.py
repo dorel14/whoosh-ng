@@ -1,6 +1,6 @@
-"""SQLite implementations of the outbox and of the vector side store.
+"""SQLite implementations of the outbox and of the vector and sparse side stores.
 
-Both live in one file (``enrichment.sqlite``) so a single
+All live in one file (``enrichment.sqlite``) so a single
 :class:`whoosh_modern.backup.SQLiteStore` captures vectors, outbox and resume
 state consistently. Each operation opens its own short connection and runs in
 one ``BEGIN IMMEDIATE`` transaction, which makes the stores safe to share
@@ -13,6 +13,7 @@ Version: 0.1.0
 from __future__ import annotations
 
 import contextlib
+import json
 import sqlite3
 import time
 from array import array
@@ -26,10 +27,11 @@ from whoosh_modern.enrichment.models import (
     JobIdempotencyKey,
     JobLease,
     JobStatus,
+    SparseRecord,
     VectorRecord,
 )
 
-__all__ = ["SqliteEnrichmentStore", "SqliteVectorStore"]
+__all__ = ["SqliteEnrichmentStore", "SqliteSparseStore", "SqliteVectorStore"]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS enrichment_tasks (
@@ -60,6 +62,11 @@ CREATE TABLE IF NOT EXISTS vector_records (
     PRIMARY KEY (index_id, doc_id, kind)
 );
 CREATE INDEX IF NOT EXISTS ix_vectors_seq ON vector_records(seq);
+CREATE TABLE IF NOT EXISTS sparse_records (
+    index_id TEXT NOT NULL, doc_id TEXT NOT NULL, kind TEXT NOT NULL,
+    generation INTEGER NOT NULL, model_id TEXT NOT NULL, data TEXT,
+    PRIMARY KEY (index_id, doc_id, kind)
+);
 CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """
 
@@ -425,8 +432,11 @@ class SqliteEnrichmentStore(_SqliteBase):
         lease_seconds: float = 60.0,
         *,
         max_attempts: int | None = None,
+        kind: str | None = None,
     ) -> list[EnrichmentTask]:
         """Lease up to ``limit`` ready jobs; expired leases are reclaimed first.
+
+        ``kind`` restricts the claim to one kind (``dense``, ``sparse``).
 
         A job waiting for its retry backoff (``not_before`` in the future) is
         skipped. ``max_attempts`` is passed to :meth:`reclaim_expired`.
@@ -436,8 +446,9 @@ class SqliteEnrichmentStore(_SqliteBase):
             self._reclaim(con, now, max_attempts)
             rows = con.execute(
                 f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? "
-                "AND (not_before IS NULL OR not_before<=?) ORDER BY job_id LIMIT ?",
-                (JobStatus.READY.value, now, limit),
+                "AND (not_before IS NULL OR not_before<=?) AND (? IS NULL OR kind=?) "
+                "ORDER BY job_id LIMIT ?",
+                (JobStatus.READY.value, now, kind, kind, limit),
             ).fetchall()
             out = []
             for task in map(_task, rows):
@@ -778,3 +789,64 @@ class SqliteVectorStore(_SqliteBase):
         return [
             r for r in rows if not generation_exists(r.index_id, r.doc_id, r.kind, r.generation)
         ]
+
+
+class SqliteSparseStore(_SqliteBase):
+    """Sparse vectors (``{term: weight}``) next to the dense ones, same file and rules.
+
+    Independent from :class:`SqliteVectorStore`: a document can have a dense
+    vector, a sparse one, both or none. A write of an older generation, or at
+    the generation of a tombstone, is refused.
+    """
+
+    def put(
+        self,
+        index_id: str,
+        doc_id: str,
+        kind: str,
+        generation: int,
+        model_id: str,
+        vector: dict[str, float],
+    ) -> bool:
+        """Store a sparse vector; False when a newer generation or a tombstone refuses it."""
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT generation, data IS NULL FROM sparse_records "
+                "WHERE index_id=? AND doc_id=? AND kind=?",
+                (index_id, doc_id, kind),
+            ).fetchone()
+            if row and (row[0] > generation or (row[0] == generation and row[1])):
+                return False
+            con.execute(
+                "INSERT OR REPLACE INTO sparse_records VALUES (?,?,?,?,?,?)",
+                (index_id, doc_id, kind, generation, model_id, json.dumps(dict(vector))),
+            )
+        return True
+
+    def delete(self, index_id: str, doc_id: str, kind: str, generation: int) -> int:
+        """Write a tombstone; return 1, or 0 when a newer generation refuses it."""
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT generation FROM sparse_records WHERE index_id=? AND doc_id=? AND kind=?",
+                (index_id, doc_id, kind),
+            ).fetchone()
+            if row and row[0] > generation:
+                return 0
+            con.execute(
+                "INSERT OR REPLACE INTO sparse_records VALUES (?,?,?,?,'',NULL)",
+                (index_id, doc_id, kind, generation),
+            )
+        return 1
+
+    def get(self, index_id: str, doc_id: str, kind: str = "sparse") -> SparseRecord | None:
+        """Return the record (or tombstone) of a document, or None."""
+        with self._tx() as con:
+            row = con.execute(
+                "SELECT generation, model_id, data FROM sparse_records "
+                "WHERE index_id=? AND doc_id=? AND kind=?",
+                (index_id, doc_id, kind),
+            ).fetchone()
+        if row is None:
+            return None
+        vec = None if row[2] is None else json.loads(row[2])
+        return SparseRecord(index_id, doc_id, kind, row[0], row[1], vec)

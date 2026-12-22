@@ -55,8 +55,9 @@ class EnrichmentStore(Protocol):
         lease_seconds: float = 60.0,
         *,
         max_attempts: int | None = None,
+        kind: str | None = None,
     ) -> list[EnrichmentTask]:
-        """Lease up to ``limit`` ready jobs (expired leases are reclaimed first)."""
+        """Lease up to ``limit`` ready jobs, of ``kind`` if given (expired leases first)."""
         ...
 
     def complete(self, job_id: int, owner: str) -> bool:

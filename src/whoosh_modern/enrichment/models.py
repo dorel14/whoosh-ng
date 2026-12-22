@@ -27,6 +27,7 @@ __all__ = [
     "JobIdempotencyKey",
     "JobLease",
     "JobStatus",
+    "SparseRecord",
     "VectorRecord",
 ]
 
@@ -151,6 +152,23 @@ class VectorRecord:
     generation: int
     model_id: str
     vector: tuple[float, ...] | None
+
+    @property
+    def deleted(self) -> bool:
+        """True for a tombstone."""
+        return self.vector is None
+
+
+@dataclass(frozen=True)
+class SparseRecord:
+    """A sparse vector (``{term: weight}``) or its tombstone (``vector`` is None)."""
+
+    index_id: str
+    doc_id: str
+    kind: str
+    generation: int
+    model_id: str
+    vector: dict[str, float] | None
 
     @property
     def deleted(self) -> bool:

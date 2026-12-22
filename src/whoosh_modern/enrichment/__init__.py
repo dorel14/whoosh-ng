@@ -21,17 +21,23 @@ from whoosh_modern.enrichment.models import (
     JobIdempotencyKey,
     JobLease,
     JobStatus,
+    SparseRecord,
     VectorRecord,
 )
 from whoosh_modern.enrichment.protocols import EnrichmentDispatcher, EnrichmentStore, VectorStore
 from whoosh_modern.enrichment.runner import (
     EnrichmentRunner,
     PermanentEnrichmentError,
+    SparseEnrichmentRunner,
     TransientEnrichmentError,
     default_is_retryable,
     embed_texts,
 )
-from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
+from whoosh_modern.enrichment.sqlite_store import (
+    SqliteEnrichmentStore,
+    SqliteSparseStore,
+    SqliteVectorStore,
+)
 from whoosh_modern.enrichment.writer import EnrichingBatchWriter, content_hash
 
 __all__ = [
@@ -50,7 +56,10 @@ __all__ = [
     "LocalDispatcher",
     "NoOpDispatcher",
     "PermanentEnrichmentError",
+    "SparseEnrichmentRunner",
+    "SparseRecord",
     "SqliteEnrichmentStore",
+    "SqliteSparseStore",
     "SqliteVectorStore",
     "TransientEnrichmentError",
     "VectorRecord",
