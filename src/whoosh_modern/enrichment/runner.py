@@ -254,7 +254,8 @@ class EnrichmentRunner:
             if len(vecs) != len(live):
                 raise PermanentEnrichmentError(f"provider returned {len(vecs)} vectors")
         except Exception as exc:
-            self._fail(live[0], f"embedding failed: {exc}", stats, final=not self._retryable(exc))
+            for task in live:
+                self._fail(task, f"embedding failed: {exc}", stats, final=not self._retryable(exc))
             return
         self._put(live, vecs, stats)
 
