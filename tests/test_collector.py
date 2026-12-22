@@ -368,3 +368,36 @@ def test_collapse_with_order_length():
         assert len(r) == 2
         assert r.collapsed_counts["A"] == 1  # type: ignore[reportAttributeAccessIssue]
         assert r.collapsed_counts["B"] == 1  # type: ignore[reportAttributeAccessIssue]
+
+
+def test_collapse_reverse_order_length():
+    """whoosh#453: promoting a doc under a reversed collapse order keeps len(r) right."""
+    schema = fields.Schema(cat=fields.ID(stored=True), sort=fields.NUMERIC(stored=True))
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        for c in "abc":
+            for n in (1, 2, 3):
+                w.add_document(cat=c, sort=n)
+    with ix.searcher() as s:
+        r = s.search(
+            query.Every(),
+            collapse="cat",
+            collapse_order=sorting.FieldFacet("sort", reverse=True),
+            limit=None,
+        )
+        assert len(r) == 3
+        assert r.scored_length() == 3
+
+
+def test_collapse_numeric_zero_key():
+    """A NUMERIC collapse key of 0 is a real category."""
+    schema = fields.Schema(n=fields.NUMERIC(stored=True))
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        for _ in range(3):
+            w.add_document(n=0)
+        for _ in range(2):
+            w.add_document(n=1)
+    with ix.searcher() as s:
+        r = s.search(query.Every(), collapse="n", limit=None)
+        assert len(r) == 2
