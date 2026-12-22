@@ -164,3 +164,29 @@ outbox never recorded.
 `benchmark/enrichment_bench.py` compares lexical only (A), synchronous
 embedding with a fake provider (B), outbox without worker (C) and outbox with a
 saturated worker thread (D). At least 3 runs, median and spread, JSON output.
+
+## Performance baseline
+
+The outbox has a cost on the write path. `benchmark/enrichment_bench.py` measures it (20,000 documents, 3 runs, medians, idle machine, 2026-12-22):
+
+| Scenario | Documents/s |
+|---|---|
+| A. Lexical indexing only (`BatchIndexWriter`) | 11,194 |
+| C. Outbox + lexical indexing, no worker (`EnrichingBatchWriter`) | 7,576 |
+| D. Outbox with a runner polling at the same time | 4,710 |
+
+Writing through the outbox is about 32 % slower than lexical indexing alone. The RFC's preliminary target was 5 %.
+
+This 32 % is a **provisional ENR-1 baseline**, not a met performance goal. It pays for the guarantees the design keeps:
+
+- each job is written durably to SQLite;
+- lexical indexing does not wait for enrichment workers;
+- enrichment stays asynchronous and idempotent, and survives a crash.
+
+Next steps, before any architecture change:
+
+1. Profile the write path: SQLite transactions, outbox writes, disk syncs.
+2. Measure the three cases (indexing only, with outbox, with outbox and workers) over several batch sizes and corpus sizes.
+3. Optimize locally (transactions, batching) without changing the consistency model, and check crash recovery and idempotence after each change.
+
+The architecture changes only if profiling shows the cost is structural.
