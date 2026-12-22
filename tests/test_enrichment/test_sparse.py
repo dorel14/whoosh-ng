@@ -101,7 +101,6 @@ def test_kinds_do_not_cross(rig: Rig) -> None:
     assert rig.sparse_runner().run_once()["claimed"] == 1
 
 
-
 def test_sparse_ignores_provider_dimension(rig: Rig) -> None:
     """A sparse encoder exposing its vocabulary size as ``dimension`` is not checked."""
     enc = FakeSparse()
