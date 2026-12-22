@@ -102,3 +102,13 @@ def test_reenrich_on_profile_version_change(env: Env) -> None:
     assert (task.key.profile_version, task.key.generation) == ("shop@2", 2)
     env.runner(model_id="m1").run_until_idle()
     assert reenrich(env.outbox, "ix", p2) == 0
+
+
+def test_enabled_kind_needs_model() -> None:
+    import pydantic
+
+    from whoosh_modern.enrichment.profile import KindSettings
+
+    with pytest.raises(pydantic.ValidationError):
+        KindSettings()
+    assert KindSettings(enabled=False).model == ""

@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS enrichment_tasks (
 );
 CREATE INDEX IF NOT EXISTS ix_tasks_status ON enrichment_tasks(status);
 CREATE INDEX IF NOT EXISTS ix_tasks_doc ON enrichment_tasks(index_id, doc_id);
+CREATE INDEX IF NOT EXISTS ix_tasks_kind ON enrichment_tasks(index_id, kind, status, job_id);
 CREATE TABLE IF NOT EXISTS enrichment_attempts (
     job_id INTEGER NOT NULL, attempt INTEGER NOT NULL, owner TEXT NOT NULL,
     started_at REAL NOT NULL, finished_at REAL, error TEXT,

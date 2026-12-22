@@ -63,7 +63,7 @@ class EnrichingBatchWriter:
         dispatcher: Notified after commit; none by default.
         hash_field: Stored schema field holding the content hash.
         model_revision: Part of the idempotency key: one string, or a ``{kind: revision}``
-            mapping (a kind absent from it gets an empty revision).
+            mapping covering every kind.
         profile_version: Part of the idempotency key.
         **batch_kwargs: Forwarded to ``BatchIndexWriter``.
 
@@ -98,6 +98,10 @@ class EnrichingBatchWriter:
         self._dispatcher = dispatcher
         self._hash_field = hash_field
         self._revision = model_revision
+        if not isinstance(model_revision, str) and (
+            missing := set(self._kinds) - set(model_revision)
+        ):
+            raise ValueError(f"model_revision lacks kind(s) {sorted(missing)}")
         self._profile = profile_version
         self._inner = BatchIndexWriter(index, unique_field=unique_field, **batch_kwargs)
         self._uid = self._inner._resolve_unique_field()  # pyright: ignore[reportPrivateUsage]
@@ -113,9 +117,7 @@ class EnrichingBatchWriter:
         digests = [content_hash(d, self._fields) for d in docs]
         ids = [str(d[self._uid]) for d in docs]
         for kind in self._kinds:
-            rev = (
-                self._revision if isinstance(self._revision, str) else self._revision.get(kind, "")
-            )
+            rev = self._revision if isinstance(self._revision, str) else self._revision[kind]
             entries = [(i, kind, h) for i, h in zip(ids, digests, strict=True)]
             self._jobs += self._store.enqueue_next(self._index_id, entries, rev, self._profile)
         for doc_id in ids:

@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from whoosh.index import Index
 from whoosh_modern.enrichment.protocols import EnrichmentDispatcher, EnrichmentStore
@@ -38,6 +38,12 @@ class KindSettings(BaseModel):
     enabled: bool = True
     model: str = ""
     batch_size: int = Field(default=32, ge=1)
+
+    @model_validator(mode="after")
+    def _model_when_enabled(self) -> KindSettings:
+        if self.enabled and not self.model:
+            raise ValueError("an enabled kind needs a model id")
+        return self
 
 
 class EnrichmentProfile(BaseModel):
