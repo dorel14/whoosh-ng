@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -143,11 +144,13 @@ def test_search_reuses_searchers_between_calls(monkeypatch, parallel):
     a = _index([("1", "alpha beta")])
     b = _index([("2", "alpha gamma")])
     opened: list[str] = []
+    pairs: list[tuple[str, int]] = []
     for name, ix in (("a", a), ("b", b)):
         original = ix.searcher
 
         def counting(*args, _name=name, _original=original, **kwargs):
             opened.append(_name)
+            pairs.append((_name, threading.get_ident()))
             return _original(*args, **kwargs)
 
         monkeypatch.setattr(ix, "searcher", counting)
@@ -156,9 +159,10 @@ def test_search_reuses_searchers_between_calls(monkeypatch, parallel):
     hub.register("b", b)
     for _ in range(5):
         assert len(hub.search("alpha", parallel=parallel).hits) == 2
-    # One searcher per index and thread, not one per search (that would be 10).
+    # One searcher per index and thread, not one per search. The pool may use
+    # a new thread for each search, so check pairs rather than a total count.
     if parallel:
-        assert len(opened) < 10
+        assert len(pairs) == len(set(pairs))
     else:
         assert sorted(opened) == ["a", "b"]
     hub.close()

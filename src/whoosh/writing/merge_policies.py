@@ -89,14 +89,16 @@ def MERGE_SMALL(writer, segments):
 def OPTIMIZE(writer, segments):
     """This policy merges all existing segments.
 
-    A single segment without deletions, with nothing added by the writer,
-    is already optimal and is left alone.
+    A single segment without deletions, with nothing added by the writer
+    and written by the same codec, is already optimal and is left alone.
+    A different writer codec still rewrites it (codec conversion).
     """
 
     if (
         len(segments) == 1
         and not segments[0].has_deletions()
         and not getattr(writer, "_added", True)
+        and type(segments[0].codec()) is type(getattr(writer, "codec", None))
     ):
         return segments
     for seg in segments:
