@@ -232,7 +232,7 @@ class MultiTerm(qcore.Query):
 
         if len(qs) == 1:
             # If there's only one term, just use it
-            return qs[0].matcher(searcher, context)
+            return qs[0].with_boost(self.boost).matcher(searcher, context)
         # Or the terms together
         return Or(qs, boost=self.boost).matcher(searcher, context)
 
