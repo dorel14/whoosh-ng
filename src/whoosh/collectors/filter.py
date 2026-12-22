@@ -456,6 +456,10 @@ class TimeLimitCollector(WrappingCollector):
         self.child.prepare(top_searcher, q, context)
 
         self.timedout = False
+        # signal handlers can only be installed from the main thread; elsewhere
+        # fall back to the timer flag checked in collect_matches()
+        if self.use_alarm and threading.current_thread() is not threading.main_thread():
+            self.use_alarm = False
         if self.use_alarm:
             import signal
 
