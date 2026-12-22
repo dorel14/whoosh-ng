@@ -726,3 +726,16 @@ def test_numeric_term_str_is_readable():
     schema = fields.Schema(num=fields.NUMERIC, t=fields.TEXT)
     q = qparser.QueryParser("t", schema).parse("num:1")
     assert str(q) == "num:1"
+
+
+def test_top_level_submodules_are_lazy():
+    """whoosh#451: ``import whoosh; whoosh.index`` works, version stays a tuple."""
+    import subprocess
+    import sys
+
+    code = (
+        "import whoosh, sys; assert whoosh.index.create_in; assert whoosh.query.Term;"
+        "assert isinstance(whoosh.__version__, tuple);"
+        "\ntry:\n whoosh.nope\nexcept AttributeError: pass\nelse: raise SystemExit(1)"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
