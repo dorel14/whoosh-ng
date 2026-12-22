@@ -5,7 +5,7 @@ sidebar_position: 76
 
 # Application Templates
 
-A template is a `SearchApplication` pre-configured for a business domain. Two exist: `EcommerceSearchApplication` searches a product catalog, `DocumentationSearchApplication` searches technical documentation.
+A template is a `SearchApplication` pre-configured for a business domain. Three exist: `EcommerceSearchApplication` searches a product catalog, `DocumentationSearchApplication` searches technical documentation, `LogSearchApplication` searches logs.
 
 > **Module:** `whoosh_modern.apps`
 
@@ -24,7 +24,7 @@ facets = app.faceted_search("sofa", facets=FACETS).facets
 titles = app.suggest("oak")              # autocomplete on product titles
 ```
 
-`TEMPLATES` maps a template name to its class (`"ecommerce"`, `"documentation"`).
+`TEMPLATES` maps a template name to its class (`"ecommerce"`, `"documentation"`, `"logs"`).
 
 ## What the template sets
 
@@ -85,8 +85,40 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 |---|---|---|---|
 | 1,311 | 36 | 0.8829 | 0.8333 |
 
+## Log search
+
+`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
+
+```python
+from datetime import datetime
+from whoosh_modern.apps import LogSearchApplication
+from whoosh_modern.apps.logs import FACETS, date_range
+
+app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
+app.search("198.51.100.23")
+app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12, 10), None))
+```
+
+**Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
+
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+
+### LogHub baseline (research and academic data)
+
+> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to <https://github.com/logpai/loghub> and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
+
+The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
+
+```bash
+python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```
+
+**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
+
 ## Attribution
 
 Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright (c) 2021 ecir2022. Please cite Chen et al., "WANDS: Dataset for Product Search Relevance Assessment", ECIR 2022.
 
 Documentation data: [MDN Web Docs](https://developer.mozilla.org/) content by [Mozilla Contributors](https://github.com/mdn/content/graphs/contributors), prose under [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), code examples CC0 (MIT before 2010-08-20). An index built from these pages is a derivative work: share it under CC-BY-SA with this credit.
+
+LogHub data: [LogHub](https://github.com/logpai/loghub), for research or academic use under its own terms (see above). Please cite Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics", ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).

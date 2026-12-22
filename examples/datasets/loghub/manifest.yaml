@@ -1,0 +1,45 @@
+# LogHub (logpai/loghub), Apache and OpenSSH 2k samples. Not loadable with
+# whoosh_modern.appdata.load_manifest: fetch_loghub.py reads this file itself.
+# Research/academic data, NOT an open license: fetch_loghub.py refuses to run without
+# --accept-loghub-terms.
+name: logs-loghub-apache-openssh
+date: "2026-12-22"
+source:
+  provider: loghub
+  url: https://github.com/logpai/loghub
+  commit: dd61d0952749ee7963bde24220d1be5ede023033
+  paper: https://arxiv.org/abs/2008.06448
+files:
+  - name: LICENSE
+    url: https://raw.githubusercontent.com/logpai/loghub/dd61d0952749ee7963bde24220d1be5ede023033/LICENSE
+    sha256: 9ffa6ae259833cdc6e7ed8a0219fec72ef6455fb457b3c44096cb1ac1f0696d4
+  - name: Apache_2k.log
+    url: https://raw.githubusercontent.com/logpai/loghub/dd61d0952749ee7963bde24220d1be5ede023033/Apache/Apache_2k.log
+    sha256: c7efa3eb686e3a96bd2f8f4457b2a7887e9cf2f3649327f1b4e87af841363ce8
+    lines: 2000
+  - name: OpenSSH_2k.log
+    url: https://raw.githubusercontent.com/logpai/loghub/dd61d0952749ee7963bde24220d1be5ede023033/OpenSSH/OpenSSH_2k.log
+    sha256: 1e4912727fa88245113d41b16a0cd25ceadba7f931e1c406542885b91254264f
+    lines: 2000
+license:
+  name: LogHub license (freely available for research or academic work; not an open-source license)
+  terms: |
+    LICENSE OF LOGHUB
+
+    The datasets are freely available for research or academic work, subject to
+    the following condition: For any usage or distribution of the loghub datasets,
+    please refer to the loghub repository URL (https://github.com/logpai/loghub)
+    and cite the following loghub paper where applicable.
+
+    Jieming Zhu, Shilin He, Pinjia He, Jinyang Liu, Michael R. Lyu. Loghub: A Large
+    Collection of System Log Datasets for AI-driven Log Analytics. In ISSRE, 2023.
+
+    The above license notice shall be included in all copies of the datasets.
+  attribution: "LogHub, https://github.com/logpai/loghub, Zhu et al., ISSRE 2023 (arXiv 2008.06448)"
+  commercial_use: not granted by the terms; do not assume it
+  redistribution_reviewed: false
+  notes: >
+    README at the pinned commit: logs are, wherever possible, NOT sanitized or anonymized
+    (they contain real IP addresses and user names). Raw logs are never committed here:
+    they are fetched to a local cache. Checked 2026-12-22.
+queries: queries/demo_queries.tsv
