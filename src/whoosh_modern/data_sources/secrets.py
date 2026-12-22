@@ -259,7 +259,7 @@ def resolve_secret(ref: str | SecretRef) -> str:
     )
 
 
-def resolve_secrets(value: str | SecretRef) -> str:
+def resolve_secrets(value: str | SecretRef, *, encode: bool = True) -> str:
     """Resolve a whole reference, or every ``${env:VAR}`` inside a string.
 
     Inline values are percent-encoded, so a password holding ``@`` or ``/``
@@ -268,6 +268,8 @@ def resolve_secrets(value: str | SecretRef) -> str:
     Args:
         value: A reference, a URL or DSN with ``${...}`` placeholders, or
             plain text.
+        encode: Percent-encode inline values. Pass ``False`` for a file
+            path, which is not a URL.
 
     Returns:
         The text with every reference replaced by its secret.
@@ -283,4 +285,6 @@ def resolve_secrets(value: str | SecretRef) -> str:
     """
     if isinstance(value, SecretRef) or is_secret_ref(value):
         return resolve_secret(value)
+    if not encode:
+        return _INLINE_REF.sub(lambda m: resolve_secret(m.group(1)), value)
     return _INLINE_REF.sub(lambda m: quote(resolve_secret(m.group(1)), safe=""), value)

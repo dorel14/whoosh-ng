@@ -229,11 +229,17 @@ def test_vector_dimension_validation(vectors: SqliteVectorStore) -> None:
     assert vectors.put("i", "b", "dense", 1, "other-model", [1.0])
 
 
+def test_has_generation_is_per_kind(outbox: SqliteEnrichmentStore) -> None:
+    outbox.enqueue(key(kind="dense"), "h")
+    assert outbox.has_generation("idx", "d1", "dense", 1)
+    assert not outbox.has_generation("idx", "d1", "sparse", 1)
+
+
 def test_find_orphans(vectors: SqliteVectorStore) -> None:
     vectors.put("i", "a", "dense", 1, "m", [1.0])
     vectors.put("i", "b", "dense", 2, "m", [1.0])
     vectors.delete("i", "c", "dense", 1)
-    orphans = vectors.find_orphans(lambda i, d, g: (d, g) == ("a", 1))
+    orphans = vectors.find_orphans(lambda i, d, k, g: (d, g) == ("a", 1))
     assert [o.doc_id for o in orphans] == ["b"]
 
 
@@ -340,7 +346,7 @@ def test_backup_restore_enrichment_sqlite(tmp_path: Path, db: Path) -> None:
 
     def check(index_dir: Path, store_dir: Path, manifest) -> None:
         restored = SqliteVectorStore(store_dir / "enrichment.sqlite")
-        if restored.find_orphans(lambda i, d, g: (d, g) == ("a", 1)):
+        if restored.find_orphans(lambda i, d, k, g: (d, g) == ("a", 1)):
             raise ValueError("vector refers to a missing generation")
 
     store = SQLiteStore("enrichment", db, check=check)

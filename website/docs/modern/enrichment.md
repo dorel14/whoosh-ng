@@ -65,7 +65,8 @@ with a generation not above a tombstone's, is refused. Dimensions are
 validated per index, kind and model.
 
 After a restore, `find_orphans(generation_exists)` lists vectors that refer to
-a generation missing from the index (use it in the `check` hook of
+a generation missing from the index; `generation_exists(index_id, doc_id, kind, generation)`
+returns whether it exists (use it in the `check` hook of
 `SQLiteStore`).
 
 ## Dispatchers

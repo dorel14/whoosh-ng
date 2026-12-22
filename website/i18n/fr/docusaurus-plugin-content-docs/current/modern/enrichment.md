@@ -65,7 +65,8 @@ génération plus ancienne, ou non supérieure à celle d'une tombstone, est
 refusé. Les dimensions sont validées par index, type et modèle.
 
 Après une restauration, `find_orphans(generation_exists)` liste les vecteurs
-qui renvoient à une génération absente de l'index (à utiliser dans le hook
+qui renvoient à une génération absente de l'index ; `generation_exists(index_id, doc_id, kind, generation)`
+indique si elle existe (à utiliser dans le hook
 `check` de `SQLiteStore`).
 
 ## Dispatchers

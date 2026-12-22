@@ -305,3 +305,27 @@ def test_search_application_from_dict_config_with_sqlite(tmp_path: Path) -> None
     app = engine.build().build()
     hits = app.search("cat")
     assert len(hits) == 1
+
+
+def test_open_connection_resolves_env_secrets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "s.db"
+    _make_db(db)
+    monkeypatch.chdir(tmp_path)  # inline values are percent-encoded: use a bare file name
+    monkeypatch.setenv("WHOOSH_TEST_DB_PATH", "s.db")
+    conn = open_connection("sqlite:///${env:WHOOSH_TEST_DB_PATH}")
+    assert conn.execute("SELECT count(*) FROM articles").fetchone() == (2,)
+    conn.close()
+
+
+def test_sqlite_path_from_env_is_not_percent_encoded(tmp_path, monkeypatch):
+    from whoosh_modern.data_sources.sql import open_connection
+
+    db = tmp_path / "sub dir" / "app.db"
+    db.parent.mkdir()
+    monkeypatch.setenv("WHOOSH_TEST_DB", str(db))
+    conn = open_connection("sqlite:${env:WHOOSH_TEST_DB}")
+    conn.execute("CREATE TABLE t (x INTEGER)")
+    conn.close()
+    assert db.exists()

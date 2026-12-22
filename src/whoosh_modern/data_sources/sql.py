@@ -17,7 +17,7 @@ from whoosh.fields import Schema
 from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
-from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.secrets import redact, resolve_secrets
 from whoosh_modern.data_sources.sql_safety import (
     DEFAULT_PREVIEW_LIMIT,
     SQLSafety,
@@ -154,6 +154,8 @@ def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
     Raises:
         DataSourceError: If the string is empty or SQLAlchemy is missing
             for a non-SQLite URL.
+        SecretResolutionError: If a ``${env:VAR}`` or ``${keyring:...}``
+            reference in the string cannot be resolved.
     """
     if not isinstance(connection, str):
         return connection
@@ -161,6 +163,9 @@ def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
     if not target:
         raise DataSourceError("SQL connection string is empty")
     lowered = target.lower()
+    is_file = target == ":memory:" or lowered.endswith((".db", ".sqlite", ".sqlite3"))
+    # A SQLite path is not a URL: substitute secrets without percent-encoding.
+    target = resolve_secrets(target, encode=not (is_file or lowered.startswith("sqlite:")))
     if lowered.startswith("sqlite:"):
         path = target[len("sqlite:") :]
         if path.startswith("//"):
@@ -168,7 +173,7 @@ def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
             # sqlite:///rel.db -> "rel.db"; sqlite:////abs.db -> "/abs.db"
             path = path[1:] if path.startswith("/") else path
         return _safe_sqlite(path or ":memory:", safety)
-    if target == ":memory:" or lowered.endswith((".db", ".sqlite", ".sqlite3")):
+    if is_file:
         return _safe_sqlite(target, safety)
     try:
         from sqlalchemy import create_engine
