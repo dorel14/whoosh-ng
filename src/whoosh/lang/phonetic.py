@@ -30,7 +30,8 @@ def soundex_en(word):
                 prevcode = code
 
         # Replace first digit with first alpha character
-        r = fc + r[1:]
+        if fc:
+            r = fc + r[1:]
 
     return r
 
@@ -99,7 +100,7 @@ for chars, code in {
 
 
 def soundex_ar(word):
-    if word[0] in "\u0627\u0623\u0625\u0622":
+    if word and word[0] in "\u0627\u0623\u0625\u0622":
         word = word[1:]
 
     r = "0"
@@ -107,8 +108,7 @@ def soundex_ar(word):
     if len(word) > 1:
         # Discard the first character
         for char in word[1:]:
-            if char in _arabic_codes:
-                code = _arabic_codes.get(char, "0")
+            code = _arabic_codes.get(char, "0")
             # Don't append the code if it's the same as the previous
             if code != prevcode:
                 # If the code is a 0 (vowel), don't process it

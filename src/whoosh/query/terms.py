@@ -232,7 +232,7 @@ class MultiTerm(qcore.Query):
 
         if len(qs) == 1:
             # If there's only one term, just use it
-            return qs[0].matcher(searcher, context)
+            return qs[0].with_boost(self.boost).matcher(searcher, context)
         # Or the terms together
         return Or(qs, boost=self.boost).matcher(searcher, context)
 
@@ -356,7 +356,12 @@ class Wildcard(PatternQuery):
         if "*" not in text and "?" not in text:
             # If no wildcard chars, convert to a normal term.
             return Term(self.fieldname, self.text, boost=self.boost)
-        elif "?" not in text and text.endswith("*") and text.find("*") == len(text) - 1:
+        elif (
+            "?" not in text
+            and "[" not in text
+            and text.endswith("*")
+            and text.find("*") == len(text) - 1
+        ):
             # If the only wildcard char is an asterisk at the end, convert to a
             # Prefix query.
             return Prefix(self.fieldname, self.text[:-1], boost=self.boost)

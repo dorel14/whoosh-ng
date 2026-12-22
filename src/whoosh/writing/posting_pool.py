@@ -67,7 +67,8 @@ class PostingPool(SortingPool):
 
     def _new_run(self):
         path = f"{random_name()}.run"
-        f = self.tempstore.create_file(path).raw_file()
+        # Keep the StructFile: closing it is what stores a RamStorage file
+        f = self.tempstore.create_file(path)
         return path, f
 
     def _open_run(self, path):
