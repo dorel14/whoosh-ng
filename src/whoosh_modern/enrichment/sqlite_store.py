@@ -615,6 +615,9 @@ class SqliteEnrichmentStore(_SqliteBase):
                 "AND generation=(SELECT MAX(generation) FROM enrichment_tasks "
                 "WHERE index_id=t.index_id AND doc_id=t.doc_id AND kind=t.kind) "
                 f"AND status=? AND (model_revision!=?{stale}) "
+                # skip documents deleted since in SQL, so a LIMIT batch of them cannot stall
+                "AND COALESCE((SELECT generation FROM doc_tombstones d WHERE "
+                "d.index_id=t.index_id AND d.doc_id=t.doc_id), 0)=t.deletion_generation "
                 "ORDER BY job_id" + ("" if limit is None else " LIMIT ?"),
                 (
                     index_id,
@@ -627,8 +630,6 @@ class SqliteEnrichmentStore(_SqliteBase):
             ).fetchall()
             n = 0
             for old in map(_task, rows):
-                if self._dgen(con, index_id, old.key.doc_id) != old.deletion_generation:
-                    continue  # deleted since
                 key = JobIdempotencyKey(
                     index_id, old.key.doc_id, old.key.generation + 1, kind,
                     model_revision, profile_version or old.key.profile_version,

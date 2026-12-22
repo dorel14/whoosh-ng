@@ -260,3 +260,11 @@ def test_reprocess_after_model_change(env: Env) -> None:
     assert rec is not None
     assert (rec.model_id, rec.generation) == ("m2", 2)
     assert env.outbox.reprocess("ix", "m2") == 0  # resumable: nothing left
+
+
+def test_reprocess_skips_deleted_batch(env: Env) -> None:
+    """A LIMIT batch made only of deleted documents must not stall the requeue."""
+    _add(env, a="alpha", b="beta")
+    env.runner(model_id="m1").run_until_idle()
+    env.outbox.record_delete("ix", "a")  # a comes first in job order
+    assert env.outbox.reprocess("ix", "m2", limit=1) == 1  # b, not 0
