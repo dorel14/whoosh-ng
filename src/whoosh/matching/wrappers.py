@@ -592,6 +592,11 @@ class CoordMatcher(WrappingMatcher):
         termcount = self._termcount  # Number of terms in this tree
         scale = self._scale  # Scaling factor
 
+        # A single term has nothing to penalize: keep its score (the formula
+        # would multiply it by (1 - 1) / 1 = 0)
+        if termcount == 1:
+            return score
+
         # Gracefully handle no terms
         if termcount == 0 or termcount == scale:
             return 0

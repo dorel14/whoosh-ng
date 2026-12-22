@@ -159,6 +159,15 @@ class NestedParent(WrappingQuery):
             # the parent is deleted, because the query that gave us the parents
             # wouldn't return deleted documents.
             self._nextdoc = self.comb.before(child.id() + 1)
+            # An orphan child (no parent before it) has no parent to report:
+            # skip to the first parent instead of ending the whole match
+            while self._nextdoc is None and child.is_active():
+                firstparent = self.comb.after(child.id())
+                child.skip_to(firstparent if firstparent is not None else self.maxdoc)
+                if child.is_active():
+                    self._nextdoc = self.comb.before(child.id() + 1)
+            if self._nextdoc is None:
+                return
             # The next parent after the child matcher's current document
             nextparent = self.comb.after(child.id()) or self.maxdoc
 
