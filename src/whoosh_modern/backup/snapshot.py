@@ -18,9 +18,14 @@ blocked: they hold no lock.
 from __future__ import annotations
 
 import contextlib
+import hashlib
+import json
 import os
 import shutil
+import tempfile
+import time
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,11 +35,12 @@ from whoosh.filedb.filestore import FileStorage
 from whoosh.index import TOC
 from whoosh.util.filelock import try_for
 from whoosh_modern.backup.destinations import BackupDestination, copy_and_hash
-from whoosh_modern.backup.errors import IndexLockedError, SnapshotError
-from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, sign
+from whoosh_modern.backup.errors import BackupError, IndexLockedError, SnapshotError
+from whoosh_modern.backup.manifest import BackupManifest, ManifestFile, StoreEntry, object_key, sign
+from whoosh_modern.backup.stores import StateStore
 from whoosh_modern.schema_discovery import schema_fingerprint
 
-__all__ = ["Snapshot", "backup_index", "take_snapshot"]
+__all__ = ["Snapshot", "backup_index", "sweep_staging", "take_snapshot"]
 
 DEFAULT_INDEX_NAME = "MAIN"
 """Whoosh's default index name."""
@@ -162,6 +168,36 @@ def take_snapshot(
         lock.release()
 
 
+def sweep_staging(
+    index_or_dir: Any, *, max_age: float = 3600.0, indexname: str | None = None
+) -> int:
+    """Remove ``.bkp-staging-*`` directories left by crashed snapshots.
+
+    Only directories older than ``max_age`` seconds are removed, so a snapshot
+    in progress in another process is never touched.
+
+    Args:
+        index_or_dir: A ``FileIndex`` or the index directory.
+        max_age: Minimum age in seconds (by modification time).
+        indexname: Index name (only used to resolve the directory).
+
+    Returns:
+        The number of directories removed.
+    """
+    storage, _ = _resolve(index_or_dir, indexname)
+    folder = Path(storage.folder)
+    removed = 0
+    now = time.time()
+    for entry in folder.glob(f"{_STAGING_PREFIX}*"):
+        try:
+            if entry.is_dir() and now - entry.stat().st_mtime >= max_age:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed += not entry.exists()
+        except OSError:
+            continue
+    return removed
+
+
 def _version() -> str:
     try:
         from importlib.metadata import version
@@ -171,6 +207,25 @@ def _version() -> str:
         return "unknown"
 
 
+def _put_object(destination: BackupDestination, src: Path) -> tuple[int, str]:
+    """Store a file as a content-addressed object unless it is already there.
+
+    Returns:
+        ``(size, sha256_hex)`` of the file.
+    """
+    digest = hashlib.sha256()
+    with open(src, "rb") as fh:
+        while chunk := fh.read(1024 * 1024):
+            digest.update(chunk)
+    sha = digest.hexdigest()
+    key = object_key(sha)
+    # shortcut: an existing object is trusted by name; verify_backup rehashes it.
+    if not destination.exists(key):
+        with open(src, "rb") as fh, destination.open_write(key) as dst:
+            copy_and_hash(fh, dst)
+    return src.stat().st_size, sha
+
+
 def backup_index(
     index_or_dir: Any,
     destination: BackupDestination,
@@ -178,12 +233,21 @@ def backup_index(
     indexname: str | None = None,
     hmac_key: bytes | None = None,
     lock_timeout: float = 30.0,
+    stores: Sequence[StateStore] = (),
+    config: dict[str, Any] | None = None,
+    staging_max_age: float = 3600.0,
 ) -> BackupManifest:
-    """Back up the latest committed generation of an index.
+    """Back up the latest committed generation of an index, and optionally state.
 
-    Files go to ``<backup_id>/index/<file>``, then ``manifest.sig`` (if a key is
-    given), and ``manifest.json`` last: a backup without a manifest is partial
-    and is removed on a best-effort basis.
+    The index is snapshotted first, then each state store is captured (so a
+    checkpoint can be ahead of the index but never behind it). Files go to
+    content-addressed objects ``objects/<2 hex>/<sha256>`` (an object already
+    in the destination is not uploaded again, so a second backup only writes
+    the new segments, the TOC and the changed state files), then
+    ``<backup_id>/manifest.sig`` (if a key is given), and
+    ``<backup_id>/manifest.json`` last: a backup without a manifest is partial
+    and never restorable. Staging directories left by crashed
+    snapshots (older than ``staging_max_age``) are swept first.
 
     Args:
         index_or_dir: A ``FileIndex`` or the index directory.
@@ -191,6 +255,11 @@ def backup_index(
         indexname: Index name (default: the index's own, or ``MAIN``).
         hmac_key: Optional key; signs the manifest with HMAC-SHA256.
         lock_timeout: Seconds to wait for the index write lock.
+        stores: State stores captured in the same backup.
+        config: Secret-free configuration document stored as ``app/config.json``
+            (the caller is responsible for removing secrets).
+        staging_max_age: Age in seconds after which a leftover snapshot
+            staging directory is swept.
 
     Returns:
         The manifest of the new backup.
@@ -198,19 +267,41 @@ def backup_index(
     Raises:
         IndexLockedError: If the write lock is not acquired in time.
         SnapshotError: If the index cannot be read.
+        BackupError: If two stores share a name or a store cannot be copied.
     """
+    names = [st.name for st in stores]
+    if len(set(names)) != len(names):
+        raise BackupError(f"Duplicate state store names: {names}")
+    with contextlib.suppress(SnapshotError):
+        sweep_staging(index_or_dir, max_age=staging_max_age, indexname=indexname)
+    written: list[str] = []
     snap = take_snapshot(index_or_dir, indexname=indexname, lock_timeout=lock_timeout)
+    state_dir = Path(tempfile.mkdtemp(prefix="whoosh-bkp-state-"))
     now = datetime.now(UTC)
     backup_id = f"{now.strftime('%Y%m%dT%H%M%SZ')}-g{snap.generation}-{uuid.uuid4().hex}"
-    written: list[str] = []
     try:
         files: list[ManifestFile] = []
         for fname in snap.files:
-            key = f"{backup_id}/index/{fname}"
-            with open(snap.directory / fname, "rb") as src, destination.open_write(key) as dst:
-                size, digest = copy_and_hash(src, dst)
-            written.append(key)
+            size, digest = _put_object(destination, snap.directory / fname)
             files.append(ManifestFile(f"index/{fname}", size, digest))
+        entries: list[StoreEntry] = []
+        for st in stores:
+            out = state_dir / st.name
+            out.mkdir()
+            paths: list[str] = []
+            for rel in st.capture(out):
+                size, digest = _put_object(destination, out / rel)
+                files.append(ManifestFile(f"stores/{st.name}/{rel}", size, digest))
+                paths.append(f"stores/{st.name}/{rel}")
+            entries.append(StoreEntry(st.name, st.kind, tuple(paths)))
+        config_path: str | None = None
+        if config is not None:
+            raw = json.dumps(config, sort_keys=True, indent=2).encode("utf-8")
+            cfg_file = state_dir / "config.json"
+            cfg_file.write_bytes(raw)
+            size, digest = _put_object(destination, cfg_file)
+            config_path = "app/config.json"
+            files.append(ManifestFile(config_path, size, digest))
         manifest = BackupManifest(
             backup_id=backup_id,
             created_at=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -221,21 +312,24 @@ def backup_index(
             schema_fingerprint=snap.schema_fingerprint,
             files=tuple(files),
             signed=hmac_key is not None,
+            stores=tuple(entries),
+            config_path=config_path,
         )
         data = manifest.to_bytes()
         if hmac_key is not None:
             key = f"{backup_id}/manifest.sig"
+            written.append(key)
             with destination.open_write(key) as dst:
                 dst.write(sign(data, hmac_key).encode("ascii"))
-            written.append(key)
-        key = f"{backup_id}/manifest.json"
-        with destination.open_write(key) as dst:
+        with destination.open_write(f"{backup_id}/manifest.json") as dst:
             dst.write(data)
         return manifest
     except BaseException:
+        # Objects stay: they may be shared; ``apply_retention`` sweeps orphans.
         for key in written:
             with contextlib.suppress(Exception):
                 destination.delete(key)
         raise
     finally:
         snap.cleanup()
+        shutil.rmtree(state_dir, ignore_errors=True)

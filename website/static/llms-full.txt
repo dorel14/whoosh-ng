@@ -18719,6 +18719,193 @@ first document, and an explicit `default` on a sortable integer field (for
 example `default=-1`) was not converted. Both now work.
 
 
+## DOCUMENT: App Datasets
+
+# Application Datasets
+
+A `manifest.yaml` describes a public dataset for a demo or a benchmark without bundling its raw data: where it comes from, its license, the files with their sha256, how to sample it, and optional queries and relevance judgments. The loader validates the manifest, downloads each file into a cache while checking its checksum, picks a deterministic sample per size tier, indexes it, and runs a relevance report.
+
+> **Module:** `whoosh_modern.appdata`
+
+This is not `whoosh_modern.datasets`, which stores saved mapping specs. The datasets themselves are meant to live in a separate repository; this repository only holds the format and the loader.
+
+## Manifest
+
+```yaml
+name: ecommerce-tiny
+date: 2026-12-21            # download or pinning date
+source:
+  url: https://example.org/project
+  commit: 0123abc           # or version: pins the exact data
+license:
+  name: MIT
+  attribution: "Data by Example Project"
+  redistribution_reviewed: false
+  notes: Checked on the exact files, not only on the repository.
+files:
+  - {name: products.csv, url: "https://example.org/products.csv", sha256: "<64 hex>"}
+  - {name: queries.tsv,  url: "https://example.org/queries.tsv",  sha256: "<64 hex>"}
+  - {name: qrels.txt,    url: "https://example.org/qrels.txt",    sha256: "<64 hex>"}
+documents: products.csv     # one of the files; json, jsonl, csv or parquet
+id_field: product_id
+preprocessing: ["dropped rows without a title"]
+sampling:
+  seed: 42
+  tiers: {small: 5000, medium: 100000}
+queries: queries.tsv        # optional
+qrels: qrels.txt            # optional
+schema: {}                  # free-form mapping hint
+```
+
+Missing or invalid fields raise `ManifestError` with the field path. File names must be plain names (no directory), checksums 64 hex characters, and `documents`, `queries` and `qrels` must refer to a listed file.
+
+## Use
+
+```python
+from whoosh.filedb.filestore import FileStorage
+from whoosh_modern.appdata import evaluate_dataset, import_dataset, load_manifest
+
+manifest = load_manifest("manifest.yaml")
+import_dataset(manifest, "small", "cache/", lambda schema: FileStorage("ix").create_index(schema))
+report = evaluate_dataset(manifest, "cache/", my_search_function)  # id list per query text
+```
+
+- `fetch_file(entry, cache_dir)` accepts `https://`, `file://` URLs or local paths, verifies the sha256, and raises `ChecksumError` on mismatch (the download is discarded). Downloaded files are only hashed and parsed as data, never executed.
+- `sample_documents(docs, id_field, size, seed)` keeps the documents with the smallest `sha256("seed:id")`. The result does not depend on input order, platform or Python version, and a smaller tier is a subset of a larger one.
+- `import_dataset` uses the existing JSON/JSONL, CSV and Parquet data sources and stores the id field as a unique stored `ID`.
+- Queries are `query_id<TAB>text` lines; qrels use the TREC or BEIR format read by `whoosh_modern.evaluation.load_qrels`.
+
+## License checklist
+
+- Never commit third-party raw data: commit manifests and download scripts with checksums.
+- Verify the license of the exact downloaded files, not only the repository.
+- Record the attribution to display and whether redistribution was reviewed.
+- Pin a commit or version and record the download date.
+
+
+## DOCUMENT: App Templates
+
+# Application Templates
+
+A template is a `SearchApplication` pre-configured for a business domain. Three exist: `EcommerceSearchApplication` searches a product catalog, `DocumentationSearchApplication` searches technical documentation, `LogSearchApplication` searches logs.
+
+> **Module:** `whoosh_modern.apps`
+
+```python
+from whoosh_modern.apps import TEMPLATES, EcommerceSearchApplication
+from whoosh_modern.apps.ecommerce import FACETS
+
+app = EcommerceSearchApplication(
+    source=source,                       # any DataSource with WANDS-like columns
+    storage=storage,
+    synonyms={"sofa": ["couch"]},        # one-way, single words
+).build()
+
+hits = app.search("sofa", group="or")
+facets = app.faceted_search("sofa", facets=FACETS).facets
+titles = app.suggest("oak")              # autocomplete on product titles
+```
+
+`TEMPLATES` maps a template name to its class (`"ecommerce"`, `"documentation"`, `"logs"`).
+
+## What the template sets
+
+| Field | Type | Role |
+|---|---|---|
+| `product_id` | `ID`, stored, unique | document id |
+| `product_name` | `TEXT`, stored, `field_boost=3.0` | title, weighs three times a description term |
+| `product_description`, `product_features` | `TEXT` | searched text |
+| `product_class`, `category_hierarchy` | `ID`, stored | facets (`FACETS`) |
+| `rating_count`, `average_rating`, `review_count` | `NUMERIC`, stored, sortable | sorting and ranges |
+
+Pass `fields={...}` to add or replace types (price, brand...). Pass `vector_provider` (see [Hybrid search](hybrid-search.md)) to use `hybrid_search`. Empty cells in a numeric column are rejected by the field: drop them before indexing (unrated products).
+
+## Wayfair WANDS baseline
+
+The repository holds the WANDS manifest and a script, not the data: `examples/datasets/wands/` (`manifest.yaml` pins commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, with the sha256 of each file; the three files are tab-separated with a header).
+
+```bash
+python examples/datasets/wands/run_wands.py --cache wands-cache --tier full
+```
+
+The script downloads the files, checks their checksum, indexes the tier, runs the queries and prints nDCG@10, MRR@10 and Recall@100 with [`whoosh_modern.evaluation`](evaluation.md). Labels map to grades Exact = 2, Partial = 1, Irrelevant = 0.
+
+**Baseline, not a benchmark.** BM25F defaults, no tuning, OR group, no synonyms. Run on 2026-12-22 on branch `feat/app-ecom` (from `dev` at `a15229ca`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12, machine idle:
+
+| Tier | Documents | Queries | nDCG@10 | MRR@10 | Recall@100 |
+|---|---|---|---|---|---|
+| `full` | 42,994 | 479 | 0.6506 | 0.8512 | 0.3576 |
+
+One of the 480 queries has no relevant product and is skipped. Recall@100 is low because many queries have hundreds of relevant products.
+
+## Documentation search
+
+`DocumentationSearchApplication` (`"documentation"`) targets technical documentation. Fields: `id` (unique), `title` (`field_boost=3.0`), `headings` (`2.0`), `body`, and `section`, `product`, `version`, `language` as facets (`FACETS`); `url` is stored.
+
+```python
+from whoosh_modern.apps import DocumentationSearchApplication
+from whoosh_modern.apps.documentation import FACETS
+
+app = DocumentationSearchApplication(source=source, storage=storage).build()
+app.search("getElementById")             # also finds "element by id"
+app.faceted_search("map", facets=FACETS, filters={"version": "2.0"})
+```
+
+Text fields use `CODE_ANALYZER` (a `FancyAnalyzer` with merged words): `getElementById` is indexed as `get element by id getelementbyid`, `my_var` as `my var myvar`, and `Array.prototype.map` as `array prototype map`. The query goes through the same analyzer, so an identifier matches by its parts or as a whole.
+
+### MDN baseline
+
+`examples/datasets/mdn/` holds a manifest, a README and `fetch_mdn.py`, not the content. The script does a shallow sparse git clone of [mdn/content](https://github.com/mdn/content) pinned to commit `c67af599f32b9df8bb049572d2b7e58736e15a5f` (the JavaScript reference, 1,311 pages, about 13 MB), checks the git tree id, indexes the pages and runs 36 known-item lookups (query, the page that documents it) that we wrote in `queries/known_items.tsv`. MDN has no relevance judgments, so only MRR@10 and success@1 are reported.
+
+```bash
+python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
+```
+
+**Baseline, not a benchmark.** BM25F defaults, OR group, no tuning. Run on 2026-12-22 on branch `feat/app-doc` (from `dev` at `67c7775b`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12, machine idle:
+
+| Pages | Queries | MRR@10 | success@1 |
+|---|---|---|---|
+| 1,311 | 36 | 0.8829 | 0.8333 |
+
+## Log search
+
+`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
+
+```python
+from datetime import datetime
+from whoosh_modern.apps import LogSearchApplication
+from whoosh_modern.apps.logs import FACETS, date_range
+
+app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
+app.search("198.51.100.23")
+app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12, 10), None))
+```
+
+**Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
+
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+
+### LogHub baseline (research and academic data)
+
+> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to <https://github.com/logpai/loghub> and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
+
+The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
+
+```bash
+python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```
+
+**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
+
+## Attribution
+
+Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright (c) 2021 ecir2022. Please cite Chen et al., "WANDS: Dataset for Product Search Relevance Assessment", ECIR 2022.
+
+Documentation data: [MDN Web Docs](https://developer.mozilla.org/) content by [Mozilla Contributors](https://github.com/mdn/content/graphs/contributors), prose under [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), code examples CC0 (MIT before 2010-08-20). An index built from these pages is a derivative work: share it under CC-BY-SA with this credit.
+
+LogHub data: [LogHub](https://github.com/logpai/loghub), for research or academic use under its own terms (see above). Please cite Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics", ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+
+
 ## DOCUMENT: Auto Indexing
 
 # Auto-Indexing
@@ -19249,7 +19436,7 @@ print(manifest.backup_id, manifest.generation, len(manifest.files))
 
 How the snapshot stays consistent while writers commit: the index write lock is held for a few milliseconds, the latest TOC generation and the exact files it references are hard-linked into a hidden staging directory, then the lock is released. The files are hashed and uploaded from the links, which survive Whoosh's post-commit cleanup. Readers are never blocked. If hard links are impossible (FAT, network share, other volume), files are copied while the lock is held, so writers wait longer. If a writer keeps the lock beyond `lock_timeout` (30 s by default), `IndexLockedError` is raised.
 
-The archive is `<backup_id>/index/<files>`, then `manifest.sig` (if signed), then `manifest.json` last: a backup without a manifest is partial and can never be restored.
+Files are stored as content-addressed objects `objects/<2 hex>/<sha256>`, shared between backups. Then come `<backup_id>/manifest.sig` (if signed) and `<backup_id>/manifest.json` last: a backup without a manifest is partial and can never be restored. The manifest (format 3) lists every file of the backup, so each backup is complete, but an object already in the destination is not uploaded again: a second backup only writes the new segments, the TOC and the changed state files. Formats 1 and 2 (one directory per backup) are still read, verified and restored.
 
 ## Verify and restore
 
@@ -19267,9 +19454,128 @@ Rules for the target directory:
 - It must not exist, be empty, or hold the index being replaced; any other directory is refused.
 - It is replaced as a whole. Close every reader and writer first. A locked index, or (on Windows) open files, raises `TargetBusyError` and leaves the target intact.
 
+## Application backup
+
+`SearchApplication.backup()` saves the index **and** the application state in one backup id. The index is snapshotted first, then each state store, then the configuration; a checkpoint can therefore be ahead of the index but never behind it, and replaying a few rows is idempotent (upsert).
+
+```yaml
+backup:
+  destination: /var/backups/whoosh
+  include:
+    - {name: checkpoints, path: state/checkpoints}       # FileCheckpointStore
+    - {name: datasets,    path: state/datasets}          # FileDatasetStore
+    - {name: jobs,        path: state/jobs}              # FileJobStore
+    - {name: enrichment,  path: state/enrichment.sqlite, kind: sqlite}
+  include_embedding_cache: false      # true needs embedding_cache_path
+  embedding_cache_path: cache/emb.npz
+  hmac_key: env:WHOOSH_BACKUP_KEY     # env: / keyring: reference only
+  lock_timeout: 30
+  staging_max_age: 3600
+```
+
+| Key | Meaning |
+|---|---|
+| `destination` | Local directory receiving the backups. |
+| `include` | State stores: `name`, `path`, `kind` (`directory` default, `sqlite`, `file`). |
+| `include_embedding_cache` | Archive the embedding cache. Off by default (it can be recomputed). |
+| `hmac_key` | `env:VAR` or `keyring:service/user`. An inline key is refused. |
+| `staging_max_age` | Leftover `.bkp-staging-*` directories of crashed snapshots older than this (seconds) are removed at the start of a backup. |
+
+```python
+manifest = app.backup()                      # uses the backup: block
+app.restore(manifest.backup_id)              # or None for the latest
+```
+
+`restore()` closes the open searchers (on Windows, open files block the swap), restores into a temporary directory, verifies everything, swaps, then reopens the index and reloads the vector provider. If the restore is refused, the previous index is reopened untouched. The restore is all-or-nothing across the index and the stores: every previous version is kept as `.old-*` until all swaps succeeded; if a swap fails, everything already swapped is moved back and `RestoreError` is raised. If a rollback itself fails, nothing is deleted and the error names the `.old-*` paths to recover by hand. The low-level `restore_index` keeps refusing a busy target.
+
+**State store kinds.** `DirectoryStore` copies a directory of JSON files (lock and temporary files skipped). `SQLiteStore` copies a database with SQLite's online backup API, so it is consistent while a writer is active; never copy such a file with `cp`. `FileStore` copies one file. All can be passed to `backup_index(..., stores=[...])` and `restore_index(..., stores=[...])` without an application.
+
+**Consistency hook.** After the files are fetched and verified, and before anything is replaced, each store's `verify_restored(index_dir, store_dir, manifest)` runs against the restored index (or the `check=` callable given to the store). The default does nothing; an exception refuses the whole restore and nothing is touched. EPIC 24's `enrichment.sqlite` (vector side store, outbox, resume state) will plug in as a `SQLiteStore` captured in the same backup, with a hook checking that no vector refers to a generation missing from the restored index.
+
+**Secrets.** The archived `app/config.json` has every inline secret masked (`***`, also credentials inside URLs); `env:` and `keyring:` references are kept as references. The signing key is never archived.
+
+**Manifest format.** Format 2 adds the `stores` and `config` sections. Format 1 backups stay readable and restorable.
+
+## Retention
+
+```python
+from whoosh_modern.backup import apply_retention, list_backups
+
+for m in list_backups(dest):          # oldest first
+    print(m.backup_id, m.created_at)
+deleted = apply_retention(dest, keep_last=3, keep_daily=7, keep_weekly=4)  # ids deleted
+```
+
+A backup is kept if it is among the `keep_last` newest, the newest of one of the `keep_daily` most recent days, or the newest of one of the `keep_weekly` most recent ISO weeks (UTC, from `created_at`). At least one rule is required. Deleting a backup removes its manifest first, then a mark-and-sweep garbage collection (`collect_garbage`) deletes the objects no remaining manifest references, under the destination lock.
+
+A running backup writes its objects before its manifest, so for a while they are unreferenced. The sweep therefore only deletes objects older than `grace` seconds (one hour by default). Never run a backup longer than `grace` while a retention runs, or raise `grace`.
+
 ## Destinations
 
-A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stores files under a directory; remote adapters are planned.
+A destination implements the streaming `BackupDestination` protocol (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stores files under a directory.
+
+### S3
+
+`S3Destination(bucket, prefix="", client=None, **client_kwargs)` stores the archives in an S3 or S3-compatible bucket (`pip install whoosh-ng[s3]`; `boto3` is imported only when no `client` is given). A `backup.destination` of the form `s3://bucket/prefix` builds one, with credentials taken from the usual boto3 chain (environment, profile, role): they are never written to a manifest.
+
+```python
+from whoosh_modern.backup import S3Destination, backup_index
+
+dest = S3Destination("my-bucket", "backups/prod", endpoint_url="http://minio:9000")
+backup_index(ix, dest)
+```
+
+Writes are spooled to a temporary file and uploaded (multipart) only when the block succeeds, so a failed backup leaves no object and no manifest. Objects are content-addressed: an incremental backup uploads only new files. `lock()` is a best-effort `.lock` object created with a conditional put (`IfNoneMatch="*"`), considered stale after 60 s and not renewed; it needs a store supporting conditional writes (AWS S3, recent MinIO).
+
+## Command line
+
+`whoosh-ng-backup` (standard library only) wraps the functions above. `<dest>` is a directory or an `s3://bucket/prefix` URI.
+
+```bash
+whoosh-ng-backup create indexdir /backups
+whoosh-ng-backup list /backups
+whoosh-ng-backup verify <backup_id> /backups
+whoosh-ng-backup restore <backup_id> /backups indexdir-restored
+whoosh-ng-backup prune /backups --keep-last 7 --keep-daily 30 --keep-weekly 8
+```
+
+To sign and check archives, name an environment variable with `--hmac-key-env VAR` (before the subcommand). The key is never accepted as a literal on the command line. Exit codes: 0 success, 1 backup error (`BackupError`, missing variable), 2 usage error (including `prune` without any `--keep-*`).
+
+## Admin routes
+
+`create_admin_app(index, auth=..., backup_config=config.backup)` adds:
+
+| Route | Action |
+|---|---|
+| `POST /admin/backups` | Back up the index (and the `backup.include` stores) |
+| `GET /admin/backups` | List the complete backups |
+| `POST /admin/backups/verify` | Verify the most recent backup |
+
+Authentication is mandatory: without `auth`, these routes answer HTTP 403 even though the rest of the admin app stays open (and without `backup_config` they do not exist). The destination, the HMAC key and the lock settings come only from the `backup:` block, never from the request, so HTTP cannot read or write an arbitrary path. There is deliberately no restore route: a restore closes and reopens the index under the running app; use `SearchApplication.restore()` or the CLI.
+
+:::warning Restored data stays trusted input
+Never restore an archive you did not make, or whose HMAC you cannot check: the TOC and codecs are pickled. Restoring never enables `allow_legacy_pickle` for the embedding cache; a legacy pickled `.npz` in an archive is not loaded for you.
+:::
+
+## Benchmark
+
+```bash
+python benchmark/bench_backup.py 2000
+```
+
+Prints JSON: full backup, incremental backup after a small commit, snapshot (write-lock) time, verify and restore.
+
+Results (2026-12-22, idle machine, 3 runs, 50,000 small synthetic documents: an `id` and a one-line `body`; snapshots use hard links). Median [min-max], seconds:
+
+| Step | Time |
+|---|---|
+| Full backup | 0.1085 [0.1011-0.1152] |
+| Incremental backup | 0.0492 [0.0423-0.0516] |
+| Snapshot (upper bound of the write-lock hold) | 0.0088 [0.0081-0.0101] |
+| Verify | 0.0291 [0.0278-0.0295] |
+| Restore | 0.0324 [0.0313-0.0357] |
+
+Raw data: `benchmark/results/bench_backup_2026-12-22.json`. Documents this small make the index small; larger documents will take longer.
 
 ## Errors
 
@@ -19280,13 +19586,9 @@ All derive from `BackupError`: `IndexLockedError`, `SnapshotError`, `IntegrityEr
 
 # Performance Benchmarks
 
-How fast is whoosh-NG compared with the original Whoosh 2.7? This page describes a reproducible campaign that runs the same workloads under both engines. Results are pending: they must be measured on an idle machine, and no figure is published here until then.
+How fast is whoosh-NG compared with the original Whoosh 2.7? This page describes a reproducible campaign that runs the same workloads under both engines. Results were measured on an idle machine (see [Results](#results)).
 
 > **Script:** `benchmark/perf_campaign.py` (runner: `benchmark/run_perf_campaign.py`)
-
-:::note
-Results pending: to be measured on an idle machine. Timings taken on a busy machine are not meaningful, so none are listed.
-:::
 
 ## What is measured
 
@@ -19306,6 +19608,38 @@ Each measure has a warm-up, then several timed runs; the report gives the median
 ## Consistency checks
 
 The runner asserts that both engines index the same number of documents and return the same hit counts for every checked query, and lists any mismatch.
+
+## Results
+
+Measured on an idle machine on 2026-12-22: Intel Core i7-1065G7 (8 threads), 15.7 GB RAM, Windows 11, Python 3.12.10. whoosh-NG 7.1.0 (git `4ac79b61d4`) against Whoosh 2.7.4 (PyPI). Sizes 20,000 and 50,000 documents, 5 runs (3 for 50,000), seed 20260101, 10 commits for the batched case. Median with [min-max] in brackets; search rows show the P50 / P95 / P99 medians (min-max in the raw files). The ratio is whoosh-NG / Whoosh 2.7: above 1 favours whoosh-NG for throughput, below 1 for times, latencies and sizes.
+
+| Measure | Unit | whoosh-NG | Whoosh 2.7 | Ratio NG/2.7 |
+|---|---|---|---|---|
+| Indexing 20,000 docs, one commit | docs/s | 1,548 [1,138-1,580] | 932 [794-960] | 1.66 |
+| Indexing 20,000 docs, 10 commits | docs/s | 1,385 [1,237-1,525] | 735 [735-748] | 1.89 |
+| Indexing 50,000 docs, one commit | docs/s | 1,677 [1,522-1,714] | 638 [625-641] | 2.63 |
+| Indexing 50,000 docs, 10 commits | docs/s | 1,570 [1,435-1,599] | 816 [815-838] | 1.92 |
+| Commit time, 20,000 docs, one commit | s | 6.33 [5.56-8.27] | 15.51 [15.24-17.43] | 0.41 |
+| Commit time, 50,000 docs, one commit | s | 13.50 [13.04-15.26] | 50.32 [49.42-51.18] | 0.27 |
+| Optimize time, 20,000 docs, one commit | s | 10.63 [8.15-15.91] | 33.05 [32.77-38.25] | 0.32 |
+| Optimize time, 50,000 docs, one commit | s | 21.47 [19.21-21.73] | 76.95 [76.58-77.20] | 0.28 |
+| Index size, 50,000 docs, after optimize | MB | 30.4 [30.4-30.4] | 55.2 [55.2-55.2] | 0.55 |
+| Search term, P50 / P95 / P99 | ms | 2.39 / 33.61 / 43.56 | 4.49 / 61.65 / 79.15 | 0.53 / 0.55 / 0.55 |
+| Search multi-term, P50 / P95 / P99 | ms | 2.19 / 22.06 / 75.72 | 4.55 / 39.37 / 149.79 | 0.48 / 0.56 / 0.51 |
+| Search phrase, P50 / P95 / P99 | ms | 1.44 / 64.13 / 101.56 | 2.49 / 125.01 / 208.59 | 0.58 / 0.51 / 0.49 |
+| Search prefix, P50 / P95 / P99 | ms | 2.93 / 29.42 / 46.89 | 3.16 / 45.30 / 74.39 | 0.93 / 0.65 / 0.63 |
+| Search wildcard, P50 / P95 / P99 | ms | 4.77 / 57.80 / 67.45 | 5.08 / 176.95 / 226.97 | 0.94 / 0.33 / 0.30 |
+| Search facets, P50 / P95 / P99 | ms | 2.00 / 69.66 / 95.74 | 3.26 / 109.75 / 157.55 | 0.61 / 0.63 / 0.61 |
+| Search sorting, P50 / P95 / P99 | ms | 1.15 / 37.78 / 49.01 | 1.71 / 52.59 / 74.06 | 0.67 / 0.72 / 0.66 |
+| Peak working set, 50,000 docs, one commit | MB | 748.2 | 395.2 | 1.89 |
+
+Where whoosh-NG is worse: indexing 50,000 documents in a single commit peaks at 748 MB of working set against 395 MB for Whoosh 2.7 (x1.89). The cause is the posting pool's size estimate: whoosh-NG counts about 64 bytes of overhead per posting where a posting really takes about 150 (Whoosh 2.7 uses 150), so it flushes sorted runs to disk later than `limitmb` says. This is the price of the speed: counting honestly cut the peak to about 420 MB but indexing dropped from about 2,100 to 1,500 docs/s, so the estimate was left unchanged. The knob is `limitmb`: with `ix.writer(limitmb=128)` the same job peaks at about 440 MB at about 1,500 docs/s, and `limitmb=32` at about 175 MB. Two search medians are close to parity (prefix P50 x0.93, wildcard P50 x0.94).
+
+**Consistency.** Document counts and hit counts are identical in both engines for every query, and the top-10 is identical for all 40 compared term, multi-term and phrase queries.
+
+**whoosh-NG extras** (no Whoosh 2.7 equivalent): `BatchIndexWriter`, 20,000 docs: 2,021 docs/s [1,999-2,047]. Analyzer cache, 20,000 short values: 0.194 s off, 0.024 s on (x8.07, hit rate 0.963). `StemmingAnalyzer`, 5,000 bodies: 0.436 s cache off, 0.437 s on (no gain).
+
+Raw data: [`perf_campaign_compare_2026-12-22.md`](https://github.com/dorel14/whoosh-NG/blob/dev/benchmark/results/perf_campaign_compare_2026-12-22.md) (every figure, including the 10-commit sizes) and the JSON files next to it in `benchmark/results/`.
 
 ## Reproduce
 
@@ -21482,6 +21816,197 @@ output under the `failures` key.
 - [Vector Search](/modern/vector) — Using embeddings for semantic search
 - [Storage Providers](/modern/storage-providers) — Persisting vector indexes
 - [Configuration Engine](/modern/configuration-engine) — Typed configuration surface
+
+
+## DOCUMENT: Enrichment
+
+# Asynchronous Enrichment
+
+> **Module:** `whoosh_modern.enrichment`
+
+> **Preview: core stores only, pipeline in later sprints.** This page covers the
+> job model, the SQLite outbox, the vector side store and the dispatchers. No
+> worker or broker exists yet.
+
+Enrichment (dense or sparse embeddings, classification...) is slow. The goal is
+that a document is searchable as soon as it is indexed, and enriched later by
+workers. Everything here uses the standard library only (`sqlite3`).
+
+## One file: `enrichment.sqlite`
+
+`SqliteEnrichmentStore` (outbox) and `SqliteVectorStore` (vectors) share one
+SQLite file, so a single backup captures both. Use
+`whoosh_modern.backup.SQLiteStore("enrichment", store.path)` to back it up in
+the same snapshot as the index.
+
+```python
+from whoosh_modern.enrichment import (
+    JobIdempotencyKey, SqliteEnrichmentStore, SqliteVectorStore,
+)
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+vectors = SqliteVectorStore("enrichment.sqlite")
+
+key = JobIdempotencyKey("products", "doc-1", generation=1, kind="dense")
+outbox.enqueue(key, content_hash="abc")        # before the index commit
+outbox.reconcile(lambda index, doc: lookup_hash(index, doc))  # after a crash or commit
+
+(task,) = outbox.claim("worker-1", lease_seconds=60)
+vectors.put("products", "doc-1", "dense", 1, "bge-base", [0.1, 0.2])
+outbox.complete(task.job_id, "worker-1")
+```
+
+## Job states
+
+`pending_commit -> ready -> leased -> done`, with `failed` (explicit
+`retry()` back to `ready`), `discarded` and `cancelled`. Any other transition
+raises `IllegalTransitionError`. A lease that expires returns the job to `ready`
+(next `claim`), and the stale worker's `complete()` returns `False`.
+
+## Reconciliation
+
+A `pending_commit` entry is resolved against the index with the `content_hash`
+of the content actually indexed: document absent, the entry is deleted;
+hash equal, `ready`; hash different (update recorded, crash before commit),
+`discarded`. The hash must be stored in the index (stored field) or computable
+from stored fields. Deletes write a tombstone and bump a deletion generation;
+open jobs of the document are cancelled and a worker finishing later cannot
+complete.
+
+## Vector store and incremental refresh
+
+Every put and every delete gets a monotonic `seq`. Deletes are kept as
+tombstones, so a reader holding a watermark calls `iter_changes(since_seq)`
+and receives both changes and deletions. A put with an older generation, or
+with a generation not above a tombstone's, is refused. Dimensions are
+validated per index, kind and model.
+
+After a restore, `find_orphans(generation_exists)` lists vectors that refer to
+a generation missing from the index (use it in the `check` hook of
+`SQLiteStore`).
+
+## Dispatchers
+
+`NoOpDispatcher` accepts nothing. `LocalDispatcher(handler)` runs the handler
+in the caller's task (deterministic, for tests). Both implement the
+`EnrichmentDispatcher` protocol.
+
+## Batch embedding
+
+`EmbeddingProvider.embed_batch(texts)` is additive; the default loops over
+`embed`. For providers that only define `embed`, use
+`whoosh_modern.embeddings.protocol.embed_batch(provider, texts)`.
+
+## Enriching batch writer
+
+`EnrichingBatchWriter` wraps `BatchIndexWriter` (same behaviour, lexical search
+is available right after the commit) and records the outbox intents. No
+embedding is computed in the write path.
+
+```python
+from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+with EnrichingBatchWriter(index, outbox, index_id="products", fields=["body"]) as w:
+    w.add_batch(docs)          # intents written as pending_commit, then documents
+# commit -> reconcile -> ready jobs -> dispatcher (optional) notified
+```
+
+The schema must declare a stored field `enr_hash` (`fields.STORED()`, name
+configurable with `hash_field`): it holds the SHA-256 of the enrichment fields
+(`content_hash`) of the text actually indexed, which is what `reconcile`
+compares. Intents are written in one transaction per batch, before the
+documents; `apply_changes` records only the final state of each id.
+
+- **Commit** (`commit()`/`close()`): reconcile, then notify the dispatcher of the
+  `ready` documents. A dispatcher error is logged, never raised.
+- **Deletes**: tombstone and deletion generation are written after the commit.
+  `delete_by_term`/`delete_by_query` are not offered (they name no ids).
+- **Failure / `cancel()`**: nothing is tombstoned; the intents stay
+  `pending_commit` and the next reconcile drops them (document absent) or
+  discards them (hash differs). Nothing becomes `ready` without a commit.
+  The writer reconciles only the entries of its own `index_id`, so several
+  indexes can share one outbox.
+
+`SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
+lets dataset syncs use it; the default is unchanged.
+
+## Runner and vector refresh
+
+`EnrichmentRunner` turns `ready` jobs into vectors, synchronously and without a broker:
+
+```python
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="products", fields=["body"])
+runner.run_until_idle()          # or run_once(); LocalDispatcher(runner) runs it after each commit
+```
+
+Each round claims a batch by lease, reads the text from the stored fields of the
+index, calls `embed_batch` (a provider with only `embed` is looped over), checks
+the dimensions and writes through `SqliteVectorStore.put`, guarded by the job
+generation, then completes the job.
+
+- **Stale job**: if the stored `enr_hash` differs from the job's `content_hash`
+  the document was updated again; the job becomes `discarded` without writing a vector.
+- **Failure**: an embedding error releases the job as `ready` (the attempt is
+  logged) until `max_attempts`, then it becomes `failed`. A dimension mismatch or
+  a missing document fails at once.
+- **Deletes**: a vector tombstone is written for each deleted document.
+- **Lease**: a crashed worker's lease expires; another runner reclaims the job.
+
+Documents are searchable lexically right after the commit. Vectors reach the
+vector provider through `SearchApplication.refresh_vectors()`:
+
+```python
+app = SearchApplication(..., vector_provider=provider, vector_store=vectors,
+                        enrichment_index_id="products", vector_refresh_interval=30.0)
+app.refresh_vectors()            # incremental, from this instance's watermark (seq)
+app.refresh_vectors(force=True)  # reload everything
+```
+
+It applies change and delete events since the instance's own watermark, so
+several applications can read one store. `vector_refresh_interval` (default
+`None`, off) starts a daemon thread, stopped by `close()`. `build()` and
+`restore()` force a refresh.
+
+## Backup
+
+`enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when
+`vector_store` is set, `app.backup()` captures it in the same snapshot as the
+index (a `backup.include` entry with the same path takes precedence; use
+`enrichment_state_store(path, index_id=..., id_field=...)` for `backup_index`).
+On restore, a check refuses the restore with a clear error when a live vector
+refers to a document missing from the restored index or to a generation the
+outbox never recorded.
+
+`benchmark/enrichment_bench.py` compares lexical only (A), synchronous
+embedding with a fake provider (B), outbox without worker (C) and outbox with a
+saturated worker thread (D). At least 3 runs, median and spread, JSON output.
+
+## Performance baseline
+
+The outbox has a cost on the write path. `benchmark/enrichment_bench.py` measures it (20,000 documents, 3 runs, medians, idle machine, 2026-12-22):
+
+| Scenario | Documents/s |
+|---|---|
+| A. Lexical indexing only (`BatchIndexWriter`) | 11,194 |
+| C. Outbox + lexical indexing, no worker (`EnrichingBatchWriter`) | 7,576 |
+| D. Outbox with a runner polling at the same time | 4,710 |
+
+Writing through the outbox is about 32 % slower than lexical indexing alone. The RFC's preliminary target was 5 %.
+
+This 32 % is a **provisional ENR-1 baseline**, not a met performance goal. It pays for the guarantees the design keeps:
+
+- each job is written durably to SQLite;
+- lexical indexing does not wait for enrichment workers;
+- enrichment stays asynchronous and idempotent, and survives a crash.
+
+Next steps, before any architecture change:
+
+1. Profile the write path: SQLite transactions, outbox writes, disk syncs.
+2. Measure the three cases (indexing only, with outbox, with outbox and workers) over several batch sizes and corpus sizes.
+3. Optimize locally (transactions, batching) without changing the consistency model, and check crash recovery and idempotence after each change.
+
+The architecture changes only if profiling shows the cost is structural.
 
 
 ## DOCUMENT: Evaluation
@@ -44329,6 +44854,193 @@ un champ entier triable (par exemple `default=-1`) n'était pas convertie. Les
 deux cas fonctionnent désormais.
 
 
+## DOCUMENT (FR): App Datasets
+
+# Jeux de données d'application
+
+Un `manifest.yaml` décrit un jeu de données public pour une démo ou un benchmark sans embarquer les données brutes : leur origine, leur licence, les fichiers avec leur sha256, la façon de les échantillonner, et éventuellement des requêtes et des jugements de pertinence. Le chargeur valide le manifeste, télécharge chaque fichier dans un cache en vérifiant son checksum, choisit un échantillon déterministe par palier de taille, l'indexe et produit un rapport de pertinence.
+
+> **Module:** `whoosh_modern.appdata`
+
+Ce n'est pas `whoosh_modern.datasets`, qui stocke des spécifications de mapping enregistrées. Les jeux de données eux-mêmes ont vocation à vivre dans un dépôt séparé ; ce dépôt ne contient que le format et le chargeur.
+
+## Manifeste
+
+```yaml
+name: ecommerce-tiny
+date: 2026-12-21            # date de téléchargement ou d'épinglage
+source:
+  url: https://example.org/project
+  commit: 0123abc           # ou version: épingle les données exactes
+license:
+  name: MIT
+  attribution: "Data by Example Project"
+  redistribution_reviewed: false
+  notes: Vérifié sur les fichiers exacts, pas seulement sur le dépôt.
+files:
+  - {name: products.csv, url: "https://example.org/products.csv", sha256: "<64 hex>"}
+  - {name: queries.tsv,  url: "https://example.org/queries.tsv",  sha256: "<64 hex>"}
+  - {name: qrels.txt,    url: "https://example.org/qrels.txt",    sha256: "<64 hex>"}
+documents: products.csv     # un des fichiers ; json, jsonl, csv ou parquet
+id_field: product_id
+preprocessing: ["lignes sans titre supprimées"]
+sampling:
+  seed: 42
+  tiers: {small: 5000, medium: 100000}
+queries: queries.tsv        # optionnel
+qrels: qrels.txt            # optionnel
+schema: {}                  # indice de mapping libre
+```
+
+Un champ manquant ou invalide lève `ManifestError` avec le chemin du champ. Les noms de fichiers doivent être de simples noms (sans répertoire), les checksums de 64 caractères hexadécimaux, et `documents`, `queries` et `qrels` doivent désigner un fichier listé.
+
+## Utilisation
+
+```python
+from whoosh.filedb.filestore import FileStorage
+from whoosh_modern.appdata import evaluate_dataset, import_dataset, load_manifest
+
+manifest = load_manifest("manifest.yaml")
+import_dataset(manifest, "small", "cache/", lambda schema: FileStorage("ix").create_index(schema))
+report = evaluate_dataset(manifest, "cache/", my_search_function)  # liste d'ids par texte de requête
+```
+
+- `fetch_file(entry, cache_dir)` accepte les URL `https://`, `file://` ou des chemins locaux, vérifie le sha256 et lève `ChecksumError` en cas d'écart (le téléchargement est écarté). Les fichiers téléchargés sont seulement hachés et lus comme des données, jamais exécutés.
+- `sample_documents(docs, id_field, size, seed)` garde les documents dont `sha256("seed:id")` est le plus petit. Le résultat ne dépend ni de l'ordre d'entrée, ni de la plateforme, ni de la version de Python, et un petit palier est inclus dans un plus grand.
+- `import_dataset` utilise les sources JSON/JSONL, CSV et Parquet existantes et stocke le champ id comme `ID` unique stocké.
+- Les requêtes sont des lignes `query_id<TAB>texte` ; les qrels suivent le format TREC ou BEIR lu par `whoosh_modern.evaluation.load_qrels`.
+
+## Liste de contrôle des licences
+
+- Ne jamais versionner de données brutes tierces : versionnez des manifestes et des scripts de téléchargement avec checksums.
+- Vérifier la licence des fichiers exacts téléchargés, pas seulement celle du dépôt.
+- Noter l'attribution à afficher et si la redistribution a été examinée.
+- Épingler un commit ou une version et noter la date de téléchargement.
+
+
+## DOCUMENT (FR): App Templates
+
+# Modèles d'application
+
+Un modèle est une `SearchApplication` préconfigurée pour un métier. Il en existe trois : `EcommerceSearchApplication` recherche dans un catalogue de produits, `DocumentationSearchApplication` dans une documentation technique, `LogSearchApplication` dans des logs.
+
+> **Module:** `whoosh_modern.apps`
+
+```python
+from whoosh_modern.apps import TEMPLATES, EcommerceSearchApplication
+from whoosh_modern.apps.ecommerce import FACETS
+
+app = EcommerceSearchApplication(
+    source=source,                       # toute DataSource aux colonnes de type WANDS
+    storage=storage,
+    synonyms={"sofa": ["couch"]},        # à sens unique, mots simples
+).build()
+
+hits = app.search("sofa", group="or")
+facets = app.faceted_search("sofa", facets=FACETS).facets
+titles = app.suggest("oak")              # autocomplétion sur les titres
+```
+
+`TEMPLATES` associe un nom de modèle à sa classe (`"ecommerce"`, `"documentation"`, `"logs"`).
+
+## Ce que le modèle définit
+
+| Champ | Type | Rôle |
+|---|---|---|
+| `product_id` | `ID`, stocké, unique | identifiant du document |
+| `product_name` | `TEXT`, stocké, `field_boost=3.0` | titre, pèse trois fois un terme de la description |
+| `product_description`, `product_features` | `TEXT` | texte recherché |
+| `product_class`, `category_hierarchy` | `ID`, stocké | facettes (`FACETS`) |
+| `rating_count`, `average_rating`, `review_count` | `NUMERIC`, stocké, triable | tri et intervalles |
+
+Passez `fields={...}` pour ajouter ou remplacer des types (prix, marque...). Passez `vector_provider` (voir [Recherche hybride](hybrid-search.md)) pour utiliser `hybrid_search`. Les cellules vides d'une colonne numérique sont refusées par le champ : retirez-les avant l'indexation (produits non notés).
+
+## Référence Wayfair WANDS
+
+Le dépôt contient le manifeste WANDS et un script, pas les données : `examples/datasets/wands/` (`manifest.yaml` fige le commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, avec le sha256 de chaque fichier ; les trois fichiers sont séparés par des tabulations, avec un en-tête).
+
+```bash
+python examples/datasets/wands/run_wands.py --cache wands-cache --tier full
+```
+
+Le script télécharge les fichiers, vérifie leur checksum, indexe le palier, exécute les requêtes et affiche nDCG@10, MRR@10 et Recall@100 avec [`whoosh_modern.evaluation`](evaluation.md). Les étiquettes deviennent des grades : Exact = 2, Partial = 1, Irrelevant = 0.
+
+**Référence de départ, pas un benchmark.** BM25F par défaut, sans réglage, groupe OR, sans synonymes. Exécuté le 2026-12-22 sur la branche `feat/app-ecom` (issue de `dev` à `a15229ca`), Windows 11, Intel Core i7-1065G7 (4 cœurs), 16 Go de RAM, Python 3.12, machine au repos :
+
+| Palier | Documents | Requêtes | nDCG@10 | MRR@10 | Recall@100 |
+|---|---|---|---|---|---|
+| `full` | 42 994 | 479 | 0.6506 | 0.8512 | 0.3576 |
+
+Une des 480 requêtes n'a aucun produit pertinent et est ignorée. Le Recall@100 est bas parce que de nombreuses requêtes ont des centaines de produits pertinents.
+
+## Recherche dans une documentation
+
+`DocumentationSearchApplication` (`"documentation"`) vise la documentation technique. Champs : `id` (unique), `title` (`field_boost=3.0`), `headings` (`2.0`), `body`, et `section`, `product`, `version`, `language` comme facettes (`FACETS`) ; `url` est stocké.
+
+```python
+from whoosh_modern.apps import DocumentationSearchApplication
+from whoosh_modern.apps.documentation import FACETS
+
+app = DocumentationSearchApplication(source=source, storage=storage).build()
+app.search("getElementById")             # trouve aussi "element by id"
+app.faceted_search("map", facets=FACETS, filters={"version": "2.0"})
+```
+
+Les champs texte utilisent `CODE_ANALYZER` (un `FancyAnalyzer` avec fusion des mots) : `getElementById` est indexé en `get element by id getelementbyid`, `my_var` en `my var myvar` et `Array.prototype.map` en `array prototype map`. La requête passe par le même analyseur : un identifiant correspond par ses parties ou en entier.
+
+### Référence MDN
+
+`examples/datasets/mdn/` contient un manifeste, un README et `fetch_mdn.py`, pas le contenu. Le script fait un clone git superficiel et partiel de [mdn/content](https://github.com/mdn/content) figé au commit `c67af599f32b9df8bb049572d2b7e58736e15a5f` (la référence JavaScript, 1 311 pages, environ 13 Mo), vérifie l'identifiant d'arbre git, indexe les pages et exécute 36 recherches d'élément connu (requête, page qui la documente) écrites par nous dans `queries/known_items.tsv`. MDN n'a pas de jugements de pertinence : seuls MRR@10 et success@1 sont donnés.
+
+```bash
+python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
+```
+
+**Référence de départ, pas un benchmark.** BM25F par défaut, groupe OR, sans réglage. Exécuté le 2026-12-22 sur la branche `feat/app-doc` (issue de `dev` à `67c7775b`), Windows 11, Intel Core i7-1065G7 (4 cœurs), 16 Go de RAM, Python 3.12, machine au repos :
+
+| Pages | Requêtes | MRR@10 | success@1 |
+|---|---|---|---|
+| 1 311 | 36 | 0.8829 | 0.8333 |
+
+## Recherche de logs
+
+`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
+
+```python
+from datetime import datetime
+from whoosh_modern.apps import LogSearchApplication
+from whoosh_modern.apps.logs import FACETS, date_range
+
+app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
+app.search("198.51.100.23")
+app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12, 10), None))
+```
+
+**Analyseurs.** Un `LogFormat` est une regex à groupes nommés (`timestamp` obligatoire ; `level`, `host`, `component`, `message`... facultatifs) et un format `strptime`. `FORMATS` contient `"apache"` (journal d'erreurs Apache) et `"openssh"` (syslog ; la ligne n'a pas de niveau : échecs, utilisateurs invalides et refus sont `warning`, le reste `info`). Un format dont l'horodatage n'a pas d'année prend `year=`. Passez votre propre `LogFormat` à `from_lines` pour un autre format.
+
+**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+
+### Référence LogHub (données de recherche et d'enseignement)
+
+> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à <https://github.com/logpai/loghub> et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
+
+Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
+
+```bash
+python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```
+
+**Référence, pas un benchmark.** Mesure du 2026-12-22 sur la branche `feat/app-log` (depuis `dev` à `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 coeurs), 16 Go de RAM, Python 3.12 (machine en usage léger : les latences sont indicatives) : 20 requêtes sur 2 x 2 000 lignes, précision 1,000 et rappel 1,000 sur les 20 (avant les morceaux de `key=value`, `rhost=<IP>` n'était pas trouvé par son IP : rappel 0,80 sur deux requêtes d'IP). Latence de 0,6 à 31 ms (médiane environ 6 ms), toutes les réponses renvoyées.
+
+## Attribution
+
+Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
+
+Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
+
+Données LogHub : [LogHub](https://github.com/logpai/loghub), pour la recherche ou l'enseignement selon ses propres conditions (voir plus haut). Citez Zhu et al., « Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics », ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+
+
 ## DOCUMENT (FR): Auto Indexing
 
 > **Note de traduction** : Cette page n'est pas encore traduite en français.
@@ -44740,7 +45452,7 @@ print(manifest.backup_id, manifest.generation, len(manifest.files))
 
 Comment l'instantané reste cohérent pendant que des écrivains valident : le verrou d'écriture de l'index est tenu quelques millisecondes, la dernière génération de TOC et les fichiers exacts qu'elle référence sont liés (liens physiques) dans un répertoire de travail caché, puis le verrou est relâché. Les fichiers sont hachés et envoyés depuis ces liens, qui survivent au nettoyage de Whoosh après commit. Les lecteurs ne sont jamais bloqués. Si les liens physiques sont impossibles (FAT, partage réseau, autre volume), les fichiers sont copiés verrou tenu, donc les écrivains attendent plus longtemps. Si un écrivain garde le verrou au-delà de `lock_timeout` (30 s par défaut), `IndexLockedError` est levée.
 
-L'archive est `<backup_id>/index/<fichiers>`, puis `manifest.sig` (si signée), puis `manifest.json` en dernier : une sauvegarde sans manifeste est partielle et ne peut jamais être restaurée.
+Les fichiers sont stockés comme objets adressés par leur contenu, `objects/<2 hex>/<sha256>`, partagés entre sauvegardes. Viennent ensuite `<backup_id>/manifest.sig` (si signée) et `<backup_id>/manifest.json` en dernier : une sauvegarde sans manifeste est partielle et ne peut jamais être restaurée. Le manifeste (format 3) liste tous les fichiers de la sauvegarde, donc chaque sauvegarde est complète, mais un objet déjà présent dans la destination n'est pas renvoyé : une deuxième sauvegarde n'écrit que les nouveaux segments, le TOC et les fichiers d'état modifiés. Les formats 1 et 2 (un répertoire par sauvegarde) restent lisibles, vérifiables et restaurables.
 
 ## Vérifier et restaurer
 
@@ -44758,9 +45470,128 @@ Règles pour le répertoire cible :
 - Il ne doit pas exister, être vide, ou contenir l'index à remplacer ; tout autre répertoire est refusé.
 - Il est remplacé en entier. Fermez d'abord tous les lecteurs et écrivains. Un index verrouillé, ou (sous Windows) des fichiers ouverts, lève `TargetBusyError` et laisse la cible intacte.
 
+## Sauvegarde de l'application
+
+`SearchApplication.backup()` sauvegarde l'index **et** l'état applicatif sous un seul identifiant. L'index est figé d'abord, puis chaque magasin d'état, puis la configuration : un point de reprise peut donc être en avance sur l'index mais jamais en retard, et rejouer quelques lignes est idempotent (upsert).
+
+```yaml
+backup:
+  destination: /var/backups/whoosh
+  include:
+    - {name: checkpoints, path: state/checkpoints}       # FileCheckpointStore
+    - {name: datasets,    path: state/datasets}          # FileDatasetStore
+    - {name: jobs,        path: state/jobs}              # FileJobStore
+    - {name: enrichment,  path: state/enrichment.sqlite, kind: sqlite}
+  include_embedding_cache: false      # true exige embedding_cache_path
+  embedding_cache_path: cache/emb.npz
+  hmac_key: env:WHOOSH_BACKUP_KEY     # référence env: / keyring: uniquement
+  lock_timeout: 30
+  staging_max_age: 3600
+```
+
+| Clé | Rôle |
+|---|---|
+| `destination` | Répertoire local qui reçoit les sauvegardes. |
+| `include` | Magasins d'état : `name`, `path`, `kind` (`directory` par défaut, `sqlite`, `file`). |
+| `include_embedding_cache` | Archive le cache d'embeddings. Désactivé par défaut (recalculable). |
+| `hmac_key` | `env:VAR` ou `keyring:service/user`. Une clé en clair est refusée. |
+| `staging_max_age` | Les répertoires `.bkp-staging-*` laissés par un snapshot interrompu, plus vieux que cette durée (secondes), sont supprimés au début d'une sauvegarde. |
+
+```python
+manifest = app.backup()                      # utilise le bloc backup:
+app.restore(manifest.backup_id)              # ou None pour la dernière
+```
+
+`restore()` ferme les searchers ouverts (sous Windows, les fichiers ouverts bloquent l'échange), restaure dans un répertoire temporaire, vérifie tout, échange, puis rouvre l'index et recharge le fournisseur de vecteurs. Si la restauration est refusée, l'ancien index est rouvert intact. La restauration est tout ou rien sur l'index et les magasins : chaque version précédente est gardée en `.old-*` jusqu'à ce que tous les échanges aient réussi ; si l'un échoue, tout ce qui a été échangé est remis en place et `RestoreError` est levée. Si le retour arrière échoue aussi, rien n'est supprimé et l'erreur nomme les chemins `.old-*` à récupérer à la main. `restore_index`, de bas niveau, continue de refuser une cible occupée.
+
+**Types de magasins.** `DirectoryStore` copie un répertoire de fichiers JSON (verrous et fichiers temporaires ignorés). `SQLiteStore` copie une base avec l'API de sauvegarde en ligne de SQLite : la copie est cohérente même si un writer est actif ; ne copiez jamais un tel fichier avec `cp`. `FileStore` copie un fichier. Tous se passent à `backup_index(..., stores=[...])` et `restore_index(..., stores=[...])` sans application.
+
+**Hook de cohérence.** Une fois les fichiers récupérés et vérifiés, et avant tout remplacement, `verify_restored(index_dir, store_dir, manifest)` de chaque magasin s'exécute contre l'index restauré (ou le `check=` fourni au magasin). Par défaut il ne fait rien ; une exception refuse toute la restauration sans rien toucher. Le `enrichment.sqlite` de l'EPIC 24 (magasin latéral des vecteurs, outbox, états de reprise) s'y branchera comme un `SQLiteStore` capturé dans la même sauvegarde, avec un hook vérifiant qu'aucun vecteur ne renvoie à une génération absente de l'index restauré.
+
+**Secrets.** Le `app/config.json` archivé masque tout secret en clair (`***`, y compris les identifiants dans les URL) ; les références `env:` et `keyring:` restent des références. La clé de signature n'est jamais archivée.
+
+**Format du manifeste.** Le format 2 ajoute les sections `stores` et `config`. Les sauvegardes au format 1 restent lisibles et restaurables.
+
+## Rétention
+
+```python
+from whoosh_modern.backup import apply_retention, list_backups
+
+for m in list_backups(dest):          # de la plus ancienne à la plus récente
+    print(m.backup_id, m.created_at)
+deleted = apply_retention(dest, keep_last=3, keep_daily=7, keep_weekly=4)  # ids supprimés
+```
+
+Une sauvegarde est conservée si elle fait partie des `keep_last` plus récentes, ou si c'est la plus récente de l'un des `keep_daily` derniers jours, ou la plus récente de l'une des `keep_weekly` dernières semaines ISO (UTC, d'après `created_at`). Au moins une règle est obligatoire. Supprimer une sauvegarde retire d'abord son manifeste, puis un ramasse-miettes marque-et-balaie (`collect_garbage`) supprime, sous le verrou de la destination, les objets qu'aucun manifeste restant ne référence.
+
+Une sauvegarde en cours écrit ses objets avant son manifeste : pendant ce temps ils ne sont référencés par personne. Le balayage ne supprime donc que les objets plus vieux que `grace` secondes (une heure par défaut). Ne lancez pas de rétention pendant une sauvegarde plus longue que `grace`, ou augmentez `grace`.
+
 ## Destinations
 
-Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`). `LocalDestination` stocke des fichiers dans un répertoire ; des adaptateurs distants sont prévus.
+Une destination implémente le protocole à flux `BackupDestination` (`open_write`, `open_read`, `exists`, `list`, `delete`, `mtime`, `lock`). `LocalDestination` stocke des fichiers dans un répertoire.
+
+### S3
+
+`S3Destination(bucket, prefix="", client=None, **client_kwargs)` stocke les archives dans un bucket S3 ou compatible S3 (`pip install whoosh-ng[s3]` ; `boto3` n'est importé que si aucun `client` n'est fourni). Un `backup.destination` de la forme `s3://bucket/prefix` en construit une, avec les identifiants de la chaîne boto3 habituelle (environnement, profil, rôle) : ils ne sont jamais écrits dans un manifeste.
+
+```python
+from whoosh_modern.backup import S3Destination, backup_index
+
+dest = S3Destination("my-bucket", "backups/prod", endpoint_url="http://minio:9000")
+backup_index(ix, dest)
+```
+
+Les écritures passent par un fichier temporaire et ne sont envoyées (multipart) que si le bloc réussit : une sauvegarde en échec ne laisse ni objet ni manifeste. Les objets sont adressés par contenu : une sauvegarde incrémentale n'envoie que les nouveaux fichiers. `lock()` est un objet `.lock` au mieux, créé par écriture conditionnelle (`IfNoneMatch="*"`), périmé après 60 s et non renouvelé ; il exige un stockage gérant les écritures conditionnelles (AWS S3, MinIO récent).
+
+## Ligne de commande
+
+`whoosh-ng-backup` (bibliothèque standard uniquement) enveloppe les fonctions ci-dessus. `<dest>` est un répertoire ou une URI `s3://bucket/prefix`.
+
+```bash
+whoosh-ng-backup create indexdir /backups
+whoosh-ng-backup list /backups
+whoosh-ng-backup verify <backup_id> /backups
+whoosh-ng-backup restore <backup_id> /backups indexdir-restored
+whoosh-ng-backup prune /backups --keep-last 7 --keep-daily 30 --keep-weekly 8
+```
+
+Pour signer et vérifier les archives, nommez une variable d'environnement avec `--hmac-key-env VAR` (avant la sous-commande). La clé n'est jamais acceptée en clair sur la ligne de commande. Codes de sortie : 0 succès, 1 erreur de sauvegarde (`BackupError`, variable absente), 2 erreur d'usage (dont `prune` sans aucun `--keep-*`).
+
+## Routes d'administration
+
+`create_admin_app(index, auth=..., backup_config=config.backup)` ajoute :
+
+| Route | Action |
+|---|---|
+| `POST /admin/backups` | Sauvegarde l'index (et les stores de `backup.include`) |
+| `GET /admin/backups` | Liste les sauvegardes complètes |
+| `POST /admin/backups/verify` | Vérifie la sauvegarde la plus récente |
+
+L'authentification est obligatoire : sans `auth`, ces routes répondent HTTP 403 alors que le reste de l'admin reste ouvert (et sans `backup_config` elles n'existent pas). La destination, la clé HMAC et les délais viennent uniquement du bloc `backup:`, jamais de la requête : HTTP ne peut ni lire ni écrire un chemin arbitraire. Il n'y a volontairement pas de route de restauration : restaurer ferme puis rouvre l'index de l'application en marche ; utilisez `SearchApplication.restore()` ou la CLI.
+
+:::warning Les données restaurées restent une entrée de confiance
+Ne restaurez jamais une archive que vous n'avez pas créée, ou dont vous ne pouvez pas vérifier le HMAC : le TOC et les codecs sont picklés. La restauration n'active jamais `allow_legacy_pickle` pour le cache d'embeddings ; un `.npz` picklé hérité contenu dans une archive n'est pas chargé pour vous.
+:::
+
+## Benchmark
+
+```bash
+python benchmark/bench_backup.py 2000
+```
+
+Affiche du JSON : sauvegarde complète, sauvegarde incrémentale après un petit commit, durée du snapshot (verrou d'écriture), vérification et restauration.
+
+Résultats (22/12/2026, machine au repos, 3 passes, 50 000 petits documents synthétiques : un `id` et un `body` d'une ligne ; les snapshots utilisent des liens physiques). Médiane [min-max], en secondes :
+
+| Étape | Durée |
+|---|---|
+| Sauvegarde complète | 0,1085 [0,1011-0,1152] |
+| Sauvegarde incrémentale | 0,0492 [0,0423-0,0516] |
+| Snapshot (borne haute de la tenue du verrou d'écriture) | 0,0088 [0,0081-0,0101] |
+| Vérification | 0,0291 [0,0278-0,0295] |
+| Restauration | 0,0324 [0,0313-0,0357] |
+
+Données brutes : `benchmark/results/bench_backup_2026-12-22.json`. Des documents aussi petits donnent un index petit ; des documents plus gros prendront plus de temps.
 
 ## Erreurs
 
@@ -44771,13 +45602,9 @@ Toutes dérivent de `BackupError` : `IndexLockedError`, `SnapshotError`, `Integr
 
 # Benchmarks de performance
 
-Quelle est la vitesse de whoosh-NG face au Whoosh 2.7 d'origine ? Cette page décrit une campagne reproductible qui exécute les mêmes charges sous les deux moteurs. Les résultats sont en attente : ils doivent être mesurés sur une machine au repos, et aucun chiffre n'est publié ici d'ici là.
+Quelle est la vitesse de whoosh-NG face au Whoosh 2.7 d'origine ? Cette page décrit une campagne reproductible qui exécute les mêmes charges sous les deux moteurs. Les résultats ont été mesurés sur une machine au repos (voir [Résultats](#résultats)).
 
 > **Script :** `benchmark/perf_campaign.py` (lanceur : `benchmark/run_perf_campaign.py`)
-
-:::note
-Résultats en attente : à mesurer sur une machine au repos. Des temps relevés sur une machine occupée n'ont pas de sens, donc aucun n'est listé.
-:::
 
 ## Ce qui est mesuré
 
@@ -44797,6 +45624,38 @@ Chaque mesure a un échauffement puis plusieurs passes chronométrées ; le rapp
 ## Contrôles de cohérence
 
 Le lanceur vérifie que les deux moteurs indexent le même nombre de documents et renvoient les mêmes nombres de résultats pour chaque requête contrôlée, et liste toute divergence.
+
+## Résultats
+
+Mesurés sur une machine au repos le 22/12/2026 : Intel Core i7-1065G7 (8 threads), 15,7 Go de RAM, Windows 11, Python 3.12.10. whoosh-NG 7.1.0 (git `4ac79b61d4`) contre Whoosh 2.7.4 (PyPI). Tailles 20 000 et 50 000 documents, 5 passes (3 pour 50 000), graine 20260101, 10 commits pour le cas par lots. Médiane avec [min-max] entre crochets ; les lignes de recherche donnent les médianes P50 / P95 / P99 (min-max dans les fichiers bruts). Le ratio est whoosh-NG / Whoosh 2.7 : au-dessus de 1 favorise whoosh-NG pour les débits, en dessous pour les temps, latences et tailles.
+
+| Mesure | Unité | whoosh-NG | Whoosh 2.7 | Ratio NG/2.7 |
+|---|---|---|---|---|
+| Indexation 20 000 docs, un commit | docs/s | 1 548 [1 138-1 580] | 932 [794-960] | 1,66 |
+| Indexation 20 000 docs, 10 commits | docs/s | 1 385 [1 237-1 525] | 735 [735-748] | 1,89 |
+| Indexation 50 000 docs, un commit | docs/s | 1 677 [1 522-1 714] | 638 [625-641] | 2,63 |
+| Indexation 50 000 docs, 10 commits | docs/s | 1 570 [1 435-1 599] | 816 [815-838] | 1,92 |
+| Temps de commit, 20 000 docs, un commit | s | 6,33 [5,56-8,27] | 15,51 [15,24-17,43] | 0,41 |
+| Temps de commit, 50 000 docs, un commit | s | 13,50 [13,04-15,26] | 50,32 [49,42-51,18] | 0,27 |
+| Temps d'optimisation, 20 000 docs, un commit | s | 10,63 [8,15-15,91] | 33,05 [32,77-38,25] | 0,32 |
+| Temps d'optimisation, 50 000 docs, un commit | s | 21,47 [19,21-21,73] | 76,95 [76,58-77,20] | 0,28 |
+| Taille de l'index, 50 000 docs, après optimisation | Mo | 30,4 [30,4-30,4] | 55,2 [55,2-55,2] | 0,55 |
+| Recherche terme, P50 / P95 / P99 | ms | 2,39 / 33,61 / 43,56 | 4,49 / 61,65 / 79,15 | 0,53 / 0,55 / 0,55 |
+| Recherche multi-termes, P50 / P95 / P99 | ms | 2,19 / 22,06 / 75,72 | 4,55 / 39,37 / 149,79 | 0,48 / 0,56 / 0,51 |
+| Recherche phrase, P50 / P95 / P99 | ms | 1,44 / 64,13 / 101,56 | 2,49 / 125,01 / 208,59 | 0,58 / 0,51 / 0,49 |
+| Recherche préfixe, P50 / P95 / P99 | ms | 2,93 / 29,42 / 46,89 | 3,16 / 45,30 / 74,39 | 0,93 / 0,65 / 0,63 |
+| Recherche joker, P50 / P95 / P99 | ms | 4,77 / 57,80 / 67,45 | 5,08 / 176,95 / 226,97 | 0,94 / 0,33 / 0,30 |
+| Recherche facettes, P50 / P95 / P99 | ms | 2,00 / 69,66 / 95,74 | 3,26 / 109,75 / 157,55 | 0,61 / 0,63 / 0,61 |
+| Recherche tri, P50 / P95 / P99 | ms | 1,15 / 37,78 / 49,01 | 1,71 / 52,59 / 74,06 | 0,67 / 0,72 / 0,66 |
+| Pic du working set, 50 000 docs, un commit | Mo | 748,2 | 395,2 | 1,89 |
+
+Là où whoosh-NG est moins bon : l'indexation de 50 000 documents en un seul commit atteint un pic de 748 Mo de working set contre 395 Mo pour Whoosh 2.7 (x1,89). La cause est l'estimation de taille du pool de postings : whoosh-NG compte environ 64 octets de surcoût par posting alors qu'un posting en occupe environ 150 (Whoosh 2.7 utilise 150), donc il vide ses runs triés sur disque plus tard que `limitmb` ne l'indique. C'est le prix de la vitesse : un comptage honnête ramenait le pic à environ 420 Mo mais l'indexation passait d'environ 2 100 à 1 500 docs/s, l'estimation n'a donc pas été modifiée. Le levier est `limitmb` : avec `ix.writer(limitmb=128)` le même travail pointe à environ 440 Mo pour environ 1 500 docs/s, et `limitmb=32` à environ 175 Mo. Deux médianes de recherche sont proches de la parité (préfixe P50 x0,93, joker P50 x0,94).
+
+**Cohérence.** Les nombres de documents et de résultats sont identiques dans les deux moteurs pour chaque requête, et le top-10 est identique pour les 40 requêtes comparées de type terme, multi-termes et phrase.
+
+**Extras whoosh-NG** (sans équivalent Whoosh 2.7) : `BatchIndexWriter`, 20 000 docs : 2 021 docs/s [1 999-2 047]. Cache d'analyseur, 20 000 valeurs courtes : 0 194 s sans, 0 024 s avec (x8,07, taux de succès 0 963). `StemmingAnalyzer`, 5 000 corps : 0 436 s sans cache, 0 437 s avec (aucun gain).
+
+Données brutes : [`perf_campaign_compare_2026-12-22.md`](https://github.com/dorel14/whoosh-NG/blob/dev/benchmark/results/perf_campaign_compare_2026-12-22.md) (tous les chiffres, dont les tailles à 10 commits) et les fichiers JSON voisins dans `benchmark/results/`.
 
 ## Reproduire
 
@@ -47015,6 +47874,199 @@ la sortie du benchmark sous la clé `failures`.
 - [Recherche vectorielle](/modern/vector) — Utiliser les embeddings pour la recherche sémantique
 - [Fournisseurs de stockage](/modern/storage-providers) — Persister les index vectoriels
 - [Moteur de configuration](/modern/configuration-engine) — Surface de configuration typée
+
+
+## DOCUMENT (FR): Enrichment
+
+# Enrichissement asynchrone
+
+> **Module :** `whoosh_modern.enrichment`
+
+> **Aperçu : magasins de base uniquement, pipeline dans les sprints suivants.**
+> Cette page couvre le modèle de jobs, l'outbox SQLite, le magasin de vecteurs
+> annexe et les dispatchers. Il n'existe pas encore de worker ni de broker.
+
+L'enrichissement (embeddings denses ou creux, classification...) est lent. Un
+document doit être cherchable dès son indexation, puis enrichi plus tard par
+des workers. Tout est en bibliothèque standard (`sqlite3`).
+
+## Un seul fichier : `enrichment.sqlite`
+
+`SqliteEnrichmentStore` (outbox) et `SqliteVectorStore` (vecteurs) partagent
+un fichier SQLite, donc une seule sauvegarde capture les deux. Utilisez
+`whoosh_modern.backup.SQLiteStore("enrichment", store.path)` pour le
+sauvegarder dans le même snapshot que l'index.
+
+```python
+from whoosh_modern.enrichment import (
+    JobIdempotencyKey, SqliteEnrichmentStore, SqliteVectorStore,
+)
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+vectors = SqliteVectorStore("enrichment.sqlite")
+
+key = JobIdempotencyKey("products", "doc-1", generation=1, kind="dense")
+outbox.enqueue(key, content_hash="abc")        # avant le commit de l'index
+outbox.reconcile(lambda index, doc: lookup_hash(index, doc))  # après crash ou commit
+
+(task,) = outbox.claim("worker-1", lease_seconds=60)
+vectors.put("products", "doc-1", "dense", 1, "bge-base", [0.1, 0.2])
+outbox.complete(task.job_id, "worker-1")
+```
+
+## États d'un job
+
+`pending_commit -> ready -> leased -> done`, avec `failed` (`retry()` explicite
+vers `ready`), `discarded` et `cancelled`. Toute autre transition lève
+`IllegalTransitionError`. Un bail expiré remet le job en `ready` (au prochain
+`claim`), et le `complete()` du worker périmé renvoie `False`.
+
+## Réconciliation
+
+Une entrée `pending_commit` est confrontée à l'index grâce au `content_hash`
+du contenu réellement indexé : document absent, l'entrée est supprimée ; hash
+égal, `ready` ; hash différent (mise à jour enregistrée, crash avant commit),
+`discarded`. Le hash doit être stocké dans l'index (champ stocké) ou
+recalculable depuis les champs stockés. Une suppression écrit une tombstone et
+incrémente une génération de suppression ; les jobs ouverts du document sont
+annulés et un worker qui termine plus tard ne peut pas conclure.
+
+## Magasin de vecteurs et rafraîchissement incrémental
+
+Chaque put et chaque delete reçoit un `seq` monotone. Les suppressions restent
+sous forme de tombstones : un lecteur avec un watermark appelle
+`iter_changes(since_seq)` et reçoit modifications et suppressions. Un put de
+génération plus ancienne, ou non supérieure à celle d'une tombstone, est
+refusé. Les dimensions sont validées par index, type et modèle.
+
+Après une restauration, `find_orphans(generation_exists)` liste les vecteurs
+qui renvoient à une génération absente de l'index (à utiliser dans le hook
+`check` de `SQLiteStore`).
+
+## Dispatchers
+
+`NoOpDispatcher` n'accepte rien. `LocalDispatcher(handler)` exécute le handler
+dans la tâche appelante (déterministe, pour les tests). Les deux respectent le
+protocole `EnrichmentDispatcher`.
+
+## Embedding par lots
+
+`EmbeddingProvider.embed_batch(texts)` est additif ; le défaut boucle sur
+`embed`. Pour les providers qui ne définissent que `embed`, utilisez
+`whoosh_modern.embeddings.protocol.embed_batch(provider, texts)`.
+
+## Writer d'indexation enrichi
+
+`EnrichingBatchWriter` enveloppe `BatchIndexWriter` (même comportement, la
+recherche lexicale est disponible dès le commit) et enregistre les intentions
+de l'outbox. Aucun embedding n'est calculé dans le chemin d'écriture.
+
+```python
+from whoosh_modern.enrichment import EnrichingBatchWriter, SqliteEnrichmentStore
+
+outbox = SqliteEnrichmentStore("enrichment.sqlite")
+with EnrichingBatchWriter(index, outbox, index_id="products", fields=["body"]) as w:
+    w.add_batch(docs)          # intentions pending_commit, puis documents
+# commit -> reconcile -> jobs ready -> dispatcher (optionnel) notifié
+```
+
+Le schéma doit déclarer un champ stocké `enr_hash` (`fields.STORED()`, nom
+réglable avec `hash_field`) : il contient le SHA-256 des champs à enrichir
+(`content_hash`) du texte réellement indexé, que `reconcile` compare. Les
+intentions sont écrites en une transaction par lot, avant les documents ;
+`apply_changes` n'enregistre que l'état final de chaque identifiant.
+
+- **Commit** (`commit()`/`close()`) : réconciliation, puis notification du
+  dispatcher pour les documents `ready`. Une erreur du dispatcher est
+  journalisée, jamais levée.
+- **Suppressions** : tombstone et génération de suppression écrits après le
+  commit. `delete_by_term`/`delete_by_query` ne sont pas proposés (ils ne
+  nomment pas d'identifiants).
+- **Échec / `cancel()`** : rien n'est tombstoné ; les intentions restent
+  `pending_commit` et la prochaine réconciliation les supprime (document absent)
+  ou les écarte (hash différent). Rien ne devient `ready` sans commit.
+  Le writer ne réconcilie que les entrées de son propre `index_id` : plusieurs
+  index peuvent partager une même outbox.
+
+`SyncManager(..., writer_factory=lambda index, id_field: EnrichingBatchWriter(...))`
+permet aux synchronisations de datasets de l'utiliser ; le défaut est inchangé.
+
+## Runner et rafraîchissement des vecteurs
+
+`EnrichmentRunner` transforme les jobs `ready` en vecteurs, de façon synchrone et sans courtier :
+
+```python
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="products", fields=["body"])
+runner.run_until_idle()          # ou run_once() ; LocalDispatcher(runner) le lance après chaque commit
+```
+
+Chaque tour réclame un lot par bail, lit le texte dans les champs stockés de
+l'index, appelle `embed_batch` (un fournisseur qui n'a que `embed` est appelé en
+boucle), vérifie les dimensions et écrit via `SqliteVectorStore.put`, gardé par
+la génération du job, puis termine le job.
+
+- **Job périmé** : si le `enr_hash` stocké diffère du `content_hash` du job, le
+  document a été mis à jour entre-temps ; le job passe `discarded` sans écrire de vecteur.
+- **Échec** : une erreur d'embedding remet le job `ready` (la tentative est
+  journalisée) jusqu'à `max_attempts`, puis il passe `failed`. Une dimension
+  incorrecte ou un document absent échoue immédiatement.
+- **Suppressions** : une pierre tombale de vecteur est écrite pour chaque document supprimé.
+- **Bail** : le bail d'un worker planté expire ; un autre runner reprend le job.
+
+Les documents sont cherchables en lexical dès le commit. Les vecteurs arrivent
+dans le fournisseur de vecteurs par `SearchApplication.refresh_vectors()` :
+
+```python
+app = SearchApplication(..., vector_provider=provider, vector_store=vectors,
+                        enrichment_index_id="products", vector_refresh_interval=30.0)
+app.refresh_vectors()            # incrémental, depuis le watermark (seq) de cette instance
+app.refresh_vectors(force=True)  # recharge tout
+```
+
+Les événements de modification et de suppression sont appliqués depuis le
+watermark propre à l'instance : plusieurs applications peuvent lire un même
+magasin. `vector_refresh_interval` (défaut `None`, désactivé) démarre un thread
+daemon, arrêté par `close()`. `build()` et `restore()` forcent un rafraîchissement.
+
+## Sauvegarde
+
+`enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la
+sauvegarde : quand `vector_store` est défini, `app.backup()` le capture dans le
+même snapshot que l'index (une entrée `backup.include` de même chemin est
+prioritaire ; utilisez `enrichment_state_store(path, index_id=..., id_field=...)`
+avec `backup_index`). À la restauration, un contrôle refuse la restauration avec
+une erreur explicite si un vecteur vivant référence un document absent de
+l'index restauré ou une génération que l'outbox n'a jamais enregistrée.
+
+`benchmark/enrichment_bench.py` compare lexical seul (A), embedding synchrone
+avec un faux fournisseur (B), outbox sans worker (C) et outbox avec un thread
+worker saturé (D). Au moins 3 passages, médiane et dispersion, sortie JSON.
+
+## Performance de référence
+
+L'outbox a un coût sur le chemin d'écriture. `benchmark/enrichment_bench.py` le mesure (20 000 documents, 3 exécutions, médianes, machine au repos, 22/12/2026) :
+
+| Scénario | Documents/s |
+|---|---|
+| A. Indexation lexicale seule (`BatchIndexWriter`) | 11 194 |
+| C. Outbox + indexation lexicale, sans worker (`EnrichingBatchWriter`) | 7 576 |
+| D. Outbox avec un runner qui interroge la file en même temps | 4 710 |
+
+Écrire via l'outbox est environ 32 % plus lent que l'indexation lexicale seule. L'objectif préliminaire de la RFC était de 5 %.
+
+Ces 32 % sont une **baseline provisoire ENR-1**, pas un objectif de performance atteint. Ils paient les garanties que la conception conserve :
+
+- chaque job est écrit de façon durable dans SQLite ;
+- l'indexation lexicale n'attend pas les workers d'enrichissement ;
+- l'enrichissement reste asynchrone, idempotent, et survit à un crash.
+
+Étapes suivantes, avant tout changement d'architecture :
+
+1. Profiler le chemin d'écriture : transactions SQLite, écritures dans l'outbox, synchronisations disque.
+2. Mesurer les trois cas (indexation seule, avec outbox, avec outbox et workers) sur plusieurs tailles de lots et de corpus.
+3. Optimiser localement (transactions, regroupement) sans changer le modèle de cohérence, et vérifier la reprise après crash et l'idempotence après chaque changement.
+
+L'architecture ne change que si le profilage montre que le coût est structurel.
 
 
 ## DOCUMENT (FR): Evaluation

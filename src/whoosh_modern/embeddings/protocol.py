@@ -6,7 +6,7 @@ implements. :class:`AsyncEmbeddingProvider` is its awaitable counterpart, and
 running it in a worker thread, so an event loop is never blocked by a model.
 
 Author: dorel14
-Version: 1.1.0
+Version: 1.2.0
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from concurrent.futures import Executor
 from typing import Any, Protocol, runtime_checkable
 
-__all__ = ["AsyncEmbeddingAdapter", "AsyncEmbeddingProvider", "EmbeddingProvider"]
+__all__ = ["AsyncEmbeddingAdapter", "AsyncEmbeddingProvider", "EmbeddingProvider", "embed_batch"]
 
 
 class EmbeddingProvider(Protocol):
@@ -36,6 +36,29 @@ class EmbeddingProvider(Protocol):
             A sequence of floats representing the embedding vector.
         """
         ...
+
+    def embed_batch(self, texts: Sequence[str]) -> list[Sequence[float]]:
+        """Embed several texts; the default loops over :meth:`embed`.
+
+        Providers with a native batch API override it. Providers that only
+        define ``embed`` and do not subclass this protocol are served by
+        :func:`embed_batch`.
+
+        Args:
+            texts: The texts to embed.
+
+        Returns:
+            One embedding vector per text, in order.
+        """
+        return [self.embed(text) for text in texts]
+
+
+def embed_batch(provider: Any, texts: Sequence[str]) -> list[Sequence[float]]:
+    """Embed ``texts`` with ``provider.embed_batch``, or one ``embed`` call per text."""
+    batch = getattr(provider, "embed_batch", None)
+    if batch is not None:
+        return list(batch(texts))
+    return [provider.embed(text) for text in texts]
 
 
 @runtime_checkable

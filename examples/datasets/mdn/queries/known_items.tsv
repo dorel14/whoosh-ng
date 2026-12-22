@@ -1,0 +1,37 @@
+query	page
+Array.prototype.map	global_objects/array/map
+JSON.parse	global_objects/json/parse
+JSON.stringify	global_objects/json/stringify
+Promise.all	global_objects/promise/all
+Promise.allSettled	global_objects/promise/allsettled
+Object.assign	global_objects/object/assign
+Object.keys	global_objects/object/keys
+Object.freeze	global_objects/object/freeze
+Object.fromEntries	global_objects/object/fromentries
+padStart	global_objects/string/padstart
+String.prototype.replaceAll	global_objects/string/replaceall
+startsWith	global_objects/string/startswith
+Math.max	global_objects/math/max
+Math.random	global_objects/math/random
+Map.prototype.get	global_objects/map/get
+Set.prototype.has	global_objects/set/has
+forEach	global_objects/array/foreach
+Array.prototype.filter	global_objects/array/filter
+array reduce	global_objects/array/reduce
+flatMap	global_objects/array/flatmap
+Array.isArray	global_objects/array/isarray
+Array.from	global_objects/array/from
+Array.prototype.includes	global_objects/array/includes
+Array.prototype.slice	global_objects/array/slice
+Date.now	global_objects/date/now
+toFixed	global_objects/number/tofixed
+parseInt	global_objects/parseint
+WeakMap	global_objects/weakmap
+Symbol.iterator	global_objects/symbol/iterator
+RegExp.prototype.test	global_objects/regexp/test
+async function	statements/async_function
+optional chaining	operators/optional_chaining
+nullish coalescing operator	operators/nullish_coalescing
+BigInt	global_objects/bigint
+globalThis	global_objects/globalthis
+Proxy	global_objects/proxy

@@ -1,0 +1,28 @@
+# MDN Web Docs (mdn/content), JavaScript reference subtree. Not loadable with
+# whoosh_modern.appdata.load_manifest: the data is a git subtree, not a list of files,
+# so fetch_mdn.py reads this file itself. The files entry is the license text, checksummed.
+name: documentation-mdn-javascript
+date: "2026-12-22"
+source:
+  provider: mdn_content
+  url: https://github.com/mdn/content
+  commit: c67af599f32b9df8bb049572d2b7e58736e15a5f
+  subtree: files/en-us/web/javascript/reference
+  # git tree id of the subtree at the commit: the integrity check (git object ids are content hashes).
+  tree: 50d3b9c42ff92cca653395610868585357ed5fb9
+  pages: 1311
+  size: about 13 MB
+files:
+  - name: LICENSE.md
+    url: https://raw.githubusercontent.com/mdn/content/c67af599f32b9df8bb049572d2b7e58736e15a5f/LICENSE.md
+    sha256: 97a45d9a5c27c90ad7f058b20a870f11a24717f0eb4585f141948d25b74c4d89
+license:
+  name: CC-BY-SA-2.5 (prose); CC0 (code examples added on or after 2010-08-20); MIT (earlier examples)
+  attribution: "MDN Web Docs content by Mozilla Contributors, https://developer.mozilla.org/, licensed under CC-BY-SA 2.5 (https://creativecommons.org/licenses/by-sa/2.5/)"
+  redistribution_reviewed: false
+  notes: >
+    LICENSE.md at the pinned commit: all prose content is CC-BY-SA 2.5; code examples and snippets
+    added on or after August 20, 2010 are CC0, earlier ones MIT. Raw pages are never committed here:
+    they are fetched to a local cache. An index built from them is a derivative work, so share it
+    under CC-BY-SA with attribution. Checked 2026-12-22.
+queries: queries/known_items.tsv

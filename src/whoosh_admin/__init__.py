@@ -9,6 +9,7 @@ Version: 3.1.0
 
 from __future__ import annotations
 
+import asyncio
 import warnings
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
@@ -55,6 +56,7 @@ try:
         auth: Callable[..., Any] | None = None,
         allow_write: bool = False,
         synonym_manager: SynonymManager | None = None,
+        backup_config: Any | None = None,
     ) -> FastAPI:
         """Create the Admin UI FastAPI application.
 
@@ -72,6 +74,12 @@ try:
                 (default) they answer HTTP 403.
             synonym_manager: Shared synonym store for the app lifetime. A new
                 empty ``SynonymManager`` is built once if ``None``.
+            backup_config: A ``BackupConfig`` (the ``backup:`` block). When
+                given, ``POST/GET {prefix}/backups`` and ``POST
+                {prefix}/backups/verify`` are added. They answer HTTP 403
+                unless ``auth`` is set, and always use the destination and
+                key of this config, never a value from the request. There is
+                no restore route: restoring closes and reopens the index.
 
         Returns:
             A configured FastAPI application with admin routes registered.
@@ -207,6 +215,89 @@ try:
             synonyms = request.synonyms
             manager.add_synonyms(word, synonyms)
             return {"status": "ok", "word": word, "synonyms": manager.get_synonyms(word)}
+
+        if backup_config is not None:
+
+            def _backup_destination() -> Any:
+                from whoosh_modern.backup.app_state import resolve_destination
+
+                if auth is None:
+                    raise HTTPException(status_code=403, detail="Backup routes require auth")
+                return resolve_destination(None, backup_config)
+
+            def _backup_key() -> bytes | None:
+                from whoosh_modern.backup.app_state import resolve_hmac_key
+
+                return resolve_hmac_key(None, backup_config)
+
+            def _run_backup(call: Callable[[], Any]) -> Any:
+                from whoosh_modern.backup import BackupError
+
+                try:
+                    return call()
+                except BackupError as exc:
+                    raise HTTPException(status_code=500, detail=type(exc).__name__) from exc
+
+            @app.post(f"{prefix}/backups", dependencies=guard)
+            async def backup_create() -> dict[str, Any]:
+                """Back up the index to the configured destination.
+
+                Returns:
+                    The new backup id, generation and file count.
+                """
+                from whoosh_modern.backup import backup_index
+                from whoosh_modern.backup.app_state import build_stores
+
+                dest = _backup_destination()
+                m = await asyncio.to_thread(
+                    _run_backup,
+                    lambda: backup_index(
+                        index,
+                        dest,
+                        hmac_key=_backup_key(),
+                        lock_timeout=backup_config.lock_timeout,
+                        stores=build_stores(backup_config),
+                        staging_max_age=backup_config.staging_max_age,
+                    ),
+                )
+                return {"backup_id": m.backup_id, "generation": m.generation, "files": len(m.files)}
+
+            @app.get(f"{prefix}/backups", dependencies=guard)
+            async def backup_list() -> dict[str, Any]:
+                """List the complete backups of the configured destination.
+
+                Returns:
+                    Backup ids with creation time and generation.
+                """
+                from whoosh_modern.backup import list_backups
+
+                dest = _backup_destination()
+                found = await asyncio.to_thread(_run_backup, lambda: list_backups(dest))
+                return {
+                    "backups": [
+                        {
+                            "backup_id": m.backup_id,
+                            "created_at": m.created_at,
+                            "generation": m.generation,
+                        }
+                        for m in found
+                    ]
+                }
+
+            @app.post(f"{prefix}/backups/verify", dependencies=guard)
+            async def backup_verify() -> dict[str, Any]:
+                """Verify the most recent backup (sizes, SHA-256, HMAC).
+
+                Returns:
+                    The verified backup id.
+                """
+                from whoosh_modern.backup import verify_backup
+
+                dest = _backup_destination()
+                m = await asyncio.to_thread(
+                    _run_backup, lambda: verify_backup(dest, None, hmac_key=_backup_key())
+                )
+                return {"status": "ok", "backup_id": m.backup_id}
 
         return app
 

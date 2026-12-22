@@ -17,10 +17,29 @@ from typing import Any
 
 from whoosh_modern.backup.errors import ManifestError, SignatureError
 
-__all__ = ["FORMAT_VERSION", "BackupManifest", "ManifestFile", "sign", "verify_signature"]
+__all__ = [
+    "FORMAT_VERSION",
+    "SUPPORTED_FORMATS",
+    "BackupManifest",
+    "ManifestFile",
+    "StoreEntry",
+    "object_key",
+    "sign",
+    "verify_signature",
+]
 
-FORMAT_VERSION = 1
-"""Manifest format understood by this release."""
+FORMAT_VERSION = 3
+"""Manifest format written by this release (2 adds ``stores`` and ``config``;
+3 stores every file as a content-addressed object shared between backups)."""
+
+SUPPORTED_FORMATS = (1, 2, 3)
+"""Manifest formats this release can read (format 1 has no application state;
+formats 1 and 2 keep their files under ``<backup_id>/<path>``)."""
+
+
+def object_key(sha256: str) -> str:
+    """Return the destination key of the object holding content ``sha256``."""
+    return f"objects/{sha256[:2]}/{sha256}"
 
 
 @dataclass(frozen=True)
@@ -39,6 +58,21 @@ class ManifestFile:
 
 
 @dataclass(frozen=True)
+class StoreEntry:
+    """One state store captured in a backup.
+
+    Attributes:
+        name: Store name (unique inside the backup).
+        kind: ``"directory"``, ``"sqlite"`` or ``"file"``.
+        files: Archived paths, each ``stores/<name>/<relative path>``.
+    """
+
+    name: str
+    kind: str
+    files: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class BackupManifest:
     """Description of one backup.
 
@@ -51,8 +85,11 @@ class BackupManifest:
         toc_version: Whoosh version recorded in that TOC.
         schema_fingerprint: ``schema_fingerprint`` of the index schema.
         files: Archived files.
-        kind: ``"full"`` (incremental backups arrive with BKP-3).
+        kind: ``"full"``: every file is listed, shared objects are not re-uploaded.
         signed: Whether a ``manifest.sig`` accompanies the manifest.
+        stores: Application state stores captured with the index (format 2).
+        config_path: Archived secret-free configuration, if any (format 2).
+        format: Format version read from the document.
     """
 
     backup_id: str
@@ -65,6 +102,13 @@ class BackupManifest:
     files: tuple[ManifestFile, ...] = field(default_factory=tuple)
     kind: str = "full"
     signed: bool = False
+    stores: tuple[StoreEntry, ...] = field(default_factory=tuple)
+    config_path: str | None = None
+    format: int = FORMAT_VERSION
+
+    def key_of(self, f: ManifestFile) -> str:
+        """Return the destination key of one archived file (old or new layout)."""
+        return object_key(f.sha256) if self.format >= 3 else f"{self.backup_id}/{f.path}"
 
     def to_bytes(self) -> bytes:
         """Serialise to canonical JSON (sorted keys, UTF-8)."""
@@ -82,6 +126,10 @@ class BackupManifest:
                 "schema_fingerprint": self.schema_fingerprint,
             },
             "files": [{"path": f.path, "size": f.size, "sha256": f.sha256} for f in self.files],
+            "stores": [
+                {"name": st.name, "kind": st.kind, "files": list(st.files)} for st in self.stores
+            ],
+            "config": self.config_path,
             "signature": "hmac-sha256" if self.signed else None,
         }
         return json.dumps(doc, sort_keys=True, separators=(",", ":")).encode("utf-8")
@@ -95,7 +143,7 @@ class BackupManifest:
         """
         try:
             doc = json.loads(data.decode("utf-8"))
-            if doc["format"] != FORMAT_VERSION:
+            if doc["format"] not in SUPPORTED_FORMATS:
                 raise ManifestError(f"Unsupported backup format {doc['format']!r}")
             idx = doc["index"]
             files = tuple(
@@ -112,6 +160,12 @@ class BackupManifest:
                 files=files,
                 kind=str(doc.get("kind", "full")),
                 signed=doc.get("signature") is not None,
+                stores=tuple(
+                    StoreEntry(str(st["name"]), str(st["kind"]), tuple(map(str, st["files"])))
+                    for st in doc.get("stores", [])
+                ),
+                config_path=doc.get("config"),
+                format=int(doc["format"]),
             )
         except ManifestError:
             raise
