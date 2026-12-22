@@ -952,7 +952,7 @@ class Searcher:
                 text = token.text
                 # Numeric/date/boolean values are not words: nothing to spell
                 fieldobj = self.schema[token.fieldname] if token.fieldname in self.schema else None  # noqa: SIM401
-                if isinstance(fieldobj, (NUMERIC, BOOLEAN)):
+                if isinstance(fieldobj, NUMERIC | BOOLEAN):
                     continue
                 if aname in correctors and (aname, text) not in reader:
                     # Note that we use the original, not aliases fieldname here
