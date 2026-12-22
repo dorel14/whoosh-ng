@@ -76,18 +76,21 @@ class MemPerDocWriter(base.PerDocWriterWithColumns):
         self._storage = storage
         self._segment = segment
         self.is_closed = False
-        self._colwriters = {}
+        self._colvalues = {}
         self._doccount = 0
 
     def _has_column(self, fieldname):
-        return fieldname in self._colwriters
+        return fieldname in self._colvalues
 
     def _create_column(self, fieldname, column):
-        colfile = self._storage.create_file(f"{fieldname}.c")
-        self._colwriters[fieldname] = (colfile, column.writer(colfile))
+        # Values live on the persistent segment: BufferedWriter opens a new
+        # per-doc writer per add_document(), so a per-writer column file would
+        # be truncated each time and lose earlier documents' values.
+        self._segment._colobjs[fieldname] = column
+        self._colvalues[fieldname] = self._segment._colvalues.setdefault(fieldname, {})
 
     def _get_column(self, fieldname):
-        return self._colwriters[fieldname][1]
+        return _ColumnRecorder(self._colvalues[fieldname])
 
     def start_doc(self, docnum):
         self._doccount += 1
@@ -113,12 +116,26 @@ class MemPerDocWriter(base.PerDocWriterWithColumns):
             self._segment._vectors[docnum] = self._vectors
 
     def close(self):
-        colwriters = self._colwriters
-        for fieldname in colwriters:
-            colfile, colwriter = colwriters[fieldname]
-            colwriter.finish(self._doccount)
+        # Rewrite each touched column file densely for the whole segment.
+        seg = self._segment
+        for fieldname in self._colvalues:
+            values = seg._colvalues[fieldname]
+            doccount = max(seg.doc_count_all(), max(values, default=-1) + 1)
+            colfile = self._storage.create_file(f"{fieldname}.c")
+            colwriter = seg._colobjs[fieldname].writer(colfile)
+            for docnum in sorted(values):
+                colwriter.add(docnum, values[docnum])
+            colwriter.finish(doccount)
             colfile.close()
         self.is_closed = True
+
+
+class _ColumnRecorder:
+    def __init__(self, values):
+        self._values = values
+
+    def add(self, docnum, value):
+        self._values[docnum] = value
 
 
 class MemPerDocReader(base.PerDocumentReader):
@@ -294,6 +311,8 @@ class MemSegment(base.Segment):
         self._vectors = {}
         self._invindex = {}
         self._terminfos = {}
+        self._colvalues = {}
+        self._colobjs = {}
         self._lock = Lock()
 
     def codec(self):
