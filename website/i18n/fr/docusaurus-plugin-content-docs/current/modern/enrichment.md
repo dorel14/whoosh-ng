@@ -240,6 +240,46 @@ Le DAG (extra `enrichment-flow`) est : `load` (bail d'un lot par type), puis `de
 
 Les pipelines sont enregistrés par nom et version (`register_pipeline`, `build_pipeline`). La version figure dans les noms de tâches (`whoosh_ng.enrichment.dag.<nom>.v<version>.<étape>`) et dans `status` ; enregistrez une nouvelle version plutôt que de modifier une existante.
 
+## Profils par source (ENR-6)
+
+Un `EnrichmentProfile` déclare, pour une source, les types enrichis, le modèle, les champs et la taille de lot. `nom@version` est écrit dans la colonne `profile_version` de l'outbox et l'identifiant de modèle de chaque type dans `model_revision` : les jobs en file restent reproductibles. Les profils se chargent depuis la section `enrichment:` de la configuration, indexés par nom de source (`WhooshNGConfig.enrichment`) ; la section est validée mais `ConfigEngine.build()` ne la câble pas, on passe le profil au writer ou à la synchronisation soi-même. Les clés inconnues, `fields` vide, `batch_size < 1` et un `name` contenant `@` sont rejetés. `fields` est partagé par tous les types (un seul hash de contenu par document).
+
+```yaml
+enrichment:
+  shop:                       # e-commerce : dense + sparse
+    version: 1
+    fields: [title, description]
+    dense:  {model: multilingual-e5-small, batch_size: 32}
+    sparse: {model: splade-v3-distil}
+  docs:                       # documentation : dense + sparse, lots plus grands
+    version: 1
+    fields: [title, body]
+    dense:  {model: bge-m3, batch_size: 64}
+    sparse: {model: bge-m3-sparse, batch_size: 64}
+  logs:                       # logs : sélectif, dense seul
+    version: 1
+    fields: [message]
+    dense:  {model: multilingual-e5-small}
+```
+
+Ce sont des exemples, pas des valeurs par défaut : sans section `enrichment:`, rien n'est enrichi.
+
+```python
+from whoosh_modern.config.models import WhooshNGConfig
+from whoosh_modern.enrichment import profile_writer_factory, reenrich
+
+profile = WhooshNGConfig.model_validate(cfg).enrichment["shop"]
+
+# Enrichissement incrémental : ajouts, mises à jour et suppressions synchronisés alimentent l'outbox.
+sync = SyncManager(datasets, index, jobs, checkpoints,
+                   writer_factory=profile_writer_factory(outbox, profile, index_id="ix"))
+
+# Après changement d'un modèle ou incrément de `version` : un appel, sans réindexation lexicale.
+reenrich(outbox, "ix", profile, batch=1000)   # renvoie le nombre de jobs créés
+```
+
+`reenrich` appelle `SqliteEnrichmentStore.reprocess` pour chaque type activé (ou seulement `kind=`), `batch` documents à la fois, jusqu'à épuisement. Un document dont le dernier job `DONE` porte un autre modèle ou un autre `profile_version` reçoit un job à la génération suivante : un résultat calculé sous l'ancienne génération est rejeté comme périmé. L'appel est idempotent et reprenable. Limites : seuls les documents `DONE` sont remis en file (un job déjà en file garde son profil), et `EnrichingBatchWriter` accepte aussi `model_revision` sous forme de dictionnaire `{type: révision}`.
+
 ## Fiabilité
 
 **Catégories d'erreurs.** `EnrichmentRunner` classe chaque erreur du fournisseur

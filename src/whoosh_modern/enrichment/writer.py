@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
@@ -62,7 +62,8 @@ class EnrichingBatchWriter:
         kinds: Enrichment kinds to request for each document.
         dispatcher: Notified after commit; none by default.
         hash_field: Stored schema field holding the content hash.
-        model_revision: Part of the idempotency key.
+        model_revision: Part of the idempotency key: one string, or a ``{kind: revision}``
+            mapping (a kind absent from it gets an empty revision).
         profile_version: Part of the idempotency key.
         **batch_kwargs: Forwarded to ``BatchIndexWriter``.
 
@@ -81,7 +82,7 @@ class EnrichingBatchWriter:
         kinds: Iterable[str] = ("dense",),
         dispatcher: EnrichmentDispatcher | None = None,
         hash_field: str = "enr_hash",
-        model_revision: str = "",
+        model_revision: str | Mapping[str, str] = "",
         profile_version: str = "",
         **batch_kwargs: Any,
     ) -> None:
@@ -111,10 +112,12 @@ class EnrichingBatchWriter:
             raise ValueError(f"{missing} document(s) lack the unique field {self._uid!r}")
         digests = [content_hash(d, self._fields) for d in docs]
         ids = [str(d[self._uid]) for d in docs]
-        entries = [(i, k, h) for i, h in zip(ids, digests, strict=True) for k in self._kinds]
-        self._jobs += self._store.enqueue_next(
-            self._index_id, entries, self._revision, self._profile
-        )
+        for kind in self._kinds:
+            rev = (
+                self._revision if isinstance(self._revision, str) else self._revision.get(kind, "")
+            )
+            entries = [(i, kind, h) for i, h in zip(ids, digests, strict=True)]
+            self._jobs += self._store.enqueue_next(self._index_id, entries, rev, self._profile)
         for doc_id in ids:
             self._deletes.pop(doc_id, None)
         return [{**d, self._hash_field: h} for d, h in zip(docs, digests, strict=True)]

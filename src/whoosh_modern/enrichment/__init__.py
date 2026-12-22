@@ -5,7 +5,7 @@ enriching batch writer.
 No broker or worker lives here; stdlib only.
 
 Author: dorel14
-Version: 0.2.0
+Version: 0.3.0
 """
 
 from __future__ import annotations
@@ -23,6 +23,12 @@ from whoosh_modern.enrichment.models import (
     JobStatus,
     SparseRecord,
     VectorRecord,
+)
+from whoosh_modern.enrichment.profile import (
+    EnrichmentProfile,
+    KindSettings,
+    profile_writer_factory,
+    reenrich,
 )
 from whoosh_modern.enrichment.protocols import EnrichmentDispatcher, EnrichmentStore, VectorStore
 from whoosh_modern.enrichment.runner import (
@@ -48,11 +54,13 @@ __all__ = [
     "EnrichmentRunner",
     "EnrichmentStore",
     "EnrichmentTask",
+    "EnrichmentProfile",
     "IllegalTransitionError",
     "JobAttempt",
     "JobIdempotencyKey",
     "JobLease",
     "JobStatus",
+    "KindSettings",
     "LocalDispatcher",
     "NoOpDispatcher",
     "PermanentEnrichmentError",
@@ -68,4 +76,6 @@ __all__ = [
     "default_is_retryable",
     "embed_texts",
     "enrichment_state_store",
+    "profile_writer_factory",
+    "reenrich",
 ]

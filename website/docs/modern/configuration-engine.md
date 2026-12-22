@@ -384,6 +384,10 @@ model loads on the first search. It needs `pip install whoosh-ng[libembedding]`
 and raises an `ImportError` naming that extra otherwise. Unknown keys and bad
 values raise a validation error. See [Reranking](./reranking.md).
 
+## Enrichment block
+
+The `enrichment:` section holds per-source enrichment profiles (`EnrichmentProfile`). It is validated by `WhooshNGConfig` but not wired by `build()`. See [Asynchronous Enrichment](./enrichment.md#profiles-per-source-enr-6).
+
 ## Module reference
 
 | Module | Purpose |

@@ -387,6 +387,10 @@ se charge à la première recherche. Il demande `pip install whoosh-ng[libembedd
 et lève sinon une `ImportError` qui nomme cet extra. Une clé inconnue ou une
 valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md).
 
+## Bloc enrichment
+
+La section `enrichment:` contient les profils d'enrichissement par source (`EnrichmentProfile`). Elle est validée par `WhooshNGConfig` mais pas câblée par `build()`. Voir [Enrichissement asynchrone](./enrichment.md#profils-par-source-enr-6).
+
 ## Référence des modules
 
 | Module | Rôle |

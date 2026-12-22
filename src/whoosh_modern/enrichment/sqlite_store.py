@@ -585,14 +585,22 @@ class SqliteEnrichmentStore(_SqliteBase):
         ]
 
     def reprocess(
-        self, index_id: str, model_revision: str, *, kind: str = "dense", limit: int | None = None
+        self,
+        index_id: str,
+        model_revision: str,
+        *,
+        kind: str = "dense",
+        limit: int | None = None,
+        profile_version: str | None = None,
     ) -> int:
         """Re-enrich after a model change, without reindexing the text.
 
         Every document whose latest ``DONE`` job of ``kind`` carries another
         ``model_revision`` gets a new ``READY`` job at the next generation
         (same ``content_hash``). Run the runner with ``model_id=model_revision``
-        afterwards: its vectors replace the old ones. The call is idempotent
+        afterwards: its vectors replace the old ones. With ``profile_version``, a
+        document done under another profile version is requeued too, and the new
+        job carries that version. The call is idempotent
         and resumable: documents already requeued or done on the new revision
         are skipped, so call it again with ``limit`` until it returns 0.
 
@@ -600,18 +608,20 @@ class SqliteEnrichmentStore(_SqliteBase):
             The number of jobs created.
         """
         now = self._clock()
+        stale = "" if profile_version is None else " OR profile_version!=?"
         with self._tx() as con:
             rows = con.execute(
                 f"SELECT {_TASK_COLS} FROM enrichment_tasks t WHERE index_id=? AND kind=? "
                 "AND generation=(SELECT MAX(generation) FROM enrichment_tasks "
                 "WHERE index_id=t.index_id AND doc_id=t.doc_id AND kind=t.kind) "
-                "AND status=? AND model_revision!=? ORDER BY job_id"
-                + ("" if limit is None else " LIMIT ?"),
+                f"AND status=? AND (model_revision!=?{stale}) "
+                "ORDER BY job_id" + ("" if limit is None else " LIMIT ?"),
                 (
                     index_id,
                     kind,
                     JobStatus.DONE.value,
                     model_revision,
+                    *(() if profile_version is None else (profile_version,)),
                     *(() if limit is None else (limit,)),
                 ),
             ).fetchall()
@@ -621,7 +631,7 @@ class SqliteEnrichmentStore(_SqliteBase):
                     continue  # deleted since
                 key = JobIdempotencyKey(
                     index_id, old.key.doc_id, old.key.generation + 1, kind,
-                    model_revision, old.key.profile_version,
+                    model_revision, profile_version or old.key.profile_version,
                 )  # fmt: skip
                 con.execute(
                     "INSERT INTO enrichment_tasks (idem_key, index_id, doc_id, kind, generation, "

@@ -15,6 +15,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from whoosh_modern.data_sources.secrets import is_secret_ref, redact
+from whoosh_modern.enrichment.profile import EnrichmentProfile
 from whoosh_modern.linguistics.detection.protocol import LanguageDetector
 
 
@@ -497,6 +498,8 @@ class WhooshNGConfig(BaseModel):
         reranking: Optional reranker configuration. ``None`` (the default)
             leaves ``hybrid_search`` without a reranking stage.
         backup: Optional application backup configuration (EPIC 23).
+        enrichment: Enrichment profiles keyed by source name (EPIC 24, ENR-6).
+            Empty by default: nothing is enriched.
     """
 
     index: str = "default"
@@ -512,6 +515,7 @@ class WhooshNGConfig(BaseModel):
     cache: CacheConfig | None = None
     reranking: RerankingConfig | None = None
     backup: BackupConfig | None = None
+    enrichment: dict[str, EnrichmentProfile] = Field(default_factory=dict)
 
 
 __all__ = [
