@@ -38,7 +38,7 @@ and all the concepts you need to build a reliable search experience.
 | [Nested Documents](/core/nested) | Parent-child document hierarchies |
 | [Concurrency & Locking](/core/threads) | Threads, write locks, and index versioning |
 | [Batch Indexing](/core/batch) | Tips for speeding up large batch indexes |
-| [Field Caches](/core/fieldcaches) | Caching behavior for sorting and faceting |
+| [Field Caches](/core/fieldcaches) | Replaced by sortable column storage |
 | [Whoosh Recipes](/core/recipes) | Handy code snippets for common tasks |
 
 ## Classic analysis pipeline

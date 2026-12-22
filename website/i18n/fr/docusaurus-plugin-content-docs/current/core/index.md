@@ -40,7 +40,7 @@ construire une recherche fiable.
 | [Documents Imbriqués](/core/nested) | Hiérarchies de documents parent-enfant |
 | [Concurrence & Verrouillage](/core/threads) | Threads, verrous d'écriture et versionnage |
 | [Indexation par Lot](/core/batch) | Astuces pour accélérer les gros indexages |
-| [Caches de Champs](/core/fieldcaches) | Comportement de cache pour tri et facettes |
+| [Caches de Champs](/core/fieldcaches) | Remplacés par les colonnes triables |
 | [Recettes Whoosh](/core/recipes) | Extraits de code utiles pour les tâches courantes |
 
 ## Pipeline d'analyse classique
