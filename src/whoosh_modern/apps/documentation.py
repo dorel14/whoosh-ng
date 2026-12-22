@@ -18,7 +18,11 @@ __all__ = ["CODE_ANALYZER", "DEFAULT_FIELDS", "FACETS", "DocumentationSearchAppl
 #: ``_`` and digits, and the whole token is kept: ``getElementById`` -> get,
 #: element, by, id, getelementbyid. ``Array.prototype.map`` -> array, prototype, map.
 CODE_ANALYZER = FancyAnalyzer(
-    expression=r"[\w$]+", stoplist=None, minsize=1, gaps=False, mergewords=True
+    expression=r"[\w$]+",
+    stoplist=None,  # type: ignore[arg-type]
+    minsize=1,
+    gaps=False,
+    mergewords=True,
 )
 
 #: Title weighs three times and headings twice a body term (BM25F ``field_boost``).
