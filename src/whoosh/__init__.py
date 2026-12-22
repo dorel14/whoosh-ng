@@ -29,8 +29,8 @@ from __future__ import annotations
 
 import re
 
-__version__ = (7, 1, 0)
-__version_string__ = "7.1.0"
+__version__ = (7, 2, 0)
+__version_string__ = "7.2.0"
 
 __all__ = ["WhooshError", "__version__", "__version_string__", "versionstring"]
 

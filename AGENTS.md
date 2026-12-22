@@ -420,7 +420,7 @@ Located in `.github/workflows/`:
 
 | Workflow | Trigger | Purpose |
 |---|---|---|
-| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows/macos × Python 3.11–3.14, quality (ruff check/format, pyright `src/`, build, twine check) |
+| `test.yml` | PR (all branches), push to `master`/`dev`, manual | Main CI: pre-commit auto-fix, pytest on ubuntu/windows × Python 3.11–3.14 (macOS runs only in `macos-nightly.yml`), quality (ruff check/format, pyright `src/`, build, twine check) |
 | `ci-validation.yml` | Push, PR (all branches) | Legacy code validation: pytest + coverage ≥50% on `whoosh` |
 | `sync-dev.yml` | Push to `master` | Merge `master` into `dev` |
 | `auto-merge.yml` | PR | Enable auto-merge for Dependabot PRs |

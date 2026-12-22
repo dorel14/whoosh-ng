@@ -5,7 +5,7 @@
 
 # Whoosh-NG
 
-**Whoosh-NG** is a modern, pure-Python full-text indexing and search library. Version 7.1.0 brings a complete modernization with Python 3.11+ support, strict type annotations, optional feature profiles, and automated semantic releases.
+**Whoosh-NG** is a modern, pure-Python full-text indexing and search library. Version 7.2.0 brings a complete modernization with Python 3.11+ support, strict type annotations, optional feature profiles, and automated semantic releases.
 
 ## Quick Start
 
@@ -81,7 +81,7 @@ pip install "whoosh-ng[dev]"
 
 The original Whoosh has had no release since 2016. We checked every open issue of Whoosh and whoosh-reloaded against whoosh-NG: **39 long-standing bugs are fixed**, among them infinite loops in matchers, query-correction crashes, AsyncWriter and BufferedWriter thread-safety problems, temporary-file races and wrong result counts. See the [full list with links to each original issue](https://dorel14.github.io/whoosh-ng/upstream-fixes).
 
-## Recent Changes in 7.1.0
+## Recent Changes in 7.2.0
 
 ### Performance Highlights
 
