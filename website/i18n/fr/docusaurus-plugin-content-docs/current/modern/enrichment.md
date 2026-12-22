@@ -154,6 +154,71 @@ watermark propre à l'instance : plusieurs applications peuvent lire un même
 magasin. `vector_refresh_interval` (défaut `None`, désactivé) démarre un thread
 daemon, arrêté par `close()`. `build()` et `restore()` forcent un rafraîchissement.
 
+## Taskiq et taskiq-flow
+
+Optionnel : un broker Taskiq peut livrer « du travail est prêt » et exécuter le
+job dans un processus worker. L'outbox SQLite reste la source de vérité (baux,
+générations, tombstones, retries) ; Taskiq ne la remplace jamais. Le cœur
+n'importe rien de Taskiq : l'intégration vit dans
+`whoosh_modern.integrations.taskiq` et lève une `ImportError` qui nomme l'extra
+quand le paquet manque.
+
+```bash
+pip install "whoosh-ng[enrichment-taskiq]"   # taskiq
+pip install "whoosh-ng[enrichment-flow]"     # + taskiq-flow
+pip install taskiq-redis                     # broker d'exemple, au choix
+```
+
+`taskiq-redis` exige `redis>=8`, alors que l'extra `redis` de whoosh-NG autorise
+`>=5,<9` : n'installez les deux qu'avec `redis>=8`.
+
+Module worker (n'importe quel broker ; Redis n'est qu'un exemple) :
+
+```python
+from taskiq import InMemoryBroker              # tests / un seul processus
+# from taskiq_redis import ListQueueBroker     # exemple de production
+from whoosh_modern.integrations.taskiq import make_enrichment_task
+
+broker = InMemoryBroker()                      # ListQueueBroker("redis://localhost:6379")
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="ix", fields=["body"])
+make_enrichment_task(broker, runner)           # enregistre "whoosh_ng.enrichment.run"
+```
+
+```bash
+taskiq worker mon_module:broker
+```
+
+Côté producteur, dans le processus d'indexation (le broker doit avoir fait
+`await broker.startup()`) :
+
+```python
+from whoosh_modern.integrations.taskiq import TaskiqDispatcher
+
+writer = EnrichingBatchWriter(index, outbox, index_id="ix", fields=["body"],
+                              dispatcher=TaskiqDispatcher(broker))
+```
+
+Le message ne contient que `index_id`, les ids de documents, `kind` et
+`request_id` : jamais de texte ni de vecteurs. Le producteur n'importe pas le
+code du worker.
+
+`make_enrichment_pipeline(broker, runner)` (module
+`whoosh_modern.integrations.taskiq.flow`) construit un `Pipeline` taskiq-flow
+linéaire `load -> process -> status` et ajoute `PipelineMiddleware` au broker.
+`load` prend un bail sur un lot et transmet les ids de jobs, `process` prépare,
+embarque, valide et persiste avec le runner, `status` renvoie les compteurs.
+Lancement : `await pipeline.kiq()`.
+
+Garanties :
+
+- Livraison au moins une fois. Un message en double ou tardif ne réclame rien :
+  un job déjà sous bail, terminé, écarté (génération périmée) ou annulé est sans
+  effet.
+- Un embedding en échec repasse par le retry de l'outbox (`READY`, puis `FAILED`
+  après `max_attempts`) ; les baux perdus expirent et sont repris.
+- Si le broker est indisponible au commit, le commit réussit quand même et les
+  jobs restent dans l'outbox pour la prochaine exécution.
+
 ## Sauvegarde
 
 `enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la
