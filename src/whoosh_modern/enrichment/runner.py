@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "EnrichmentRunner",
     "PermanentEnrichmentError",
+    "SparseEnrichmentRunner",
     "TransientEnrichmentError",
     "default_is_retryable",
     "embed_texts",
@@ -85,6 +86,7 @@ class EnrichmentRunner:
             doubles per attempt (0 disables the backoff).
         backoff_max: Cap of the delay.
         jitter: Fraction of the delay randomly removed (0.5: 50 % to 100 %).
+        kind: Only jobs of this kind are claimed and processed.
     """
 
     def __init__(
@@ -107,7 +109,9 @@ class EnrichmentRunner:
         backoff_base: float = 1.0,
         backoff_max: float = 300.0,
         jitter: float = 0.5,
+        kind: str = "dense",
     ) -> None:
+        self._kind = kind
         self._index = index
         self._store = store
         self._vectors = vectors
@@ -144,7 +148,7 @@ class EnrichmentRunner:
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
         tasks = self._store.claim(
-            self._owner, self._batch, self._lease, max_attempts=self._max_attempts
+            self._owner, self._batch, self._lease, max_attempts=self._max_attempts, kind=self._kind
         )
         stats["claimed"] = len(tasks)
         if tasks:
@@ -157,8 +161,12 @@ class EnrichmentRunner:
         return [
             t.job_id
             for t in self._store.claim(
-                self._owner, self._batch, self._lease, max_attempts=self._max_attempts
-            )
+                self._owner,
+                self._batch,
+                self._lease,
+                max_attempts=self._max_attempts,
+                kind=self._kind,
+            )  # fmt: skip
         ]
 
     def process_ids(self, job_ids: Iterable[int]) -> dict[str, int]:
@@ -177,6 +185,7 @@ class EnrichmentRunner:
             and t.status is JobStatus.LEASED
             and t.lease is not None
             and t.lease.owner == self._owner
+            and t.key.kind == self._kind
         ]
         stats["claimed"] = len(tasks)
         if tasks:
@@ -212,6 +221,25 @@ class EnrichmentRunner:
         base, cap, jitter = self._backoff
         return min(cap, base * 2 ** max(attempts - 1, 0)) * (1 - jitter * random.random())
 
+    def _embed(self, texts: Sequence[str]) -> list[Any]:
+        return list(embed_texts(self._provider, texts))
+
+    def _write(self, task: EnrichmentTask, vec: Any) -> bool:
+        """Persist one result; False when a newer generation refused it."""
+        dim = getattr(self._provider, "dimension", None)
+        if dim is not None and len(vec) != dim:
+            raise ValueError(f"expected {dim} dimensions, got {len(vec)}")
+        return bool(
+            self._vectors.put(
+                task.key.index_id,
+                task.key.doc_id,
+                task.key.kind,
+                task.key.generation,
+                self._model,
+                vec,
+            )  # fmt: skip
+        )
+
     def _process(self, tasks: list[EnrichmentTask], stats: dict[str, int]) -> None:
         texts: list[str] = []
         live: list[EnrichmentTask] = []
@@ -230,7 +258,7 @@ class EnrichmentRunner:
         if not live:
             return
         try:
-            vecs = embed_texts(self._provider, texts)
+            vecs = self._embed(texts)
             if len(vecs) != len(live):
                 raise PermanentEnrichmentError(
                     f"provider returned {len(vecs)} vectors for {len(live)} texts"
@@ -250,7 +278,7 @@ class EnrichmentRunner:
         self, live: list[EnrichmentTask], texts: list[str], stats: dict[str, int]
     ) -> None:
         try:
-            vecs = embed_texts(self._provider, texts)
+            vecs = self._embed(texts)
             if len(vecs) != len(live):
                 raise PermanentEnrichmentError(f"provider returned {len(vecs)} vectors")
         except Exception as exc:
@@ -259,18 +287,10 @@ class EnrichmentRunner:
             return
         self._put(live, vecs, stats)
 
-    def _put(
-        self, live: list[EnrichmentTask], vecs: list[Sequence[float]], stats: dict[str, int]
-    ) -> None:
-        dim = getattr(self._provider, "dimension", None)
+    def _put(self, live: list[EnrichmentTask], vecs: list[Any], stats: dict[str, int]) -> None:
         for task, vec in zip(live, vecs, strict=True):
             try:
-                if dim is not None and len(vec) != dim:
-                    raise ValueError(f"expected {dim} dimensions, got {len(vec)}")
-                self._vectors.put(
-                    task.key.index_id, task.key.doc_id, task.key.kind,
-                    task.key.generation, self._model, vec,
-                )  # fmt: skip
+                self._write(task, vec)
             except Exception as exc:  # a dimension mismatch is permanent, a busy db is not
                 self._fail(task, str(exc), stats, final=not self._retryable(exc))
                 continue
@@ -281,7 +301,33 @@ class EnrichmentRunner:
     def _propagate_deletes(self) -> int:
         count = 0
         for doc_id, kind, generation in self._store.deleted_docs(self._index_id):
+            if kind != self._kind:
+                continue
             rec = self._vectors.get(self._index_id, doc_id, kind)
             if rec is not None and not rec.deleted and rec.generation <= generation:
                 count += bool(self._vectors.delete(self._index_id, doc_id, kind, generation))
         return count
+
+
+class SparseEnrichmentRunner(EnrichmentRunner):
+    """Runner of the ``sparse`` kind: ``provider`` is a ``SparseEncoder`` (``encode``).
+
+    ``vectors`` is a :class:`SqliteSparseStore`. Dense and sparse results are
+    stored apart, so one channel failing never hides the other. Use a distinct
+    ``owner`` from the dense runner.
+    """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("kind", "sparse")
+        kwargs.setdefault("owner", "sparse-runner")
+        super().__init__(*args, **kwargs)
+
+    def _embed(self, texts: Sequence[str]) -> list[Any]:
+        return list(self._provider.encode(list(texts)))
+
+    def _write(self, task: EnrichmentTask, vec: Any) -> bool:
+        # No dimension check: a sparse vector is a {term: weight} mapping.
+        key = task.key
+        return bool(
+            self._vectors.put(key.index_id, key.doc_id, key.kind, key.generation, self._model, vec)
+        )

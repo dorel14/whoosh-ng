@@ -213,6 +213,27 @@ Guarantees:
 - If the broker is down at commit time, the commit still succeeds and the jobs
   stay in the outbox for the next run.
 
+## Dense and sparse in parallel (ENR-5)
+
+A document has independent channels: `dense` (embedding) and `sparse` (`{term: weight}` from a `SparseEncoder` of `whoosh_modern.sparse`). Request both with `EnrichingBatchWriter(..., kinds=("dense", "sparse"))`. `SparseEnrichmentRunner` processes the `sparse` kind and writes to `SqliteSparseStore` (same file, own table); `EnrichmentRunner(kind=...)` only claims jobs of its kind. Leases, retries, backoff, stale-generation rejection and tombstones work as for dense. A missing or failed sparse (or dense) vector never hides the document from lexical search.
+
+```python
+from whoosh_modern.enrichment import SparseEnrichmentRunner, SqliteSparseStore
+from whoosh_modern.integrations.taskiq.flow import make_dense_sparse_pipeline
+
+sparse = SparseEnrichmentRunner(index, outbox, SqliteSparseStore(db), encoder,
+                                index_id="ix", fields=["body"], owner="sparse-1")
+pipeline = make_dense_sparse_pipeline(
+    broker, dense_runner, sparse,
+    max_parallel_batches={"dense": 2, "sparse": 1},
+)
+result = await pipeline.kiq_dataflow()   # result["status"]
+```
+
+The DAG (`extra enrichment-flow`) is `load` (lease a batch per kind), then `dense` and `sparse` in parallel, then `status` (fan-in). A branch that raises is reported as `{"error": ...}` and does not stop the other. `max_parallel_batches` is a per-kind, per-process limit: extra batches wait, none is dropped.
+
+Pipelines are registered by name and version (`register_pipeline`, `build_pipeline`). The version appears in the task names (`whoosh_ng.enrichment.dag.<name>.v<version>.<step>`) and in `status`; register a new version instead of changing an existing one.
+
 ## Reliability
 
 **Error categories.** `EnrichmentRunner` classifies each provider or store error
