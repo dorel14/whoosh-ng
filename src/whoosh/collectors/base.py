@@ -209,6 +209,7 @@ class Collector:
         for i in range(len(items)):
             if items[i][1] == global_docnum:
                 items.pop(i)
+                self.docset.discard(global_docnum)
                 return
         raise KeyError(global_docnum)
 

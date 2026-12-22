@@ -1,55 +1,25 @@
 ---
 title: "Field Caches"
 sidebar_position: 16
-Module: whoosh.filedb.fieldcache
-Version: 2.7.4
 ---
 
 # Field caches
 
-The default (`filedb`) backend uses *field caches* in certain circumstances.
-The field cache basically pre-computes the order of documents in the index to
-speed up sorting and faceting.
+Whoosh 2.x pre-computed document order in *field caches*
+(`whoosh.filedb.fieldcache`). That module no longer exists, and neither do
+`set_caching_policy()` and `FieldCachingPolicy`.
 
-Generating field caches can take time the first time you sort/facet on a large
-index. The field cache is kept in memory (and by default written to disk when
-it is generated) so subsequent sorted/faceted searches should be faster.
-
-The default caching policy never expires field caches, so reused searchers
-and/or sorting a lot of different fields could use up quite a bit of memory
-with large indexes.
-
-## Customizing cache behaviour
-
-(By default, Whoosh saves field caches to disk. To prevent a reader or
-searcher from writing out field caches, do this before you start using it:)
+Sorting and faceting now read per-document *column* data written at indexing
+time. To sort or facet on a field, declare it `sortable=True` in the schema:
 
 ```python
-searcher.set_caching_policy(save=False)
+from whoosh import fields
+
+schema = fields.Schema(title=fields.TEXT(stored=True), price=fields.NUMERIC(sortable=True))
 ```
 
-By default, if caches are written to disk they are saved in the index
-directory. To tell a reader or searcher to save cache files to a different
-location, create a storage object and pass it to the `storage` keyword
-argument:
-
-```python
-from whoosh.filedb.filestore import FileStorage
-
-mystorage = FileStorage("path/to/cachedir")
-reader.set_caching_policy(storage=mystorage)
-```
-
-## Creating a custom caching policy
-
-Expert users who want to implement a custom caching policy (for example, to add
-cache expiration) should subclass `whoosh.filedb.fieldcache.FieldCachingPolicy`.
-Then you can pass an instance of your policy object to the `set_caching_policy`
-method:
-
-```python
-searcher.set_caching_policy(MyPolicy())
-```
+Columns are stored in the index segment, so there is nothing to generate,
+cache or expire at search time.
 
 ## See also
 
