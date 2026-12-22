@@ -819,7 +819,14 @@ class SqliteSparseStore(_SqliteBase):
                 return False
             con.execute(
                 "INSERT OR REPLACE INTO sparse_records VALUES (?,?,?,?,?,?)",
-                (index_id, doc_id, kind, generation, model_id, json.dumps(dict(vector))),
+                (
+                    index_id,
+                    doc_id,
+                    kind,
+                    generation,
+                    model_id,
+                    json.dumps(dict(vector), separators=(",", ":")),
+                ),
             )
         return True
 

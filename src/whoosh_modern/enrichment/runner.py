@@ -324,3 +324,10 @@ class SparseEnrichmentRunner(EnrichmentRunner):
 
     def _embed(self, texts: Sequence[str]) -> list[Any]:
         return list(self._provider.encode(list(texts)))
+
+    def _write(self, task: EnrichmentTask, vec: Any) -> bool:
+        # No dimension check: a sparse vector is a {term: weight} mapping.
+        key = task.key
+        return bool(
+            self._vectors.put(key.index_id, key.doc_id, key.kind, key.generation, self._model, vec)
+        )
