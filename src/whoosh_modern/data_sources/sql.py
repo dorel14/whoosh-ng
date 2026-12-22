@@ -17,7 +17,7 @@ from whoosh.fields import Schema
 from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
-from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.secrets import redact, resolve_secrets
 from whoosh_modern.data_sources.sql_safety import (
     DEFAULT_PREVIEW_LIMIT,
     SQLSafety,
@@ -154,12 +154,15 @@ def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
     Raises:
         DataSourceError: If the string is empty or SQLAlchemy is missing
             for a non-SQLite URL.
+        SecretResolutionError: If a ``${env:VAR}`` or ``${keyring:...}``
+            reference in the string cannot be resolved.
     """
     if not isinstance(connection, str):
         return connection
     target = connection.strip()
     if not target:
         raise DataSourceError("SQL connection string is empty")
+    target = resolve_secrets(target)
     lowered = target.lower()
     if lowered.startswith("sqlite:"):
         path = target[len("sqlite:") :]

@@ -12,7 +12,7 @@ from typing import Any
 from whoosh.fields import TEXT, Schema
 from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
-from whoosh_modern.data_sources.secrets import redact
+from whoosh_modern.data_sources.secrets import redact, resolve_secrets
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
     quote_identifier,
@@ -103,6 +103,11 @@ class SQLAlchemySource:
         policy = allow_free_query
         if policy is None and safety is not None:
             policy = safety.allow_free_query
+        if isinstance(engine, str):
+            # A URL (``${env:VAR}`` references allowed) is turned into an engine.
+            from sqlalchemy import create_engine
+
+            engine = create_engine(resolve_secrets(engine))
         dialect = getattr(engine, "dialect", None)
         self._policy = policy
         self._safe_checked = False

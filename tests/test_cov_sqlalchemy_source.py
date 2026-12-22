@@ -287,3 +287,17 @@ def test_discover_schema_with_string_type_codes():
     cur.description = [("a", "INTEGER"), ("b", "TEXT")]
     s = SQLAlchemySource(_fake_engine(["a", "b"], lambda: cur), "SELECT 1")
     assert set(s.discover_schema().names()) == {"a", "b"}
+
+
+def test_string_engine_url_is_resolved_and_created(tmp_path, monkeypatch):
+    from whoosh_modern.data_sources.sql_safety import SQLSafety
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WHOOSH_TEST_DB_FILE", "u.db")
+    src = SQLAlchemySource(
+        "sqlite:///${env:WHOOSH_TEST_DB_FILE}",
+        "SELECT 1 AS a",
+        allow_free_query=True,
+        safety=SQLSafety(),
+    )
+    assert src._engine.dialect.name == "sqlite"
