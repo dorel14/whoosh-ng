@@ -230,9 +230,14 @@ def format_release_notes(release: dict, all_releases: list[dict], token: str | N
         "",
     ]
 
-    # Body (release notes from GitHub)
-    if body.strip():
-        lines.append(body.strip())
+    # Body (release notes from GitHub). semantic-release starts it with the
+    # same "## vX.Y.Z (date)" heading: drop it so the version is not repeated.
+    body = body.strip()
+    first, _, rest = body.partition("\n")
+    if first.startswith(f"## {name}"):
+        body = rest.strip()
+    if body:
+        lines.append(body)
         lines.append("")
 
     # Commit messages

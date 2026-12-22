@@ -103,7 +103,7 @@ jobs:
           path: |
             benchmark/customers-2000000/customers-2000000.zip
             benchmark/stock_etab/StockEtablissement_utf8.zip
-          key: benchmark-data-${{ hashFiles('benchmark/prepare_data.py') }}-${{ vars.CUSTOMERS_URL }}-${{ vars.STOCK_URL }}
+          key: benchmark-data-${{ vars.CUSTOMERS_URL }}-${{ vars.STOCK_URL }}
 
       - name: Prepare benchmark data
         shell: bash
