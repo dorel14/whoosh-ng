@@ -12,7 +12,7 @@ from whoosh_modern.apps.logs import FACETS, LOG_ANALYZER, LogFormat, date_range,
 from whoosh_modern.storage import FileStorage
 
 SSH = [
-    "Dec 10 06:55:46 LabSZ sshd[24200]: Failed password for root from 173.234.31.186 port 22 ssh2",
+    "Dec 10 06:55:46 LabSZ sshd[24200]: Failed password for root from 198.51.100.23 port 22 ssh2",
     "Dec 10 07:02:01 LabSZ sshd[24201]: Accepted password for alice from 10.0.0.5 port 22 ssh2",
     "Dec 11 08:00:00 other sshd[1]: Connection closed by 10.0.0.5 [preauth]",
 ]
@@ -75,13 +75,13 @@ def test_custom_format() -> None:
 
 
 def test_tokenisation() -> None:
-    assert tokens("from 173.234.31.186 port") == [
+    assert tokens("from 198.51.100.23 port") == [
         "from",
-        "173.234.31.186",
-        "173",
-        "234",
-        "31",
-        "186",
+        "198.51.100.23",
+        "198",
+        "51",
+        "100",
+        "23",
         "port",
     ]
     assert tokens("/var/log/httpd.conf") == ["/var/log/httpd.conf", "var", "log", "httpd", "conf"]
@@ -94,8 +94,8 @@ def test_tokenisation() -> None:
 
 
 def test_search_whole_and_parts(ssh: LogSearchApplication) -> None:
-    assert ids(ssh.search("173.234.31.186")) == ["0"]
-    assert ids(ssh.search("234")) == ["0"]
+    assert ids(ssh.search("198.51.100.23")) == ["0"]
+    assert ids(ssh.search("51")) == ["0"]
     assert set(ids(ssh.search("10.0.0.5"))) == {"1", "2", "4"}
 
 
@@ -116,4 +116,4 @@ def test_unknown_line_searchable(ssh: LogSearchApplication) -> None:
 
 
 def test_key_value_keeps_inner_ip() -> None:
-    assert "173.234.31.186" in tokens("rhost=173.234.31.186")
+    assert "198.51.100.23" in tokens("rhost=198.51.100.23")

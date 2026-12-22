@@ -95,13 +95,13 @@ from whoosh_modern.apps import LogSearchApplication
 from whoosh_modern.apps.logs import FACETS, date_range
 
 app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
-app.search("173.234.31.186")
+app.search("198.51.100.23")
 app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12, 10), None))
 ```
 
 **Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
 
-**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `173.234.31.186` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
 
 ### LogHub baseline (research and academic data)
 
@@ -113,7 +113,7 @@ The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksum
 python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
 ```
 
-**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=173.234.31.186` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
+**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
 
 ## Attribution
 

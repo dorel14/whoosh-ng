@@ -176,7 +176,7 @@ class LogSearchApplication(SearchApplication):
     Example::
 
         app = LogSearchApplication.from_lines(lines, "openssh", year=2015).build()
-        app.search("173.234.31.186")
+        app.search("198.51.100.23")
         app.faceted_search("failed", facets=FACETS, filter=date_range(start, end))
     """
 
