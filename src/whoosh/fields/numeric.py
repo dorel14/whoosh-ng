@@ -226,7 +226,7 @@ class NUMERIC(FieldType):
         self.__dict__.update(d)
         self._struct = struct.Struct(">" + str(self.sortable_typecode))
         if "min_value" not in d:
-            d["min_value"], d["max_value"] = self._min_max()
+            self.min_value, self.max_value = self._min_max()
 
     def _min_max(self):
         numtype = self.numtype
@@ -353,7 +353,9 @@ class NUMERIC(FieldType):
             raise QueryParserError(f"{qstring!r} is not a valid number")
 
         token = self.to_bytes(qstring)
-        return query.Term(fieldname, token, boost=boost)
+        q = query.Term(fieldname, token, boost=boost)
+        q.display_text = qstring  # str() shows the number, not the encoded bytes
+        return q
 
     def parse_range(self, fieldname, start, end, startexcl, endexcl, boost=1.0):
         from whoosh import query

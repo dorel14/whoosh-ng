@@ -818,3 +818,35 @@ def test_writer_temp_storage_isolated():
         finally:
             w1.cancel()
             w2.cancel()
+
+
+def test_procs_on_ramstorage_raises():
+    """whoosh#477: multiprocessing writer on RamStorage fails with a clear error."""
+    from whoosh.filedb.filestore import RamStorage
+
+    ix = RamStorage().create_index(fields.Schema(a=fields.TEXT))
+    with pytest.raises(ValueError, match="RamStorage"):
+        ix.writer(procs=2)
+
+
+def test_optimize_single_clean_segment_is_noop():
+    """whoosh#465: optimizing one segment without deletions does not rewrite it."""
+    from whoosh.filedb.filestore import RamStorage
+
+    ix = RamStorage().create_index(fields.Schema(a=fields.TEXT(stored=True)))
+    with ix.writer() as w:
+        w.add_document(a="one")
+        w.add_document(a="two")
+    name = ix._read_toc().segments[0].segment_id()
+    ix.optimize()
+    segs = ix._read_toc().segments
+    assert [s.segment_id() for s in segs] == [name]
+
+    # With a deletion the segment is still rewritten.
+    with ix.writer() as w:
+        w.delete_document(0)
+    ix.optimize()
+    segs = ix._read_toc().segments
+    assert len(segs) == 1
+    assert segs[0].segment_id() != name
+    assert segs[0].doc_count() == 1

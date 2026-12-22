@@ -68,7 +68,7 @@ class Term(qcore.Query):
         return r
 
     def __str__(self):
-        text = self.text
+        text = getattr(self, "display_text", self.text)
         if isinstance(text, bytes):
             try:
                 text = text.decode("ascii")
