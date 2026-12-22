@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import tempfile
 import time
@@ -92,7 +93,7 @@ def fetch_text_rows(manifest: dict[str, Any], cache: Path) -> Path:
 
     cache.mkdir(parents=True, exist_ok=True)
     fs, rev = HfFileSystem(), manifest["source"]["commit"]
-    tmp = dest.with_suffix(".part")
+    tmp = dest.with_suffix(f".{os.getpid()}.part")  # per process: concurrent runs never share it
     with tmp.open("w", encoding="utf-8", newline="\n") as out:
         for entry in manifest["files"]:
             shard = entry["name"].rsplit("/", 1)[-1].removesuffix(".parquet")

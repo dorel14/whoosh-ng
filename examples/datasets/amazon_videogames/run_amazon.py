@@ -90,8 +90,8 @@ def map_product(raw: dict[str, Any]) -> dict[str, Any] | None:
     if isinstance(rating, int | float) and not isinstance(rating, bool):
         doc["average_rating"] = float(rating)
     count = raw.get("rating_number")
-    if isinstance(count, int) and not isinstance(count, bool):
-        doc["rating_count"] = count
+    if isinstance(count, int | float) and not isinstance(count, bool):
+        doc["rating_count"] = int(count)
     return {k: v for k, v in doc.items() if v not in ("", None)}
 
 
