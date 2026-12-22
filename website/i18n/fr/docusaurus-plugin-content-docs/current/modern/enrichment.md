@@ -166,3 +166,29 @@ l'index restauré ou une génération que l'outbox n'a jamais enregistrée.
 `benchmark/enrichment_bench.py` compare lexical seul (A), embedding synchrone
 avec un faux fournisseur (B), outbox sans worker (C) et outbox avec un thread
 worker saturé (D). Au moins 3 passages, médiane et dispersion, sortie JSON.
+
+## Performance de référence
+
+L'outbox a un coût sur le chemin d'écriture. `benchmark/enrichment_bench.py` le mesure (20 000 documents, 3 exécutions, médianes, machine au repos, 22/12/2026) :
+
+| Scénario | Documents/s |
+|---|---|
+| A. Indexation lexicale seule (`BatchIndexWriter`) | 11 194 |
+| C. Outbox + indexation lexicale, sans worker (`EnrichingBatchWriter`) | 7 576 |
+| D. Outbox avec un runner qui interroge la file en même temps | 4 710 |
+
+Écrire via l'outbox est environ 32 % plus lent que l'indexation lexicale seule. L'objectif préliminaire de la RFC était de 5 %.
+
+Ces 32 % sont une **baseline provisoire ENR-1**, pas un objectif de performance atteint. Ils paient les garanties que la conception conserve :
+
+- chaque job est écrit de façon durable dans SQLite ;
+- l'indexation lexicale n'attend pas les workers d'enrichissement ;
+- l'enrichissement reste asynchrone, idempotent, et survit à un crash.
+
+Étapes suivantes, avant tout changement d'architecture :
+
+1. Profiler le chemin d'écriture : transactions SQLite, écritures dans l'outbox, synchronisations disque.
+2. Mesurer les trois cas (indexation seule, avec outbox, avec outbox et workers) sur plusieurs tailles de lots et de corpus.
+3. Optimiser localement (transactions, regroupement) sans changer le modèle de cohérence, et vérifier la reprise après crash et l'idempotence après chaque changement.
+
+L'architecture ne change que si le profilage montre que le coût est structurel.
