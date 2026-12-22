@@ -24,6 +24,7 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager, nullcontext, suppress
 from typing import Any, Literal
 
+from whoosh import __version_string__
 from whoosh.index import Index, LockError
 from whoosh.index import IndexError as WhooshIndexError
 from whoosh.middleware.context import MiddlewareContext
@@ -520,7 +521,9 @@ try:
                 endpoint.
             auth: Optional FastAPI dependency applied to every route except
                 ``/health``. It should raise ``HTTPException`` (401/403) to
-                reject a request.
+                reject a request. It also guards the autocomplete
+                WebSocket, so take ``HTTPConnection``, not ``Request``
+                (FastAPI cannot give a ``Request`` to a WebSocket route).
             max_limit: Upper bound for ``limit`` parameters; larger or
                 non-positive values are rejected with HTTP 422.
             search_timeout: Seconds allowed for a search (default 10.0,
@@ -571,7 +574,7 @@ try:
             finally:
                 searchers.close()
 
-        app = FastAPI(title="Whoosh-NG API", version="7.1.0", lifespan=lifespan)
+        app = FastAPI(title="Whoosh-NG API", version=__version_string__, lifespan=lifespan)
         app.state.searchers = searchers
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
@@ -777,7 +780,8 @@ try:
                 }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)
-        async def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
+        # Plain def: FastAPI runs it in its thread pool, off the event loop.
+        def autocomplete_endpoint(q: str, limit: int = 10) -> dict[str, Any]:
             """Autocomplete endpoint.
 
             summary: Autocomplete
@@ -847,7 +851,7 @@ try:
                     await websocket.send_json({"error": "Internal server error"})
 
         @app.get(f"{prefix}/suggest", dependencies=guard)
-        async def suggest_endpoint(q: str) -> Any:
+        def suggest_endpoint(q: str) -> Any:  # plain def: runs off the event loop
             """Suggest endpoint.
 
             summary: Suggest
@@ -883,8 +887,9 @@ try:
             max_limit: Upper bound for ``limit`` parameters.
             search_timeout: Search time budget, see :func:`create_app`.
         """
+        # The sub-app routes have no prefix: the mount point provides it.
         api_app = create_app(
-            index, prefix=prefix, auth=auth, max_limit=max_limit, search_timeout=search_timeout
+            index, prefix="", auth=auth, max_limit=max_limit, search_timeout=search_timeout
         )
         app.mount(prefix, api_app)
 
@@ -960,7 +965,7 @@ try:
         Returns:
             The FastAPI application.
         """
-        app = FastAPI(title="Whoosh-NG Multi-Index API", version="7.1.0")
+        app = FastAPI(title="Whoosh-NG Multi-Index API", version=__version_string__)
         guard: list[Any] = [Depends(auth)] if auth is not None else []
 
         @app.get(f"{prefix}/health", response_model=HealthResponse)

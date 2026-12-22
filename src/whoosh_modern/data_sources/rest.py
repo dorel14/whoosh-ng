@@ -13,6 +13,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from whoosh.fields import Schema
+from whoosh_modern.data_sources._async_bridge import iter_in_thread
 from whoosh_modern.data_sources.contract import ValidationReport
 from whoosh_modern.data_sources.secrets import RedactedDict, redact, redact_url
 from whoosh_modern.exceptions import DataSourceError
@@ -520,12 +521,12 @@ class RESTSource:
         return await asyncio.to_thread(self.discover_schema)
 
     async def aiter_documents(self) -> AsyncIterator[Document]:
-        """Async document streaming via ``asyncio.to_thread``.
+        """Stream documents from a worker thread, a chunk at a time.
 
         Yields:
             Document dictionaries from the REST API.
         """
-        for doc in await asyncio.to_thread(list, self.iter_documents()):
+        async for doc in iter_in_thread(self.iter_documents()):
             yield doc
 
     def __repr__(self) -> str:
