@@ -219,6 +219,27 @@ Garanties :
 - Si le broker est indisponible au commit, le commit réussit quand même et les
   jobs restent dans l'outbox pour la prochaine exécution.
 
+## Dense et sparse en parallèle (ENR-5)
+
+Un document a des canaux indépendants : `dense` (embedding) et `sparse` (`{terme: poids}` d'un `SparseEncoder` de `whoosh_modern.sparse`). Demandez les deux avec `EnrichingBatchWriter(..., kinds=("dense", "sparse"))`. `SparseEnrichmentRunner` traite le type `sparse` et écrit dans `SqliteSparseStore` (même fichier, table propre) ; `EnrichmentRunner(kind=...)` ne réclame que les jobs de son type. Baux, reprises, backoff, rejet des générations obsolètes et tombstones fonctionnent comme pour le dense. Un vecteur sparse (ou dense) manquant ou en échec ne cache jamais le document de la recherche lexicale.
+
+```python
+from whoosh_modern.enrichment import SparseEnrichmentRunner, SqliteSparseStore
+from whoosh_modern.integrations.taskiq.flow import make_dense_sparse_pipeline
+
+sparse = SparseEnrichmentRunner(index, outbox, SqliteSparseStore(db), encoder,
+                                index_id="ix", fields=["body"], owner="sparse-1")
+pipeline = make_dense_sparse_pipeline(
+    broker, dense_runner, sparse,
+    max_parallel_batches={"dense": 2, "sparse": 1},
+)
+result = await pipeline.kiq_dataflow()   # result["status"]
+```
+
+Le DAG (extra `enrichment-flow`) est : `load` (bail d'un lot par type), puis `dense` et `sparse` en parallèle, puis `status` (fan-in). Une branche qui lève une exception est signalée par `{"error": ...}` et n'arrête pas l'autre. `max_parallel_batches` est une limite par type et par processus : les lots en trop attendent, aucun n'est perdu.
+
+Les pipelines sont enregistrés par nom et version (`register_pipeline`, `build_pipeline`). La version figure dans les noms de tâches (`whoosh_ng.enrichment.dag.<nom>.v<version>.<étape>`) et dans `status` ; enregistrez une nouvelle version plutôt que de modifier une existante.
+
 ## Fiabilité
 
 **Catégories d'erreurs.** `EnrichmentRunner` classe chaque erreur du fournisseur
