@@ -93,6 +93,7 @@ class Env:
         )
 
     def runner(self, provider: Any = None, **kw: Any) -> EnrichmentRunner:
+        kw.setdefault("backoff_base", 0.0)  # retries run in the same drain
         return EnrichmentRunner(
             self.app.index, self.outbox, self.vectors, provider or FakeProvider(),
             index_id="ix", fields=["body"], **kw,

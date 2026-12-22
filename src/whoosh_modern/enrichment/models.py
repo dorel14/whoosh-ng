@@ -137,6 +137,7 @@ class EnrichmentTask:
     attempts: int = 0
     lease: JobLease | None = None
     last_error: str | None = None
+    not_before: float | None = None  # retry backoff: not claimable before this time
 
 
 @dataclass(frozen=True)

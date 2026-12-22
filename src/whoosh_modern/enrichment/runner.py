@@ -15,7 +15,8 @@ Version: 0.1.0
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Sequence
+import random
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from whoosh.index import Index
@@ -24,7 +25,34 @@ from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteV
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["EnrichmentRunner", "embed_texts"]
+__all__ = [
+    "EnrichmentRunner",
+    "PermanentEnrichmentError",
+    "TransientEnrichmentError",
+    "default_is_retryable",
+    "embed_texts",
+]
+
+
+class TransientEnrichmentError(Exception):
+    """A failure worth retrying with backoff (provider or broker unavailable)."""
+
+
+class PermanentEnrichmentError(Exception):
+    """A deterministic failure: the job goes to ``FAILED`` without retries."""
+
+
+def default_is_retryable(exc: BaseException) -> bool:
+    """Classify an error: False for permanent ones (bad input, dimensions), True otherwise.
+
+    :class:`PermanentEnrichmentError`, ``ValueError``, ``TypeError`` and
+    ``KeyError`` are permanent; everything else (``TimeoutError``, ``OSError``,
+    ``sqlite3`` busy or locked, :class:`TransientEnrichmentError`, unknown
+    errors) is retried until ``max_attempts``.
+    """
+    if isinstance(exc, TransientEnrichmentError):
+        return True
+    return not isinstance(exc, PermanentEnrichmentError | ValueError | TypeError | KeyError)
 
 
 def embed_texts(provider: Any, texts: Sequence[str]) -> list[Sequence[float]]:
@@ -51,6 +79,12 @@ class EnrichmentRunner:
         lease_seconds: Lease duration.
         max_attempts: Attempts after which a failing job becomes ``FAILED``.
         model_id: Model id stored with vectors (default: provider ``model_name``).
+        is_retryable: Classifier ``exc -> bool``; False sends the job to
+            ``FAILED`` at once (default: :func:`default_is_retryable`).
+        backoff_base: Delay in seconds after the first failed attempt; it
+            doubles per attempt (0 disables the backoff).
+        backoff_max: Cap of the delay.
+        jitter: Fraction of the delay randomly removed (0.5: 50 % to 100 %).
     """
 
     def __init__(
@@ -69,6 +103,10 @@ class EnrichmentRunner:
         lease_seconds: float = 60.0,
         max_attempts: int = 3,
         model_id: str | None = None,
+        is_retryable: Callable[[BaseException], bool] = default_is_retryable,
+        backoff_base: float = 1.0,
+        backoff_max: float = 300.0,
+        jitter: float = 0.5,
     ) -> None:
         self._index = index
         self._store = store
@@ -81,6 +119,8 @@ class EnrichmentRunner:
         self._batch = batch_size
         self._lease = lease_seconds
         self._max_attempts = max_attempts
+        self._retryable = is_retryable
+        self._backoff = (backoff_base, backoff_max, jitter)
         self._model = model_id or str(getattr(provider, "model_name", "default"))
         if unique_field is None:
             unique_field = next(
@@ -103,7 +143,9 @@ class EnrichmentRunner:
         stats: dict[str, int] = dict.fromkeys(
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
-        tasks = self._store.claim(self._owner, self._batch, self._lease)
+        tasks = self._store.claim(
+            self._owner, self._batch, self._lease, max_attempts=self._max_attempts
+        )
         stats["claimed"] = len(tasks)
         if tasks:
             self._process(tasks, stats)
@@ -112,7 +154,12 @@ class EnrichmentRunner:
 
     def claim_ids(self) -> list[int]:
         """Lease one batch and return only the job ids (for pipelines that pass ids around)."""
-        return [t.job_id for t in self._store.claim(self._owner, self._batch, self._lease)]
+        return [
+            t.job_id
+            for t in self._store.claim(
+                self._owner, self._batch, self._lease, max_attempts=self._max_attempts
+            )
+        ]
 
     def process_ids(self, job_ids: Iterable[int]) -> dict[str, int]:
         """Process jobs leased to this runner by :meth:`claim_ids`; others are skipped.
@@ -154,9 +201,16 @@ class EnrichmentRunner:
         self, task: EnrichmentTask, error: str, stats: dict[str, int], *, final: bool = False
     ) -> None:
         retry = not final and task.attempts < self._max_attempts
-        self._store.fail(task.job_id, self._owner, error, retry=retry)
+        self._store.fail(
+            task.job_id, self._owner, error, retry=retry,
+            retry_after=self._delay(task.attempts) if retry else None,
+        )  # fmt: skip
         stats["retried" if retry else "failed"] += 1
         logger.warning("enrichment job %s attempt %s failed: %s", task.job_id, task.attempts, error)
+
+    def _delay(self, attempts: int) -> float:
+        base, cap, jitter = self._backoff
+        return min(cap, base * 2 ** max(attempts - 1, 0)) * (1 - jitter * random.random())
 
     def _process(self, tasks: list[EnrichmentTask], stats: dict[str, int]) -> None:
         texts: list[str] = []
@@ -178,11 +232,35 @@ class EnrichmentRunner:
         try:
             vecs = embed_texts(self._provider, texts)
             if len(vecs) != len(live):
-                raise ValueError(f"provider returned {len(vecs)} vectors for {len(live)} texts")
+                raise PermanentEnrichmentError(
+                    f"provider returned {len(vecs)} vectors for {len(live)} texts"
+                )
         except Exception as exc:
+            if len(live) > 1 and not self._retryable(exc):
+                # one bad document must not fail its whole batch: embed one by one
+                for task, text in zip(live, texts, strict=True):
+                    self._process_live([task], [text], stats)
+                return
             for task in live:
-                self._fail(task, f"embedding failed: {exc}", stats)
+                self._fail(task, f"embedding failed: {exc}", stats, final=not self._retryable(exc))
             return
+        self._put(live, vecs, stats)
+
+    def _process_live(
+        self, live: list[EnrichmentTask], texts: list[str], stats: dict[str, int]
+    ) -> None:
+        try:
+            vecs = embed_texts(self._provider, texts)
+            if len(vecs) != len(live):
+                raise PermanentEnrichmentError(f"provider returned {len(vecs)} vectors")
+        except Exception as exc:
+            self._fail(live[0], f"embedding failed: {exc}", stats, final=not self._retryable(exc))
+            return
+        self._put(live, vecs, stats)
+
+    def _put(
+        self, live: list[EnrichmentTask], vecs: list[Sequence[float]], stats: dict[str, int]
+    ) -> None:
         dim = getattr(self._provider, "dimension", None)
         for task, vec in zip(live, vecs, strict=True):
             try:
@@ -192,8 +270,8 @@ class EnrichmentRunner:
                     task.key.index_id, task.key.doc_id, task.key.kind,
                     task.key.generation, self._model, vec,
                 )  # fmt: skip
-            except ValueError as exc:  # a retry cannot fix a dimension mismatch
-                self._fail(task, str(exc), stats, final=True)
+            except Exception as exc:  # a dimension mismatch is permanent, a busy db is not
+                self._fail(task, str(exc), stats, final=not self._retryable(exc))
                 continue
             # put() returning False means a newer generation won: nothing to retry.
             if self._store.complete(task.job_id, self._owner):

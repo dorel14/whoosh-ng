@@ -213,6 +213,38 @@ Guarantees:
 - If the broker is down at commit time, the commit still succeeds and the jobs
   stay in the outbox for the next run.
 
+## Reliability
+
+**Error categories.** `EnrichmentRunner` classifies each provider or store error
+with `is_retryable(exc) -> bool` (default `default_is_retryable`):
+
+| Category | Examples | Outcome |
+|---|---|---|
+| Permanent | `PermanentEnrichmentError`, `ValueError` (invalid input, dimension mismatch), `TypeError`, `KeyError` | `FAILED` at once, error stored in `last_error` |
+| Transient | `TimeoutError`, `OSError`, SQLite busy or locked, `TransientEnrichmentError`, unknown errors | `READY` again with a backoff, `FAILED` after `max_attempts` |
+
+A batch rejected with a permanent error is re-embedded document by document, so
+one bad document does not fail its neighbours.
+
+**Backoff.** The delay after attempt `n` is `min(backoff_max, backoff_base * 2**(n-1))`,
+reduced by a random `jitter` fraction (defaults 1 s, 300 s, 0.5). The job stays
+unclaimable until its `not_before` time. `backoff_base=0` disables the wait.
+
+**Poison jobs and requeue.** After `max_attempts` a job is `FAILED` with its last
+error, including a job whose worker keeps crashing (its expired lease counts as
+an attempt). List the dead letters with `store.list_by_status(JobStatus.FAILED)`
+and send them back with `store.requeue_failed("ix")` (or `job_ids=[...]`); the
+attempt budget restarts unless `reset_attempts=False`.
+
+**Model change.** `store.reprocess("ix", "model-v2", limit=1000)` queues a new
+`READY` job (same content hash, next generation) for every document whose last
+done job used another `model_revision`, without touching the index. Run a runner
+with `model_id="model-v2"`: its vectors replace the old ones. The call is
+idempotent; repeat it until it returns 0 to resume a batched run.
+
+**Schema migration.** `enrichment.sqlite` is versioned with `PRAGMA user_version`.
+An older file is upgraded on open (column `not_before`).
+
 ## Backup
 
 `enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when
