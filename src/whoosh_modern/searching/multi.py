@@ -211,6 +211,8 @@ class MultiIndexSearcher:
         on_error: str = "collect",
         explain: bool = False,
         facets: Sequence[str] | None = None,
+        filter: Any = None,  # noqa: A002 - same name as Searcher.search
+        mask: Any = None,
     ) -> MultiResults:
         """Search the indexes and return the fused results.
 
@@ -236,6 +238,12 @@ class MultiIndexSearcher:
             facets: Fields whose values are counted over every matching
                 document (see :attr:`MultiResults.facets`). An index without
                 one of these fields is left out of that field's counts.
+            filter: Only documents matching it are returned. Either one
+                ``Query`` applied to every index, or a mapping of index name
+                to the ``Query`` (or other ``Searcher.search`` filter) of that
+                index; an index missing from the mapping is not filtered.
+            mask: Documents matching it are left out. Same forms as
+                ``filter``.
 
         Returns:
             The fused results.
@@ -243,8 +251,8 @@ class MultiIndexSearcher:
         Raises:
             ValueError: If ``fusion`` or ``on_error`` is unknown, or a weight
                 is negative.
-            KeyError: If ``indexes``, ``weights`` or ``fields`` name an
-                unknown index.
+            KeyError: If ``indexes``, ``weights``, ``fields``, ``filter`` or
+                ``mask`` name an unknown index.
         """
         if fusion not in FUSION_METHODS:
             raise ValueError(f"fusion must be one of {FUSION_METHODS}, got {fusion!r}")
@@ -254,7 +262,9 @@ class MultiIndexSearcher:
         names = list(dict.fromkeys(indexes)) if indexes is not None else list(self.targets)
         weights = dict(weights or {})
         fields = dict(fields or {})
-        for name in [*names, *weights, *fields]:
+        filters = _per_index(filter)
+        masks = _per_index(mask)
+        for name in [*names, *weights, *fields, *_names_of(filter), *_names_of(mask)]:
             if name not in self.targets:
                 raise KeyError(f"unknown index {name!r}")
         if any(weight < 0 for weight in weights.values()):
@@ -272,6 +282,8 @@ class MultiIndexSearcher:
                 explain,
                 facet_names,
                 self._searchers.get(name),
+                filters(name),
+                masks(name),
             )
 
         results = MultiResults(fusion=fusion)
@@ -358,6 +370,8 @@ def _search_one(
     explain: bool = False,
     facets: Sequence[str] = (),
     searchers: Any = None,
+    filter: Any = None,  # noqa: A002 - same name as Searcher.search
+    mask: Any = None,
 ) -> _IndexHits:
     """Search one target and copy its hits.
 
@@ -372,6 +386,8 @@ def _search_one(
             are skipped.
         searchers: ``ThreadLocalSearchers`` of an ``Index`` target to reuse
             instead of opening a searcher.
+        filter: Filter passed to ``search`` for this index, or None.
+        mask: Mask passed to ``search`` for this index, or None.
 
     Returns:
         The index's hits, match count and facet counts.
@@ -382,17 +398,39 @@ def _search_one(
     if _is_application(target):
         schema = target.index.schema
         q = parse_query(query, schema, fields)
-        kwargs = _facet_kwargs(schema, facets)
+        kwargs = _facet_kwargs(schema, facets) | _filter_kwargs(filter, mask)
         results = target.search(q, limit=limit, **kwargs)
         return _copy_hits(name, results, q, explain, kwargs, limit)
     if hasattr(target, "searcher") and hasattr(target, "schema"):
         q = parse_query(query, target.schema, fields)
-        kwargs = _facet_kwargs(target.schema, facets)
+        kwargs = _facet_kwargs(target.schema, facets) | _filter_kwargs(filter, mask)
         opened: Any = nullcontext(searchers.get()) if searchers is not None else target.searcher()
         with opened as searcher:
             results = searcher.search(q, limit=limit, **kwargs)
             return _copy_hits(name, results, q, explain, kwargs, limit)
     raise TypeError(f"index {name!r}: expected an Index or a SearchApplication, got {target!r}")
+
+
+def _per_index(value: Any) -> Any:
+    """Return ``name -> filter`` for one filter or a per-index mapping."""
+    if isinstance(value, Mapping):
+        return value.get
+    return lambda _name: value
+
+
+def _names_of(value: Any) -> list[str]:
+    """Return the index names of a per-index mapping, else nothing."""
+    return list(value) if isinstance(value, Mapping) else []
+
+
+def _filter_kwargs(filter: Any, mask: Any) -> dict[str, Any]:  # noqa: A002
+    """Return the ``filter``/``mask`` search arguments that are set."""
+    kwargs: dict[str, Any] = {}
+    if filter is not None:
+        kwargs["filter"] = filter
+    if mask is not None:
+        kwargs["mask"] = mask
+    return kwargs
 
 
 def _is_application(target: Any) -> bool:
