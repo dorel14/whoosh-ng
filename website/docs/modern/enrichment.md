@@ -152,6 +152,67 @@ several applications can read one store. `vector_refresh_interval` (default
 `None`, off) starts a daemon thread, stopped by `close()`. `build()` and
 `restore()` force a refresh.
 
+## Taskiq and taskiq-flow
+
+Optional: a Taskiq broker can deliver "work is ready" and run the job on a worker
+process. The SQLite outbox stays the source of truth (leases, generations,
+tombstones, retries); Taskiq never replaces it. Core code imports nothing from
+Taskiq: the integration lives in `whoosh_modern.integrations.taskiq` and raises an
+`ImportError` naming the extra when the package is missing.
+
+```bash
+pip install "whoosh-ng[enrichment-taskiq]"   # taskiq
+pip install "whoosh-ng[enrichment-flow]"     # + taskiq-flow
+pip install taskiq-redis                     # example broker, your choice
+```
+
+`taskiq-redis` needs `redis>=8`, while the `redis` extra of whoosh-NG allows
+`>=5,<9`: install both only with `redis>=8`.
+
+Worker module (any broker; Redis is just an example):
+
+```python
+from taskiq import InMemoryBroker              # tests / single process
+# from taskiq_redis import ListQueueBroker     # production example
+from whoosh_modern.integrations.taskiq import make_enrichment_task
+
+broker = InMemoryBroker()                      # ListQueueBroker("redis://localhost:6379")
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="ix", fields=["body"])
+make_enrichment_task(broker, runner)           # registers "whoosh_ng.enrichment.run"
+```
+
+```bash
+taskiq worker my_module:broker
+```
+
+Producer side, in the indexing process (the broker needs `await broker.startup()`):
+
+```python
+from whoosh_modern.integrations.taskiq import TaskiqDispatcher
+
+writer = EnrichingBatchWriter(index, outbox, index_id="ix", fields=["body"],
+                              dispatcher=TaskiqDispatcher(broker))
+```
+
+The message holds `index_id`, document ids, `kind` and `request_id` only: never
+text or vectors. The producer does not import the worker code.
+
+`make_enrichment_pipeline(broker, runner)` (module
+`whoosh_modern.integrations.taskiq.flow`) builds a linear taskiq-flow `Pipeline`
+`load -> process -> status` and adds `PipelineMiddleware` to the broker. `load`
+leases a batch and passes job ids, `process` prepares, embeds, validates and
+persists them with the runner, `status` returns the counts. Run it with
+`await pipeline.kiq()`.
+
+Guarantees:
+
+- At-least-once delivery. A duplicate or late message claims nothing: a job already
+  leased, done, discarded (stale generation) or cancelled is a no-op.
+- A failing embedding goes back through the outbox retry path (`READY`, then
+  `FAILED` after `max_attempts`); lost leases expire and are reclaimed.
+- If the broker is down at commit time, the commit still succeeds and the jobs
+  stay in the outbox for the next run.
+
 ## Backup
 
 `enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when

@@ -71,6 +71,16 @@ fastembed = [
 redis = [
   "redis>=5,<9",
 ]
+# Optional Taskiq dispatch for the enrichment outbox; any broker works. Redis is
+# only an example: add taskiq-redis yourself (it needs redis>=8, the "redis" extra allows >=5,<9).
+enrichment-taskiq = [
+  "taskiq>=0.13,<1",
+]
+# Linear taskiq-flow pipeline over the same outbox.
+enrichment-flow = [
+  "whoosh-ng[enrichment-taskiq]",
+  "taskiq-flow>=1.5,<2",
+]
 libembedding = [
   "libembedding-ng>=2.1,<3",
 ]

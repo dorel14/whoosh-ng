@@ -19,7 +19,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from whoosh.index import Index
-from whoosh_modern.enrichment.models import EnrichmentRequest, EnrichmentTask
+from whoosh_modern.enrichment.models import EnrichmentRequest, EnrichmentTask, JobStatus
 from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,33 @@ class EnrichmentRunner:
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
         tasks = self._store.claim(self._owner, self._batch, self._lease)
+        stats["claimed"] = len(tasks)
+        if tasks:
+            self._process(tasks, stats)
+        stats["deleted"] = self._propagate_deletes()
+        return stats
+
+    def claim_ids(self) -> list[int]:
+        """Lease one batch and return only the job ids (for pipelines that pass ids around)."""
+        return [t.job_id for t in self._store.claim(self._owner, self._batch, self._lease)]
+
+    def process_ids(self, job_ids: Iterable[int]) -> dict[str, int]:
+        """Process jobs leased to this runner by :meth:`claim_ids`; others are skipped.
+
+        A job whose lease was lost or that is no longer ``LEASED`` is ignored, which
+        makes a redelivered step a no-op. Counts as in :meth:`run_once`.
+        """
+        stats: dict[str, int] = dict.fromkeys(
+            ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
+        )
+        tasks = [
+            t
+            for t in map(self._store.get, job_ids)
+            if t is not None
+            and t.status is JobStatus.LEASED
+            and t.lease is not None
+            and t.lease.owner == self._owner
+        ]
         stats["claimed"] = len(tasks)
         if tasks:
             self._process(tasks, stats)
