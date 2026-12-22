@@ -209,6 +209,17 @@ def test_embedding_failure_retried_then_failed(env: Env) -> None:
     assert "model down" in (task.last_error or "")
 
 
+def test_document_missing_from_index_is_discarded(env: Env) -> None:
+    with env.writer() as w:
+        w.add_document(id="a", body="alpha")
+    with env.app.index.writer() as iw:  # removed behind the outbox's back
+        iw.delete_by_term("id", "a")
+    stats = env.runner().run_until_idle()
+    assert stats["failed"] == 0
+    assert stats["stale"] == 1
+    assert _statuses(env, "a") == [JobStatus.DISCARDED]
+
+
 def test_dimension_mismatch_fails_job(env: Env) -> None:
     with env.writer() as w:
         w.add_document(id="a", body="alpha")

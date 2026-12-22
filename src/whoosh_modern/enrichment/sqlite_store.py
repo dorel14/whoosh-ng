@@ -359,12 +359,13 @@ class SqliteEnrichmentStore(_SqliteBase):
             ).fetchall()
         return [tuple(r) for r in rows]  # type: ignore[misc]
 
-    def has_generation(self, index_id: str, doc_id: str, generation: int) -> bool:
-        """True when a job of that generation was ever recorded for the document."""
+    def has_generation(self, index_id: str, doc_id: str, kind: str, generation: int) -> bool:
+        """True when a job of that kind and generation was ever recorded for the document."""
         with self._tx() as con:
             row = con.execute(
-                "SELECT 1 FROM enrichment_tasks WHERE index_id=? AND doc_id=? AND generation=?",
-                (index_id, doc_id, generation),
+                "SELECT 1 FROM enrichment_tasks "
+                "WHERE index_id=? AND doc_id=? AND kind=? AND generation=?",
+                (index_id, doc_id, kind, generation),
             ).fetchone()
         return row is not None
 
@@ -595,13 +596,15 @@ class SqliteVectorStore(_SqliteBase):
         yield from rows
 
     def find_orphans(
-        self, generation_exists: Callable[[str, str, int], bool]
+        self, generation_exists: Callable[[str, str, str, int], bool]
     ) -> list[VectorRecord]:
-        """Return live vectors whose ``(index_id, doc_id, generation)`` the index lacks.
+        """Return live vectors whose ``(index_id, doc_id, kind, generation)`` is not indexed.
 
         Meant for the ``check`` hook of ``whoosh_modern.backup.SQLiteStore``:
         after a restore no vector may refer to a generation missing from the index.
         """
         with self._tx() as con:
             rows = self._select(con, "WHERE data IS NOT NULL", ())
-        return [r for r in rows if not generation_exists(r.index_id, r.doc_id, r.generation)]
+        return [
+            r for r in rows if not generation_exists(r.index_id, r.doc_id, r.kind, r.generation)
+        ]

@@ -239,6 +239,26 @@ def test_outbox_failure_after_commit_is_logged_and_retried(
     w.close()
 
 
+def test_reconcile_failure_keeps_jobs_for_dispatch(
+    index: Index, outbox: SqliteEnrichmentStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[Any] = []
+    w = _writer(index, outbox, dispatcher=LocalDispatcher(seen.append))
+    w.add_document(id="a", body="x")
+    real = outbox.reconcile
+
+    def boom(*_a: Any, **_k: Any) -> dict[str, int]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(outbox, "reconcile", boom)
+    w.commit()
+    assert seen == []
+    monkeypatch.setattr(outbox, "reconcile", real)
+    w.commit()  # reconcile retried: the job from the first commit is dispatched
+    assert [r.document_ids for r in seen] == [("a",)]
+    w.close()
+
+
 def test_reconcile_by_lookup_in_large_index_and_generations(
     index: Index, outbox: SqliteEnrichmentStore
 ) -> None:

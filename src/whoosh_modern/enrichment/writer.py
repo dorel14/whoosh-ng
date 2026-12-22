@@ -234,8 +234,8 @@ class EnrichingBatchWriter:
                     self._hash_lookup(searcher, len(self._jobs)), index_id=self._index_id
                 )
         except Exception:
+            # self._jobs is kept: the next commit's reconcile readies them and dispatches.
             logger.exception("enrichment outbox update failed after commit; will retry")
-            self._jobs.clear()
             return
         jobs, self._jobs = self._jobs, []
         if self._dispatcher is None:

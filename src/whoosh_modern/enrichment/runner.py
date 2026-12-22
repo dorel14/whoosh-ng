@@ -138,7 +138,8 @@ class EnrichmentRunner:
             for task in tasks:
                 stored = searcher.document(**{self._uid: task.key.doc_id})
                 if stored is None:
-                    self._fail(task, "document missing from the index", stats, final=True)
+                    self._store.discard(task.job_id, self._owner, "document missing from the index")
+                    stats["stale"] += 1
                 elif stored.get(self._hash_field) != task.content_hash:
                     self._store.discard(task.job_id, self._owner, "stale content_hash")
                     stats["stale"] += 1
@@ -168,8 +169,8 @@ class EnrichmentRunner:
                 self._fail(task, str(exc), stats, final=True)
                 continue
             # put() returning False means a newer generation won: nothing to retry.
-            self._store.complete(task.job_id, self._owner)
-            stats["done"] += 1
+            if self._store.complete(task.job_id, self._owner):
+                stats["done"] += 1
 
     def _propagate_deletes(self) -> int:
         count = 0

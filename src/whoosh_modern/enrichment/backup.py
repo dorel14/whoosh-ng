@@ -49,10 +49,10 @@ def enrichment_state_store(
         try:
             with index.searcher() as searcher:
 
-                def exists(iid: str, doc_id: str, generation: int) -> bool:
+                def exists(iid: str, doc_id: str, kind: str, generation: int) -> bool:
                     return searcher.document(
                         **{id_field: doc_id}
-                    ) is not None and outbox.has_generation(iid, doc_id, generation)
+                    ) is not None and outbox.has_generation(iid, doc_id, kind, generation)
 
                 orphans = vectors.find_orphans(exists)
         finally:
