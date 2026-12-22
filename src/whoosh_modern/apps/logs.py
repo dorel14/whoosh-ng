@@ -150,10 +150,9 @@ def parse_lines(
                 if "%Y" not in stamp:
                     stamp, text = f"%Y {stamp}", f"{year} {text}"
                 doc["timestamp"] = datetime.strptime(text, stamp)
-            except ValueError:
-                doc.update(groups)  # unparseable date: keep the other fields
-            else:
-                doc.update(groups)
+            except (KeyError, ValueError):
+                pass  # no or unparseable date: keep the other fields
+            doc.update(groups)
             if fmt.level and "level" not in doc:
                 doc["level"] = fmt.level(doc)
         yield doc
