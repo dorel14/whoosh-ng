@@ -52,7 +52,7 @@ Mesurés sur une machine au repos le 22/12/2026 : Intel Core i7-1065G7 (8 thread
 | Recherche tri, P50 / P95 / P99 | ms | 1,15 / 37,78 / 49,01 | 1,71 / 52,59 / 74,06 | 0,67 / 0,72 / 0,66 |
 | Pic du working set, 50 000 docs, un commit | Mo | 748,2 | 395,2 | 1,89 |
 
-Là où whoosh-NG est moins bon : l'indexation de 50 000 documents en un seul commit atteint un pic de 748 Mo de working set contre 395 Mo pour Whoosh 2.7 (x1,89). Ce point est à l'étude. Deux médianes de recherche sont proches de la parité (préfixe P50 x0,93, joker P50 x0,94).
+Là où whoosh-NG est moins bon : l'indexation de 50 000 documents en un seul commit atteint un pic de 748 Mo de working set contre 395 Mo pour Whoosh 2.7 (x1,89). La cause est l'estimation de taille du pool de postings : whoosh-NG compte environ 64 octets de surcoût par posting alors qu'un posting en occupe environ 150 (Whoosh 2.7 utilise 150), donc il vide ses runs triés sur disque plus tard que `limitmb` ne l'indique. C'est le prix de la vitesse : un comptage honnête ramenait le pic à environ 420 Mo mais l'indexation passait d'environ 2 100 à 1 500 docs/s, l'estimation n'a donc pas été modifiée. Le levier est `limitmb` : avec `ix.writer(limitmb=128)` le même travail pointe à environ 440 Mo pour environ 1 500 docs/s, et `limitmb=32` à environ 175 Mo. Deux médianes de recherche sont proches de la parité (préfixe P50 x0,93, joker P50 x0,94).
 
 **Cohérence.** Les nombres de documents et de résultats sont identiques dans les deux moteurs pour chaque requête, et le top-10 est identique pour les 40 requêtes comparées de type terme, multi-termes et phrase.
 
