@@ -56,6 +56,32 @@ The script downloads the files, checks their checksum, indexes the tier, runs th
 
 One of the 480 queries has no relevant product and is skipped. Recall@100 is low because many queries have hundreds of relevant products.
 
+## Amazon Video Games and Shopify catalogue
+
+Two more product datasets, as manifests and scripts only (no data in the repository). Neither has relevance judgments, so the scripts print facet counts and filtered demo queries (price, rating, category, second-hand), not an nDCG.
+
+### Amazon Reviews 2023, Video Games (terms not stated)
+
+> **Terms.** The McAuley Lab pages state no license, only "Copyright (c) 2024, McAuley Lab", and the product data comes from Amazon. Treat it as research or demo data; commercial use is not granted. `examples/datasets/amazon_videogames/run_amazon.py` prints the terms and the citation, and downloads only with `--accept-amazon-terms`.
+
+The manifest pins the 103 MB `meta_Video_Games.jsonl.gz` by sha256 (`ced9696b...fc9`, Last-Modified 2025-01-16). `parent_asin` becomes `product_id`, `title` the name, `description` and `features` (lists) are joined, `store` is `brand`, `main_category` is `product_class`, `categories` is the `category_hierarchy` path, plus `average_rating` and `rating_number` (`rating_count`). The price is nullable: only 61,972 of the 137,269 products (45.1 %) have a numeric price; the others have no `price` field, and the 36 text prices ("from 29.99") are skipped.
+
+```bash
+python examples/datasets/amazon_videogames/run_amazon.py --cache amazon-cache --accept-amazon-terms --size 20000
+```
+
+The sample is deterministic (`sample_documents`, seed 42; default 20,000 products, 45.7 % priced). The script adds `brand` and `price` through `fields=` and facets on price and rating buckets, for example `filters={"price": (0, 25), "average_rating": (4, 5)}`.
+
+### Shopify product catalogue (Apache-2.0)
+
+[Shopify/product-catalogue](https://huggingface.co/datasets/Shopify/product-catalogue) is under Apache-2.0, which allows redistribution; the repository still stores no data. The parquet shards also hold the product images (about 9.5 GB), so `examples/datasets/shopify_catalogue/run_shopify.py` reads only the five text columns over HTTP range requests (`pyarrow` and `huggingface_hub`), at the revision pinned in the manifest (`002ca15536bb015ebc47b99cc2d716d7040bb09e`), and keeps them as JSON lines in the cache (48,289 rows).
+
+```bash
+python examples/datasets/shopify_catalogue/run_shopify.py --cache shopify-cache --size 5000
+```
+
+`ground_truth_category` ("Electronics > Computers > Laptops") is indexed as every prefix in the `category_path` keyword field. Facet it with `FieldFacet("category_path", allow_overlap=True)`: each level is a value, and `filters={"category_path": "Electronics > Computers"}` selects a subtree. `ground_truth_is_secondhand` is a `BOOLEAN` facet and `ground_truth_brand` is `brand`. Commas in category names are replaced by spaces.
+
 ## Documentation search
 
 `DocumentationSearchApplication` (`"documentation"`) targets technical documentation. Fields: `id` (unique), `title` (`field_boost=3.0`), `headings` (`2.0`), `body`, and `section`, `product`, `version`, `language` as facets (`FACETS`); `url` is stored.
@@ -122,3 +148,7 @@ Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright 
 Documentation data: [MDN Web Docs](https://developer.mozilla.org/) content by [Mozilla Contributors](https://github.com/mdn/content/graphs/contributors), prose under [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), code examples CC0 (MIT before 2010-08-20). An index built from these pages is a derivative work: share it under CC-BY-SA with this credit.
 
 LogHub data: [LogHub](https://github.com/logpai/loghub), for research or academic use under its own terms (see above). Please cite Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics", ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+
+Amazon data: [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, no license stated (see above). Please cite Hou et al., "Bridging Language and Items for Retrieval and Recommendation", arXiv:2403.03952 (2024).
+
+Shopify data: [Shopify/product-catalogue](https://huggingface.co/datasets/Shopify/product-catalogue), Apache-2.0, Shopify.
