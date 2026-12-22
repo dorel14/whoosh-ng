@@ -95,7 +95,7 @@ class WildcardPlugin(TaggingPlugin):
             if isinstance(node, self.WildcardNode):
                 text = node.text
                 if len(text) > 1 and not any(qm in text for qm in self.qmarks):
-                    if text.find("*") == len(text) - 1:
+                    if text.find("*") == len(text) - 1 and "[" not in text:
                         newnode = PrefixPlugin.PrefixNode(text[:-1])
                         newnode.startchar = node.startchar
                         newnode.endchar = node.endchar
@@ -302,6 +302,9 @@ class FieldsPlugin(TaggingPlugin):
 
             for node in group:
                 if isinstance(node, fnclass) and node.fieldname not in schema:
+                    if prev_field_node:
+                        # Consecutive unknown fields: keep the earlier one as text
+                        newgroup.append(syntax.to_word(prev_field_node))
                     prev_field_node = node
                     continue
                 elif prev_field_node:
