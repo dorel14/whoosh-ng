@@ -704,3 +704,25 @@ def test_valid_date_string():
     assert query.start == expected_start, "Start date is not correct"
     assert query.end == expected_end, "End date is not correct"
     assert query.boost == 1.0, "Boost value is not correct"
+
+
+def test_numeric_setstate_restores_min_max():
+    """whoosh#359: old pickles without min_value/max_value still load."""
+    import pickle
+
+    f = fields.NUMERIC(int, bits=16, signed=False)
+    state = f.__getstate__()
+    del state["min_value"], state["max_value"]
+    g = fields.NUMERIC.__new__(fields.NUMERIC)
+    g.__setstate__(state)
+    assert (g.min_value, g.max_value) == (f.min_value, f.max_value)
+    assert pickle.loads(pickle.dumps(f)).max_value == f.max_value
+
+
+def test_numeric_term_str_is_readable():
+    """whoosh#363: str() of a parsed NUMERIC term shows the number."""
+    from whoosh import qparser
+
+    schema = fields.Schema(num=fields.NUMERIC, t=fields.TEXT)
+    q = qparser.QueryParser("t", schema).parse("num:1")
+    assert str(q) == "num:1"
