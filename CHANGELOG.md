@@ -7,6 +7,227 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v7.2.0 (2026-12-22)
+
+### Bug Fixes
+
+- **api**: Report the package version in the OpenAPI schemas
+  ([`17d5d9a`](https://github.com/dorel14/whoosh-ng/commit/17d5d9a71523cca36eb373bdeafb968b27955b7b))
+
+- **api**: Run blocking index reads off the event loop
+  ([`e1a2128`](https://github.com/dorel14/whoosh-ng/commit/e1a2128543ac1ce52e46d9594a0bcc07706b04e7))
+
+- **api**: Serve mount() routes under the prefix once
+  ([`9a28d2c`](https://github.com/dorel14/whoosh-ng/commit/9a28d2c5cad2eef9da53c17255e57f11f5b8a5c3))
+
+- **appdata**: Reject boolean seeds and documents without an id
+  ([`446a536`](https://github.com/dorel14/whoosh-ng/commit/446a5361b4c3fbcbba8c11ec2a81001252d8bca9))
+
+- **appdata**: Time out stalled dataset downloads
+  ([`14daa8f`](https://github.com/dorel14/whoosh-ng/commit/14daa8f11abb017b408ea53202260f1ace90bcf6))
+
+- **apps**: Per-process cache temp file, accept float rating counts
+  ([`1784ed0`](https://github.com/dorel14/whoosh-ng/commit/1784ed013636931247c382f0f640c8c1901fec6e))
+
+- **apps**: Silence pyright on stoplist=None
+  ([`a6b4a44`](https://github.com/dorel14/whoosh-ng/commit/a6b4a4420e1232b589a7cdcffcc3623b5a92a304))
+
+- **apps**: Skip empty titles in suggestions and build them once under a lock
+  ([`b316ec6`](https://github.com/dorel14/whoosh-ng/commit/b316ec6c793d7b3e87789b252bb1414137e02b4f))
+
+- **backup**: Make application restore all-or-nothing across index and stores
+  ([`9ed1383`](https://github.com/dorel14/whoosh-ng/commit/9ed1383a01ee5e3f92cc32a7548bfd02dd956d8d))
+
+- **backup**: Never let index reopen mask a failed restore
+  ([`cbd107c`](https://github.com/dorel14/whoosh-ng/commit/cbd107c3f6129498f795deeb057bdc8c6768b945))
+
+- **backup**: Wrap config, target and hmac key errors in RestoreError/BackupError
+  ([`a2088fd`](https://github.com/dorel14/whoosh-ng/commit/a2088fd6248bdd8256c439cde62a7232b4d785c9))
+
+- **backup**: Wrap S3 delete errors and always clean the real-S3 test prefix
+  ([`3b336c8`](https://github.com/dorel14/whoosh-ng/commit/3b336c875dd087aa43f2680b38f1e5b1d3ff2030))
+
+- **bench**: Clean usage error for a non-integer document count
+  ([`0eb55d6`](https://github.com/dorel14/whoosh-ng/commit/0eb55d63e761751666c32bf41d687513ddfce88e))
+
+- **data_sources**: Resolve secret references in SQL connection strings and accept URL engines
+  ([`e264291`](https://github.com/dorel14/whoosh-ng/commit/e264291788602c69a063fbf7249a533f40c3ebd5))
+
+- **data_sources**: Substitute secrets in SQLite paths without percent-encoding
+  ([`1995780`](https://github.com/dorel14/whoosh-ng/commit/1995780ab18c778b6eb5baa376d8b07e762aac60))
+
+- **datasets**: Take the dataset lock in FileDatasetStore.delete
+  ([`bba2cf5`](https://github.com/dorel14/whoosh-ng/commit/bba2cf5742774858fda9c1a367ca5afa00c7b9d5))
+
+- **enrichment**: A failed vector delete is replayed by the next refresh
+  ([`614389e`](https://github.com/dorel14/whoosh-ng/commit/614389ee7051f25e39a8fd55e7f4f54b3d55f7ce))
+
+- **enrichment**: Discard missing docs, keep jobs on reconcile failure, per-kind orphan check
+  ([`3f19ed8`](https://github.com/dorel14/whoosh-ng/commit/3f19ed816199547ae169b384e5ad0c9e1c557b3a))
+
+- **enrichment**: Never fail a committed write on outbox errors; clear missing-id error
+  ([`0efd220`](https://github.com/dorel14/whoosh-ng/commit/0efd2200f1948560d5492c75cd5830e8aec758d8))
+
+- **enrichment**: Reconcile only the writer's own index; FR page in UTF-8
+  ([`2c84913`](https://github.com/dorel14/whoosh-ng/commit/2c8491317ab7f5aebe010f56b6c5324d48f9e5a9))
+
+- **enrichment**: Refuse a vector delete older than the stored generation
+  ([`9043b45`](https://github.com/dorel14/whoosh-ng/commit/9043b45ae900bb868e15cb35b6c1deb3c2444f7f))
+
+- **enrichment**: Stale leased jobs end DISCARDED, not DONE
+  ([`d28b6c5`](https://github.com/dorel14/whoosh-ng/commit/d28b6c507cb6e84b659742103abbee9cccdbc61f))
+
+- **enrichment**: Vector watermark advances only past applied events
+  ([`7b0de9a`](https://github.com/dorel14/whoosh-ng/commit/7b0de9a0b0f4651c94d2fb3bafedbf1c66379122))
+
+- **indexing**: Merge small segments when BatchIndexWriter commits or closes
+  ([`6b68621`](https://github.com/dorel14/whoosh-ng/commit/6b686213b78e79c2d8aab9eb5d6e02ff20c0c439))
+
+- **sources**: Follow the driver paramstyle in SQLSource changes and count
+  ([`adf21fc`](https://github.com/dorel14/whoosh-ng/commit/adf21fc4a3ceb979c772d2ece234f9689373a41e))
+
+- **sources**: Stream async documents instead of loading them all
+  ([`d12754f`](https://github.com/dorel14/whoosh-ng/commit/d12754fb409a8bedb876400048c9c16debb3d8ac))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`fbb01b4`](https://github.com/dorel14/whoosh-ng/commit/fbb01b4a516e56e97187b3730364763175d33443))
+
+- Auto-update llms context files [skip ci]
+  ([`f490a78`](https://github.com/dorel14/whoosh-ng/commit/f490a78d37c7577ea5988af46368056053f4967b))
+
+- Auto-update llms context files [skip ci]
+  ([`e9c8756`](https://github.com/dorel14/whoosh-ng/commit/e9c87561045551db8eb529f8e293d4c93f65846c))
+
+- Auto-update llms context files [skip ci]
+  ([`d4ae329`](https://github.com/dorel14/whoosh-ng/commit/d4ae32916f4dee55031317f23c69cf16ff75a95a))
+
+- Auto-update llms context files [skip ci]
+  ([`f0656c4`](https://github.com/dorel14/whoosh-ng/commit/f0656c49bc2f915432751f8cff79f820fc925c41))
+
+- Auto-update llms context files [skip ci]
+  ([`abc3b90`](https://github.com/dorel14/whoosh-ng/commit/abc3b90bf9543bba96b69119f1150de98af86b01))
+
+- Auto-update llms context files [skip ci]
+  ([`9069499`](https://github.com/dorel14/whoosh-ng/commit/9069499e5cfc23a0455f9541eaf3ee61a09dc636))
+
+- Auto-update llms context files [skip ci]
+  ([`73b62e5`](https://github.com/dorel14/whoosh-ng/commit/73b62e535d9f025494220b3cc2fa81171492a7fc))
+
+- Auto-update llms context files [skip ci]
+  ([`a15229c`](https://github.com/dorel14/whoosh-ng/commit/a15229cad709fd3a5b974898a764d1e0c33bcb7b))
+
+- Auto-update llms context files [skip ci]
+  ([`4ac79b6`](https://github.com/dorel14/whoosh-ng/commit/4ac79b61d4386c77316975a691666234314b962c))
+
+- Auto-update llms context files [skip ci]
+  ([`cdbf889`](https://github.com/dorel14/whoosh-ng/commit/cdbf88907bb5418966f970894e362ecbc5024a93))
+
+- Auto-update llms context files [skip ci]
+  ([`eeedc05`](https://github.com/dorel14/whoosh-ng/commit/eeedc0597872b3e520e1809f910134616e75cd1f))
+
+- Auto-update llms context files [skip ci]
+  ([`ac9287b`](https://github.com/dorel14/whoosh-ng/commit/ac9287b40a6df1d4d3c2a353fcf89b91e05dc1ee))
+
+- Auto-update llms context files [skip ci]
+  ([`cf27e26`](https://github.com/dorel14/whoosh-ng/commit/cf27e2600fa55878e746bbcb9cce7bd991379dcf))
+
+- Auto-update llms context files [skip ci]
+  ([`6e72885`](https://github.com/dorel14/whoosh-ng/commit/6e72885031a05257046c690d198c854dd0842835))
+
+- Auto-update llms context files [skip ci]
+  ([`9c787ac`](https://github.com/dorel14/whoosh-ng/commit/9c787ac50293bfd7d4208d2815362df4a3c4215f))
+
+- Auto-update llms context files [skip ci]
+  ([`87c5085`](https://github.com/dorel14/whoosh-ng/commit/87c50850a48a22168c42a4db28ed62caf02a4de3))
+
+- Auto-update llms context files [skip ci]
+  ([`79d8807`](https://github.com/dorel14/whoosh-ng/commit/79d88073a67c0152645f8206dacce6e3f3a42d8e))
+
+- Auto-update llms context files [skip ci]
+  ([`1f2ba44`](https://github.com/dorel14/whoosh-ng/commit/1f2ba440e720aab94dc47700ce073e641e16072d))
+
+- Correct stale claims in backends, plugins, install and stability pages
+  ([`864fb07`](https://github.com/dorel14/whoosh-ng/commit/864fb07cf0cc8ed44261f27ed1b9e0832aeb8fec))
+
+- Cross-link overlapping middleware, plugin, autocomplete and data source pages
+  ([`eda4828`](https://github.com/dorel14/whoosh-ng/commit/eda482845d5097f8c8014491f564fc0f1dacb874))
+
+- English sidebar labels with French translations in current.json
+  ([`e67c7c3`](https://github.com/dorel14/whoosh-ng/commit/e67c7c361ecf05a5c5817e445678a86f95cd25fa))
+
+- Group the sidebar by topic and drop orphan pages
+  ([`98268ed`](https://github.com/dorel14/whoosh-ng/commit/98268edbdbe7cfb3fc27990e10ddd38cfff25438))
+
+- Update changelog and API docs [skip ci]
+  ([`b184277`](https://github.com/dorel14/whoosh-ng/commit/b1842775f46e3ce9ad322ae362463be49c586b32))
+
+- **api**: Say the auth dependency must take HTTPConnection
+  ([`3a3aedb`](https://github.com/dorel14/whoosh-ng/commit/3a3aedb2229e02e3cf73223241875a5b1701e5e3))
+
+- **backends**: Describe the real backends API
+  ([`e2dde98`](https://github.com/dorel14/whoosh-ng/commit/e2dde98c59a17423a9dafd6da67ce475f3f96f10))
+
+- **benchmarks**: Explain indexing peak memory and the limitmb knob
+  ([`5123dd2`](https://github.com/dorel14/whoosh-ng/commit/5123dd25e3b829142c7a2be1f4d6fa2c73018dc4))
+
+- **benchmarks**: Publish idle-machine results vs Whoosh 2.7 and backup timings
+  ([`abca3aa`](https://github.com/dorel14/whoosh-ng/commit/abca3aa74ba973f7f8cd3b06237c2a6dcb831801))
+
+- **enrichment**: Record the 32 % outbox cost as a provisional ENR-1 baseline
+  ([`5db5d87`](https://github.com/dorel14/whoosh-ng/commit/5db5d877c89604c9bbd3369e057d1188d9d7d6b4))
+
+- **plugins**: Align API reference and plugin example with the real plugin manager
+  ([`e4ecd85`](https://github.com/dorel14/whoosh-ng/commit/e4ecd85dc2c27d655558f2bb6a8de71824ee1303))
+
+### Features
+
+- **appdata**: Dataset manifest format, checksum fetch and deterministic sampling (APPDATA-0)
+  ([`a7d2e40`](https://github.com/dorel14/whoosh-ng/commit/a7d2e40f5eb8b926612ee28bb4fe7a8a60e12794))
+
+- **apps**: Add Amazon Video Games and Shopify catalogue dataset manifests
+  ([`e69f325`](https://github.com/dorel14/whoosh-ng/commit/e69f32519843c805c5cf5c853072cd62f9bd0c09))
+
+- **apps**: DocumentationSearchApplication template with MDN manifest (APP-DOC)
+  ([`e8a4327`](https://github.com/dorel14/whoosh-ng/commit/e8a4327e45bbf70b6d0674fffc02df280e8b09e1))
+
+- **apps**: EcommerceSearchApplication template with WANDS manifest (APP-ECOM)
+  ([`1445058`](https://github.com/dorel14/whoosh-ng/commit/1445058a572ca8e96fdad9911e284bb3e3bf42ea))
+
+- **apps**: LogSearchApplication template with LogHub manifest (APP-LOG)
+  ([`e143201`](https://github.com/dorel14/whoosh-ng/commit/e143201f19888ee6724b1b0651438abd8eea805d))
+
+- **backup**: Back up and restore the whole application state
+  ([`0aaca8b`](https://github.com/dorel14/whoosh-ng/commit/0aaca8b80ab2aea2fd00aa1c0f45cd1ebbbaa549))
+
+- **backup**: CLI, authenticated admin routes and benchmark (BKP-5)
+  ([`2a4ce22`](https://github.com/dorel14/whoosh-ng/commit/2a4ce221e69cc47c56911877f1c63ca4ab2536bf))
+
+- **backup**: Incremental content-addressed backups and retention (BKP-3)
+  ([`12c070a`](https://github.com/dorel14/whoosh-ng/commit/12c070ae02640a587e61e800d0b7fb15a4eeaa3e))
+
+- **backup**: S3 backup destination (BKP-4)
+  ([`b97b7ec`](https://github.com/dorel14/whoosh-ng/commit/b97b7ecf652ce6b3562a6604f5822a3dbf14113c))
+
+- **enrichment**: Enriching batch writer with outbox and reconciliation (ENR-1b)
+  ([`9b4b36d`](https://github.com/dorel14/whoosh-ng/commit/9b4b36d1944b539eff94ca25e3fbe036e756a3a3))
+
+- **enrichment**: Job model, outbox and vector side stores (ENR-1a)
+  ([`67a3c41`](https://github.com/dorel14/whoosh-ng/commit/67a3c41977e039885e12b6b32b0a011890fb7fcd))
+
+- **enrichment**: Local runner and SearchApplication.refresh_vectors (ENR-2)
+  ([`322d7db`](https://github.com/dorel14/whoosh-ng/commit/322d7db636dda7fb137ba78de0f737a424039de7))
+
+### Performance Improvements
+
+- **enrichment**: Bulk enqueue and bulk reconcile in the outbox writer
+  ([`c9be607`](https://github.com/dorel14/whoosh-ng/commit/c9be6072620a97a4320d7d47f82616a3f75bf77c))
+
+- **search**: Reuse searchers and one thread pool in SearchHub
+  ([`585a4a6`](https://github.com/dorel14/whoosh-ng/commit/585a4a64dc2e4b7efa3320756209ba9b7791ce19))
+
+
 ## v7.1.0 (2026-12-20)
 
 ### Bug Fixes
