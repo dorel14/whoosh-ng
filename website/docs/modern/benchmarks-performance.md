@@ -52,7 +52,7 @@ Measured on an idle machine on 2026-12-22: Intel Core i7-1065G7 (8 threads), 15.
 | Search sorting, P50 / P95 / P99 | ms | 1.15 / 37.78 / 49.01 | 1.71 / 52.59 / 74.06 | 0.67 / 0.72 / 0.66 |
 | Peak working set, 50,000 docs, one commit | MB | 748.2 | 395.2 | 1.89 |
 
-Where whoosh-NG is worse: indexing 50,000 documents in a single commit peaks at 748 MB of working set against 395 MB for Whoosh 2.7 (x1.89). This is being investigated. Two search medians are close to parity (prefix P50 x0.93, wildcard P50 x0.94).
+Where whoosh-NG is worse: indexing 50,000 documents in a single commit peaks at 748 MB of working set against 395 MB for Whoosh 2.7 (x1.89). The cause is the posting pool's size estimate: whoosh-NG counts about 64 bytes of overhead per posting where a posting really takes about 150 (Whoosh 2.7 uses 150), so it flushes sorted runs to disk later than `limitmb` says. This is the price of the speed: counting honestly cut the peak to about 420 MB but indexing dropped from about 2,100 to 1,500 docs/s, so the estimate was left unchanged. The knob is `limitmb`: with `ix.writer(limitmb=128)` the same job peaks at about 440 MB at about 1,500 docs/s, and `limitmb=32` at about 175 MB. Two search medians are close to parity (prefix P50 x0.93, wildcard P50 x0.94).
 
 **Consistency.** Document counts and hit counts are identical in both engines for every query, and the top-10 is identical for all 40 compared term, multi-term and phrase queries.
 
