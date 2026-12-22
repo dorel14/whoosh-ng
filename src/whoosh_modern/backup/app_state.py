@@ -18,6 +18,7 @@ from typing import Any
 from whoosh_modern.backup.destinations import BackupDestination, LocalDestination
 from whoosh_modern.backup.errors import BackupError
 from whoosh_modern.backup.stores import DirectoryStore, FileStore, SQLiteStore, StateStore
+from whoosh_modern.data_sources.errors import SecretResolutionError
 from whoosh_modern.data_sources.secrets import (
     MASK,
     is_secret_ref,
@@ -25,7 +26,6 @@ from whoosh_modern.data_sources.secrets import (
     redact_url,
     resolve_secret,
 )
-from whoosh_modern.data_sources.errors import SecretResolutionError
 
 __all__ = ["build_stores", "resolve_destination", "resolve_hmac_key", "scrub_config"]
 
