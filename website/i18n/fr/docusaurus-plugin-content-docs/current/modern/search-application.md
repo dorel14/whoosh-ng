@@ -160,6 +160,25 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Recherche vectorielle pure, sans BM25. Passez `query_vector`, ou `query` quand un fournisseur d'embeddings est configuré. Chaque `VectorResult` (`whoosh_modern.searching.hybrid`) contient `doc_id`, `score`, `rank` et `fields`. Le classement du fournisseur est conservé tel quel ; les documents renvoyés par le fournisseur mais absents de l'index sont ignorés, donc une page peut être plus courte que `limit`. `rank` reste global (le premier résultat de la page 2 a le rang `offset`).
+
+Lève `RuntimeError` sans index ni fournisseur vectoriel, et `ValueError` sans `query_vector` ni embedder, ou avec un `limit` ou un `offset` invalide.
+
+### Limites sur les requêtes saisies
+
+`whoosh_modern.searching.parsing` protège les requêtes tapées par des humains (barre de recherche publique, Search Studio). Un motif comme `*ing` lit tous les termes d'un champ : une requête peut être simple à écrire et coûteuse à exécuter.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)` : taille et profondeur maximales, et droit d'un joker en début de terme.
+- `check_query(query, limits)` : lève `QueryTooCostlyError` (une `ValueError`) si la requête dépasse une limite.
+- `parse_query(..., limits=None)` : avec `limits`, la requête analysée passe par `check_query()`.
+
 ### `explain()`
 
 ```python
