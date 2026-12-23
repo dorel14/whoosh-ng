@@ -13,6 +13,7 @@ from whoosh_modern.enrichment import (
     JobStatus,
     PermanentEnrichmentError,
     SqliteEnrichmentStore,
+    SqliteVectorStore,
     TransientEnrichmentError,
     default_is_retryable,
 )
@@ -172,6 +173,26 @@ def test_crash_between_put_and_complete(env: Env) -> None:
     with pytest.raises(Crash):
         env.runner(owner="w1", lease_seconds=5.0).run_once()
     env.outbox.complete = real  # type: ignore[method-assign]
+    # The batch is one transaction: the vector rolls back with the unfinished job.
+    assert env.vectors.get("ix", "a", "dense") is None
+    env.clock.now += 6  # type: ignore[attr-defined]
+    assert env.runner(owner="w2").run_until_idle()["done"] == 1
+    assert env.vectors.get("ix", "a", "dense") is not None
+    assert len(_by(env, JobStatus.DONE)) == 1
+
+
+def test_crash_between_put_and_complete_separate_files(env: Env, tmp_path: Path) -> None:
+    """Vectors in another file: no shared transaction, the vector stays written."""
+    _add(env, a="alpha")
+    env.vectors = SqliteVectorStore(tmp_path / "vectors.sqlite")
+
+    def crash(*a: Any, **k: Any) -> bool:
+        raise Crash
+
+    real, env.outbox.complete = env.outbox.complete, crash  # type: ignore[method-assign]
+    with pytest.raises(Crash):
+        env.runner(owner="w1", lease_seconds=5.0).run_once()
+    env.outbox.complete = real  # type: ignore[method-assign]
     first = env.vectors.get("ix", "a", "dense")
     assert first is not None  # written, job not done yet
     env.clock.now += 6  # type: ignore[attr-defined]
@@ -179,7 +200,6 @@ def test_crash_between_put_and_complete(env: Env) -> None:
     again = env.vectors.get("ix", "a", "dense")
     assert again is not None
     assert again.vector == first.vector  # idempotent replace
-    assert len(_by(env, JobStatus.DONE)) == 1
 
 
 def test_duplicate_delivery(env: Env) -> None:
@@ -268,3 +288,23 @@ def test_reprocess_skips_deleted_batch(env: Env) -> None:
     env.runner(model_id="m1").run_until_idle()
     env.outbox.record_delete("ix", "a")  # a comes first in job order
     assert env.outbox.reprocess("ix", "m2", limit=1) == 1  # b, not 0
+
+
+def test_complete_error_fails_one_document_not_the_batch(env: Env) -> None:
+    """A raising complete() retries that job; the rest of the batch still commits."""
+    _add(env, a="alpha", b="beta")
+    real = env.outbox.complete
+    calls = {"n": 0}
+
+    def flaky(job_id: int, owner: str) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(job_id, owner)
+
+    env.outbox.complete = flaky  # type: ignore[method-assign]
+    stats = env.runner().run_once()
+    assert (stats["done"], stats["retried"]) == (1, 1)
+    env.outbox.complete = real  # type: ignore[method-assign]
+    assert env.runner().run_until_idle()["done"] == 1
+    assert len(_by(env, JobStatus.DONE)) == 2

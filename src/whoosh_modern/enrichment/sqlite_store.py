@@ -15,6 +15,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sqlite3
+import threading
 import time
 from array import array
 from collections.abc import Callable, Iterator, Sequence
@@ -32,7 +33,7 @@ from whoosh_modern.enrichment.models import (
     VectorRecord,
 )
 
-__all__ = ["SqliteEnrichmentStore", "SqliteSparseStore", "SqliteVectorStore"]
+__all__ = ["SqliteEnrichmentStore", "SqliteSparseStore", "SqliteVectorStore", "shared_transaction"]
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS enrichment_tasks (
@@ -86,11 +87,45 @@ _TASK_COLS = (
 )
 
 
+_SHARED = threading.local()  # path -> connection of the open shared_transaction
+
+
+@contextmanager
+def shared_transaction(path: str | Path) -> Iterator[None]:
+    """Run every store call on ``path`` in this thread inside one transaction.
+
+    Each call becomes a savepoint, so a failing call still rolls back alone,
+    but the whole block commits once: one disk sync instead of one per call.
+    A crash before the end rolls everything back, which is safe because every
+    outbox operation is idempotent (leased jobs are reclaimed). Re-entrant.
+    """
+    key = str(Path(path).resolve())
+    cons: dict[str, sqlite3.Connection] = _SHARED.__dict__.setdefault("cons", {})
+    if key in cons:
+        yield
+        return
+    con = sqlite3.connect(key, timeout=30.0, isolation_level=None)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        cons[key] = con
+        try:
+            yield
+        except BaseException:
+            con.execute("ROLLBACK")
+            raise
+        finally:
+            del cons[key]
+        con.execute("COMMIT")
+    finally:
+        con.close()
+
+
 class _SqliteBase:
     """Shared connection handling and schema creation."""
 
     def __init__(self, path: str | Path, clock: Callable[[], float] = time.time) -> None:
         self.path = Path(path)
+        self._key = str(self.path.resolve())  # shared_transaction key, resolved once
         self._clock = clock
         con = sqlite3.connect(self.path, timeout=30.0)
         try:
@@ -114,6 +149,17 @@ class _SqliteBase:
 
     @contextmanager
     def _tx(self) -> Iterator[sqlite3.Connection]:
+        shared = _SHARED.__dict__.get("cons", {}).get(self._key)
+        if shared is not None:
+            shared.execute("SAVEPOINT op")
+            try:
+                yield shared
+            except BaseException:
+                shared.execute("ROLLBACK TO op")
+                shared.execute("RELEASE op")
+                raise
+            shared.execute("RELEASE op")
+            return
         con = sqlite3.connect(self.path, timeout=30.0, isolation_level=None)
         try:
             con.execute("BEGIN IMMEDIATE")

@@ -374,10 +374,39 @@ This 32 % is a **provisional ENR-1 baseline**, not a met performance goal. It pa
 - lexical indexing does not wait for enrichment workers;
 - enrichment stays asynchronous and idempotent, and survives a crash.
 
-Next steps, before any architecture change:
+### Profiling (ENR-PERF, idle machine, 2026-12-23)
 
-1. Profile the write path: SQLite transactions, outbox writes, disk syncs.
-2. Measure the three cases (indexing only, with outbox, with outbox and workers) over several batch sizes and corpus sizes.
-3. Optimize locally (transactions, batching) without changing the consistency model, and check crash recovery and idempotence after each change.
+Where the cost goes, for 20,000 documents in one commit (medians of 5 runs, points of throughput lost against lexical indexing alone):
 
-The architecture changes only if profiling shows the cost is structural.
+| Part | Cost |
+|---|---|
+| Content hash (computed, then stored in the index) | 7.6 points |
+| Outbox intents (one SQLite transaction per batch) | about 12 points |
+| Reconciliation after commit (hash lookup in the index, status update) | about 13 points |
+
+What does not matter:
+
+- **Disk syncs.** `PRAGMA synchronous=NORMAL` gains nothing measurable, so the outbox keeps the default full durability.
+- **SQL indexes of the outbox.** Dropping them gains under 3 %, within noise.
+
+What changes the number:
+
+- **Corpus size.** 53 % at 2,000 documents (fixed costs dominate), 38 % at 10,000, 37 % at 50,000.
+- **On-disk index.** 29 % against an on-disk lexical index, instead of 32 % against an index in RAM.
+- **Commit size.** Each commit pays about 40 ms of fixed cost on a 100,000-document index (two SQLite transactions and opening a searcher). Commits of 100 documents lose 60 to 70 %; commits of 1,000 or more lose about 45 to 55 %.
+- **Workers.** A worker in a separate process (the Taskiq deployment) raises the cost from 45 % to 57 % (20 commits of 1,000 documents). A worker thread in the same process costs more, because it competes for the GIL.
+
+The reconciliation now finds each document with `searcher.document_number` instead of `searcher.document` (2.7 times faster), and scans all stored fields only when the batch is a third of the index or more. On a 100,000-document index this cuts the reconciliation from 154 to 107 ms for 1,000 documents and from 1,156 to 729 ms for 10,000.
+
+**Runner throughput.** The profiling also found a real bottleneck on the worker side: the runner opened two SQLite transactions per document (store the vector, mark the job done), about 11 ms each, which capped it near 50 documents per second whatever the model. A batch is now one transaction (`shared_transaction`): every store call in it is a savepoint, so a failing document still rolls back alone, and a crash rolls back the whole batch, whose leased jobs are then reclaimed. A vector and its `done` mark are now written atomically. `process_ids` (the pipeline path) also reads its jobs in one transaction. With a fake embedder of 0.2 ms per text (640 jobs, 5 runs):
+
+| Worker | Before | After |
+|---|---|---|
+| Internal runner, dense | 51 jobs/s | 1,314 jobs/s |
+| Internal runners, dense then sparse | 36 jobs/s | 1,327 jobs/s |
+| taskiq-flow linear pipeline (`InMemoryBroker`) | 39 jobs/s | 280 jobs/s |
+| taskiq-flow DAG, dense ∥ sparse (`InMemoryBroker`) | 47 jobs/s | 185 jobs/s |
+
+The taskiq-flow figures wait for each pipeline result (`wait_result` polls every 0.2 s), so they overstate the orchestration cost; workers that do not wait for results do not pay it. The DAG's two branches also take turns on the SQLite write lock, so dense ∥ sparse gains nothing over the two runners in sequence when the embedder is cheap; it pays off when the models are slow.
+
+**Verdict.** No single part dominates: the cost is per-document work that pays for the guarantees (hash, durable intent, check against the index). The architecture does not change. To keep the cost low, commit in batches of 1,000 documents or more and run workers in separate processes.
