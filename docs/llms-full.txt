@@ -23168,6 +23168,77 @@ Whether hybrid beats BM25 depends on the data and the embedding model, so measur
 - [FastAPI example](/examples/fastapi-search): the other routes of the HTTP app
 
 
+## DOCUMENT: Introspection
+
+# Index Introspection
+
+Describe an index as plain data: its fields, its statistics and its stored documents, page by page. It is meant for tools that show an index, such as Search Studio or an admin page. Everything is read-only and no score is computed.
+
+> **Module:** `whoosh_modern.introspection`
+
+## API
+
+| Function | Returns | Behaviour |
+|---|---|---|
+| `describe_schema(schema)` | `list[FieldInfo]` | One entry per field, in schema order, then the dynamic (glob) fields. |
+| `index_stats(index, top_terms=0)` | `IndexStats` | Document and segment counts, plus term statistics of the indexed text fields. |
+| `browse(index, offset=0, limit=20)` | `DocumentPage` | A page of stored documents, in index order. Deleted documents are skipped. |
+
+### FieldInfo
+
+| Field | Meaning |
+|---|---|
+| `name` | Field name, or the glob (`"tag_*"`) for a dynamic field. |
+| `type` | Field type class name (`TEXT`, `NUMERIC`, `VECTOR`...). |
+| `kind` | `text`, `numeric` (dates too), `boolean`, `vector`, `sparse`, `stored` (stored only) or `other`. |
+| `indexed`, `stored`, `unique` | Searchable, returned with hits, unique key. |
+| `sortable` | The field has a column (fast sort and facets). |
+| `scorable` | Field lengths are kept, so BM25 can score it. |
+| `analyzer` | Analyzer class name, or `None`. |
+| `dynamic` | `True` for a glob field. |
+| `dimension` | Dimension of a dense vector field, when declared. |
+
+`VECTOR` and `SPARSE` fields are detected by class name, so describing a schema never imports numpy.
+
+### IndexStats
+
+- `doc_count`, `deleted_count` (deleted but not merged away yet) and `segment_count`.
+- `fields`: one `FieldStats` per indexed text field, in schema order: `distinct_terms`, `total_terms` and `average_length` (only for scorable fields, otherwise `None`), and `top_terms` as `(term, frequency)` pairs when `top_terms > 0`.
+- Numeric fields are skipped: they index several terms per value, so their counts would mislead.
+- Counting reads the whole term dictionary of each text field. Cache the result on large indexes.
+
+### DocumentPage
+
+`total` (live documents), `offset`, and `documents`, a list of `(docnum, stored fields)`. `limit` must be between 1 and `MAX_PAGE` (1000) and `offset` must not be negative, otherwise `ValueError` is raised. Reaching a page walks the document numbers before it, without reading their stored fields.
+
+## Example
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.introspection import browse, describe_schema, index_stats
+
+schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="1", title="hello world")
+    w.add_document(id="2", title="hello again")
+
+for info in describe_schema(ix.schema):
+    print(info.name, info.kind, info.stored)
+
+stats = index_stats(ix, top_terms=3)
+print(stats.doc_count, stats.fields[0].top_terms)
+
+page = browse(ix, offset=0, limit=10)
+print(page.total, page.documents)
+```
+
+## Dynamic fields in the core
+
+`describe_schema` relies on the new core method `Schema.glob_items()`, which returns the `(glob, field_object)` pairs of the dynamic fields, sorted by glob.
+
+
 ## DOCUMENT: Linguistics
 
 # Synonyms & Linguistics
@@ -28180,6 +28251,97 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 
 - [Provider Integration Guide](provider-integration.md) — Complete pipeline guide for all providers
 - [Middleware Guide](middleware-pipeline.md) — Pipeline hooks and provider adapters
+
+
+## DOCUMENT: Studio
+
+# Search Studio
+
+Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
+early preview of the 8.0.0 line. The home page lists every index with its
+document count and fields; each card opens the index explorer at
+`/index/<name>`, with three tabs:
+
+- **Schema**: every field with its type, kind (text, numeric, vector...),
+  and whether it is indexed, stored, unique, sortable or scored, and its
+  analyzer.
+- **Statistics**: live and deleted documents, segments, and for each indexed
+  text field its distinct terms, total terms, average length and most
+  frequent terms.
+- **Documents**: the stored documents, 20 per page, in index order.
+
+The **Datasets** section (`/datasets`) lists the dataset definitions of a
+`FileDatasetStore` with their connector, id field, version and the problems
+found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
+secret references only, never values), the problems and the field mapping.
+
+Query, results and ranking, sources and evaluation pages are planned. All
+values come from `whoosh_modern.introspection`.
+
+> **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
+
+## Install and run
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Behaviour |
+|---|---|
+| `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
+| `--port N` | TCP port (default `8080`). |
+| `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--no-browser` | Do not open a browser tab. |
+
+## Security
+
+- The command binds to `127.0.0.1`.
+- `run(..., host=<non-loopback>)` raises `ValueError` unless you pass `auth`.
+- `auth` is a fast, synchronous callable `(starlette HTTPConnection) -> bool`. It runs on every HTTP request (failure answers 401) and every WebSocket request (the socket is closed with code 1008).
+- Index files use pickle: only open directories you control.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## Python API
+
+| Name | Behaviour |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
+| `LocalBackend(hub, datasets=None)` | Same, from a `SearchHub` and any `DatasetStore`. |
+| `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
+| `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
+| `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |
+
+## Testing your own pages
+
+NiceGUI's simulated user needs no browser. With pytest-asyncio
+(`asyncio_mode = "auto"`):
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Boundary
+
+The engine never imports Studio or NiceGUI. Studio uses only the public
+whoosh-NG API, and pages reach the engine through `StudioBackend`.
 
 
 ## DOCUMENT: Synonyms
@@ -49936,6 +50098,77 @@ L'avantage de l'hybride dépend des données et du modèle d'embedding : mesurez
 - [Exemple FastAPI](/examples/fastapi-search) : les autres routes de l'application HTTP
 
 
+## DOCUMENT (FR): Introspection
+
+# Introspection d'index
+
+Décrit un index sous forme de données simples : ses champs, ses statistiques et ses documents stockés, page par page. Le module est destiné aux outils qui affichent un index, comme Search Studio ou une page d'administration. Tout est en lecture seule et aucun score n'est calculé.
+
+> **Module :** `whoosh_modern.introspection`
+
+## API
+
+| Fonction | Retourne | Comportement |
+|---|---|---|
+| `describe_schema(schema)` | `list[FieldInfo]` | Une entrée par champ, dans l'ordre du schéma, puis les champs dynamiques (glob). |
+| `index_stats(index, top_terms=0)` | `IndexStats` | Nombres de documents et de segments, plus les statistiques de termes des champs texte indexés. |
+| `browse(index, offset=0, limit=20)` | `DocumentPage` | Une page de documents stockés, dans l'ordre de l'index. Les documents supprimés sont ignorés. |
+
+### FieldInfo
+
+| Champ | Signification |
+|---|---|
+| `name` | Nom du champ, ou le glob (`"tag_*"`) pour un champ dynamique. |
+| `type` | Nom de la classe du type de champ (`TEXT`, `NUMERIC`, `VECTOR`...). |
+| `kind` | `text`, `numeric` (dates comprises), `boolean`, `vector`, `sparse`, `stored` (stocké seulement) ou `other`. |
+| `indexed`, `stored`, `unique` | Interrogeable, renvoyé avec les résultats, clé unique. |
+| `sortable` | Le champ a une colonne (tri et facettes rapides). |
+| `scorable` | Les longueurs de champ sont conservées, donc BM25 peut le scorer. |
+| `analyzer` | Nom de la classe de l'analyseur, ou `None`. |
+| `dynamic` | `True` pour un champ glob. |
+| `dimension` | Dimension d'un champ vectoriel dense, si elle est déclarée. |
+
+Les champs `VECTOR` et `SPARSE` sont détectés par le nom de leur classe : décrire un schéma n'importe donc jamais numpy.
+
+### IndexStats
+
+- `doc_count`, `deleted_count` (supprimés mais pas encore fusionnés) et `segment_count`.
+- `fields` : un `FieldStats` par champ texte indexé, dans l'ordre du schéma : `distinct_terms`, `total_terms` et `average_length` (seulement pour les champs scorables, sinon `None`), et `top_terms` sous forme de paires `(terme, fréquence)` quand `top_terms > 0`.
+- Les champs numériques sont ignorés : ils indexent plusieurs termes par valeur, leurs comptes seraient trompeurs.
+- Le comptage lit tout le dictionnaire de termes de chaque champ texte. Mettez le résultat en cache sur les gros index.
+
+### DocumentPage
+
+`total` (documents vivants), `offset`, et `documents`, une liste de `(docnum, champs stockés)`. `limit` doit être compris entre 1 et `MAX_PAGE` (1000) et `offset` ne doit pas être négatif, sinon une `ValueError` est levée. Atteindre une page parcourt les numéros de documents qui la précèdent, sans lire leurs champs stockés.
+
+## Exemple
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.introspection import browse, describe_schema, index_stats
+
+schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="1", title="hello world")
+    w.add_document(id="2", title="hello again")
+
+for info in describe_schema(ix.schema):
+    print(info.name, info.kind, info.stored)
+
+stats = index_stats(ix, top_terms=3)
+print(stats.doc_count, stats.fields[0].top_terms)
+
+page = browse(ix, offset=0, limit=10)
+print(page.total, page.documents)
+```
+
+## Champs dynamiques dans le cœur
+
+`describe_schema` s'appuie sur la nouvelle méthode `Schema.glob_items()` du cœur, qui retourne les paires `(glob, objet champ)` des champs dynamiques, triées par glob.
+
+
 ## DOCUMENT (FR): Linguistics
 
 # Synonymes & Linguistique
@@ -54947,6 +55180,98 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 
 - [Intégration des Providers](provider-integration.md) — Guide complet du pipeline pour tous les providers
 - [Guide Middleware](middleware-pipeline.md) — Pipeline hooks et adaptateurs de providers
+
+
+## DOCUMENT (FR): Studio
+
+# Search Studio
+
+Search Studio est un atelier NiceGUI pour explorer les index whoosh-NG. C'est
+un aperçu précoce de la ligne 8.0.0. La page d'accueil liste chaque index
+avec son nombre de documents et ses champs ; chaque carte ouvre l'explorateur
+de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
+
+- **Schéma** : chaque champ avec son type, sa nature (texte, numérique,
+  vecteur...), et s'il est indexé, stocké, unique, triable ou pondéré, ainsi
+  que son analyseur.
+- **Statistiques** : documents vivants et supprimés, segments et, pour chaque
+  champ texte indexé, le nombre de termes distincts, le nombre total de
+  termes, la longueur moyenne et les termes les plus fréquents.
+- **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
+
+La section **Datasets** (`/datasets`) liste les définitions de datasets d'un
+`FileDatasetStore`, avec leur connecteur, leur champ identifiant, leur version
+et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
+source (les options ne contiennent que des références de secrets, jamais leur
+valeur), les problèmes et le mapping des champs.
+
+Les pages requête, résultats et classement, sources et évaluation sont
+prévues. Toutes les valeurs viennent de `whoosh_modern.introspection`.
+
+> **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
+
+## Installation et lancement
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Comportement |
+|---|---|
+| `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
+| `--port N` | Port TCP (`8080` par défaut). |
+| `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
+| `--no-browser` | N'ouvre pas d'onglet de navigateur. |
+
+## Sécurité
+
+- La commande écoute sur `127.0.0.1`.
+- `run(..., host=<non-loopback>)` lève `ValueError` si `auth` n'est pas fourni.
+- `auth` est un appelable synchrone et rapide `(HTTPConnection starlette) -> bool`. Il est exécuté à chaque requête HTTP (en cas d'échec, réponse 401) et à chaque requête WebSocket (la connexion est fermée avec le code 1008).
+- Les fichiers d'index utilisent pickle : n'ouvrez que des répertoires de confiance.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## API Python
+
+| Nom | Comportement |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
+| `LocalBackend(hub, datasets=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. |
+| `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
+| `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
+| `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |
+
+## Tester vos propres pages
+
+L'utilisateur simulé de NiceGUI se passe de navigateur. Avec pytest-asyncio
+(`asyncio_mode = "auto"`) :
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Frontière
+
+Le moteur n'importe jamais Studio ni NiceGUI. Studio n'utilise que l'API
+publique de whoosh-NG, et les pages accèdent au moteur via `StudioBackend`.
 
 
 ## DOCUMENT (FR): Synonyms
