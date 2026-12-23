@@ -155,8 +155,10 @@ class QueryResults:
         total: Matching documents, when the engine counts them (lexical only).
         parsed: The query as the engine parsed it.
         facets: Facet field -> ``(value, count)`` over every lexical match
-            of the query (filters applied), most frequent first, at most
-            :data:`FACET_VALUES`. Empty for vector search.
+            of the query, most frequent first, at most :data:`FACET_VALUES`.
+            Counts are disjunctive: a field's counts apply the filters of the
+            other fields but not its own, so its other values stay offered.
+            Empty for vector search.
     """
 
     hits: list[QueryHit]
@@ -205,7 +207,8 @@ def facet_fields(index: Index) -> list[str]:
     ]
 
 
-def _filter(index: Index, request: QueryRequest) -> Any:
+def _filter(index: Index, request: QueryRequest, skip: str | None = None) -> Any:
+    """Build the filter query of ``request``, leaving out field ``skip``."""
     if not request.filters:
         return None
     allowed = set(facet_fields(index))
@@ -213,14 +216,16 @@ def _filter(index: Index, request: QueryRequest) -> Any:
     for name, value in request.filters:
         if name not in allowed:
             raise ValueError(f"cannot filter on {name!r}: not a facet field")
-        by_field.setdefault(name, []).append(value)
+        if name != skip:
+            by_field.setdefault(name, []).append(value)
+    if not by_field:
+        return None
     return wq.And(
         [wq.Or([wq.Term(name, value) for value in values]) for name, values in by_field.items()]
     )
 
 
-def _facet_options(index: Index) -> dict[str, Any]:
-    names = facet_fields(index)
+def _facet_options(names: list[str]) -> dict[str, Any]:
     if not names:
         return {}
     return {
@@ -350,16 +355,36 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
 
 
 def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> QueryResults:
-    """Run one lexical search with the request's filters, counting facets."""
+    """Run one lexical search with the request's filters, counting facets.
+
+    Each filtered facet field gets one more search, without its own filter,
+    so its counts are disjunctive (see :class:`QueryResults`).
+    """
     index = target if isinstance(target, Index) else target.index
-    kwargs.update(_facet_options(index))
-    restriction = _filter(index, request)
-    if restriction is not None:
-        kwargs["filter"] = restriction
+    names = facet_fields(index)
+
+    def run(search: Any) -> QueryResults:
+        page = _page(
+            search(parsed, **kwargs, **_facet_options(names), **_filter_kw(index, request)),
+            request,
+            parsed,
+        )
+        for name in dict.fromkeys(n for n, _ in request.filters):
+            others = search(
+                parsed, limit=1, **_facet_options([name]), **_filter_kw(index, request, name)
+            )
+            page.facets.update(_facets(others))
+        return page
+
     if isinstance(target, Index):
         with index.searcher() as searcher:
-            return _page(searcher.search(parsed, **kwargs), request, parsed)
-    return _page(target.search(parsed, **kwargs), request, parsed)
+            return run(searcher.search)
+    return run(target.search)
+
+
+def _filter_kw(index: Index, request: QueryRequest, skip: str | None = None) -> dict[str, Any]:
+    restriction = _filter(index, request, skip)
+    return {} if restriction is None else {"filter": restriction}
 
 
 def _page(results: Any, request: QueryRequest, parsed: Any) -> QueryResults:

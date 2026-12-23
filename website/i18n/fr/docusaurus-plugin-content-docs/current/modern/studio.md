@@ -65,6 +65,9 @@ et des champs différents doivent tous correspondre. Les filtres actifs
 apparaissent sous forme de puces supprimables au-dessus des résultats. Les
 facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
 vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
+Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
+sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
+avec le nombre de documents que chacune ajouterait.
 
 Les pages sources et évaluation sont prévues. Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.

@@ -56,7 +56,9 @@ top 5, without a new search. A click on a value
 filters the results. Values of one field are alternatives, and different fields
 must all match. Active filters appear as removable chips above the results.
 Facets apply to lexical and hybrid search only (vector search takes none), and
-the counts follow the active filters.
+the counts follow the active filters. A field's counts apply the filters of
+the other fields but not its own, so after picking one value of a field its
+other values stay listed, with the number of documents each would add.
 
 Sources and evaluation pages are planned. The index and dataset values come
 from `whoosh_modern.introspection`.

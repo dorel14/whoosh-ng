@@ -120,6 +120,16 @@ def test_facets_count_every_match_most_frequent_first(ix: Index) -> None:
 def test_facets_follow_the_filters(ix: Index) -> None:
     results = run_query(ix, QueryRequest("python", filters=(("shape", "square"),)))
     assert results.facets["color"] == [("red", 1)]
+    # Disjunctive: the filtered field keeps its other values.
+    assert results.facets["shape"] == [("round", 3), ("square", 1)]
+
+
+def test_each_field_counts_with_the_other_fields_filters(ix: Index) -> None:
+    request = QueryRequest("python", filters=(("color", "red"), ("shape", "round")))
+    results = run_query(ix, request)
+    assert {h.doc_id for h in results.hits} == {"a", "e"}
+    assert results.facets["color"] == [("red", 2), ("blue", 1)]
+    assert results.facets["shape"] == [("round", 2), ("square", 1)]
 
 
 def test_facets_are_empty_without_facet_field(tmp_path: Path) -> None:
@@ -210,5 +220,6 @@ def test_hybrid_applies_the_filter_and_counts_facets(application: SearchApplicat
     results = run_query(application, request)
     assert results.hits
     assert _ids(results) <= {"a", "b", "e"}
-    assert results.facets["color"] == [("red", 3)]
+    assert results.facets["color"] == [("red", 3), ("blue", 1)]
+    assert results.facets["shape"] == [("round", 2), ("square", 1)]
     assert results.total is None
