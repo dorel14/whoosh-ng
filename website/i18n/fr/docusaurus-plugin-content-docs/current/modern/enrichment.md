@@ -382,10 +382,28 @@ Ces 32 % sont une **baseline provisoire ENR-1**, pas un objectif de performance 
 - l'indexation lexicale n'attend pas les workers d'enrichissement ;
 - l'enrichissement reste asynchrone, idempotent, et survit à un crash.
 
-Étapes suivantes, avant tout changement d'architecture :
+### Profilage (ENR-PERF, machine au repos, 23/12/2026)
 
-1. Profiler le chemin d'écriture : transactions SQLite, écritures dans l'outbox, synchronisations disque.
-2. Mesurer les trois cas (indexation seule, avec outbox, avec outbox et workers) sur plusieurs tailles de lots et de corpus.
-3. Optimiser localement (transactions, regroupement) sans changer le modèle de cohérence, et vérifier la reprise après crash et l'idempotence après chaque changement.
+Où part le coût, pour 20 000 documents en un seul commit (médianes de 5 exécutions, points de débit perdus par rapport à l'indexation lexicale seule) :
 
-L'architecture ne change que si le profilage montre que le coût est structurel.
+| Étape | Coût |
+|---|---|
+| Hachage du contenu (calculé, puis stocké dans l'index) | 7,6 points |
+| Intentions dans l'outbox (une transaction SQLite par lot) | environ 12 points |
+| Réconciliation après commit (lecture du hachage dans l'index, mise à jour du statut) | environ 13 points |
+
+Ce qui ne compte pas :
+
+- **Les synchronisations disque.** `PRAGMA synchronous=NORMAL` ne gagne rien de mesurable : l'outbox garde la durabilité complète par défaut.
+- **Les index SQL de l'outbox.** Les supprimer gagne moins de 3 %, dans le bruit de mesure.
+
+Ce qui change le chiffre :
+
+- **La taille du corpus.** 53 % à 2 000 documents (les coûts fixes dominent), 38 % à 10 000, 37 % à 50 000.
+- **Un index sur disque.** 29 % face à un index lexical sur disque, au lieu de 32 % face à un index en RAM.
+- **La taille des commits.** Chaque commit paie environ 40 ms de coût fixe sur un index de 100 000 documents (deux transactions SQLite et l'ouverture d'un searcher). Des commits de 100 documents perdent 60 à 70 % ; des commits de 1 000 documents ou plus perdent environ 45 à 55 %.
+- **Les workers.** Un worker dans un processus séparé (le déploiement Taskiq) fait passer le coût de 45 % à 57 % (20 commits de 1 000 documents). Un worker en thread dans le même processus coûte davantage, car il se dispute le GIL.
+
+La réconciliation retrouve désormais chaque document avec `searcher.document_number` au lieu de `searcher.document` (2,7 fois plus rapide), et ne parcourt tous les champs stockés que si le lot représente au moins un tiers de l'index. Sur un index de 100 000 documents, la réconciliation passe de 154 à 107 ms pour 1 000 documents, et de 1 156 à 729 ms pour 10 000.
+
+**Verdict.** Aucune étape ne domine : le coût est un travail par document qui paie les garanties (hachage, intention durable, vérification dans l'index). L'architecture ne change pas. Pour limiter le coût, faites des commits d'au moins 1 000 documents et lancez les workers dans des processus séparés.
