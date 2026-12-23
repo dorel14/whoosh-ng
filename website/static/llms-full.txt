@@ -10165,7 +10165,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 - **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
 
-- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+- **cache**: Stream Redis clear/stats, type the client, pin redis&lt;9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
 
 - **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
 
@@ -10492,7 +10492,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
 - process memory fallbacks; share copy_token
 - build registry backends outside the lock; document shared values
-- stream Redis clear/stats, type the client, pin redis<9
+- stream Redis clear/stats, type the client, pin redis&lt;9
 - DFree, PositionBoostWeighting and Index.asearch
 - asearch opens, searches and registers cleanup in one worker call
 - CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
@@ -10611,7 +10611,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
   ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
 
-- **deps**: Pin opentelemetry-api<1.46 in api extra
+- **deps**: Pin opentelemetry-api&lt;1.46 in api extra
   ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
 
 - **embedding**: Flush partial batch on commit and defer indexing until embedded
@@ -10715,10 +10715,10 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- **deps**: Exiger libembedding-ng>=1.17.3,<2
+- **deps**: Exiger libembedding-ng>=1.17.3,&lt;2
   ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
 
-- **deps**: Require libembedding-ng >=2.0,<3
+- **deps**: Require libembedding-ng >=2.0,&lt;3
   ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
 
 ### Documentation
@@ -10962,7 +10962,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - reader relit le TOC si un commit concurrent a supprimé un segment
 - AsyncWriter ne perd plus les écritures pendant le commit
 - float numtype for mixed int/float samples
-- pin opentelemetry-api<1.46 in api extra
+- pin opentelemetry-api&lt;1.46 in api extra
 - drop colliding document cache in BatchAnalyzer
 - keep deferred documents' operation and flush on exit
 - use restricted unpickler in StructFile.read_pickle
@@ -11090,11 +11090,11 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- exiger libembedding-ng>=1.17.3,<2
+- exiger libembedding-ng>=1.17.3,&lt;2
 - déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
 - couverture réelle et gate fail_under=57
 - CHANGELOG.md généré uniquement par semantic-release
-- require libembedding-ng >=2.0,<3
+- require libembedding-ng >=2.0,&lt;3
 
 ### Tests
 
@@ -19029,7 +19029,7 @@ With `Histogram("price", 500)` a value of 900 falls in the bucket keyed `500`
 
 | Error | Cause |
 |---|---|
-| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval` <= 0, unknown calendar interval, non-positive `timedelta`) |
+| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval <= 0`, unknown calendar interval, non-positive `timedelta`) |
 | `TypeError` | An aggregation that is not a `Metric`, `Terms`, `Range`, `Histogram` or `DateHistogram` (for example the string `"min"`) |
 
 ## Performance
@@ -19242,7 +19242,7 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 ### LogHub baseline (research and academic data)
 
-> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to <https://github.com/logpai/loghub> and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
+> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to [https://github.com/logpai/loghub](https://github.com/logpai/loghub) and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
 
 The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
 
@@ -28707,7 +28707,7 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-ng/security/advisories/new>. Do not open a public issue. See also `SECURITY.md` in the repository root.
+Use GitHub private vulnerability reporting: [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). Do not open a public issue. See also `SECURITY.md` in the repository root.
 
 
 ## DOCUMENT: Stability
@@ -37569,7 +37569,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 - **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
 
-- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+- **cache**: Stream Redis clear/stats, type the client, pin redis&lt;9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
 
 - **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
 
@@ -37896,7 +37896,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
 - process memory fallbacks; share copy_token
 - build registry backends outside the lock; document shared values
-- stream Redis clear/stats, type the client, pin redis<9
+- stream Redis clear/stats, type the client, pin redis&lt;9
 - DFree, PositionBoostWeighting and Index.asearch
 - asearch opens, searches and registers cleanup in one worker call
 - CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
@@ -38015,7 +38015,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
   ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
 
-- **deps**: Pin opentelemetry-api<1.46 in api extra
+- **deps**: Pin opentelemetry-api&lt;1.46 in api extra
   ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
 
 - **embedding**: Flush partial batch on commit and defer indexing until embedded
@@ -38119,10 +38119,10 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- **deps**: Exiger libembedding-ng>=1.17.3,<2
+- **deps**: Exiger libembedding-ng>=1.17.3,&lt;2
   ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
 
-- **deps**: Require libembedding-ng >=2.0,<3
+- **deps**: Require libembedding-ng >=2.0,&lt;3
   ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
 
 ### Documentation
@@ -38366,7 +38366,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - reader relit le TOC si un commit concurrent a supprimé un segment
 - AsyncWriter ne perd plus les écritures pendant le commit
 - float numtype for mixed int/float samples
-- pin opentelemetry-api<1.46 in api extra
+- pin opentelemetry-api&lt;1.46 in api extra
 - drop colliding document cache in BatchAnalyzer
 - keep deferred documents' operation and flush on exit
 - use restricted unpickler in StructFile.read_pickle
@@ -38494,11 +38494,11 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- exiger libembedding-ng>=1.17.3,<2
+- exiger libembedding-ng>=1.17.3,&lt;2
 - déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
 - couverture réelle et gate fail_under=57
 - CHANGELOG.md généré uniquement par semantic-release
-- require libembedding-ng >=2.0,<3
+- require libembedding-ng >=2.0,&lt;3
 
 ### Tests
 
@@ -45838,7 +45838,7 @@ Avec `Histogram("price", 500)`, la valeur 900 tombe dans le bucket de clé `500`
 
 | Erreur | Cause |
 |---|---|
-| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval` <= 0, intervalle calendaire inconnu, `timedelta` non positif) |
+| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval <= 0`, intervalle calendaire inconnu, `timedelta` non positif) |
 | `TypeError` | Une agrégation qui n'est ni `Metric`, `Terms`, `Range`, `Histogram` ni `DateHistogram` (par exemple la chaîne `"min"`) |
 
 ## Performances
@@ -46052,7 +46052,7 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 ### Référence LogHub (données de recherche et d'enseignement)
 
-> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à <https://github.com/logpai/loghub> et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
+> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à [https://github.com/logpai/loghub](https://github.com/logpai/loghub) et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
 
 Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
 
@@ -55456,7 +55456,7 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Signaler une vulnérabilité
 
-Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.com/dorel14/whoosh-ng/security/advisories/new>. N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
+Utilisez le signalement privé de vulnérabilités de GitHub : [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
 
 
 ## DOCUMENT (FR): Stability
