@@ -70,6 +70,19 @@ async def test_index_page_shows_schema_stats_and_documents(indexes_dir: Path) ->
     backend.close()
 
 
+async def test_frequent_terms_are_computed_on_demand(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/index/books")
+        await user.should_not_see(marker="top-button-id")  # unique key: no button
+        await user.should_not_see("document (3)")
+        user.find(marker="top-button-title").click()
+        with user.scope(marker="top-title"):
+            await user.should_see("document (3)")
+    assert backend.top_terms("books", "title", limit=1) == [("document", 3.0)]
+    backend.close()
+
+
 async def test_documents_tab_pages_forward_and_back(indexes_dir: Path) -> None:
     backend = LocalBackend.from_paths([indexes_dir])
     async with user_simulation(build_root(backend)) as user:

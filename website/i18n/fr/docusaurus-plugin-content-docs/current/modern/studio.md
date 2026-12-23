@@ -15,7 +15,10 @@ de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
   que son analyseur.
 - **Statistiques** : documents vivants et supprimés, segments et, pour chaque
   champ texte indexé, le nombre de termes distincts, le nombre total de
-  termes, la longueur moyenne et les termes les plus fréquents.
+  termes et la longueur moyenne. Les termes les plus fréquents d'un champ
+  sont lus à la demande avec son bouton **Calculer**, car cela parcourt le
+  dictionnaire des termes du champ ; les identifiants et les clés uniques
+  n'ont pas de bouton (chaque valeur est dans un seul document).
 - **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
 
 La section **Datasets** (`/datasets`) liste les définitions de datasets d'un

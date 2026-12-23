@@ -14,8 +14,10 @@ document count and fields; each card opens the index explorer at
   and whether it is indexed, stored, unique, sortable or scored, and its
   analyzer.
 - **Statistics**: live and deleted documents, segments, and for each indexed
-  text field its distinct terms, total terms, average length and most
-  frequent terms.
+  text field its distinct terms, total terms and average length. The most
+  frequent terms of a field are read on demand with its **Calculer** button,
+  since that scans the field's term dictionary; identifiers and unique keys
+  have no button (each value is in one document).
 - **Documents**: the stored documents, 20 per page, in index order.
 
 The **Datasets** section (`/datasets`) lists the dataset definitions of a

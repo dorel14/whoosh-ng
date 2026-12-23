@@ -107,6 +107,10 @@ class StudioBackend(Protocol):
         """Read the statistics of index ``name``."""
         ...
 
+    def top_terms(self, name: str, field: str, limit: int = 10) -> list[tuple[str, float]]:
+        """Return the most frequent terms of ``field``, most frequent first."""
+        ...
+
     def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
         """Return a page of the stored documents of index ``name``."""
         ...
@@ -311,6 +315,26 @@ class LocalBackend:
             UnknownIndexError: If no index has that name.
         """
         return index_stats(self._index(name), top_terms=top_terms)
+
+    def top_terms(self, name: str, field: str, limit: int = 10) -> list[tuple[str, float]]:
+        """Return the most frequent terms of ``field`` in index ``name``.
+
+        Reads the whole term dictionary of the field, so the Studio runs it on
+        demand only.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            ValueError: If the index has no indexed field ``field``.
+        """
+        index = self._index(name)
+        if field not in index.schema.names() or not index.schema[field].indexed:
+            raise ValueError(f"index {name!r} has no indexed field {field!r}")
+        fieldtype = index.schema[field]
+        with index.reader() as reader:
+            return [
+                (str(fieldtype.from_bytes(term)), weight)
+                for weight, term in reader.most_frequent_terms(field, number=limit)
+            ]
 
     def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
         """Return a page of the stored documents of index ``name``.
