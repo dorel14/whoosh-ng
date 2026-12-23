@@ -511,11 +511,13 @@ class SearchApplication:
         with self._build_lock:
             if not exists_in(path):
                 raise FileNotFoundError(f"no index in {path}")
+            # Open first: if it fails, the current index and searchers stay usable.
+            index = open_dir(path)
             with self._searcher_lock:
                 stale, self._open_searchers = list(self._open_searchers.values()), {}
             for searcher in stale:
                 searcher.close()
-            self._adopt(open_dir(path))
+            self._adopt(index)
         return self
 
     def _adopt(self, index: Index) -> None:

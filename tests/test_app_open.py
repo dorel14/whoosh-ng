@@ -98,3 +98,28 @@ def test_open_without_index_raises(tmp_path: Path) -> None:
 def test_open_without_file_storage_raises() -> None:
     with pytest.raises(ValueError, match="FileStorageProvider"):
         SearchApplication().open()
+
+
+def test_failed_reopen_keeps_the_current_index(
+    built: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import whoosh.index
+
+    app = SearchApplication(storage=FileStorage(str(built))).open()
+    try:
+        assert app.search("java")[0]["id"] == "doc2"
+        current, searcher = app.index, app._current_searcher()
+
+        def broken(*_args: Any, **_kwargs: Any) -> Any:
+            raise OSError("unreadable index")
+
+        # exists_in itself calls open_dir: keep it true to reach the real open.
+        monkeypatch.setattr(whoosh.index, "exists_in", lambda *_a, **_k: True)
+        monkeypatch.setattr(whoosh.index, "open_dir", broken)
+        with pytest.raises(OSError, match="unreadable"):
+            app.open()
+        assert app.index is current
+        assert app._current_searcher() is searcher  # not closed and reopened
+        assert app.search("java")[0]["id"] == "doc2"
+    finally:
+        app.close()
