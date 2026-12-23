@@ -42,9 +42,10 @@ A stage that did not find the document shows an empty cell, not 0. Typed queries
 leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
 costly query shows a message instead of running.
 
-Lexical results have a **Trouvé dans** column: for each field, the query terms
-found in it (`title : python`). It comes from the engine's matched terms, so it
-works even when the fields are not stored. Hybrid hits have no such column yet.
+Lexical and hybrid results have a **Trouvé dans** column: for each field, the
+query terms found in it (`title : python`). It comes from the engine's matched
+terms, so it works even when the fields are not stored. A hybrid hit found only
+by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 

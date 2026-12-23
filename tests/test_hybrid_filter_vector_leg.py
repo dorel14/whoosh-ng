@@ -60,3 +60,11 @@ def test_docnums_rejects_non_iterable() -> None:
     hs = HybridSearcher.__new__(HybridSearcher)
     with pytest.raises(TypeError, match="filter/mask"):
         hs._docnums(42)
+
+
+def test_results_carry_their_docnum() -> None:
+    """Each fused result gives the docnum of its document in the searcher."""
+    with _searcher() as s:
+        hybrid = HybridSearcher(s, vector_provider=_Provider())
+        found = hybrid.search("nothing", query_vector=[0.0], method="rrf")
+        assert {r.doc_id: r.docnum for r in found} == {"a": 0, "b": 1, "c": 2}

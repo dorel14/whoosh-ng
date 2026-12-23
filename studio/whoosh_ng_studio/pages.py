@@ -505,7 +505,7 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
                 {"name": k, "label": _SCORE_LABELS[k], "field": k, "align": "right"}
                 for k in score_keys
             ]
-            if request.mode == "lexical":
+            if request.mode != "vector":
                 columns.append(
                     {"name": "matched", "label": "Trouvé dans", "field": "matched", "align": "left"}
                 )
