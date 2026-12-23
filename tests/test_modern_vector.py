@@ -67,3 +67,23 @@ def test_vector_field_contract() -> None:
     assert isinstance(raw, bytes)
     restored = field.bytes_to_vector(raw)
     assert restored == tuple(values)
+
+
+def test_numpy_provider_add_replaces_a_known_id() -> None:
+    from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+    provider = NumpyProvider()
+    provider.add([("a", [1.0, 0.0]), ("b", [0.0, 1.0])])
+    provider.add([("a", [0.0, 1.0])])
+    hits = provider.search([0.0, 1.0], k=5)
+    assert sorted(h.doc_id for h in hits) == ["a", "b"]
+    assert all(h.score == pytest.approx(1.0) for h in hits)
+
+
+def test_numpy_provider_remove_accepts_a_generator() -> None:
+    from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+    provider = NumpyProvider()
+    provider.add([("a", [1.0, 0.0]), ("b", [0.0, 1.0])])
+    provider.remove(d for d in ["a"])
+    assert [h.doc_id for h in provider.search([1.0, 0.0], k=5)] == ["b"]

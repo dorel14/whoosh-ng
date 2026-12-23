@@ -29,6 +29,20 @@ logger = logging.getLogger(__name__)
 _VECTOR_LOAD_BATCH = 1000
 
 
+def _pop_offset(kwargs: dict[str, Any]) -> int:
+    """Pop ``offset`` from hybrid search options and widen ``limit`` to cover it.
+
+    Raises:
+        ValueError: If ``offset`` is negative.
+    """
+    offset = kwargs.pop("offset", 0) or 0
+    if offset < 0:
+        raise ValueError("offset must not be negative")
+    if offset:
+        kwargs["limit"] = kwargs.get("limit", 10) + offset
+    return offset
+
+
 class SearchApplication:
     """Unified search application entry point.
 
@@ -677,7 +691,8 @@ class SearchApplication:
                 query string when an embedding provider is set.
             **kwargs: Passed on to
                 :meth:`whoosh_modern.searching.hybrid.HybridSearcher.search`
-                (``limit``, ``alpha``, ``method``, ...). ``expand=True`` expands
+                (``limit``, ``alpha``, ``method``, ...). ``offset=n`` skips the
+                ``n`` best fused results (paging; ranks stay global). ``expand=True`` expands
                 the text query when a ``query_expansion`` block is configured.
                 ``timelimit=seconds`` gives the search a time budget: the text
                 search stops with ``whoosh.searching.TimeLimit`` once it is spent.
@@ -693,8 +708,9 @@ class SearchApplication:
                 provider is configured.
             ValueError: If ``rerank=True`` and no reranker is set.
         """
+        offset = _pop_offset(kwargs)
         hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
-        return hybrid.search(query, query_vector=query_vector, **kwargs)
+        return hybrid.search(query, query_vector=query_vector, **kwargs)[offset:]
 
     def hybrid_search_explained(
         self,
@@ -717,8 +733,65 @@ class SearchApplication:
             RuntimeError: If ``build()`` has not been called, or no vector
                 provider is configured.
         """
+        offset = _pop_offset(kwargs)
         hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
-        return hybrid.search_explained(query, query_vector=query_vector, **kwargs)
+        return hybrid.search_explained(query, query_vector=query_vector, **kwargs)[offset:]
+
+    def vector_search(
+        self,
+        query: str | None = None,
+        *,
+        query_vector: Sequence[float] | None = None,
+        limit: int = 10,
+        offset: int = 0,
+    ) -> list[Any]:
+        """Search the vector provider only, without the text index.
+
+        The ranking is the provider's own: nothing is rescored here.
+        Documents the provider returns but the index no longer holds are
+        skipped, so a page may be shorter than ``limit``.
+
+        Args:
+            query: Text embedded with the embedding provider when
+                ``query_vector`` is not given.
+            query_vector: Vector of the query.
+            limit: Maximum number of results.
+            offset: Number of top results skipped (for paging).
+
+        Returns:
+            The :class:`~whoosh_modern.searching.hybrid.VectorResult` list,
+            best first.
+
+        Raises:
+            RuntimeError: If no index is open or no vector provider is set.
+            ValueError: If there is neither a vector nor a way to embed
+                ``query``, or ``limit``/``offset`` is out of range.
+        """
+        from whoosh_modern.searching.hybrid import VectorResult
+
+        if self._index is None:
+            raise RuntimeError("Call build() or open() before searching")
+        if self._vector_provider is None:
+            raise RuntimeError("vector_search() needs a vector provider")
+        if limit < 1 or offset < 0:
+            raise ValueError("limit must be at least 1 and offset not negative")
+        if query_vector is None:
+            if query is None or self._embedding_provider is None:
+                raise ValueError("pass query_vector, or a query with an embedding provider set")
+            query_vector = self._embedding_provider.embed(query)
+        hits = self._vector_provider.search(query_vector, k=offset + limit)
+        searcher = self._current_searcher()
+        id_field = self._id_field()
+        results = []
+        for rank, hit in enumerate(hits):
+            if rank < offset:
+                continue
+            docnum = searcher.document_number(**{id_field: hit.doc_id})
+            if docnum is None:
+                continue
+            fields = dict(searcher.stored_fields(docnum))
+            results.append(VectorResult(hit.doc_id, float(hit.score), rank, fields))
+        return results
 
     @property
     def can_embed(self) -> bool:
