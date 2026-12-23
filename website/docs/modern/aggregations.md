@@ -167,7 +167,7 @@ With `Histogram("price", 500)` a value of 900 falls in the bucket keyed `500`
 
 | Error | Cause |
 |---|---|
-| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval` <= 0, unknown calendar interval, non-positive `timedelta`) |
+| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval <= 0`, unknown calendar interval, non-positive `timedelta`) |
 | `TypeError` | An aggregation that is not a `Metric`, `Terms`, `Range`, `Histogram` or `DateHistogram` (for example the string `"min"`) |
 
 ## Performance

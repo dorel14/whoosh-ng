@@ -154,6 +154,27 @@ def categorize_commit(message: str, locale: str = "en") -> tuple[str, str]:
     return ("Other" if locale == "en" else "Autre", first_line)
 
 
+_CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.DOTALL)
+
+
+def mdx_escape(text: str) -> str:
+    """Escape the MDX-special ``<``, ``{`` and ``}`` outside code spans.
+
+    Docusaurus compiles ``.md`` pages as MDX: a bare ``redis<9`` in a commit
+    message is read as a JSX tag and fails the whole site build.
+
+    Args:
+        text: Markdown text taken from commit messages or release notes.
+
+    Returns:
+        The text with those characters turned into HTML entities outside code.
+    """
+    parts = _CODE.split(text)
+    for i in range(0, len(parts), 2):
+        parts[i] = parts[i].replace("<", "&lt;").replace("{", "&#123;").replace("}", "&#125;")
+    return "".join(parts)
+
+
 def format_commit_list(commits: list[dict], locale: str = "en") -> str:
     """Format a list of commits into categorized markdown sections.
 
@@ -185,7 +206,7 @@ def format_commit_list(commits: list[dict], locale: str = "en") -> str:
         lines.append(f"### {cat}")
         lines.append("")
         for s in summaries:
-            lines.append(f"- {s}")
+            lines.append(f"- {mdx_escape(s)}")
         lines.append("")
 
     return "\n".join(lines)
@@ -237,7 +258,7 @@ def format_release_notes(release: dict, all_releases: list[dict], token: str | N
     if first.startswith(f"## {name}"):
         body = rest.strip()
     if body:
-        lines.append(body)
+        lines.append(mdx_escape(body))
         lines.append("")
 
     # Commit messages
