@@ -8,10 +8,209 @@ sidebars: changelogSidebar
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
-## v7.2.0 (2026-12-22)
-**Tag**: `v7.2.0`
+## v7.3.0 (2026-12-23)
+**Tag**: `v7.3.0`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- MultiTerm boost, RamStorage run files, soundex, write_tagint ([`6bfce77`](https://github.com/dorel14/whoosh-ng/commit/6bfce77067b36971728ea0f3013c0691b943adcb))
+
+- **codec**: Keep sortable column values across BufferedWriter sessions ([`df1f295`](https://github.com/dorel14/whoosh-ng/commit/df1f29553b203fa2e7d3a225dc543a26a1bafeba))
+
+- **collectors**: Use the timer path for TimeLimitCollector in worker threads ([`6d16736`](https://github.com/dorel14/whoosh-ng/commit/6d16736d753d269b874f024c6a31f86613868d2d))
+
+- **enrichment**: Fail every task of a failed per-document embed call ([`9ace4b3`](https://github.com/dorel14/whoosh-ng/commit/9ace4b3e6fc70a91c2910697b262a1616c30c18e))
+
+- **enrichment**: Keep one document's complete() error out of the batch ([`8b0719c`](https://github.com/dorel14/whoosh-ng/commit/8b0719ca56e9d001812db5f1e1306b8c8204788f))
+
+- **enrichment**: Skip deleted documents in the reprocess query ([`a4ce798`](https://github.com/dorel14/whoosh-ng/commit/a4ce7989b8cf2eb8d4a73dd23d7b64cc8ec0f8f6))
+
+- **enrichment**: Skip the dense dimension check on sparse vectors ([`a8e6899`](https://github.com/dorel14/whoosh-ng/commit/a8e68997a5661dcfca5a6f4a645a16ffc7dfe667))
+
+- **enrichment**: Validate profile models and index the reprocess query ([`84995b9`](https://github.com/dorel14/whoosh-ng/commit/84995b92b2f66ee40a41f55a2c45ecf90b9d412b))
+
+- **highlight**: PinpointFragmenter token reuse, strict_phrase with mixed case ([`e7c36a2`](https://github.com/dorel14/whoosh-ng/commit/e7c36a26c70556cf93c307927bd337c73a0d77b9))
+
+- **integrations**: Declare an empty __all__ in the integrations package ([`e5743cf`](https://github.com/dorel14/whoosh-ng/commit/e5743cf79712282d5051d0b12341082ee67c5a1b))
+
+- **matching**: Keep the score of CoordMatcher with a single term ([`1ed0f6a`](https://github.com/dorel14/whoosh-ng/commit/1ed0f6a0f652d2d219113e9187add9ae636d5dcb))
+
+- **qparser**: Quoted atomic values, [abc]*, TO in words, ISO dates ([`f4a9c9c`](https://github.com/dorel14/whoosh-ng/commit/f4a9c9cd8e05a9c808f22a664bdfc18a8a7ac446))
+
+- **query**: Skip orphan children in NestedParent ([`bae03e9`](https://github.com/dorel14/whoosh-ng/commit/bae03e93ec01cf027313322ecaca4bf0cf6a562d))
+
+- **searching**: No spelling correction on numeric fields, field_terms skips shifted terms ([`c8c53d4`](https://github.com/dorel14/whoosh-ng/commit/c8c53d44448d957e5331ae06d3730eeb3db2dc56))
+
+- **searching**: Satisfy lint on correct_query field lookup ([`a56db39`](https://github.com/dorel14/whoosh-ng/commit/a56db3968c3efb39bbf1ce51a11e973dc85fcc90))
+
+- **spans**: SpanNot IndexError, Span ne, add Hit.get ([`fdbbcd5`](https://github.com/dorel14/whoosh-ng/commit/fdbbcd567d664fd2c2d5c59c66f75affd49051dd))
+
+- **spelling**: Fix MultiCorrector tuple order and ListCorrector first word ([`daf6e17`](https://github.com/dorel14/whoosh-ng/commit/daf6e17bda2ff89821bbda4a95508828dfb0ab70))
+
+### Build System
+
+- **deps**: Require taskiq-flow 2 for the enrichment-flow extra ([`777438d`](https://github.com/dorel14/whoosh-ng/commit/777438db1cd9daf20ab43ad4bb55cbfe372301fd))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`9858728`](https://github.com/dorel14/whoosh-ng/commit/98587287ec00dd05617407240719325e116a1bf6))
+
+- Auto-update llms context files [skip ci] ([`5678d79`](https://github.com/dorel14/whoosh-ng/commit/5678d79b4e5f8eacaa9819fba02cbf15bf9df4c7))
+
+- Auto-update llms context files [skip ci] ([`ffa30cf`](https://github.com/dorel14/whoosh-ng/commit/ffa30cf442567a59e9dd832fb368e5f746abd3b8))
+
+- Auto-update llms context files [skip ci] ([`664f385`](https://github.com/dorel14/whoosh-ng/commit/664f385aaa683d8647888a2ffecc2816b37d03e5))
+
+- Auto-update llms context files [skip ci] ([`5c8f9b6`](https://github.com/dorel14/whoosh-ng/commit/5c8f9b641692e8e9ef6babe93a1593b5c8c562d2))
+
+- Auto-update llms context files [skip ci] ([`632a5ed`](https://github.com/dorel14/whoosh-ng/commit/632a5ed196bb48d6719022ad0b3955fbfda692cf))
+
+- Auto-update llms context files [skip ci] ([`fdb9291`](https://github.com/dorel14/whoosh-ng/commit/fdb92914cf3c64686aa552022a626da373cfe6c8))
+
+- Update changelog and API docs [skip ci] ([`243f66f`](https://github.com/dorel14/whoosh-ng/commit/243f66f60bde08281c26438d1b65d404e1e0a795))
+
+- **claude**: NiceGUI design-system rules and the macOS CI change ([`8d36d56`](https://github.com/dorel14/whoosh-ng/commit/8d36d56ab77ca4e10c75020409ae4e5f98e152e3))
+
+- **claude**: Restore the Search Studio section; keep only the macOS CI line change ([`01b2f01`](https://github.com/dorel14/whoosh-ng/commit/01b2f01f10c2292b1e345102be04b51f899395d3))
+
+### Features
+
+- **enrichment**: Declarative per-source profiles and re-enrichment (ENR-6) ([`be9f3dc`](https://github.com/dorel14/whoosh-ng/commit/be9f3dc038dc479e89bcbe0fb7296e72aea25c0b))
+
+- **enrichment**: Error categories, backoff, requeue and model reprocess ([`77b73ce`](https://github.com/dorel14/whoosh-ng/commit/77b73ce6b2b741448685811a938582df74d856b4))
+
+- **enrichment**: Optional Taskiq dispatcher, worker task and taskiq-flow pipeline ([`2f46fe0`](https://github.com/dorel14/whoosh-ng/commit/2f46fe0b4d3228bf4a5a542c4651811eb9a153a7))
+
+- **enrichment**: Queue status, pause/resume, metrics and HTTP routes (ENR-7) ([`2ddcc6d`](https://github.com/dorel14/whoosh-ng/commit/2ddcc6dff97b299e68a85df63210b5b9ac4bc152))
+
+- **enrichment**: Sparse channel and dense/sparse taskiq-flow DAG (ENR-5) ([`72a8276`](https://github.com/dorel14/whoosh-ng/commit/72a82761bf02c68055c6839164cdedbd6f9e237b))
+
+- **searching**: Per-index filter and mask in MultiIndexSearcher.search ([`018debc`](https://github.com/dorel14/whoosh-ng/commit/018debc89dcb1238befc76f36b29c9878e9f1a4f))
+
+### Performance Improvements
+
+- **enrichment**: Faster hash lookup in the post-commit reconciliation ([`021c4d2`](https://github.com/dorel14/whoosh-ng/commit/021c4d2950f70153a62d8809390a4a560927a62c))
+
+- **enrichment**: One SQLite transaction per runner batch ([`e91cdb8`](https://github.com/dorel14/whoosh-ng/commit/e91cdb80d9d2aba3692fd8363227a5fa9ee20546))
+
+---
+
+**Detailed Changes**: [v7.2.0...v7.3.0](https://github.com/dorel14/whoosh-ng/compare/v7.2.0...v7.3.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- apply pre-commit fixes
+- v7.3.0 [skip ci]
+
+### Bug Fixes
+
+- keep docset in sync on remove and collapse key 0
+- clear error for procs>1 on RamStorage, skip no-op optimize
+- restore NUMERIC min/max on unpickle, readable parsed term
+- lazy top-level submodules so import whoosh; whoosh.index works
+- optimize still rewrites a single segment to change codec; deflake hub reuse test
+- keep sortable column values across BufferedWriter sessions
+- use the timer path for TimeLimitCollector in worker threads
+- keep the score of CoordMatcher with a single term
+- skip orphan children in NestedParent
+- fix MultiCorrector tuple order and ListCorrector first word
+- no spelling correction on numeric fields, field_terms skips shifted terms
+- satisfy lint on correct_query field lookup
+- SpanNot IndexError, Span ne, add Hit.get
+- quoted atomic values, [abc]*, TO in words, ISO dates
+- PinpointFragmenter token reuse, strict_phrase with mixed case
+- MultiTerm boost, RamStorage run files, soundex, write_tagint
+- declare an empty __all__ in the integrations package
+- fail every task of a failed per-document embed call
+- skip the dense dimension check on sparse vectors
+- skip deleted documents in the reprocess query
+- validate profile models and index the reprocess query
+- keep one document's complete() error out of the batch
+
+### Documentation
+
+- fix Field Caches page, whoosh.filedb.fieldcache does not exist
+- list the long-standing upstream Whoosh bugs fixed in whoosh-NG
+- auto-update llms context files [skip ci]
+- NiceGUI design-system rules and the macOS CI change
+- restore the Search Studio section; keep only the macOS CI line change
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### CI/CD
+
+- drop macOS from the main CI so runner shortages no longer block releases
+- cache benchmark data ZIPs and pip downloads
+- stable benchmark data cache key; no repeated version heading in the docs changelog
+- install the enrichment-flow extra so the Taskiq tests run
+
+### Other
+
+- Merge pull request #616 from dorel14/fix/upstream-issues
+- Merge remote-tracking branch 'origin/dev' into docs/upstream-fixes
+- Merge pull request #617 from dorel14/ci/macos-non-blocking
+- Merge remote-tracking branch 'origin/dev' into docs/upstream-fixes
+- Merge remote-tracking branch 'origin/dev' into fix/fork-bugs-1
+- Merge fcc6e7276cb9d1f466a10bd7bad158e7d3f79498 into 36867d154e82ce8e9ac6c5eabcee4bea07fa21f3
+- Merge pull request #618 from dorel14/docs/upstream-fixes
+- Merge pull request #620 from dorel14/fix/fork-bugs-1
+- Merge pull request #619 from dorel14/ci/benchmark-data-cache
+- Merge pull request #621 from dorel14/fix/fork-bugs-2
+- Merge remote-tracking branch 'origin/dev' into feat/multi-index-filter
+- Merge pull request #622 from dorel14/feat/multi-index-filter
+- Merge pull request #623 from dorel14/feat/enr3-taskiq
+- Merge remote-tracking branch 'origin/dev' into feat/enr4-reliability
+- Merge pull request #624 from dorel14/feat/enr4-reliability
+- Merge a8e68997a5661dcfca5a6f4a645a16ffc7dfe667 into 5c8f9b641692e8e9ef6babe93a1593b5c8c562d2
+- Merge pull request #625 from dorel14/feat/enr5-dense-sparse-dag
+- Merge pull request #626 from dorel14/build/taskiq-flow-2
+- Merge pull request #627 from dorel14/feat/enr6-profiles
+- Merge remote-tracking branch 'origin/dev' into feat/enr7-status-api
+- Merge pull request #628 from dorel14/feat/enr7-status-api
+- Merge pull request #629 from dorel14/perf/enrichment-hash-lookup
+- Merge pull request #630 from dorel14/dev
+
+### Tests
+
+- lint
+- close the BufferedWriter in the sortable-columns regression test
+
+### Features
+
+- per-index filter and mask in MultiIndexSearcher.search
+- optional Taskiq dispatcher, worker task and taskiq-flow pipeline
+- error categories, backoff, requeue and model reprocess
+- sparse channel and dense/sparse taskiq-flow DAG (ENR-5)
+- declarative per-source profiles and re-enrichment (ENR-6)
+- queue status, pause/resume, metrics and HTTP routes (ENR-7)
+
+### Build System
+
+- require taskiq-flow 2 for the enrichment-flow extra
+
+### Performance Improvements
+
+- faster hash lookup in the post-commit reconciliation
+- one SQLite transaction per runner batch
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v7.3.0)
 
 ## v7.2.0 (2026-12-22)
+**Tag**: `v7.2.0`
 
 _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
 
@@ -366,8 +565,6 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ## v7.1.0 (2026-12-20)
 **Tag**: `v7.1.0`
-
-## v7.1.0 (2026-12-20)
 
 _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
 
@@ -813,8 +1010,6 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 ## v7.0.1 (2026-12-14)
 **Tag**: `v7.0.1`
 
-## v7.0.1 (2026-12-14)
-
 _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
 
 ### Bug Fixes
@@ -854,8 +1049,6 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ## v7.0.0 (2026-12-14)
 **Tag**: `v7.0.0`
-
-## v7.0.0 (2026-12-14)
 
 _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
 
@@ -1838,8 +2031,6 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 ## v5.4.0 (2026-08-15)
 **Tag**: `v5.4.0`
 
-## v5.4.0 (2026-08-15)
-
 _This release is published under the MIT License._
 
 ### Bug Fixes
@@ -1924,8 +2115,6 @@ _This release is published under the MIT License._
 ## v5.3.1 (2026-08-13)
 **Tag**: `v5.3.1`
 
-## v5.3.1 (2026-08-13)
-
 _This release is published under the MIT License._
 
 ### Bug Fixes
@@ -1970,8 +2159,6 @@ _This release is published under the MIT License._
 
 ## v5.3.0 (2026-08-13)
 **Tag**: `v5.3.0`
-
-## v5.3.0 (2026-08-13)
 
 _This release is published under the MIT License._
 
@@ -2084,8 +2271,6 @@ _This release is published under the MIT License._
 ## v5.2.0 (2026-08-12)
 **Tag**: `v5.2.0`
 
-## v5.2.0 (2026-08-12)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2187,8 +2372,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v5.1.0 (2026-08-11)
 **Tag**: `v5.1.0`
-
-## v5.1.0 (2026-08-11)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2295,8 +2478,6 @@ _This release is published under the BSD-2-Clause License._
 ## v5.0.0 (2026-08-11)
 **Tag**: `v5.0.0`
 
-## v5.0.0 (2026-08-11)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2382,8 +2563,6 @@ _This release is published under the BSD-2-Clause License._
 ## v4.3.0 (2026-08-09)
 **Tag**: `v4.3.0`
 
-## v4.3.0 (2026-08-09)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2449,8 +2628,6 @@ _This release is published under the BSD-2-Clause License._
 ## v4.2.3 (2026-08-08)
 **Tag**: `v4.2.3`
 
-## v4.2.3 (2026-08-08)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2483,8 +2660,6 @@ _This release is published under the BSD-2-Clause License._
 ## v4.2.2 (2026-08-08)
 **Tag**: `v4.2.2`
 
-## v4.2.2 (2026-08-08)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2511,8 +2686,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v4.2.1 (2026-08-07)
 **Tag**: `v4.2.1`
-
-## v4.2.1 (2026-08-07)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2542,8 +2715,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v4.2.0 (2026-08-07)
 **Tag**: `v4.2.0`
-
-## v4.2.0 (2026-08-07)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2579,8 +2750,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v4.1.0 (2026-08-07)
 **Tag**: `v4.1.0`
-
-## v4.1.0 (2026-08-07)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2620,8 +2789,6 @@ _This release is published under the BSD-2-Clause License._
 ## v4.0.1 (2026-08-07)
 **Tag**: `v4.0.1`
 
-## v4.0.1 (2026-08-07)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2648,8 +2815,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v4.0.0 (2026-08-07)
 **Tag**: `v4.0.0`
-
-## v4.0.0 (2026-08-07)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2701,8 +2866,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v3.0.0 (2026-08-06)
 **Tag**: `v3.0.0`
-
-## v3.0.0 (2026-08-06)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -2866,8 +3029,6 @@ _This release is published under the BSD-2-Clause License._
 ## v2.0.0 (2026-07-31)
 **Tag**: `v2.0.0`
 
-## v2.0.0 (2026-07-31)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -2958,8 +3119,6 @@ _This release is published under the BSD-2-Clause License._
 ## v1.3.3 (2026-07-26)
 **Tag**: `v1.3.3`
 
-## v1.3.3 (2026-07-26)
-
 _This release is published under the BSD-2-Clause License._
 
 ---
@@ -2985,8 +3144,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v1.3.2 (2026-07-26)
 **Tag**: `v1.3.2`
-
-## v1.3.2 (2026-07-26)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -3014,8 +3171,6 @@ _This release is published under the BSD-2-Clause License._
 ## v1.3.1 (2026-07-26)
 **Tag**: `v1.3.1`
 
-## v1.3.1 (2026-07-26)
-
 _This release is published under the BSD-2-Clause License._
 
 ---
@@ -3041,8 +3196,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v1.3.0 (2026-07-26)
 **Tag**: `v1.3.0`
-
-## v1.3.0 (2026-07-26)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -3070,8 +3223,6 @@ _This release is published under the BSD-2-Clause License._
 ## v1.2.4 (2026-07-26)
 **Tag**: `v1.2.4`
 
-## v1.2.4 (2026-07-26)
-
 _This release is published under the BSD-2-Clause License._
 
 ---
@@ -3098,8 +3249,6 @@ _This release is published under the BSD-2-Clause License._
 ## v1.2.3 (2026-07-26)
 **Tag**: `v1.2.3`
 
-## v1.2.3 (2026-07-26)
-
 _This release is published under the BSD-2-Clause License._
 
 ---
@@ -3125,8 +3274,6 @@ _This release is published under the BSD-2-Clause License._
 
 ## v1.2.2 (2026-07-26)
 **Tag**: `v1.2.2`
-
-## v1.2.2 (2026-07-26)
 
 _This release is published under the BSD-2-Clause License._
 
@@ -3162,8 +3309,6 @@ _This release is published under the BSD-2-Clause License._
 ## v1.2.1 (2026-07-26)
 **Tag**: `v1.2.1`
 
-## v1.2.1 (2026-07-26)
-
 _This release is published under the BSD-2-Clause License._
 
 ### Bug Fixes
@@ -3178,45 +3323,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.0...v1.2.1](https://github.com/dorel14/whoosh-ng/compare/v1.2.0...v1.2.1)
 
-### Commits
-
-### Documentation
-
-- fix Jekyll links with relative_url and clean deploy workflow
-
-### Bug Fixes
-
-- restore front matter and add explicit nav config
-
-### Chores
-
-- v1.2.1
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.1)
-
-## v1.2.0 (2026-07-26)
-**Tag**: `v1.2.0`
-
-## v1.2.0 (2026-07-26)
-
-_This release is published under the BSD-2-Clause License._
-
-### Documentation
-
-- Ajouter la documentation complète bilingue et le déploiement GitHub Pages ([`a091ced`](https://github.com/dorel14/whoosh-ng/commit/a091cede82bb5d722e5db0ff233c1dcbcecd35ea))
-
-- Auto-update llms context files ([`96e4f2c`](https://github.com/dorel14/whoosh-ng/commit/96e4f2c251ccdde5e9fd7e9cb0ce6b2650ab64d9))
-
-- Auto-update llms context files ([`6abefe4`](https://github.com/dorel14/whoosh-ng/commit/6abefe4b84d99e29c1d6ccb471dd7bf27ea4f31d))
-
-### Features
-
-- **docs**: Ajouter le support multilingue dans la configuration ([`967ed12`](https://github.com/dorel14/whoosh-ng/commit/967ed125e5fcd167e237e1c32b7feeb3ab6f9c4f))
-
----
-
-**Detailed Changes**: [v1.1.0...v1.2.0](https://github.com/dorel14/whoosh-ng/compare/v1.1.0...v1.2.0)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.0)

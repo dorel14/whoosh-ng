@@ -7,6 +7,127 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v7.3.0 (2026-12-23)
+
+### Bug Fixes
+
+- MultiTerm boost, RamStorage run files, soundex, write_tagint
+  ([`6bfce77`](https://github.com/dorel14/whoosh-ng/commit/6bfce77067b36971728ea0f3013c0691b943adcb))
+
+- **codec**: Keep sortable column values across BufferedWriter sessions
+  ([`df1f295`](https://github.com/dorel14/whoosh-ng/commit/df1f29553b203fa2e7d3a225dc543a26a1bafeba))
+
+- **collectors**: Use the timer path for TimeLimitCollector in worker threads
+  ([`6d16736`](https://github.com/dorel14/whoosh-ng/commit/6d16736d753d269b874f024c6a31f86613868d2d))
+
+- **enrichment**: Fail every task of a failed per-document embed call
+  ([`9ace4b3`](https://github.com/dorel14/whoosh-ng/commit/9ace4b3e6fc70a91c2910697b262a1616c30c18e))
+
+- **enrichment**: Keep one document's complete() error out of the batch
+  ([`8b0719c`](https://github.com/dorel14/whoosh-ng/commit/8b0719ca56e9d001812db5f1e1306b8c8204788f))
+
+- **enrichment**: Skip deleted documents in the reprocess query
+  ([`a4ce798`](https://github.com/dorel14/whoosh-ng/commit/a4ce7989b8cf2eb8d4a73dd23d7b64cc8ec0f8f6))
+
+- **enrichment**: Skip the dense dimension check on sparse vectors
+  ([`a8e6899`](https://github.com/dorel14/whoosh-ng/commit/a8e68997a5661dcfca5a6f4a645a16ffc7dfe667))
+
+- **enrichment**: Validate profile models and index the reprocess query
+  ([`84995b9`](https://github.com/dorel14/whoosh-ng/commit/84995b92b2f66ee40a41f55a2c45ecf90b9d412b))
+
+- **highlight**: PinpointFragmenter token reuse, strict_phrase with mixed case
+  ([`e7c36a2`](https://github.com/dorel14/whoosh-ng/commit/e7c36a26c70556cf93c307927bd337c73a0d77b9))
+
+- **integrations**: Declare an empty __all__ in the integrations package
+  ([`e5743cf`](https://github.com/dorel14/whoosh-ng/commit/e5743cf79712282d5051d0b12341082ee67c5a1b))
+
+- **matching**: Keep the score of CoordMatcher with a single term
+  ([`1ed0f6a`](https://github.com/dorel14/whoosh-ng/commit/1ed0f6a0f652d2d219113e9187add9ae636d5dcb))
+
+- **qparser**: Quoted atomic values, [abc]*, TO in words, ISO dates
+  ([`f4a9c9c`](https://github.com/dorel14/whoosh-ng/commit/f4a9c9cd8e05a9c808f22a664bdfc18a8a7ac446))
+
+- **query**: Skip orphan children in NestedParent
+  ([`bae03e9`](https://github.com/dorel14/whoosh-ng/commit/bae03e93ec01cf027313322ecaca4bf0cf6a562d))
+
+- **searching**: No spelling correction on numeric fields, field_terms skips shifted terms
+  ([`c8c53d4`](https://github.com/dorel14/whoosh-ng/commit/c8c53d44448d957e5331ae06d3730eeb3db2dc56))
+
+- **searching**: Satisfy lint on correct_query field lookup
+  ([`a56db39`](https://github.com/dorel14/whoosh-ng/commit/a56db3968c3efb39bbf1ce51a11e973dc85fcc90))
+
+- **spans**: SpanNot IndexError, Span ne, add Hit.get
+  ([`fdbbcd5`](https://github.com/dorel14/whoosh-ng/commit/fdbbcd567d664fd2c2d5c59c66f75affd49051dd))
+
+- **spelling**: Fix MultiCorrector tuple order and ListCorrector first word
+  ([`daf6e17`](https://github.com/dorel14/whoosh-ng/commit/daf6e17bda2ff89821bbda4a95508828dfb0ab70))
+
+### Build System
+
+- **deps**: Require taskiq-flow 2 for the enrichment-flow extra
+  ([`777438d`](https://github.com/dorel14/whoosh-ng/commit/777438db1cd9daf20ab43ad4bb55cbfe372301fd))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`9858728`](https://github.com/dorel14/whoosh-ng/commit/98587287ec00dd05617407240719325e116a1bf6))
+
+- Auto-update llms context files [skip ci]
+  ([`5678d79`](https://github.com/dorel14/whoosh-ng/commit/5678d79b4e5f8eacaa9819fba02cbf15bf9df4c7))
+
+- Auto-update llms context files [skip ci]
+  ([`ffa30cf`](https://github.com/dorel14/whoosh-ng/commit/ffa30cf442567a59e9dd832fb368e5f746abd3b8))
+
+- Auto-update llms context files [skip ci]
+  ([`664f385`](https://github.com/dorel14/whoosh-ng/commit/664f385aaa683d8647888a2ffecc2816b37d03e5))
+
+- Auto-update llms context files [skip ci]
+  ([`5c8f9b6`](https://github.com/dorel14/whoosh-ng/commit/5c8f9b641692e8e9ef6babe93a1593b5c8c562d2))
+
+- Auto-update llms context files [skip ci]
+  ([`632a5ed`](https://github.com/dorel14/whoosh-ng/commit/632a5ed196bb48d6719022ad0b3955fbfda692cf))
+
+- Auto-update llms context files [skip ci]
+  ([`fdb9291`](https://github.com/dorel14/whoosh-ng/commit/fdb92914cf3c64686aa552022a626da373cfe6c8))
+
+- Update changelog and API docs [skip ci]
+  ([`243f66f`](https://github.com/dorel14/whoosh-ng/commit/243f66f60bde08281c26438d1b65d404e1e0a795))
+
+- **claude**: NiceGUI design-system rules and the macOS CI change
+  ([`8d36d56`](https://github.com/dorel14/whoosh-ng/commit/8d36d56ab77ca4e10c75020409ae4e5f98e152e3))
+
+- **claude**: Restore the Search Studio section; keep only the macOS CI line change
+  ([`01b2f01`](https://github.com/dorel14/whoosh-ng/commit/01b2f01f10c2292b1e345102be04b51f899395d3))
+
+### Features
+
+- **enrichment**: Declarative per-source profiles and re-enrichment (ENR-6)
+  ([`be9f3dc`](https://github.com/dorel14/whoosh-ng/commit/be9f3dc038dc479e89bcbe0fb7296e72aea25c0b))
+
+- **enrichment**: Error categories, backoff, requeue and model reprocess
+  ([`77b73ce`](https://github.com/dorel14/whoosh-ng/commit/77b73ce6b2b741448685811a938582df74d856b4))
+
+- **enrichment**: Optional Taskiq dispatcher, worker task and taskiq-flow pipeline
+  ([`2f46fe0`](https://github.com/dorel14/whoosh-ng/commit/2f46fe0b4d3228bf4a5a542c4651811eb9a153a7))
+
+- **enrichment**: Queue status, pause/resume, metrics and HTTP routes (ENR-7)
+  ([`2ddcc6d`](https://github.com/dorel14/whoosh-ng/commit/2ddcc6dff97b299e68a85df63210b5b9ac4bc152))
+
+- **enrichment**: Sparse channel and dense/sparse taskiq-flow DAG (ENR-5)
+  ([`72a8276`](https://github.com/dorel14/whoosh-ng/commit/72a82761bf02c68055c6839164cdedbd6f9e237b))
+
+- **searching**: Per-index filter and mask in MultiIndexSearcher.search
+  ([`018debc`](https://github.com/dorel14/whoosh-ng/commit/018debc89dcb1238befc76f36b29c9878e9f1a4f))
+
+### Performance Improvements
+
+- **enrichment**: Faster hash lookup in the post-commit reconciliation
+  ([`021c4d2`](https://github.com/dorel14/whoosh-ng/commit/021c4d2950f70153a62d8809390a4a560927a62c))
+
+- **enrichment**: One SQLite transaction per runner batch
+  ([`e91cdb8`](https://github.com/dorel14/whoosh-ng/commit/e91cdb80d9d2aba3692fd8363227a5fa9ee20546))
+
+
 ## v7.2.0 (2026-12-22)
 
 ### Bug Fixes
