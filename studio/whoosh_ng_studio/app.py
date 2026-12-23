@@ -8,7 +8,6 @@ Outside the loopback interface an ``auth`` check is required.
 from __future__ import annotations
 
 import ipaddress
-import logging
 from collections.abc import Callable
 
 from nicegui import app, ui
@@ -18,10 +17,10 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
+from whoosh_ng_studio.pages import home, index_page
 
 __all__ = ["AuthMiddleware", "build_root", "is_loopback", "run"]
 
-logger = logging.getLogger(__name__)
 
 #: Returns ``True`` when the request (HTTP or WebSocket) may use Studio.
 AuthCheck = Callable[[HTTPConnection], bool]
@@ -70,31 +69,6 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def _home(backend: StudioBackend) -> None:
-    """Home page: one card per index."""
-    with ui.column().classes("w-full p-6 gap-4"):
-        ui.label("Index").classes("h2")
-        try:
-            summaries = backend.indexes()
-        except Exception as exc:  # any backend failure must show, not break the page
-            logger.warning("Search Studio could not list the indexes", exc_info=True)
-            ui.label(f"Impossible de lire les index : {exc}").classes("body").props(
-                "role=alert"
-            ).mark("error")
-            return
-        if not summaries:
-            ui.label(
-                "Aucun index. Lancez « whoosh-ng-studio DOSSIER » avec un dossier d'index."
-            ).classes("body").mark("empty")
-            return
-        with ui.row().classes("gap-4"):
-            for summary in summaries:
-                with ui.card().mark(f"index-{summary.name}"):
-                    ui.label(summary.name).classes("h4")
-                    ui.label(f"{theme.fr_count(summary.doc_count)} documents").classes("body-sm")
-                    ui.label(", ".join(summary.fields)).classes("caption")
-
-
 def build_root(backend: StudioBackend) -> Callable[[], None]:
     """Return the NiceGUI root function of Search Studio.
 
@@ -107,7 +81,12 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
 
     def root() -> None:
         theme.header("Search Studio")
-        ui.sub_pages({"/": lambda: _home(backend)})
+        ui.sub_pages(
+            {
+                "/": lambda: home(backend),
+                "/index/{name}": lambda name: index_page(backend, name),
+            }
+        )
 
     return root
 
