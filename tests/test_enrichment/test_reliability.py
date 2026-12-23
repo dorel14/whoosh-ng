@@ -288,3 +288,23 @@ def test_reprocess_skips_deleted_batch(env: Env) -> None:
     env.runner(model_id="m1").run_until_idle()
     env.outbox.record_delete("ix", "a")  # a comes first in job order
     assert env.outbox.reprocess("ix", "m2", limit=1) == 1  # b, not 0
+
+
+def test_complete_error_fails_one_document_not_the_batch(env: Env) -> None:
+    """A raising complete() retries that job; the rest of the batch still commits."""
+    _add(env, a="alpha", b="beta")
+    real = env.outbox.complete
+    calls = {"n": 0}
+
+    def flaky(job_id: int, owner: str) -> bool:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("disk I/O error")
+        return real(job_id, owner)
+
+    env.outbox.complete = flaky  # type: ignore[method-assign]
+    stats = env.runner().run_once()
+    assert (stats["done"], stats["retried"]) == (1, 1)
+    env.outbox.complete = real  # type: ignore[method-assign]
+    assert env.runner().run_until_idle()["done"] == 1
+    assert len(_by(env, JobStatus.DONE)) == 2

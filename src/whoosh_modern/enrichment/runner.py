@@ -323,13 +323,15 @@ class EnrichmentRunner:
 
     def _put_each(self, live: list[EnrichmentTask], vecs: list[Any], stats: dict[str, int]) -> None:
         for task, vec in zip(live, vecs, strict=True):
+            # One document's error must not roll back the rest of the batch transaction.
             try:
                 self._write(task, vec)
+                # put() returning False means a newer generation won: nothing to retry.
+                done = self._store.complete(task.job_id, self._owner)
             except Exception as exc:  # a dimension mismatch is permanent, a busy db is not
                 self._fail(task, str(exc), stats, final=not self._retryable(exc))
                 continue
-            # put() returning False means a newer generation won: nothing to retry.
-            if self._store.complete(task.job_id, self._owner):
+            if done:
                 stats["done"] += 1
 
     def _propagate_deletes(self) -> int:
