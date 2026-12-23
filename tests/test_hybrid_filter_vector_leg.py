@@ -60,3 +60,5 @@ def test_docnums_rejects_non_iterable() -> None:
     hs = HybridSearcher.__new__(HybridSearcher)
     with pytest.raises(TypeError, match="filter/mask"):
         hs._docnums(42)
+    with pytest.raises(TypeError, match="filter/mask"):
+        hs._docnums("tag:red")  # a string is iterable, but not a docnum collection
