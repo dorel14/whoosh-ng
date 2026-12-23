@@ -12,7 +12,7 @@ pytest.importorskip("numpy")
 
 from nicegui.testing import user_simulation
 
-from whoosh.fields import ID, NUMERIC, TEXT, Schema
+from whoosh.fields import ID, KEYWORD, NUMERIC, TEXT, Schema
 from whoosh.index import create_in
 from whoosh_modern import SearchApplication
 from whoosh_modern.searching.hub import SearchHub
@@ -421,3 +421,13 @@ async def test_query_page_runs_a_vector_search(semantic_backend: LocalBackend) -
         assert [r["doc_id"] for r in rows] == ["doc1", "doc3", "doc4", "doc2"]
         assert rows[0]["vector"] == "1,0000"
         assert "lexical" not in rows[0]
+
+
+def test_default_fields_include_keyword_fields(tmp_path: Path) -> None:
+    ix = create_in(tmp_path, Schema(id=ID(stored=True), auteur=KEYWORD(stored=True), titre=TEXT))
+    with ix.writer() as writer:
+        writer.add_document(id="0", auteur="Stendhal", titre="Le Rouge et le Noir")
+    backend = LocalBackend.from_paths([tmp_path])
+    results = backend.query(tmp_path.name, QueryRequest("Stendhal"))
+    assert [h.doc_id for h in results.hits] == ["0"]
+    assert "auteur:Stendhal" in results.parsed

@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from whoosh.index import Index
 from whoosh.sorting import FieldFacet
+from whoosh_modern.introspection import describe_schema
 from whoosh_modern.searching.explanation import SearchExplanation, explain_lexical
 from whoosh_modern.searching.parsing import QueryLimits, parse_query
 
@@ -46,7 +47,8 @@ class QueryRequest:
     Attributes:
         text: The query as typed.
         mode: ``lexical`` (BM25), ``vector`` or ``hybrid``.
-        fields: Fields searched by unprefixed terms; ``None`` for the default.
+        fields: Fields searched by unprefixed terms; ``None`` for every
+            indexed text field (``TEXT``, ``KEYWORD``, ``ID``...).
         group: ``and`` (every term) or ``or`` (any term).
         limit: Hits per page, 1 to :data:`MAX_LIMIT`.
         offset: Hits skipped (paging).
@@ -180,13 +182,21 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
     return hits
 
 
-def _hybrid_options(request: QueryRequest, rerank: bool) -> dict[str, Any]:
+def _fields(index: Index, request: QueryRequest) -> list[str]:
+    # The page offers every indexed text field, so "none picked" means all of
+    # them, not the engine default (TEXT fields only, which skips KEYWORD).
+    if request.fields:
+        return list(request.fields)
+    return [f.name for f in describe_schema(index.schema) if f.kind == "text" and f.indexed]
+
+
+def _hybrid_options(index: Index, request: QueryRequest, rerank: bool) -> dict[str, Any]:
     options: dict[str, Any] = {
         "limit": request.limit,
         "offset": request.offset,
         "method": request.method,
         "alpha": request.alpha,
-        "fields": list(request.fields) if request.fields else None,
+        "fields": _fields(index, request) or None,
         "group": request.group,
     }
     if rerank:
@@ -198,7 +208,7 @@ def _parse(index: Index, request: QueryRequest) -> Any:
     return parse_query(
         request.text,
         index.schema,
-        fields=list(request.fields) if request.fields else None,
+        fields=_fields(index, request) or None,
         group=request.group,
         limits=STUDIO_LIMITS,
     )
@@ -241,7 +251,9 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         found = app.vector_search(request.text, limit=request.limit, offset=request.offset)
         hits = [QueryHit(r.rank, r.doc_id, {"vector": r.score}, r.fields) for r in found]
         return QueryResults(hits, None, str(parsed))
-    fused = app.hybrid_search(request.text, **_hybrid_options(request, capabilities(target).rerank))
+    fused = app.hybrid_search(
+        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
+    )
     hits = [
         QueryHit(
             r.rank,
@@ -287,6 +299,6 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
     _parse(index, request)  # same limits as run_query
     app: Any = target  # hybrid needs a SearchApplication
     pairs = app.hybrid_search_explained(
-        request.text, **_hybrid_options(request, capabilities(target).rerank)
+        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
     )
     return next((exp for result, exp in pairs if result.doc_id == hit.doc_id), None)
