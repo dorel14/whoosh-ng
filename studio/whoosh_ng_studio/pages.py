@@ -18,6 +18,7 @@ from whoosh_modern.searching.parsing import QueryTooCostlyError
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend, UnknownDatasetError, UnknownIndexError
 from whoosh_ng_studio.query import QueryHit, QueryRequest, QueryResults
+from whoosh_ng_studio.summary import matched_label, summarize
 
 __all__ = [
     "PAGE_SIZE",
@@ -366,7 +367,13 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
         if name is not None and name not in names:
             ui.label(f"Aucun index ne s'appelle « {name} ».").classes("body").mark("not-found")
             return
-        state: dict[str, Any] = {"index": name or names[0], "offset": 0, "request": None}
+        state: dict[str, Any] = {
+            "index": name or names[0],
+            "offset": 0,
+            "request": None,
+            "filters": [],
+            "expanded": set(),
+        }
 
         @ui.refreshable
         def form() -> None:
@@ -440,7 +447,7 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             theme.primary_button("Rechercher", on_click=run).mark("run")
 
         def switch(index: str) -> None:
-            state.update(index=index, offset=0, request=None)
+            state.update(index=index, offset=0, request=None, filters=[], expanded=set())
             form.refresh()
             results.refresh()
 
@@ -451,8 +458,10 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             if not state["request"]["text"].strip():
                 ui.label("Saisissez une requête.").classes("body").mark("no-query")
                 return
+            vector = state["request"]["mode"] == "vector"
+            filters = () if vector else tuple(state["filters"])
             try:
-                request = QueryRequest(**state["request"], offset=state["offset"])
+                request = QueryRequest(**state["request"], offset=state["offset"], filters=filters)
                 page = backend.query(state["index"], request)
             except QueryTooCostlyError as exc:
                 ui.label(f"Requête trop coûteuse : {exc}").classes("body text-warning").props(
@@ -466,6 +475,22 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             ui.label(f"{summary}requête analysée : {page.parsed}").classes("body-sm").mark(
                 "summary"
             )
+            if filters:
+                with ui.row().classes("items-center gap-2").mark("active-filters"):
+                    ui.label("Filtres :").classes("body-sm")
+                    for f_name, f_value in filters:
+                        ui.chip(
+                            f"{f_name} : {f_value}",
+                            removable=True,
+                            on_value_change=lambda _, pair=(f_name, f_value): toggle(pair),
+                        ).props("dense").mark("filter-chip")
+            with ui.row().classes("w-full gap-6 items-start no-wrap"):
+                if page.facets:
+                    _facets(page.facets, filters, state["expanded"], toggle, more)
+                with ui.column().classes("grow gap-2 min-w-0"):
+                    hits_table(request, page)
+
+        def hits_table(request: QueryRequest, page: QueryResults) -> None:
             if not page.hits:
                 ui.label("Aucun résultat.").classes("body").mark("no-hits")
                 return
@@ -479,14 +504,24 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
                 {"name": k, "label": _SCORE_LABELS[k], "field": k, "align": "right"}
                 for k in score_keys
             ]
+            if request.mode == "lexical":
+                columns.append(
+                    {"name": "matched", "label": "Trouvé dans", "field": "matched", "align": "left"}
+                )
             columns += [
                 {"name": f"f_{k}", "label": k, "field": f"f_{k}", "align": "left"}
                 for k in field_keys
             ]
+            if not field_keys:
+                ui.label(
+                    "Cet index ne stocke aucun champ : seuls l'id, les scores et les champs "
+                    "où la requête a été trouvée peuvent être affichés."
+                ).classes("caption").mark("no-stored")
             rows = [
                 {
                     "rank": hit.rank + 1,
                     "doc_id": hit.doc_id,
+                    "matched": matched_label(hit.matched),
                     **{k: _score(hit.scores[k]) if k in hit.scores else "" for k in score_keys},
                     **{f"f_{k}": _cell(v) for k, v in hit.fields.items()},
                 }
@@ -528,6 +563,19 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             state["offset"] = max(0, state["offset"] + step)
             results.refresh()
 
+        def toggle(pair: tuple[str, str]) -> None:
+            if pair in state["filters"]:
+                state["filters"].remove(pair)
+            else:
+                state["filters"].append(pair)
+            state["offset"] = 0
+            results.refresh()
+            detail.refresh()
+
+        def more(facet: str) -> None:
+            state["expanded"] ^= {facet}
+            results.refresh()
+
         @ui.refreshable
         def detail(request: QueryRequest | None = None, hit: QueryHit | None = None) -> None:
             if request is not None and hit is not None:
@@ -563,13 +611,49 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
             "Impossible d'expliquer ce résultat", lambda: backend.explain(index, request, hit)
         )
         if explanation is not None:
-            ui.label(str(explanation)).classes("body-sm font-mono whitespace-pre-wrap").mark(
-                "explanation"
-            )
+            with ui.column().classes("gap-1").mark("summary-lines"):
+                for line in summarize(explanation):
+                    ui.label(line).classes("body")
+            with ui.expansion("Détail technique (arbre de score du moteur)").classes("w-full"):
+                ui.label(str(explanation)).classes("body-sm font-mono whitespace-pre-wrap").mark(
+                    "explanation"
+                )
         elif request.mode == "vector":
             ui.label(
                 "Recherche vectorielle : le score est la similarité donnée par le fournisseur."
             ).classes("caption").mark("no-explanation")
+
+
+#: Facet values shown before "Afficher plus".
+_FACET_SHOWN = 5
+
+
+def _facets(
+    facets: dict[str, list[tuple[str, int]]],
+    active: tuple[tuple[str, str], ...],
+    expanded: set[str],
+    toggle: Callable[[tuple[str, str]], None],
+    more: Callable[[str], None],
+) -> None:
+    """Facet panel: the engine's counts per value; a click filters on it."""
+    with ui.column().classes("gap-3 w-64 shrink-0").mark("facets"):
+        ui.label("Affiner").classes("h3")
+        for name, values in facets.items():
+            with ui.column().classes("gap-1").mark(f"facet-{name}"):
+                ui.label(name).classes("body-sm font-bold")
+                shown = values if name in expanded else values[:_FACET_SHOWN]
+                for value, count in shown:
+                    pair = (name, value)
+                    ui.checkbox(
+                        f"{value} ({theme.fr_count(count)})",
+                        value=pair in active,
+                        on_change=lambda _, pair=pair: toggle(pair),
+                    ).props("dense").mark("facet-value")
+                if len(values) > _FACET_SHOWN:
+                    ui.button(
+                        "Afficher moins" if name in expanded else "Afficher plus",
+                        on_click=lambda _, name=name: more(name),
+                    ).props("flat dense no-caps").mark("facet-more")
 
 
 def _strategy(caps: Any, title: str, mode: str, marker: str) -> dict[str, Any]:

@@ -36,6 +36,8 @@ class Explanation:
         details: Values used to compute the score (BM25F leaves: ``tf``,
             ``field_length``, ``idf``, ``avg_field_length``, ``B``, ``K1``).
         children: Explanations of the sub-matchers.
+        term: ``(fieldname, text)`` of a term node (matched leaf or unmatched
+            term), else ``None``.
     """
 
     score: float
@@ -43,6 +45,7 @@ class Explanation:
     matched: bool = True
     details: dict[str, Any] = field(default_factory=dict)
     children: list[Explanation] = field(default_factory=list)
+    term: tuple[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return the tree as plain data (for JSON).
@@ -56,6 +59,7 @@ class Explanation:
             "matched": self.matched,
             "details": dict(self.details),
             "children": [child.to_dict() for child in self.children],
+            "term": list(self.term) if self.term is not None else None,
         }
 
     def __str__(self) -> str:
@@ -199,7 +203,15 @@ def _explain_matcher(matcher: Any, local: int) -> Explanation:
     for child in sub_matchers:
         positioned = _position(child, local)
         if positioned is None:
-            children.append(Explanation(0.0, _child_label(child), matched=False))
+            term = child.term() if hasattr(child, "term") else None
+            children.append(
+                Explanation(
+                    0.0,
+                    _child_label(child),
+                    matched=False,
+                    term=_term_pair(term) if term is not None else None,
+                )
+            )
         else:
             children.append(_explain_matcher(positioned, local))
     return Explanation(score, _describe(matcher), children=children)
@@ -212,10 +224,15 @@ def _child_label(matcher: Any) -> str:
     return _describe(matcher)
 
 
-def _term_label(term: tuple[str, Any]) -> str:
+def _term_pair(term: tuple[str, Any]) -> tuple[str, str]:
     fieldname, text = term
     if isinstance(text, bytes):
         text = text.decode("utf-8", "replace")
+    return fieldname, str(text)
+
+
+def _term_label(term: tuple[str, Any]) -> str:
+    fieldname, text = _term_pair(term)
     return f"term {fieldname}:{text!r}"
 
 
@@ -245,4 +262,4 @@ def _explain_leaf(matcher: Any, term: tuple[str, Any], score: float) -> Explanat
         description = f"{type(scorer).__name__} {_term_label(term)}"
     else:
         description = _term_label(term)
-    return Explanation(score, description, details=details)
+    return Explanation(score, description, details=details, term=_term_pair(term))
