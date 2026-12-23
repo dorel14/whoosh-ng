@@ -682,7 +682,13 @@ class HybridSearcher:
         results = getattr(restriction, "results", restriction)  # ResultsPage -> Results
         if hasattr(results, "docs"):
             return set(results.docs())
-        return set(restriction)
+        try:
+            return set(restriction)
+        except TypeError:
+            raise TypeError(
+                f"filter/mask must be a Query, Results or docnum collection, "
+                f"not {type(restriction).__name__}"
+            ) from None
 
     def _sparse_scores(
         self, options: _Options, by_docnum: bool, kwargs: dict[str, Any]

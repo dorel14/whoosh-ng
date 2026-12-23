@@ -50,3 +50,13 @@ def test_filter_accepts_results_and_lists() -> None:
         found = hybrid.search("nothing", query_vector=[0.0], method="rrf", filter=red)
         assert sorted(r.doc_id for r in found) == ["a", "c"]
         assert hybrid._restrict({"b": (1.0, 0)}, False, {"filter": [0, 2]}) == {}
+
+
+def test_docnums_rejects_non_iterable() -> None:
+    import pytest
+
+    from whoosh_modern.searching.hybrid import HybridSearcher
+
+    hs = HybridSearcher.__new__(HybridSearcher)
+    with pytest.raises(TypeError, match="filter/mask"):
+        hs._docnums(42)

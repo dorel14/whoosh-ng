@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from decimal import Decimal
 from typing import Any
 from urllib.parse import quote
 
@@ -629,7 +630,8 @@ def _tree_node(node: Any, key: str) -> dict[str, Any]:
     """One ``ui.tree`` node of an engine score tree (and its children)."""
     flag = "" if node.matched else " (pas de correspondance)"
     details = ", ".join(
-        f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in node.details.items()
+        f"{k}={v:.4g}" if isinstance(v, float | Decimal) else f"{k}={v}"
+        for k, v in node.details.items()
     )
     suffix = f" [{details}]" if details else ""
     return {
