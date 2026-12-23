@@ -18,6 +18,11 @@ document count and fields; each card opens the index explorer at
   frequent terms.
 - **Documents**: the stored documents, 20 per page, in index order.
 
+The **Datasets** section (`/datasets`) lists the dataset definitions of a
+`FileDatasetStore` with their connector, id field, version and the problems
+found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
+secret references only, never values), the problems and the field mapping.
+
 Query, results and ranking, sources and evaluation pages are planned. All
 values come from `whoosh_modern.introspection`.
 
@@ -27,13 +32,14 @@ values come from `whoosh_modern.introspection`.
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio PATH [PATH ...] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
 |---|---|
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
+| `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--no-browser` | Do not open a browser tab. |
 
 ## Security
@@ -57,9 +63,10 @@ run(
 
 | Name | Behaviour |
 |---|---|
-| `LocalBackend.from_paths(paths)` | Opens the indexes found at `paths` (rules above). Raises `NotADirectoryError` if a path is not a directory. |
+| `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
+| `LocalBackend(hub, datasets=None)` | Same, from a `SearchHub` and any `DatasetStore`. |
 | `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
-| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)` and `close()`. The three per-index methods raise `UnknownIndexError` for an unknown name. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
 | `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
 | `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |

@@ -18,6 +18,12 @@ de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
   termes, la longueur moyenne et les termes les plus fréquents.
 - **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
 
+La section **Datasets** (`/datasets`) liste les définitions de datasets d'un
+`FileDatasetStore`, avec leur connecteur, leur champ identifiant, leur version
+et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
+source (les options ne contiennent que des références de secrets, jamais leur
+valeur), les problèmes et le mapping des champs.
+
 Les pages requête, résultats et classement, sources et évaluation sont
 prévues. Toutes les valeurs viennent de `whoosh_modern.introspection`.
 
@@ -27,13 +33,14 @@ prévues. Toutes les valeurs viennent de `whoosh_modern.introspection`.
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio PATH [PATH ...] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
 |---|---|
 | `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
 | `--port N` | Port TCP (`8080` par défaut). |
+| `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--no-browser` | N'ouvre pas d'onglet de navigateur. |
 
 ## Sécurité
@@ -57,9 +64,10 @@ run(
 
 | Nom | Comportement |
 |---|---|
-| `LocalBackend.from_paths(paths)` | Ouvre les index trouvés dans `paths` (règles ci-dessus). Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
+| `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
+| `LocalBackend(hub, datasets=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. |
 | `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
-| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)` et `close()`. Les trois méthodes par index lèvent `UnknownIndexError` pour un nom inconnu. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
 | `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
 | `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |

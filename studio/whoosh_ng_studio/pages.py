@@ -6,6 +6,7 @@ pages format it, they never compute it.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Callable
 from typing import Any
@@ -14,9 +15,9 @@ from urllib.parse import quote
 from nicegui import ui
 
 from whoosh_ng_studio import theme
-from whoosh_ng_studio.backend import StudioBackend, UnknownIndexError
+from whoosh_ng_studio.backend import StudioBackend, UnknownDatasetError, UnknownIndexError
 
-__all__ = ["PAGE_SIZE", "home", "index_page"]
+__all__ = ["PAGE_SIZE", "dataset_page", "datasets_page", "home", "index_page"]
 
 logger = logging.getLogger(__name__)
 
@@ -222,3 +223,101 @@ def index_page(backend: StudioBackend, name: str) -> None:
                 _stats_tab(backend, name)
             with ui.tab_panel(documents):
                 _documents_tab(backend, name)
+
+
+def datasets_page(backend: StudioBackend) -> None:
+    """Dataset definitions: one row each, with its problems."""
+    with ui.column().classes("w-full p-6 gap-4"):
+        ui.label("Datasets").classes("h2")
+        datasets = _load("Impossible de lire les datasets", backend.datasets)
+        if datasets is None:
+            return
+        if not datasets:
+            ui.label(
+                "Aucun dataset. Lancez « whoosh-ng-studio --datasets DOSSIER » "
+                "avec le dossier d'un FileDatasetStore."
+            ).classes("body").mark("empty")
+            return
+        with ui.column().classes("w-full gap-3"):
+            for dataset in datasets:
+                issues = _load(
+                    "Impossible de vérifier le dataset",
+                    lambda d=dataset: backend.dataset_issues(d.name),
+                )
+                with (
+                    ui.link(target=f"/dataset/{quote(dataset.name, safe='')}").classes(
+                        "no-underline w-full"
+                    ),
+                    ui.card().classes("w-full").mark(f"dataset-{dataset.name}"),
+                    ui.row().classes("items-center gap-4"),
+                ):
+                    ui.label(dataset.name).classes("h4")
+                    theme.tag(dataset.source_ref.connector)
+                    ui.label(
+                        f"{len(dataset.mapping.fields)} champs · id : {dataset.id_field} "
+                        f"· version {dataset.version}"
+                    ).classes("body-sm")
+                    if issues:
+                        ui.label(f"{len(issues)} problème(s)").classes("body-sm text-warning")
+                    elif issues is not None:
+                        ui.label("Valide").classes("body-sm text-positive")
+
+
+def dataset_page(backend: StudioBackend, name: str) -> None:
+    """One dataset: source, problems and field mapping."""
+    with ui.column().classes("w-full p-6 gap-4"):
+        ui.link("Tous les datasets", "/datasets").classes("body-sm")
+        ui.label(name).classes("h2")
+        try:
+            dataset = backend.dataset(name)
+            issues = backend.dataset_issues(name)
+        except UnknownDatasetError:
+            ui.label(f"Aucun dataset ne s'appelle « {name} ».").classes("body").mark("not-found")
+            return
+        except Exception as exc:
+            _error("Impossible de lire le dataset", exc)
+            return
+        theme.eyebrow("Source")
+        ui.label(f"Connecteur : {dataset.source_ref.connector}").classes("body")
+        if dataset.source_ref.options:
+            # Options hold secret references (env:, keyring:), never secret values.
+            theme.code_block(json.dumps(dataset.source_ref.options, indent=2), "json")
+        ui.label(
+            f"Version {dataset.version} · créé {dataset.created or '–'}"
+            f" · modifié {dataset.updated or '–'}"
+        ).classes("caption")
+        theme.eyebrow("Problèmes")
+        if issues:
+            with ui.column().classes("gap-1").mark("issues"):
+                for issue in issues:
+                    ui.label(f"{issue.code} : {issue.message}").classes("body text-warning")
+        else:
+            ui.label("Aucun : le dataset peut être indexé.").classes("body").mark("no-issues")
+        theme.eyebrow("Mapping")
+        columns = [
+            {"name": key, "label": label, "field": key, "align": "left"}
+            for key, label in [
+                ("source", "Colonne source"),
+                ("target", "Champ"),
+                ("role", "Rôle"),
+                ("convert", "Conversion"),
+                ("stored", "Stocké"),
+                ("required", "Obligatoire"),
+                ("analyzer", "Analyseur"),
+            ]
+        ]
+        rows = [
+            {
+                "source": m.source,
+                "target": m.target,
+                "role": m.role,
+                "convert": m.convert or "",
+                "stored": _yes(m.stored),
+                "required": _yes(m.required),
+                "analyzer": m.analyzer or "",
+            }
+            for m in dataset.mapping.fields
+        ]
+        ui.table(columns=columns, rows=rows, row_key="source").props("flat dense").classes(
+            "w-full"
+        ).mark("mapping")
