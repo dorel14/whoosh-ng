@@ -17277,6 +17277,19 @@ that is not a bucket, or an invalid aggregation answers
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. See the
 [e-commerce example](ecommerce-search.md) for a complete case.
 
+## 6c. Sorting and query limits
+
+`POST /search` accepts `sort`, a list such as `[{"field": "price", "reverse": false}]`. Only sortable fields are allowed (422 otherwise). It works with facets too.
+
+`create_app(..., query_limits=None)`: off by default. Pass `QueryLimits()` (see [SearchApplication](../modern/search-application.md)) and `/search` (plain and faceted) and `/hybrid-search` answer `400 {"error": {"code": "query_too_costly", ...}}` for a query that goes over a limit, such as a leading wildcard.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Key points
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
@@ -23067,6 +23080,10 @@ The reranker reads the query as text. When you pass `HybridSearcher.search()` a 
 
 `app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
 
+### Paging
+
+`hybrid_search(..., offset=n)` and `hybrid_search_explained(..., offset=n)` skip the first `n` fused hits. Ranks stay global: the first hit of page 2 has rank `n`. For vector search alone, see `SearchApplication.vector_search()` in [SearchApplication](./search-application.md).
+
 ## Over HTTP
 
 Pass the built application to `create_app()` and the route `POST {prefix}/hybrid-search` appears. Without `application=`, the route does not exist (404) and nothing else changes.
@@ -23094,6 +23111,7 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `explain` | bool | false | Attach the full explanation to each hit. |
 | `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
 | `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `offset` | int | 0 | At least 0. Fused hits to skip; the response echoes it. |
 | `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
@@ -23135,6 +23153,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -23152,6 +23171,7 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 | 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` is set and the query goes over a limit. |
 | 503 | `index_unavailable` | The application is not built. |
 | 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
 | 500 | `internal_error` | Unexpected error (logged, never returned). |
@@ -26854,6 +26874,25 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Pure vector search, without BM25. Pass `query_vector`, or `query` when an embedding provider is set. Each `VectorResult` (`whoosh_modern.searching.hybrid`) has `doc_id`, `score`, `rank` and `fields`. The provider ranking is kept as is; documents the provider returns but the index no longer holds are skipped, so a page can be shorter than `limit`. `rank` stays global (the first hit of page 2 has rank `offset`).
+
+Raises `RuntimeError` without an index or a vector provider, and `ValueError` without `query_vector` nor embedder, or with a bad `limit` or `offset`.
+
+### Limits on typed queries
+
+`whoosh_modern.searching.parsing` guards queries typed by people (a public search box, Search Studio). A pattern such as `*ing` reads every term of a field, so a query can be cheap to write and costly to run.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)`: the allowed size, nesting depth, and whether a wildcard may start a term.
+- `check_query(query, limits)`: raises `QueryTooCostlyError` (a `ValueError`) when the query goes over a limit.
+- `parse_query(..., limits=None)`: with `limits`, the parsed query goes through `check_query()`.
+
 ### `explain()`
 
 ```python
@@ -28690,6 +28729,8 @@ hits = provider.search(query_embedding, k=10)
 for hit in hits:
     print(hit.doc_id, hit.score)
 ```
+
+`add()` with an id already present replaces its vector (it used to add a duplicate row, so a search returned the document twice). `remove()` accepts any iterable of ids, including a generator.
 
 **Optimizations v4.0:**
 - Vectorized cosine similarity via `matrix @ query`
@@ -44532,6 +44573,19 @@ un filtre qui n'est pas une tranche, ou une agrégation invalide répond
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. Voir
 l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
 
+## 6c. Tri et limites de requête
+
+`POST /search` accepte `sort`, une liste comme `[{"field": "price", "reverse": false}]`. Seuls les champs triables sont permis (422 sinon). Cela marche aussi avec les facettes.
+
+`create_app(..., query_limits=None)` : désactivé par défaut. Passez `QueryLimits()` (voir [SearchApplication](../modern/search-application.md)) et `/search` (simple et à facettes) ainsi que `/hybrid-search` répondent `400 {"error": {"code": "query_too_costly", ...}}` pour une requête qui dépasse une limite, comme un joker en début de terme.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Points clés
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.
@@ -49997,6 +50051,10 @@ Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearch
 
 `app.hybrid_search_explained(query, **options)` prend les mêmes arguments et renvoie des paires `(HybridResult, SearchExplanation)` en une seule passe de recherche. Chaque `SearchExplanation` contient le score et le rang texte (BM25), l'arbre de score BM25F, le score et le rang vectoriel, la fusion avec la part de chaque liste, et l'étape du reranker s'il y en a eu un. `to_dict()` donne des données JSON simples. Pour expliquer un seul document, utilisez `HybridSearcher.explain()` (voir [Recherche vectorielle](./vector.md)).
 
+### Pagination
+
+`hybrid_search(..., offset=n)` et `hybrid_search_explained(..., offset=n)` sautent les `n` premiers résultats fusionnés. Les rangs restent globaux : le premier résultat de la page 2 a le rang `n`. Pour la recherche vectorielle seule, voir `SearchApplication.vector_search()` dans [SearchApplication](./search-application.md).
+
 ## Via HTTP
 
 Passez l'application construite à `create_app()` : la route `POST {prefix}/hybrid-search` apparaît. Sans `application=`, la route n'existe pas (404) et rien d'autre ne change.
@@ -50024,6 +50082,7 @@ La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` 
 | `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
 | `rerank` | booléen ou null | null | Null rerank si l'application a un reranker ; `false` l'ignore ; `true` en exige un. |
 | `rerank_top_n` | entier | `top_n` de la config | Supérieur à 0. Candidats fusionnés envoyés au reranker. |
+| `offset` | entier | 0 | Au moins 0. Résultats fusionnés à sauter ; la réponse le renvoie. |
 | `rerank_min_score` | flottant | `min_score` de la config | Écarte les résultats reranqués dont le score est inférieur. |
 
 ```bash
@@ -50065,6 +50124,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -50082,6 +50142,7 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 | 400 | `rerank_unavailable` | `rerank` vaut true et l'application n'a pas de reranker. |
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` est défini et la requête dépasse une limite. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |
 | 504 | `search_timeout` | La recherche a dépassé `search_timeout`. La recherche texte s'arrête à l'échéance (vérifiée aussi après l'embedding de la requête) : le thread ne continue pas inutilement ; la recherche vectorielle et un embedding déjà lancés vont à leur terme. |
 | 500 | `internal_error` | Erreur inattendue (journalisée, jamais renvoyée). |
@@ -53799,6 +53860,25 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Recherche vectorielle pure, sans BM25. Passez `query_vector`, ou `query` quand un fournisseur d'embeddings est configuré. Chaque `VectorResult` (`whoosh_modern.searching.hybrid`) contient `doc_id`, `score`, `rank` et `fields`. Le classement du fournisseur est conservé tel quel ; les documents renvoyés par le fournisseur mais absents de l'index sont ignorés, donc une page peut être plus courte que `limit`. `rank` reste global (le premier résultat de la page 2 a le rang `offset`).
+
+Lève `RuntimeError` sans index ni fournisseur vectoriel, et `ValueError` sans `query_vector` ni embedder, ou avec un `limit` ou un `offset` invalide.
+
+### Limites sur les requêtes saisies
+
+`whoosh_modern.searching.parsing` protège les requêtes tapées par des humains (barre de recherche publique, Search Studio). Un motif comme `*ing` lit tous les termes d'un champ : une requête peut être simple à écrire et coûteuse à exécuter.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)` : taille et profondeur maximales, et droit d'un joker en début de terme.
+- `check_query(query, limits)` : lève `QueryTooCostlyError` (une `ValueError`) si la requête dépasse une limite.
+- `parse_query(..., limits=None)` : avec `limits`, la requête analysée passe par `check_query()`.
+
 ### `explain()`
 
 ```python
@@ -55620,6 +55700,8 @@ hits = provider.search(query_embedding, k=10)
 for hit in hits:
     print(hit.doc_id, hit.score)
 ```
+
+`add()` avec un identifiant déjà présent remplace son vecteur (avant, il ajoutait une ligne en double et une recherche renvoyait le document deux fois). `remove()` accepte tout itérable d'identifiants, y compris un générateur.
 
 **Optimisations v4.0 :**
 - Similarité cosinus vectorisée via `matrix @ query`
