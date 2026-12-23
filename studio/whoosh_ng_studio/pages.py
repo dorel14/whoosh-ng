@@ -1,4 +1,4 @@
-"""Search Studio pages: index list and index explorer (schema, statistics, documents).
+"""Search Studio pages: indexes, datasets, queries, hit details and strategy comparison.
 
 Every value shown comes from the :class:`~whoosh_ng_studio.backend.StudioBackend`;
 pages format it, they never compute it.
@@ -17,9 +17,17 @@ from nicegui import ui
 from whoosh_modern.searching.parsing import QueryTooCostlyError
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend, UnknownDatasetError, UnknownIndexError
-from whoosh_ng_studio.query import QueryRequest
+from whoosh_ng_studio.query import QueryHit, QueryRequest, QueryResults
 
-__all__ = ["PAGE_SIZE", "dataset_page", "datasets_page", "home", "index_page", "query_page"]
+__all__ = [
+    "PAGE_SIZE",
+    "compare_page",
+    "dataset_page",
+    "datasets_page",
+    "home",
+    "index_page",
+    "query_page",
+]
 
 logger = logging.getLogger(__name__)
 
@@ -331,9 +339,11 @@ def dataset_page(backend: StudioBackend, name: str) -> None:
 
 _MODES = {"lexical": "Lexicale", "vector": "Vectorielle", "hybrid": "Hybride"}
 _SCORE_LABELS = {
+    "rerank": "Score de reranking",
     "fusion": "Score fusionné",
     "lexical": "Score lexical",
     "vector": "Score vectoriel",
+    "sparse": "Score sparse",
 }
 
 
@@ -455,11 +465,6 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             ui.label(f"{summary}requête analysée : {page.parsed}").classes("body-sm").mark(
                 "summary"
             )
-            if request.mode == "hybrid":
-                ui.label(
-                    "Un score lexical ou vectoriel de 0 peut aussi signifier que ce canal "
-                    "n'a pas trouvé le document."
-                ).classes("caption")
             if not page.hits:
                 ui.label("Aucun résultat.").classes("body").mark("no-hits")
                 return
@@ -486,9 +491,23 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
                 }
                 for hit in page.hits
             ]
-            ui.table(columns=columns, rows=rows, row_key="rank").props("flat dense").classes(
-                "w-full"
-            ).mark("hits")
+            table = (
+                ui.table(columns=columns, rows=rows, row_key="rank")
+                .props("flat dense")
+                .classes("w-full cursor-pointer")
+                .mark("hits")
+            )
+            hits = {hit.rank + 1: hit for hit in page.hits}
+            picker = (
+                ui.select(
+                    {rank: f"{rank} · {hit.doc_id}" for rank, hit in hits.items()},
+                    label="Détail du résultat",
+                    on_change=lambda e: detail.refresh(request, hits.get(e.value)),
+                )
+                .classes("min-w-64")
+                .mark("detail-select")
+            )
+            table.on("rowClick", lambda e: picker.set_value(e.args[1]["rank"]))
             last = request.offset + len(page.hits)
             at_end = len(page.hits) < request.limit or (
                 page.total is not None and last >= page.total
@@ -508,5 +527,175 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             state["offset"] = max(0, state["offset"] + step)
             results.refresh()
 
+        @ui.refreshable
+        def detail(request: QueryRequest | None = None, hit: QueryHit | None = None) -> None:
+            if request is not None and hit is not None:
+                _hit_detail(backend, state["index"], request, hit)
+
         form()
+        results()
+        detail()
+
+
+def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: QueryHit) -> None:
+    """Show the stages that scored ``hit`` and the engine's explanation."""
+    with ui.card().classes("w-full gap-2").mark("detail"):
+        ui.label(f"Résultat {hit.rank + 1} · {hit.doc_id}").classes("h3")
+        stages = [k for k in _SCORE_LABELS if k in hit.scores]
+        if request.mode == "hybrid":
+            stages += [k for k in ("lexical", "vector") if k not in hit.scores]
+        rows = [
+            {
+                "stage": _SCORE_LABELS[k],
+                "score": _score(hit.scores[k]) if k in hit.scores else "non trouvé",
+                "rank": hit.ranks[k] + 1 if k in hit.ranks else "",
+            }
+            for k in stages
+        ]
+        columns = [
+            {"name": "stage", "label": "Étape", "field": "stage", "align": "left"},
+            {"name": "score", "label": "Score", "field": "score", "align": "right"},
+            {"name": "rank", "label": "Rang dans l'étape", "field": "rank", "align": "right"},
+        ]
+        ui.table(columns=columns, rows=rows, row_key="stage").props("flat dense").mark("channels")
+        explanation = _load(
+            "Impossible d'expliquer ce résultat", lambda: backend.explain(index, request, hit)
+        )
+        if explanation is not None:
+            ui.label(str(explanation)).classes("body-sm font-mono whitespace-pre-wrap").mark(
+                "explanation"
+            )
+        elif request.mode == "vector":
+            ui.label(
+                "Recherche vectorielle : le score est la similarité donnée par le fournisseur."
+            ).classes("caption").mark("no-explanation")
+
+
+def _strategy(caps: Any, title: str, mode: str, marker: str) -> dict[str, Any]:
+    """Controls of one strategy of the comparison page."""
+    with ui.card().classes("gap-2").mark(marker):
+        ui.label(title).classes("h3")
+        widgets: dict[str, Any] = {"mode": ui.toggle(_MODES, value=mode).mark(f"{marker}-mode")}
+        if not caps.semantic:
+            widgets["mode"].props("disable")
+        widgets["group"] = ui.toggle(
+            {"and": "Tous les termes", "or": "Au moins un terme"}, value="and"
+        ).mark(f"{marker}-group")
+        with (
+            ui.row()
+            .classes("items-end gap-2")
+            .bind_visibility_from(widgets["mode"], "value", value="hybrid")
+        ):
+            widgets["method"] = ui.toggle({"rrf": "RRF", "weighted": "Pondérée"}, value="rrf")
+            widgets["alpha"] = ui.slider(min=0, max=1, step=0.05, value=0.5).props("label")
+            widgets["rerank"] = ui.checkbox("Reranking", value=False)
+            if not caps.rerank:
+                widgets["rerank"].props("disable")
+    return widgets
+
+
+def _strategy_request(text: str, widgets: dict[str, Any]) -> QueryRequest:
+    alpha = widgets["alpha"].value
+    return QueryRequest(
+        text=text,
+        mode=widgets["mode"].value,
+        group=widgets["group"].value,
+        method=widgets["method"].value,
+        alpha=float(alpha if alpha is not None else 0.5),
+        rerank=bool(widgets["rerank"].value),
+    )
+
+
+def _side(page: QueryResults, other: QueryResults, marker: str) -> None:
+    """One column of the comparison: hits, main score and rank on the other side."""
+    elsewhere = {hit.doc_id: hit.rank + 1 for hit in other.hits}
+    if not page.hits:
+        ui.label("Aucun résultat.").classes("body").mark(f"{marker}-empty")
+        return
+    columns = [
+        {"name": "rank", "label": "Rang", "field": "rank", "align": "left"},
+        {"name": "doc_id", "label": "Id", "field": "doc_id", "align": "left"},
+        {"name": "score", "label": "Score", "field": "score", "align": "right"},
+        {"name": "other", "label": "Rang en face", "field": "other", "align": "right"},
+    ]
+    rows = []
+    for hit in page.hits:
+        main = next((k for k in _SCORE_LABELS if k in hit.scores), None)
+        rows.append(
+            {
+                "rank": hit.rank + 1,
+                "doc_id": hit.doc_id,
+                "score": "" if main is None else f"{_score(hit.scores[main])} ({main})",
+                "other": elsewhere.get(hit.doc_id, "absent"),
+            }
+        )
+    ui.table(columns=columns, rows=rows, row_key="rank").props("flat dense").classes("w-full").mark(
+        f"{marker}-hits"
+    )
+
+
+def compare_page(backend: StudioBackend, name: str | None = None) -> None:
+    """Run one query with two strategies and show both rankings side by side."""
+    with ui.column().classes("w-full p-6 gap-4"):
+        ui.label("Comparer deux stratégies").classes("h2")
+        summaries = _load("Impossible de lire les index", backend.indexes)
+        if summaries is None:
+            return
+        names = [s.name for s in summaries]
+        if not names:
+            ui.label("Aucun index à interroger.").classes("body").mark("empty")
+            return
+        if name is not None and name not in names:
+            ui.label(f"Aucun index ne s'appelle « {name} ».").classes("body").mark("not-found")
+            return
+        index = name or names[0]
+        caps = _load("Impossible de lire l'index", lambda: backend.capabilities(index))
+        if caps is None:
+            return
+        ui.select(
+            names,
+            value=index,
+            label="Index",
+            on_change=lambda e: ui.navigate.to(f"/compare/{quote(e.value, safe='')}"),
+        ).mark("index-select")
+        box = theme.search_field("Votre requête").classes("w-full").mark("query-input")
+        with ui.row().classes("gap-4 w-full"):
+            left = _strategy(caps, "Stratégie A", "lexical", "left")
+            right = _strategy(
+                caps, "Stratégie B", "hybrid" if caps.semantic else "lexical", "right"
+            )
+
+        @ui.refreshable
+        def results(text: str | None = None) -> None:
+            if text is None:
+                return
+            if not text.strip():
+                ui.label("Saisissez une requête.").classes("body").mark("no-query")
+                return
+            try:
+                pages = [
+                    backend.query(index, _strategy_request(text, widgets))
+                    for widgets in (left, right)
+                ]
+            except QueryTooCostlyError as exc:
+                ui.label(f"Requête trop coûteuse : {exc}").classes("body text-warning").props(
+                    "role=alert"
+                ).mark("too-costly")
+                return
+            except Exception as exc:
+                _error("La recherche a échoué", exc)
+                return
+            with ui.row().classes("gap-4 w-full no-wrap"):
+                for marker, page, other in (
+                    ("left", pages[0], pages[1]),
+                    ("right", pages[1], pages[0]),
+                ):
+                    with ui.column().classes("flex-1"):
+                        _side(page, other, marker)
+
+        def run() -> None:
+            results.refresh(box.value or "")
+
+        box.on("keydown.enter", run)
+        theme.primary_button("Comparer", on_click=run).mark("run")
         results()

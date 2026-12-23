@@ -271,13 +271,15 @@ def test_vector_mode_pages(semantic_backend: LocalBackend) -> None:
 
 
 @pytest.mark.parametrize("method", ["rrf", "weighted"])
-def test_hybrid_mode_gives_the_three_scores(semantic_backend: LocalBackend, method: str) -> None:
+def test_hybrid_mode_gives_the_stage_scores(semantic_backend: LocalBackend, method: str) -> None:
     request = QueryRequest("search", mode="hybrid", method=method, limit=4)  # type: ignore[arg-type]
     results = semantic_backend.query("sem", request)
     assert results.total is None
     assert results.hits
     assert [h.rank for h in results.hits] == list(range(len(results.hits)))
-    assert all(set(h.scores) == {"fusion", "lexical", "vector"} for h in results.hits)
+    assert all("fusion" in h.scores for h in results.hits)
+    assert all(set(h.scores) <= {"fusion", "lexical", "vector"} for h in results.hits)
+    assert all(set(h.ranks) == set(h.scores) for h in results.hits)
     assert {h.doc_id for h in results.hits} <= {"doc1", "doc2", "doc3", "doc4"}
 
 

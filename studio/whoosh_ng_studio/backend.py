@@ -29,8 +29,17 @@ from whoosh_modern.introspection import (
     describe_schema,
     index_stats,
 )
+from whoosh_modern.searching.explanation import SearchExplanation
 from whoosh_modern.searching.hub import SearchHub
-from whoosh_ng_studio.query import Capabilities, QueryRequest, QueryResults, capabilities, run_query
+from whoosh_ng_studio.query import (
+    Capabilities,
+    QueryHit,
+    QueryRequest,
+    QueryResults,
+    capabilities,
+    explain_hit,
+    run_query,
+)
 
 __all__ = [
     "IndexSummary",
@@ -89,6 +98,10 @@ class StudioBackend(Protocol):
 
     def query(self, name: str, request: QueryRequest) -> QueryResults:
         """Run a search on index ``name``."""
+        ...
+
+    def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
+        """Explain why ``hit`` of ``request`` ranks where it does on index ``name``."""
         ...
 
     def datasets(self) -> list[Dataset]:
@@ -188,6 +201,15 @@ class LocalBackend:
             ValueError: If the mode or the sort field is not available.
         """
         return run_query(self._target(name), request)
+
+    def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
+        """Explain why ``hit`` of ``request`` ranks where it does on index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If the query goes beyond the Studio limits.
+        """
+        return explain_hit(self._target(name), request, hit)
 
     def schema(self, name: str) -> list[FieldInfo]:
         """Describe the fields of index ``name``.

@@ -2,7 +2,8 @@
 
 A :class:`QueryRequest` says what to search and how (lexical, vector or
 hybrid); :func:`run_query` hands it to the engine and returns the hits with
-the scores the engine gave. Nothing is scored or re-ranked here.
+the scores the engine gave, and :func:`explain_hit` says why one hit ranks
+where it does. Nothing is scored or re-ranked here.
 
 Typed queries are bounded by :data:`STUDIO_LIMITS` (no leading wildcard,
 bounded size and nesting) and :data:`MAX_LIMIT` hits per page.
@@ -15,6 +16,7 @@ from typing import Any, Literal
 
 from whoosh.index import Index
 from whoosh.sorting import FieldFacet
+from whoosh_modern.searching.explanation import SearchExplanation, explain_lexical
 from whoosh_modern.searching.parsing import QueryLimits, parse_query
 
 __all__ = [
@@ -25,6 +27,7 @@ __all__ = [
     "QueryRequest",
     "QueryResults",
     "capabilities",
+    "explain_hit",
     "run_query",
 ]
 
@@ -110,15 +113,21 @@ class QueryHit:
         rank: Global rank, 0-based (paging included).
         doc_id: Document id (stored ``id`` field, else the document number).
         scores: Score name -> value, only those the engine gave: ``lexical``
-            for lexical search; ``fusion``, ``lexical`` and ``vector`` for
-            hybrid search; ``vector`` for vector search.
+            for lexical search; ``vector`` for vector search; for hybrid
+            search ``fusion`` and the stages that found the document
+            (``lexical``, ``vector``, ``sparse``, ``rerank``). A missing key
+            means the stage did not score the document.
         fields: Stored fields.
+        ranks: Stage name -> 0-based rank in that stage (hybrid search).
+        docnum: Index document number (lexical search).
     """
 
     rank: int
     doc_id: str
     scores: dict[str, float]
     fields: dict[str, Any] = field(default_factory=dict)
+    ranks: dict[str, int] = field(default_factory=dict)
+    docnum: int | None = None
 
 
 @dataclass(frozen=True)
@@ -166,8 +175,33 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
             continue
         fields = dict(hit)
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
-        hits.append(QueryHit(rank, str(fields.get("id", hit.docnum)), scores, fields))
+        doc_id = str(fields.get("id", hit.docnum))
+        hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum))
     return hits
+
+
+def _hybrid_options(request: QueryRequest, rerank: bool) -> dict[str, Any]:
+    options: dict[str, Any] = {
+        "limit": request.limit,
+        "offset": request.offset,
+        "method": request.method,
+        "alpha": request.alpha,
+        "fields": list(request.fields) if request.fields else None,
+        "group": request.group,
+    }
+    if rerank:
+        options["rerank"] = request.rerank
+    return options
+
+
+def _parse(index: Index, request: QueryRequest) -> Any:
+    return parse_query(
+        request.text,
+        index.schema,
+        fields=list(request.fields) if request.fields else None,
+        group=request.group,
+        limits=STUDIO_LIMITS,
+    )
 
 
 def run_query(target: Any, request: QueryRequest) -> QueryResults:
@@ -186,13 +220,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
             the sort field is not sortable.
     """
     index = target if isinstance(target, Index) else target.index
-    parsed = parse_query(
-        request.text,
-        index.schema,
-        fields=list(request.fields) if request.fields else None,
-        group=request.group,
-        limits=STUDIO_LIMITS,
-    )
+    parsed = _parse(index, request)
     if request.mode == "lexical":
         kwargs: dict[str, Any] = {"limit": request.offset + request.limit, **_sort(index, request)}
         if isinstance(target, Index):
@@ -213,24 +241,52 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         found = app.vector_search(request.text, limit=request.limit, offset=request.offset)
         hits = [QueryHit(r.rank, r.doc_id, {"vector": r.score}, r.fields) for r in found]
         return QueryResults(hits, None, str(parsed))
-    options: dict[str, Any] = {
-        "limit": request.limit,
-        "offset": request.offset,
-        "method": request.method,
-        "alpha": request.alpha,
-        "fields": list(request.fields) if request.fields else None,
-        "group": request.group,
-    }
-    if capabilities(target).rerank:
-        options["rerank"] = request.rerank
-    fused = app.hybrid_search(request.text, **options)
+    fused = app.hybrid_search(request.text, **_hybrid_options(request, capabilities(target).rerank))
     hits = [
         QueryHit(
             r.rank,
             r.doc_id,
-            {"fusion": r.score, "lexical": r.bm25_score, "vector": r.vector_score},
+            {name: c.score for name, c in r.channels.items()},
             r.fields,
+            ranks={name: c.rank for name, c in r.channels.items()},
         )
         for r in fused
     ]
     return QueryResults(hits, None, str(parsed))
+
+
+def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
+    """Explain why ``hit``, returned by ``run_query(target, request)``, ranks there.
+
+    Lexical hits get the BM25 score tree; hybrid hits get every stage (lexical,
+    vector, fusion, rerank) from the same hybrid search. Vector hits have no
+    explanation beyond the provider's similarity, so the result is ``None``.
+
+    Args:
+        target: The index, or the application that holds it.
+        request: The request that returned ``hit``.
+        hit: The hit to explain.
+
+    Returns:
+        The engine's explanation, or ``None`` for a vector hit or a hit the
+        search no longer returns.
+
+    Raises:
+        QueryTooCostlyError: If the query goes beyond :data:`STUDIO_LIMITS`.
+    """
+    index = target if isinstance(target, Index) else target.index
+    if request.mode == "lexical":
+        if hit.docnum is None:
+            return None
+        parsed = _parse(index, request)
+        limit = request.offset + request.limit
+        with index.searcher() as searcher:
+            return explain_lexical(searcher, parsed, hit.docnum, doc_id=hit.doc_id, limit=limit)
+    if request.mode == "vector":
+        return None
+    _parse(index, request)  # same limits as run_query
+    app: Any = target  # hybrid needs a SearchApplication
+    pairs = app.hybrid_search_explained(
+        request.text, **_hybrid_options(request, capabilities(target).rerank)
+    )
+    return next((exp for result, exp in pairs if result.doc_id == hit.doc_id), None)
