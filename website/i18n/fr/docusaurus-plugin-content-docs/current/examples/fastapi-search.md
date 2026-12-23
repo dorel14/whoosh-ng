@@ -159,6 +159,19 @@ un filtre qui n'est pas une tranche, ou une agrégation invalide répond
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. Voir
 l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
 
+## 6c. Tri et limites de requête
+
+`POST /search` accepte `sort`, une liste comme `[{"field": "price", "reverse": false}]`. Seuls les champs triables sont permis (422 sinon). Cela marche aussi avec les facettes.
+
+`create_app(..., query_limits=None)` : désactivé par défaut. Passez `QueryLimits()` (voir [SearchApplication](../modern/search-application.md)) et `/search` (simple et à facettes) ainsi que `/hybrid-search` répondent `400 {"error": {"code": "query_too_costly", ...}}` pour une requête qui dépasse une limite, comme un joker en début de terme.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Points clés
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.

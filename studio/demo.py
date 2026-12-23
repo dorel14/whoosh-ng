@@ -1,7 +1,8 @@
 """Démo du thème whoosh-ng : python demo.py puis http://localhost:8080"""
 
-import whoosh_theme as wt
 from nicegui import ui
+
+from whoosh_ng_studio import theme as wt
 
 wt.apply()
 
