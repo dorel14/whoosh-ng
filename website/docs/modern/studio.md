@@ -35,10 +35,11 @@ cet index" link. Three modes are offered:
   optional reranking. On a plain index these modes are disabled.
 
 Each page shows 10 hits: rank, id, the scores the engine returned (fused,
-lexical, vector) and the stored fields, with previous and next buttons. For
-lexical search, the total and the parsed query are shown. In hybrid mode, a
-lexical or vector score of 0 can also mean that the channel did not find the
-document. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
+lexical, vector, sparse, rerank) and the stored fields, with previous and next
+buttons. For
+lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
+fused score, and the lexical, vector, sparse and rerank scores when present.
+A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
 leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
 costly query shows a message instead of running.
 
@@ -46,6 +47,26 @@ Sources and evaluation pages are planned. The index and dataset values come
 from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
+
+## Hit detail and comparison
+
+Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+
+- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
+  for a lexical or vector stage that did not find the document in hybrid mode;
+- the engine's explanation (`SearchExplanation`: parsed query, terms, BM25 score
+  tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
+  get every stage. Vector hits have no explanation, only the provider's
+  similarity.
+
+The **Comparer** page (`/compare`, or `/compare/<name>`) runs one query with two
+strategies, A and B, each with its own mode, all or any terms, fusion (RRF or
+weighted, with `alpha`) and reranking. Both rankings appear side by side. The
+**Rang en face** column gives each document's rank in the other ranking, or
+`absent` if the other ranking does not return it. Without vectors and an
+embedder, both strategies are lexical, so you compare all terms with any term.
+
+Studio computes no score: every value comes from the engine.
 
 ## Install and run
 
@@ -85,9 +106,12 @@ run(
 | `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
 | `LocalBackend(hub, datasets=None)` | Same, from a `SearchHub` and any `DatasetStore`. |
 | `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
-| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)` and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (a `SearchExplanation`,
+or `None`) and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
 | `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
-| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | The query sent by the page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, sort, fusion `method` and `alpha`, `rerank`), the page of results (`hits`, `total` for lexical search only, `parsed`) and one hit (`rank`, `doc_id`, `scores`, `fields`). |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | The query sent by the page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, sort, fusion `method` and `alpha`, `rerank`), the page of results (`hits`, `total` for lexical search only, `parsed`) and one hit (`rank`, `doc_id`, `scores`, `fields`, `ranks` (stage to 0-based rank,
+hybrid) and `docnum` (lexical document number)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | The explanation of one hit returned by `run_query`: a `SearchExplanation`, or `None` for a vector hit. Raises `QueryTooCostlyError` beyond the Studio limits. |
 | `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |
 
