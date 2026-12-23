@@ -155,7 +155,7 @@ def _sort(index: Index, request: QueryRequest) -> dict[str, Any]:
 
     try:
         ftype = index.schema[request.sort_field]
-        sortable = ftype.column_type is not None and not isinstance(ftype, (VECTOR, SPARSE))
+        sortable = ftype.column_type is not None and not isinstance(ftype, VECTOR | SPARSE)
     except KeyError:
         sortable = False
     if not sortable:
