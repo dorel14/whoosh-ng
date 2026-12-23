@@ -43,6 +43,8 @@ for hit in hits:
     print(hit.doc_id, hit.score)
 ```
 
+`add()` avec un identifiant déjà présent remplace son vecteur (avant, il ajoutait une ligne en double et une recherche renvoyait le document deux fois). `remove()` accepte tout itérable d'identifiants, y compris un générateur.
+
 **Optimisations v4.0 :**
 - Similarité cosinus vectorisée via `matrix @ query`
 - Consolidation paresseuse de la matrice (construite seulement au moment de la recherche)

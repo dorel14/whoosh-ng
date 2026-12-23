@@ -59,6 +59,10 @@ The reranker reads the query as text. When you pass `HybridSearcher.search()` a 
 
 `app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
 
+### Paging
+
+`hybrid_search(..., offset=n)` and `hybrid_search_explained(..., offset=n)` skip the first `n` fused hits. Ranks stay global: the first hit of page 2 has rank `n`. For vector search alone, see `SearchApplication.vector_search()` in [SearchApplication](./search-application.md).
+
 ## Over HTTP
 
 Pass the built application to `create_app()` and the route `POST {prefix}/hybrid-search` appears. Without `application=`, the route does not exist (404) and nothing else changes.
@@ -86,6 +90,7 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `explain` | bool | false | Attach the full explanation to each hit. |
 | `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
 | `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `offset` | int | 0 | At least 0. Fused hits to skip; the response echoes it. |
 | `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
@@ -127,6 +132,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -144,6 +150,7 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 | 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` is set and the query goes over a limit. |
 | 503 | `index_unavailable` | The application is not built. |
 | 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
 | 500 | `internal_error` | Unexpected error (logged, never returned). |

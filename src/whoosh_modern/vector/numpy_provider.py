@@ -89,7 +89,8 @@ class NumpyProvider(VectorProvider):
     def add(self, vectors: Iterable[tuple[str, Sequence[float]]]) -> None:
         """Add vectors to the provider.
 
-        Accepts ``Sequence[float]`` or packed ``bytes`` (float32). Vectors
+        Accepts ``Sequence[float]`` or packed ``bytes`` (float32). Adding an
+        id already present replaces its vector. Vectors
         are stored with precomputed L2 norm for fast cosine scoring. The
         matrix is NOT rebuilt immediately; it is consolidated at the next
         ``search()`` call.
@@ -104,8 +105,15 @@ class NumpyProvider(VectorProvider):
             else:
                 arr = np.asarray(values, dtype=np.float32)
             norm = float(np.linalg.norm(arr))
-            # Incremental update (last occurrence wins, as before): rebuilding
-            # the whole map on every call made one-by-one adds quadratic.
+            position = doc_index.get(doc_id)
+            if position is not None:
+                # A known id gets its vector replaced: appending a second row
+                # made searches return the document twice.
+                self._vectors[position] = arr
+                self._norms[position] = norm
+                continue
+            # Incremental update: rebuilding the whole map on every call made
+            # one-by-one adds quadratic.
             doc_index[doc_id] = len(self._doc_ids)
             self._doc_ids.append(doc_id)
             self._vectors.append(arr)
@@ -192,13 +200,10 @@ class NumpyProvider(VectorProvider):
         Args:
             doc_ids: Iterable of document IDs to remove.
         """
-        removed = 0
-        for doc_id in doc_ids:
-            if doc_id in self._doc_index:
-                removed += 1
+        remove_set = set(doc_ids)  # read once: doc_ids may be a generator
+        removed = sum(1 for doc_id in remove_set if doc_id in self._doc_index)
         if removed == 0:
             return
-        remove_set = set(doc_ids)
         pairs = [
             (d, v, n)
             for d, v, n in zip(self._doc_ids, self._vectors, self._norms, strict=True)

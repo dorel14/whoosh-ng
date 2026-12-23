@@ -38,6 +38,17 @@ try:
     from fastapi.responses import JSONResponse, Response
     from pydantic import BaseModel, Field
 
+    class SortField(BaseModel):
+        """One sort key of a search request.
+
+        Attributes:
+            field: A sortable field of the schema (one with a column).
+            reverse: Sort descending.
+        """
+
+        field: str
+        reverse: bool = False
+
     class SearchRequest(BaseModel):
         """Request model for search endpoint.
 
@@ -60,6 +71,8 @@ try:
                 every TEXT field. Each must be a field of the schema.
             group: ``"and"`` (default, every term must match) or ``"or"``
                 (any term matches).
+            sort: Sort keys, first one first; default by score. Each field
+                must be sortable (HTTP 422 otherwise).
         """
 
         q: str
@@ -72,6 +85,7 @@ try:
         explain: bool = False
         fields: list[str] | None = None
         group: Literal["and", "or"] = "and"
+        sort: list[SortField] = Field(default_factory=list)
 
     class SearchResponse(BaseModel):
         """Response model for search endpoint.
@@ -101,6 +115,8 @@ try:
             query_vector: Vector of the query; needed when the application has
                 no embedding provider.
             limit: Maximum number of hits.
+            offset: Number of best fused hits skipped (paging); ranks stay
+                global.
             alpha: Weight of the text score in ``"weighted"`` fusion, in
                 ``[0, 1]``.
             method: Fusion method, ``"weighted"`` or ``"rrf"``.
@@ -121,6 +137,7 @@ try:
         q: str = Field(min_length=1)
         query_vector: list[float] | None = Field(default=None, min_length=1)
         limit: int = 10
+        offset: int = Field(default=0, ge=0)
         alpha: float = Field(default=0.5, ge=0.0, le=1.0)
         method: Literal["weighted", "rrf"] = "weighted"
         fields: list[str] | None = None
@@ -141,12 +158,14 @@ try:
             total: Number of hits returned.
             limit: Maximum number of hits requested.
             method: The fusion method used.
+            offset: Number of best fused hits skipped.
         """
 
         hits: list[dict[str, Any]]
         total: int
         limit: int
         method: str
+        offset: int = 0
 
     class MultiSearchRequest(BaseModel):
         """Request model for the multi-index search endpoint.
@@ -233,6 +252,7 @@ try:
         explain: bool = False,
         fields: list[str] | None = None,
         group: Literal["and", "or"] = "and",
+        limits: Any = None,
         **kwargs: Any,
     ) -> tuple[list[dict[str, Any]], int]:
         """Execute a Whoosh search query and return hits with total count.
@@ -252,6 +272,7 @@ try:
                 (``SearchExplanation.to_dict()``).
             fields: Fields searched by the unprefixed query terms.
             group: ``"and"`` or ``"or"`` combination of the query terms.
+            limits: Optional ``QueryLimits`` checked on the parsed query.
 
         Returns:
             A tuple of ``(hits, total)`` where ``hits`` is a list of dicts
@@ -262,7 +283,9 @@ try:
 
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
         with opened as searcher:
-            parsed_query = parse_query(query, index.schema, fields=fields, group=group)
+            parsed_query = parse_query(
+                query, index.schema, fields=fields, group=group, limits=limits
+            )
             if offset:
                 # The searcher has no offset: collect offset + limit and skip.
                 kwargs["limit"] = kwargs.get("limit", 10) + offset
@@ -358,6 +381,30 @@ try:
                 status_code=422, detail=f"offset must be between 0 and {MAX_OFFSET}"
             )
 
+    def _sort_facets(index: Index, sort: list[Any]) -> list[Any] | None:
+        """Turn ``sort`` keys into sort facets; HTTP 422 for an unsortable field."""
+        if not sort:
+            return None
+        from whoosh.sorting import FieldFacet
+        from whoosh_modern.fields.vector import VECTOR
+        from whoosh_modern.sparse.field import SPARSE
+
+        facets = []
+        for key in sort:
+            try:
+                ftype = index.schema[key.field]
+                # vector/sparse columns have a column_type but no sort key
+                sortable = ftype.column_type is not None and not isinstance(ftype, (VECTOR, SPARSE))
+            except KeyError:
+                sortable = False
+            if not sortable:
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"cannot sort by {key.field!r}: not a sortable field",
+                )
+            facets.append(FieldFacet(key.field, reverse=key.reverse))
+        return facets
+
     def _check_limit(limit: int, max_limit: int) -> None:
         """Reject a ``limit`` outside ``1..max_limit`` with HTTP 422."""
         if limit < 1 or limit > max_limit:
@@ -383,6 +430,8 @@ try:
         timelimit: float | None = None,
         fields: list[str] | None = None,
         group: Literal["and", "or"] = "and",
+        limits: Any = None,
+        sortedby: Any = None,
     ) -> dict[str, Any]:
         """Run a search with facet counts and aggregations.
 
@@ -401,6 +450,8 @@ try:
                 worker stops at the next step once it has passed.
             fields: Fields searched by the unprefixed query terms.
             group: ``"and"`` or ``"or"`` combination of the query terms.
+            limits: Optional ``QueryLimits`` checked on the parsed query.
+            sortedby: Optional sort facets for the hits.
 
         Returns:
             ``FacetedResults.to_dict()``: ``total``, ``hits``, ``facets``,
@@ -424,19 +475,23 @@ try:
             raise InvalidFacetRequestError(str(exc)) from None
         deadline = None if timelimit is None else time.monotonic() + timelimit
         opened: Any = nullcontext(searchers.get()) if searchers is not None else index.searcher()
+        # Parsed before the try: a QueryTooCostlyError is not a facet error.
+        parsed = parse_query(query, index.schema, fields=fields, group=group, limits=limits)
+        extra: dict[str, Any] = {"sortedby": sortedby} if sortedby else {}
         with opened as searcher:
             if deadline is not None:
                 searcher = _DeadlineSearcher(searcher, deadline, TimeLimit)
             try:
                 results = faceted_search(
                     searcher,
-                    parse_query(query, index.schema, fields=fields, group=group),
+                    parsed,
                     facets=facets or [],
                     filters=filters,
                     facet_manager=FacetManager(index.schema),
                     disjunctive=disjunctive,
                     limit=limit,
                     aggs=built,
+                    **extra,
                 )
             except (ValueError, TypeError) as exc:
                 raise InvalidFacetRequestError(str(exc)) from None
@@ -449,9 +504,12 @@ try:
         from whoosh.fields import UnknownFieldError
         from whoosh.qparser.common import QueryParserError
         from whoosh.searching import TimeLimit
+        from whoosh_modern.searching.parsing import QueryTooCostlyError
 
         if isinstance(exc, InvalidFacetRequestError):
             return 400, "invalid_facets", str(exc)
+        if isinstance(exc, QueryTooCostlyError):
+            return 400, "query_too_costly", str(exc)
         if isinstance(exc, TimeLimit | TimeoutError):
             return 504, "search_timeout", "Search timed out"
         if isinstance(exc, QueryParserError | UnknownFieldError):
@@ -544,6 +602,7 @@ try:
         metrics_registry: Any = None,
         application: Any = None,
         enrichment: Any = None,
+        query_limits: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -581,6 +640,11 @@ try:
                 ``{prefix}/enrichment`` (same ``auth``): ``GET /status``,
                 ``POST /pause``, ``POST /resume`` and ``POST /retry-failed``.
                 Without it they do not exist (404).
+            query_limits: Optional
+                :class:`~whoosh_modern.searching.parsing.QueryLimits` checked
+                on the query of ``/search`` and ``/hybrid-search``: a query
+                beyond them gets 400 ``query_too_costly``. Default ``None``
+                checks nothing; pass ``QueryLimits()`` for a public search box.
 
         Raises:
             ImportError: If ``metrics`` is true and ``prometheus_client`` is
@@ -668,15 +732,19 @@ try:
             _check_limit(request.limit, max_limit)
             _check_offset(request.offset)
             _check_fields(index, request.fields)
+            sortedby = _sort_facets(index, request.sort)
             if request.facets or request.filters or request.aggs:
-                return await _faceted_endpoint(request)
+                return await _faceted_endpoint(request, sortedby)
             kwargs: dict[str, Any] = {
                 "limit": request.limit,
                 "offset": request.offset,
                 "explain": request.explain,
                 "fields": request.fields,
                 "group": request.group,
+                "limits": query_limits,
             }
+            if sortedby:
+                kwargs["sortedby"] = sortedby
             try:
                 if search_timeout is None:
                     hits, total = await run_sync(
@@ -698,7 +766,7 @@ try:
                 return _map_exception(exc)
             return {"hits": hits, "total": total, "limit": request.limit, "offset": request.offset}
 
-        async def _faceted_endpoint(request: SearchRequest) -> Any:
+        async def _faceted_endpoint(request: SearchRequest, sortedby: Any = None) -> Any:
             """Answer a search request that asks for facets or aggregations."""
             call = run_sync(
                 _run_faceted,
@@ -713,6 +781,8 @@ try:
                 timelimit=search_timeout,
                 fields=request.fields,
                 group=request.group,
+                limits=query_limits,
+                sortedby=sortedby,
             )
             try:
                 if search_timeout is None:
@@ -759,6 +829,7 @@ try:
                 """Validate and run a hybrid search request."""
                 _check_query(request.q)
                 _check_limit(request.limit, max_limit)
+                _check_offset(request.offset)
                 if application.vector_provider is None:
                     return _error(
                         400,
@@ -781,10 +852,24 @@ try:
                     _check_fields(application.index, request.fields)
                 except RuntimeError:  # index not built yet
                     return _error(503, "index_unavailable", "Index unavailable")
+                if query_limits is not None:
+                    from whoosh_modern.searching.parsing import parse_query
+
+                    try:
+                        parse_query(
+                            request.q,
+                            application.index.schema,
+                            fields=request.fields,
+                            group=request.group,
+                            limits=query_limits,
+                        )
+                    except Exception as exc:  # query_too_costly, invalid_query
+                        return _map_exception(exc)
                 kwargs: dict[str, Any] = {
                     "timelimit": search_timeout,
                     "query_vector": request.query_vector,
                     "limit": request.limit,
+                    "offset": request.offset,
                     "alpha": request.alpha,
                     "method": request.method,
                     "fields": request.fields,
@@ -818,6 +903,7 @@ try:
                     "total": len(hits),
                     "limit": request.limit,
                     "method": request.method,
+                    "offset": request.offset,
                 }
 
         @app.get(f"{prefix}/autocomplete", response_model=AutocompleteResponse, dependencies=guard)

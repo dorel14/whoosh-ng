@@ -124,7 +124,8 @@ def test_numpy_provider_incremental_index_last_wins() -> None:
     p.add([("a", np.array([1.0, 0.0], dtype=np.float32))])
     p.add([("b", np.array([0.0, 1.0], dtype=np.float32))])
     p.add([("a", np.array([0.0, 1.0], dtype=np.float32))])
-    assert p._doc_index == {"a": 2, "b": 1}
+    assert p._doc_index == {"a": 0, "b": 1}  # replaced in place, no duplicate row
+    assert p._doc_ids == ["a", "b"]
     hits = p.search([0.0, 1.0], k=3, filter_ids=["a"])
     assert [h.doc_id for h in hits] == ["a"]
     assert hits[0].score == pytest.approx(1.0)

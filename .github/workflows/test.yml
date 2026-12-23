@@ -128,6 +128,32 @@ jobs:
       - name: Run PostgreSQL integration tests
         run: uv run pytest tests/test_data_sources/test_sqlalchemy_async_postgres.py tests/test_data_sources/test_sql_safety_postgres.py -p no:cacheprovider --no-cov -rs
 
+  studio:
+    name: Search Studio (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Build the Studio wheel
+        run: |
+          python -m pip install build
+          python -m build --wheel --outdir wheelhouse studio
+      # Tests run against the installed wheel (pytest, not python -m pytest), so
+      # a design file missing from the package data fails here.
+      - name: Install whoosh-ng from the checkout and the Studio wheel
+        run: python -m pip install . "$(ls wheelhouse/*.whl)[test]"
+      - name: Run Studio tests
+        working-directory: studio
+        run: pytest -p no:cacheprovider -ra
+
   quality:
     name: Quality (ruff, pyright, build)
     runs-on: ubuntu-latest

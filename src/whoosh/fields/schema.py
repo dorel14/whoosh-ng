@@ -200,6 +200,14 @@ class Schema:
 
         return sorted(self._fields.items())
 
+    def glob_items(self):
+        """
+        Returns a list of ("glob", field_object) pairs for the dynamic (glob)
+        fields of this schema, sorted by glob.
+        """
+
+        return sorted((glob, fieldtype) for glob, (_expr, fieldtype) in self._dyn_fields.items())
+
     def names(self, check_names=None):
         """
         Returns a list of the names of the fields in this schema.

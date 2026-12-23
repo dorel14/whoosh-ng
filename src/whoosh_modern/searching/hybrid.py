@@ -53,6 +53,23 @@ class HybridResult:
     fields: dict[str, object] = field(default_factory=dict)
 
 
+@dataclass
+class VectorResult:
+    """A single result of a vector-only search.
+
+    Attributes:
+        doc_id: Unique document identifier.
+        score: Vector similarity score, as the vector provider returned it.
+        rank: Rank in the results (0-based, offset included).
+        fields: Stored fields of the document.
+    """
+
+    doc_id: str
+    score: float
+    rank: int
+    fields: dict[str, object] = field(default_factory=dict)
+
+
 #: ``(min, max)`` of the lexical, vector and sparse scores (weighted fusion).
 _Norms = tuple[tuple[float, float], tuple[float, float], tuple[float, float]]
 
@@ -769,4 +786,4 @@ class HybridSearcher:
         return {}
 
 
-__all__ = ["HybridSearcher", "HybridResult"]
+__all__ = ["HybridResult", "HybridSearcher", "VectorResult"]
