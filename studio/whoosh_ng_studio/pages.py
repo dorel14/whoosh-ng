@@ -809,9 +809,11 @@ def _enrichment_section(backend: StudioBackend) -> None:
                 ui.linear_progress(value=queue.progress, show_value=False).classes("w-32")
                 ui.label("En pause" if queue.paused else "Active").classes("caption")
 
-                def toggle(q: Any = queue) -> None:
+                async def toggle(q: Any = queue) -> None:
                     try:
-                        backend.set_enrichment_paused(q.index_id, q.kind, not q.paused)
+                        await run.io_bound(
+                            backend.set_enrichment_paused, q.index_id, q.kind, not q.paused
+                        )
                     except Exception as exc:
                         logger.warning("Search Studio: enrichment toggle failed", exc_info=True)
                         ui.notify(f"Action impossible : {exc}", type="warning")

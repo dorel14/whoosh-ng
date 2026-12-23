@@ -235,12 +235,16 @@ class LocalBackend:
             NotADirectoryError: If a path is not a directory.
         """
         hub = SearchHub()
-        for raw in paths:
-            path = Path(raw)
-            if exists_in(path):
-                hub.register(path.resolve().name, open_dir(path))
-            else:
-                hub.auto_discover(path)
+        try:
+            for raw in paths:
+                path = Path(raw)
+                if exists_in(path):
+                    hub.register(path.resolve().name, open_dir(path))
+                else:
+                    hub.auto_discover(path)
+        except BaseException:
+            hub.close()  # do not leak the indexes opened so far
+            raise
         return cls(hub, FileDatasetStore(datasets) if datasets is not None else None)
 
     def indexes(self) -> list[IndexSummary]:
@@ -406,7 +410,11 @@ class LocalBackend:
         if self.backup_root is None:
             raise OperationUnavailableError("no backup directory was given to the backend")
         self._target(name)  # unknown names stop here, before any path is built
-        return LocalDestination(self.backup_root / name)
+        root = self.backup_root.resolve()
+        path = (root / name).resolve()
+        if path == root or root not in path.parents:
+            raise OperationUnavailableError(f"unsafe index name for a backup path: {name!r}")
+        return LocalDestination(path)
 
     def backups(self, name: str) -> list[BackupManifest]:
         """Return the backups of index ``name``, oldest first.

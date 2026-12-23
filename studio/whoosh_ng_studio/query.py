@@ -175,7 +175,7 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
     for rank, hit in enumerate(results):
         if rank < offset:
             continue
-        fields = dict(hit)
+        fields = hit.fields()
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
         doc_id = str(fields.get("id", hit.docnum))
         hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum))
@@ -201,6 +201,8 @@ def _hybrid_options(index: Index, request: QueryRequest, rerank: bool) -> dict[s
     }
     if rerank:
         options["rerank"] = request.rerank
+    elif request.rerank:
+        raise ValueError("reranking needs an application with a reranker")
     return options
 
 
@@ -297,6 +299,8 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
     if request.mode == "vector":
         return None
     _parse(index, request)  # same limits as run_query
+    if not capabilities(target).semantic:
+        return None
     app: Any = target  # hybrid needs a SearchApplication
     pairs = app.hybrid_search_explained(
         request.text, **_hybrid_options(index, request, capabilities(target).rerank)
