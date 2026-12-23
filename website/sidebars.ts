@@ -123,6 +123,7 @@ const sidebars: SidebarsConfig = {
           'modern/backup',
           'modern/monitoring',
           'modern/introspection',
+          'modern/studio',
         ],
       },
       {
