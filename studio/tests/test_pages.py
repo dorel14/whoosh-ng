@@ -48,3 +48,54 @@ async def test_backend_error_is_shown_not_raised() -> None:
     async with user_simulation(build_root(Broken())) as user:
         await user.open("/")
         await user.should_see("Impossible de lire les index : disk gone")
+
+
+NNBSP = "\u202f"
+
+
+async def test_index_page_shows_schema_stats_and_documents(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/index/news")
+        schema = user.find(marker="schema").elements.pop()
+        assert [row["name"] for row in schema.rows] == ["id", "title"]
+        assert schema.rows[0]["unique"] == "oui"
+        stats = user.find(marker="stats").elements.pop()
+        assert [row["name"] for row in stats.rows] == ["id", "title"]
+        # "document" + 1200 numbers, minus 0-9: the analyzer drops one-letter terms
+        assert stats.rows[1]["distinct"] == f"1{NNBSP}191"
+        documents = user.find(marker="documents").elements.pop()
+        assert [row["id"] for row in documents.rows] == [str(i) for i in range(20)]
+        await user.should_see(f"1–20 sur 1{NNBSP}200")
+    backend.close()
+
+
+async def test_documents_tab_pages_forward_and_back(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/index/news")
+        user.find(marker="next").click()
+        await user.should_see(f"21–40 sur 1{NNBSP}200")
+        rows = user.find(marker="documents").elements.pop().rows
+        assert rows[0]["id"] == "20"
+        user.find(marker="previous").click()
+        await user.should_see(f"1–20 sur 1{NNBSP}200")
+    backend.close()
+
+
+async def test_unknown_index_says_so(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/index/nope")
+        await user.should_see(marker="not-found")
+        await user.should_not_see(marker="schema")
+    backend.close()
+
+
+async def test_home_card_links_to_the_index_page(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        links = [el for el in user.find(ui.link).elements if el.props.get("href") == "/index/books"]
+        assert len(links) == 1
+    backend.close()

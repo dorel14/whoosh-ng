@@ -6,10 +6,20 @@ sidebar_position: 280
 # Search Studio
 
 Search Studio est un atelier NiceGUI pour explorer les index whoosh-NG. C'est
-un aperçu précoce de la ligne 8.0.0. Aujourd'hui, il propose une page
-d'accueil qui liste chaque index avec son nombre de documents et ses champs.
-Des pages schéma, requête, résultats et classement, sources et évaluation
-sont prévues.
+un aperçu précoce de la ligne 8.0.0. La page d'accueil liste chaque index
+avec son nombre de documents et ses champs ; chaque carte ouvre l'explorateur
+de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
+
+- **Schéma** : chaque champ avec son type, sa nature (texte, numérique,
+  vecteur...), et s'il est indexé, stocké, unique, triable ou pondéré, ainsi
+  que son analyseur.
+- **Statistiques** : documents vivants et supprimés, segments et, pour chaque
+  champ texte indexé, le nombre de termes distincts, le nombre total de
+  termes, la longueur moyenne et les termes les plus fréquents.
+- **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
+
+Les pages requête, résultats et classement, sources et évaluation sont
+prévues. Toutes les valeurs viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
@@ -49,7 +59,7 @@ run(
 |---|---|
 | `LocalBackend.from_paths(paths)` | Ouvre les index trouvés dans `paths` (règles ci-dessus). Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
 | `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
-| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement) et `close()`. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)` et `close()`. Les trois méthodes par index lèvent `UnknownIndexError` pour un nom inconnu. |
 | `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
 | `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |

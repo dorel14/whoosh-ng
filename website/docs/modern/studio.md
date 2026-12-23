@@ -6,9 +6,20 @@ sidebar_position: 280
 # Search Studio
 
 Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
-early preview of the 8.0.0 line. Today it has a home page listing every index
-with its document count and fields. Schema, query, results and ranking,
-sources and evaluation pages are planned.
+early preview of the 8.0.0 line. The home page lists every index with its
+document count and fields; each card opens the index explorer at
+`/index/<name>`, with three tabs:
+
+- **Schema**: every field with its type, kind (text, numeric, vector...),
+  and whether it is indexed, stored, unique, sortable or scored, and its
+  analyzer.
+- **Statistics**: live and deleted documents, segments, and for each indexed
+  text field its distinct terms, total terms, average length and most
+  frequent terms.
+- **Documents**: the stored documents, 20 per page, in index order.
+
+Query, results and ranking, sources and evaluation pages are planned. All
+values come from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
@@ -48,7 +59,7 @@ run(
 |---|---|
 | `LocalBackend.from_paths(paths)` | Opens the indexes found at `paths` (rules above). Raises `NotADirectoryError` if a path is not a directory. |
 | `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
-| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order) and `close()`. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)` and `close()`. The three per-index methods raise `UnknownIndexError` for an unknown name. |
 | `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
 | `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |

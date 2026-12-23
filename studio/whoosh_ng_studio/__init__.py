@@ -8,13 +8,14 @@ Uses only the public whoosh-ng API; the engine never imports this package::
 """
 
 from whoosh_ng_studio.app import AuthMiddleware, build_root, run
-from whoosh_ng_studio.backend import IndexSummary, LocalBackend, StudioBackend
+from whoosh_ng_studio.backend import IndexSummary, LocalBackend, StudioBackend, UnknownIndexError
 
 __all__ = [
     "AuthMiddleware",
     "IndexSummary",
     "LocalBackend",
     "StudioBackend",
+    "UnknownIndexError",
     "build_root",
     "run",
 ]

@@ -122,8 +122,8 @@ const sidebars: SidebarsConfig = {
           'modern/cache',
           'modern/backup',
           'modern/monitoring',
-          'modern/introspection',
           'modern/studio',
+          'modern/introspection',
         ],
       },
       {

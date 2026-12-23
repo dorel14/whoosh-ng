@@ -14,9 +14,21 @@ from pathlib import Path
 from typing import Protocol
 
 from whoosh.index import Index, exists_in, open_dir
+from whoosh_modern.introspection import (
+    DocumentPage,
+    FieldInfo,
+    IndexStats,
+    browse,
+    describe_schema,
+    index_stats,
+)
 from whoosh_modern.searching.hub import SearchHub
 
-__all__ = ["IndexSummary", "LocalBackend", "StudioBackend"]
+__all__ = ["IndexSummary", "LocalBackend", "StudioBackend", "UnknownIndexError"]
+
+
+class UnknownIndexError(KeyError):
+    """No index has the requested name."""
 
 
 @dataclass(frozen=True)
@@ -39,6 +51,18 @@ class StudioBackend(Protocol):
 
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index, in registration order."""
+        ...
+
+    def schema(self, name: str) -> list[FieldInfo]:
+        """Describe the fields of index ``name``."""
+        ...
+
+    def stats(self, name: str, top_terms: int = 10) -> IndexStats:
+        """Read the statistics of index ``name``."""
+        ...
+
+    def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
+        """Return a page of the stored documents of index ``name``."""
         ...
 
     def close(self) -> None:
@@ -90,10 +114,40 @@ class LocalBackend:
         """
         summaries = []
         for name in self.hub.names():
-            target = self.hub.get(name)
-            index = target if isinstance(target, Index) else target.index
+            index = self._index(name)
             summaries.append(IndexSummary(name, index.doc_count(), tuple(index.schema.names())))
         return summaries
+
+    def _index(self, name: str) -> Index:
+        try:
+            target = self.hub.get(name)
+        except KeyError:
+            raise UnknownIndexError(name) from None
+        return target if isinstance(target, Index) else target.index
+
+    def schema(self, name: str) -> list[FieldInfo]:
+        """Describe the fields of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return describe_schema(self._index(name).schema)
+
+    def stats(self, name: str, top_terms: int = 10) -> IndexStats:
+        """Read the statistics of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return index_stats(self._index(name), top_terms=top_terms)
+
+    def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
+        """Return a page of the stored documents of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return browse(self._index(name), offset=offset, limit=limit)
 
     def close(self) -> None:
         """Close the searchers kept by the hub."""
