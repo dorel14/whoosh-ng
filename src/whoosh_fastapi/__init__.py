@@ -152,9 +152,12 @@ try:
         """Response model for the hybrid search endpoint.
 
         Attributes:
-            hits: Hits, best first: ``id``, ``score`` (fused), ``rank``
-                (0-based), ``bm25_score``, ``vector_score``, ``fields`` and,
-                with ``explain``, ``explanation``.
+            hits: Hits, best first: ``id``, ``score`` (fused, or reranked),
+                ``rank`` (0-based), ``bm25_score``, ``vector_score``,
+                ``channels`` (stage -> ``{"score", "rank"}``, only for the
+                stages that scored the hit: ``lexical``, ``vector``,
+                ``sparse``, ``fusion``, ``rerank``), ``fields`` and, with
+                ``explain``, ``explanation``.
             total: Number of hits returned.
             limit: Maximum number of hits requested.
             method: The fusion method used.
@@ -547,6 +550,10 @@ try:
                 "rank": result.rank,
                 "bm25_score": result.bm25_score,
                 "vector_score": result.vector_score,
+                "channels": {
+                    name: {"score": channel.score, "rank": channel.rank}
+                    for name, channel in result.channels.items()
+                },
                 "fields": result.fields,
             }
             if explanation is not None:

@@ -41,6 +41,8 @@ for r in results:
     print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+`bm25_score` et `vector_score` valent `0.0` quand cette recherche n'a pas trouvé le document, ce qui n'est pas un vrai score nul. `r.channels` fait la différence : il associe à chaque étape qui a réellement noté le document un `ChannelScore(score, rank)`. Clés : `lexical`, `vector` et `sparse` quand cette recherche a trouvé le document, `fusion` toujours (score et rang fusionnés), et `rerank` quand le reranker l'a noté (`r.score` est alors le score du reranker ; le score fusionné reste dans `channels["fusion"]`). En HTTP, chaque résultat porte les mêmes données dans `"channels": {"lexical": {"score": 1.82, "rank": 0}, ...}`.
+
 | Option | Rôle |
 |---|---|
 | `limit` | Nombre de résultats fusionnés. |
@@ -110,6 +112,11 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
       "rank": 0,
       "bm25_score": 1.82,
       "vector_score": 1.0,
+      "channels": {
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {"score": 0.0327, "rank": 0}
+      },
       "fields": {"id": "doc1", "title": "python search"},
       "explanation": {
         "query": "python search",
