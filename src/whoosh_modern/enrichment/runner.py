@@ -16,10 +16,12 @@ from __future__ import annotations
 
 import logging
 import random
+import time
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 from whoosh.index import Index
+from whoosh_modern.enrichment.metrics import EnrichmentMetrics
 from whoosh_modern.enrichment.models import EnrichmentRequest, EnrichmentTask, JobStatus
 from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
 
@@ -87,6 +89,7 @@ class EnrichmentRunner:
         backoff_max: Cap of the delay.
         jitter: Fraction of the delay randomly removed (0.5: 50 % to 100 %).
         kind: Only jobs of this kind are claimed and processed.
+        metrics: Optional :class:`EnrichmentMetrics` updated after each batch.
     """
 
     def __init__(
@@ -110,8 +113,10 @@ class EnrichmentRunner:
         backoff_max: float = 300.0,
         jitter: float = 0.5,
         kind: str = "dense",
+        metrics: EnrichmentMetrics | None = None,
     ) -> None:
         self._kind = kind
+        self._metrics = metrics
         self._index = index
         self._store = store
         self._vectors = vectors
@@ -147,6 +152,7 @@ class EnrichmentRunner:
         stats: dict[str, int] = dict.fromkeys(
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
+        t0 = time.perf_counter()
         tasks = self._store.claim(
             self._owner, self._batch, self._lease, max_attempts=self._max_attempts, kind=self._kind
         )
@@ -154,6 +160,7 @@ class EnrichmentRunner:
         if tasks:
             self._process(tasks, stats)
         stats["deleted"] = self._propagate_deletes()
+        self._record(stats, t0)
         return stats
 
     def claim_ids(self) -> list[int]:
@@ -178,6 +185,7 @@ class EnrichmentRunner:
         stats: dict[str, int] = dict.fromkeys(
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
+        t0 = time.perf_counter()
         tasks = [
             t
             for t in map(self._store.get, job_ids)
@@ -191,6 +199,7 @@ class EnrichmentRunner:
         if tasks:
             self._process(tasks, stats)
         stats["deleted"] = self._propagate_deletes()
+        self._record(stats, t0)
         return stats
 
     def run_until_idle(self, max_rounds: int = 10_000) -> dict[str, int]:
@@ -205,6 +214,12 @@ class EnrichmentRunner:
         return total
 
     # -- internals -------------------------------------------------------
+
+    def _record(self, stats: dict[str, int], t0: float) -> None:
+        if self._metrics is None or not self._metrics.enabled:
+            return
+        depth = sum(q.depth for q in self._store.status(self._index_id) if q.kind == self._kind)
+        self._metrics.record(self._index_id, self._kind, stats, time.perf_counter() - t0, depth)
 
     def _fail(
         self, task: EnrichmentTask, error: str, stats: dict[str, int], *, final: bool = False

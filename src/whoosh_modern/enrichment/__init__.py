@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from whoosh_modern.enrichment.backup import enrichment_state_store
 from whoosh_modern.enrichment.dispatch import LocalDispatcher, NoOpDispatcher
+from whoosh_modern.enrichment.metrics import EnrichmentMetrics
 from whoosh_modern.enrichment.models import (
     EnrichmentDispatchResult,
     EnrichmentRequest,
@@ -20,7 +21,9 @@ from whoosh_modern.enrichment.models import (
     JobAttempt,
     JobIdempotencyKey,
     JobLease,
+    JobReport,
     JobStatus,
+    QueueStatus,
     SparseRecord,
     VectorRecord,
 )
@@ -50,6 +53,7 @@ __all__ = [
     "EnrichingBatchWriter",
     "EnrichmentDispatchResult",
     "EnrichmentDispatcher",
+    "EnrichmentMetrics",
     "EnrichmentRequest",
     "EnrichmentRunner",
     "EnrichmentStore",
@@ -59,11 +63,13 @@ __all__ = [
     "JobAttempt",
     "JobIdempotencyKey",
     "JobLease",
+    "JobReport",
     "JobStatus",
     "KindSettings",
     "LocalDispatcher",
     "NoOpDispatcher",
     "PermanentEnrichmentError",
+    "QueueStatus",
     "SparseEnrichmentRunner",
     "SparseRecord",
     "SqliteEnrichmentStore",

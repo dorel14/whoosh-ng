@@ -27,6 +27,7 @@ from whoosh_modern.enrichment.models import (
     JobIdempotencyKey,
     JobLease,
     JobStatus,
+    QueueStatus,
     SparseRecord,
     VectorRecord,
 )
@@ -67,6 +68,10 @@ CREATE TABLE IF NOT EXISTS sparse_records (
     index_id TEXT NOT NULL, doc_id TEXT NOT NULL, kind TEXT NOT NULL,
     generation INTEGER NOT NULL, model_id TEXT NOT NULL, data TEXT,
     PRIMARY KEY (index_id, doc_id, kind)
+);
+CREATE TABLE IF NOT EXISTS enrichment_paused (
+    index_id TEXT NOT NULL, kind TEXT NOT NULL,  -- kind '' pauses every kind of the index
+    PRIMARY KEY (index_id, kind)
 );
 CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
 """
@@ -438,6 +443,7 @@ class SqliteEnrichmentStore(_SqliteBase):
         """Lease up to ``limit`` ready jobs; expired leases are reclaimed first.
 
         ``kind`` restricts the claim to one kind (``dense``, ``sparse``).
+        Paused queues (:meth:`pause`) are skipped; their jobs stay queued.
 
         A job waiting for its retry backoff (``not_before`` in the future) is
         skipped. ``max_attempts`` is passed to :meth:`reclaim_expired`.
@@ -448,6 +454,8 @@ class SqliteEnrichmentStore(_SqliteBase):
             rows = con.execute(
                 f"SELECT {_TASK_COLS} FROM enrichment_tasks WHERE status=? "
                 "AND (not_before IS NULL OR not_before<=?) AND (? IS NULL OR kind=?) "
+                "AND NOT EXISTS (SELECT 1 FROM enrichment_paused p WHERE "
+                "p.index_id=enrichment_tasks.index_id AND p.kind IN ('', enrichment_tasks.kind)) "
                 "ORDER BY job_id LIMIT ?",
                 (JobStatus.READY.value, now, kind, kind, limit),
             ).fetchall()
@@ -569,6 +577,100 @@ class SqliteEnrichmentStore(_SqliteBase):
                     con.execute("DELETE FROM enrichment_attempts WHERE job_id=?", (task.job_id,))
                 n += 1
             return n
+
+    def pause(self, index_id: str, kind: str | None = None) -> None:
+        """Stop runners from claiming the queue of ``index_id`` (all kinds or one).
+
+        Persisted in the sqlite file. Enqueueing still works and nothing is
+        dropped; jobs already leased finish normally.
+        """
+        with self._tx() as con:
+            con.execute(
+                "INSERT OR IGNORE INTO enrichment_paused VALUES (?,?)", (index_id, kind or "")
+            )
+
+    def resume(self, index_id: str, kind: str | None = None) -> None:
+        """Undo :meth:`pause`; without ``kind`` every pause of the index is cleared."""
+        with self._tx() as con:
+            if kind is None:
+                con.execute("DELETE FROM enrichment_paused WHERE index_id=?", (index_id,))
+            else:
+                con.execute(
+                    "DELETE FROM enrichment_paused WHERE index_id=? AND kind=?", (index_id, kind)
+                )
+
+    def is_paused(self, index_id: str, kind: str | None = None) -> bool:
+        """True when the index, or the given kind of it, is paused."""
+        con = sqlite3.connect(self.path, timeout=30.0)
+        try:
+            return (
+                con.execute(
+                    "SELECT 1 FROM enrichment_paused WHERE index_id=? AND kind IN ('', ?)",
+                    (index_id, kind or ""),
+                ).fetchone()
+                is not None
+            )
+        finally:
+            con.close()
+
+    def status(self, index_id: str | None = None) -> list[QueueStatus]:
+        """Queue state per index and kind (all indexes, or only ``index_id``).
+
+        Read-only; ``paused`` is True when the queue is paused for the whole
+        index or for that kind.
+        """
+        now = self._clock()
+        con = sqlite3.connect(self.path, timeout=30.0)
+        try:
+            args = (index_id, index_id)
+            counts: dict[tuple[str, str], dict[str, int]] = {}
+            for ix, kind, st, n in con.execute(
+                "SELECT index_id, kind, status, COUNT(*) FROM enrichment_tasks "
+                "WHERE (? IS NULL OR index_id=?) GROUP BY index_id, kind, status",
+                args,
+            ):
+                counts.setdefault((ix, kind), {})[st] = n
+            oldest = {
+                (ix, kind): created
+                for ix, kind, created in con.execute(
+                    "SELECT index_id, kind, MIN(created_at) FROM enrichment_tasks "
+                    "WHERE status=? AND (? IS NULL OR index_id=?) GROUP BY index_id, kind",
+                    (JobStatus.READY.value, *args),
+                )
+            }
+            paused = set(
+                con.execute(
+                    "SELECT index_id, kind FROM enrichment_paused WHERE (? IS NULL OR index_id=?)",
+                    args,
+                )
+            )
+            out = []
+            for (ix, kind), c in sorted(counts.items()):
+                errors = tuple(
+                    r[0]
+                    for r in con.execute(
+                        "SELECT last_error FROM enrichment_tasks WHERE index_id=? AND kind=? "
+                        "AND status=? AND last_error IS NOT NULL ORDER BY updated_at DESC LIMIT 5",
+                        (ix, kind, JobStatus.FAILED.value),
+                    )
+                )
+                total = sum(c.values())
+                out.append(
+                    QueueStatus(
+                        index_id=ix,
+                        kind=kind,
+                        counts=c,
+                        depth=c.get("ready", 0),
+                        oldest_ready_age=(now - oldest[ix, kind]) if (ix, kind) in oldest else None,
+                        failed=c.get("failed", 0),
+                        progress=c.get("done", 0) / total,
+                        paused=(ix, "") in paused or (ix, kind) in paused,
+                        errors=errors,
+                    )
+                )
+            return out
+        finally:
+            con.close()
 
     def _failed(
         self, con: sqlite3.Connection, index_id: str | None, job_ids: Sequence[int] | None
