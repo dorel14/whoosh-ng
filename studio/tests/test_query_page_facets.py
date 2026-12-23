@@ -110,4 +110,6 @@ async def test_hit_detail_opens_with_a_summary(facet_dir: Path) -> None:
         await user.should_see("Trouvé dans « title » : python")
         await user.should_see("Rang 1 de la recherche lexicale.")
         await user.should_see(marker="explanation")
+        tree = user.find(marker="score-tree").elements.pop()
+        assert "bm25 term title:'python'" in str(tree.props["nodes"])
     backend.close()

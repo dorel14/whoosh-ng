@@ -57,7 +57,9 @@ le sont.
 
 Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
 `KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
-moteur. Chaque champ affiche 5 valeurs, puis **Afficher plus** ; un clic sur une
+moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
+ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
+moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
 valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
 et des champs différents doivent tous correspondre. Les filtres actifs
 apparaissent sous forme de puces supprimables au-dessus des résultats. Les
@@ -81,7 +83,8 @@ pour ouvrir sa fiche :
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
   document en mode hybride ;
-- sous **Détail technique**, l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
+- sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
+  (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
   reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
   résultat vectoriel n'a pas d'explication, seulement la similarité donnée par

@@ -486,7 +486,7 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
                         ).props("dense").mark("filter-chip")
             with ui.row().classes("w-full gap-6 items-start no-wrap"):
                 if page.facets:
-                    _facets(page.facets, filters, state["expanded"], toggle, more)
+                    _facets(page.facets, filters, state["expanded"], toggle)
                 with ui.column().classes("grow gap-2 min-w-0"):
                     hits_table(request, page)
 
@@ -572,10 +572,6 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
             results.refresh()
             detail.refresh()
 
-        def more(facet: str) -> None:
-            state["expanded"] ^= {facet}
-            results.refresh()
-
         @ui.refreshable
         def detail(request: QueryRequest | None = None, hit: QueryHit | None = None) -> None:
             if request is not None and hit is not None:
@@ -615,13 +611,32 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
                 for line in summarize(explanation):
                     ui.label(line).classes("body")
             with ui.expansion("Détail technique (arbre de score du moteur)").classes("w-full"):
-                ui.label(str(explanation)).classes("body-sm font-mono whitespace-pre-wrap").mark(
-                    "explanation"
-                )
+                if explanation.lexical_tree is not None:
+                    ui.tree([_tree_node(explanation.lexical_tree, "0")], label_key="label").props(
+                        "dense default-expand-all"
+                    ).classes("w-full").mark("score-tree")
+                with ui.expansion("Texte brut").classes("w-full"):
+                    ui.label(str(explanation)).classes(
+                        "body-sm font-mono whitespace-pre-wrap"
+                    ).mark("explanation")
         elif request.mode == "vector":
             ui.label(
                 "Recherche vectorielle : le score est la similarité donnée par le fournisseur."
             ).classes("caption").mark("no-explanation")
+
+
+def _tree_node(node: Any, key: str) -> dict[str, Any]:
+    """One ``ui.tree`` node of an engine score tree (and its children)."""
+    flag = "" if node.matched else " (pas de correspondance)"
+    details = ", ".join(
+        f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}" for k, v in node.details.items()
+    )
+    suffix = f" [{details}]" if details else ""
+    return {
+        "id": key,
+        "label": f"{node.score:.4f} · {node.description}{flag}{suffix}",
+        "children": [_tree_node(c, f"{key}.{i}") for i, c in enumerate(node.children)],
+    }
 
 
 #: Facet values shown before "Afficher plus".
@@ -633,27 +648,57 @@ def _facets(
     active: tuple[tuple[str, str], ...],
     expanded: set[str],
     toggle: Callable[[tuple[str, str]], None],
-    more: Callable[[str], None],
 ) -> None:
-    """Facet panel: the engine's counts per value; a click filters on it."""
+    """Facet panel: the engine's counts per value; a click filters on it.
+
+    "Afficher plus" swaps the top values for the whole list in a scroll area,
+    in the browser (no new search); "Afficher moins" brings the top back.
+    """
     with ui.column().classes("gap-3 w-64 shrink-0").mark("facets"):
         ui.label("Affiner").classes("h3")
         for name, values in facets.items():
-            with ui.column().classes("gap-1").mark(f"facet-{name}"):
+            with ui.column().classes("gap-1 w-full").mark(f"facet-{name}"):
                 ui.label(name).classes("body-sm font-bold")
-                shown = values if name in expanded else values[:_FACET_SHOWN]
-                for value, count in shown:
-                    pair = (name, value)
-                    ui.checkbox(
-                        f"{value} ({theme.fr_count(count)})",
-                        value=pair in active,
-                        on_change=lambda _, pair=pair: toggle(pair),
-                    ).props("dense").mark("facet-value")
-                if len(values) > _FACET_SHOWN:
-                    ui.button(
-                        "Afficher moins" if name in expanded else "Afficher plus",
-                        on_click=lambda _, name=name: more(name),
-                    ).props("flat dense no-caps").mark("facet-more")
+                with ui.column().classes("gap-1") as top:
+                    _facet_values(name, values[:_FACET_SHOWN], active, toggle)
+                if len(values) <= _FACET_SHOWN:
+                    continue
+                with ui.scroll_area().classes("h-56 w-full border rounded") as everything:
+                    _facet_values(name, values, active, toggle)
+                button = ui.button().props("flat dense no-caps")
+                button.on_click(
+                    lambda _, n=name, t=top, e=everything, b=button: _swap(n, t, e, b, expanded)
+                )
+                _show(name in expanded, top, everything, button)
+                button.mark("facet-more")
+
+
+def _facet_values(
+    name: str,
+    values: list[tuple[str, int]],
+    active: tuple[tuple[str, str], ...],
+    toggle: Callable[[tuple[str, str]], None],
+) -> None:
+    for value, count in values:
+        pair = (name, value)
+        ui.checkbox(
+            f"{value} ({theme.fr_count(count)})",
+            value=pair in active,
+            on_change=lambda _, pair=pair: toggle(pair),
+        ).props("dense").mark("facet-value")
+
+
+def _show(full: bool, top: Any, everything: Any, button: Any) -> None:
+    top.set_visibility(not full)
+    everything.set_visibility(full)
+    button.set_text("Afficher moins" if full else "Afficher plus")
+
+
+def _swap(name: str, top: Any, everything: Any, button: Any, expanded: set[str]) -> None:
+    expanded ^= {name}
+    if name not in expanded:
+        everything.scroll_to(percent=0)
+    _show(name in expanded, top, everything, button)
 
 
 def _strategy(caps: Any, title: str, mode: str, marker: str) -> dict[str, Any]:
