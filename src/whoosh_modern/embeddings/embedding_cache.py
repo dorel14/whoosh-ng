@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
+
 
 _log = logging.getLogger(__name__)
 
@@ -52,6 +54,8 @@ class EmbeddingCache:
             LegacyCacheFormatError: If the file is in the old pickle format and
                 ``allow_legacy_pickle`` is false.
         """
+        import numpy as np  # optional "vector" extra, imported on use
+
         if not path or not os.path.exists(path):
             return {}
         try:
@@ -109,6 +113,8 @@ class EmbeddingCache:
             path: Destination ``.npz`` path. Parent directories are created.
             cache: Mapping from text to a vector (``ndarray`` or ``bytes`` blob).
         """
+        import numpy as np  # optional "vector" extra, imported on use
+
         parent = os.path.dirname(path)
         if parent:
             os.makedirs(parent, exist_ok=True)

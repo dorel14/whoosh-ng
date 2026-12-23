@@ -29,15 +29,16 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any
-
-import numpy as np
+from typing import TYPE_CHECKING, Any
 
 from whoosh.index import Index
 from whoosh_modern.cache.backend import CacheBackend
 from whoosh_modern.embeddings.embedding_cache import EmbeddingCache
 from whoosh_modern.embeddings.provider_pool import ProviderPool  # noqa: F401 (used in docstring)
 from whoosh_modern.indexing.batch_writer import BatchIndexWriter
+
+if TYPE_CHECKING:
+    import numpy as np
 
 logger = logging.getLogger(__name__)
 
@@ -376,6 +377,8 @@ class EmbeddingBatchWriter(BatchIndexWriter):
         Raises:
             RuntimeError: If strict_errors=True and embedding fails.
         """
+        import numpy as np  # optional "vector" extra, imported on use
+
         if not texts:
             return {}
 
