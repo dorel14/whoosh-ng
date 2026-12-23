@@ -335,7 +335,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
     # Facet counts come from the lexical matches of the same query and filters.
     # shortcut: hybrid hits get no "matched" terms (no docnum in HybridResult);
     # add them once the engine returns docnums with hybrid hits.
-    facets = _lexical(target, parsed, request, limit=1).facets
+    facets = _lexical(target, parsed, request, limit=1).facets if facet_fields(index) else {}
     hits = [
         QueryHit(
             r.rank,

@@ -15,6 +15,7 @@ Use it through :meth:`whoosh.searching.searcher.Searcher.explain`::
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -46,6 +47,12 @@ class Explanation:
     details: dict[str, Any] = field(default_factory=dict)
     children: list[Explanation] = field(default_factory=list)
     term: tuple[str, str] | None = None
+
+    def walk(self) -> Iterator[Explanation]:
+        """Yield this node, then every node below it (depth first)."""
+        yield self
+        for child in self.children:
+            yield from child.walk()
 
     def to_dict(self) -> dict[str, Any]:
         """Return the tree as plain data (for JSON).

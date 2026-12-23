@@ -40,3 +40,13 @@ def test_filter_and_mask_restrict_vector_hits() -> None:
         assert {r.channels["vector"].rank for r in found} == {0, 1}
         masked = hybrid.search("nothing", query_vector=[0.0], method="rrf", mask=red)
         assert [r.doc_id for r in masked] == ["b"]
+
+
+def test_filter_accepts_results_and_lists() -> None:
+    """A Results object or a list of docnums filters the vector leg too."""
+    with _searcher() as s:
+        hybrid = HybridSearcher(s, vector_provider=_Provider())
+        red = s.search(query.Term("tag", "red"), limit=None)
+        found = hybrid.search("nothing", query_vector=[0.0], method="rrf", filter=red)
+        assert sorted(r.doc_id for r in found) == ["a", "c"]
+        assert hybrid._restrict({"b": (1.0, 0)}, False, {"filter": [0, 2]}) == {}

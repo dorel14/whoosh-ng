@@ -42,13 +42,6 @@ def summarize(explanation: SearchExplanation) -> list[str]:
     return lines
 
 
-def _terms(node: Any, found: list[Any], missing: list[Any]) -> None:
-    if node.term is not None:
-        (found if node.matched else missing).append(node)
-    for child in node.children:
-        _terms(child, found, missing)
-
-
 def _rarity(idf: float | None) -> str:
     if idf is None:
         return ""
@@ -61,9 +54,9 @@ def _rarity(idf: float | None) -> str:
 
 def _lexical(tree: Any, stage: Any) -> list[str]:
     """Sentences of the BM25 tree; ``stage`` adds the rank (plain lexical search)."""
-    found: list[Any] = []
-    missing: list[Any] = []
-    _terms(tree, found, missing)
+    terms = [node for node in tree.walk() if node.term is not None]
+    found = [node for node in terms if node.matched]
+    missing = [node for node in terms if not node.matched]
     lines: list[str] = []
     total = tree.score or 0.0
     for node in sorted(found, key=lambda n: -n.score):

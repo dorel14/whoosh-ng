@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from whoosh.query import Query
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorProvider
 from whoosh_modern.reranking.base import BaseReranker
@@ -669,12 +670,19 @@ class HybridSearcher:
         return {key: (hits[key][0], rank) for rank, key in enumerate(kept)}
 
     def _docnums(self, restriction: Any) -> set[int] | None:
-        """Docnums of a ``filter``/``mask`` value: a query or a docnum set."""
+        """Docnums of a ``filter``/``mask`` value, as ``Searcher.search`` takes it.
+
+        A query, a ``Results`` (or page of one), or any collection of docnums
+        (``set``, ``DocIdSet``, list...).
+        """
         if restriction is None:
             return None
-        if isinstance(restriction, set | frozenset):
-            return set(restriction)
-        return set(self._searcher.docs_for_query(restriction))
+        if isinstance(restriction, Query):
+            return set(self._searcher.docs_for_query(restriction))
+        results = getattr(restriction, "results", restriction)  # ResultsPage -> Results
+        if hasattr(results, "docs"):
+            return set(results.docs())
+        return set(restriction)
 
     def _sparse_scores(
         self, options: _Options, by_docnum: bool, kwargs: dict[str, Any]
