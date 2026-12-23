@@ -24,8 +24,29 @@ et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
 source (les options ne contiennent que des références de secrets, jamais leur
 valeur), les problèmes et le mapping des champs.
 
-Les pages requête, résultats et classement, sources et évaluation sont
-prévues. Toutes les valeurs viennent de `whoosh_modern.introspection`.
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
+recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
+propose un lien « Interroger cet index ». Trois modes sont proposés :
+
+- **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
+  au moins un terme, et un tri par un champ triable, croissant ou décroissant.
+- **Vectorielle** et **hybride** : elles nécessitent une `SearchApplication`
+  avec un fournisseur de vecteurs et un fournisseur d'embeddings enregistrés
+  dans le `SearchHub` (`LocalBackend(hub)`). L'hybride fusionne les deux canaux
+  par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
+  index simple, ces modes sont désactivés.
+
+Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
+moteur (fusionné, lexical, vectoriel) et les champs stockés, avec les boutons
+précédent et suivant. Pour la recherche lexicale, le total et la requête
+analysée sont affichés. En mode hybride, un score lexical ou vectoriel de 0 peut
+aussi signifier que ce canal n'a pas trouvé le document. Les requêtes saisies
+sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
+de clauses et imbrication bornés) et par 100 résultats par page ; une requête
+trop coûteuse affiche un message au lieu de s'exécuter.
+
+Les pages sources et évaluation sont prévues. Les valeurs des index et des
+datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
@@ -67,8 +88,9 @@ run(
 | `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
 | `LocalBackend(hub, datasets=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. |
 | `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
-| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)` et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
 | `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`). |
 | `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |
 

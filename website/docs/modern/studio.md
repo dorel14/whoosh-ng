@@ -23,8 +23,27 @@ The **Datasets** section (`/datasets`) lists the dataset definitions of a
 found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
 secret references only, never values), the problems and the field mapping.
 
-Query, results and ranking, sources and evaluation pages are planned. All
-values come from `whoosh_modern.introspection`.
+The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
+searches. Its header link is "Requête", and each index page has an "Interroger
+cet index" link. Three modes are offered:
+
+- **Lexical** (BM25): options for the fields searched, all terms or any term,
+  and a sort by a sortable field, ascending or descending.
+- **Vector** and **hybrid**: they need a `SearchApplication` with a vector
+  provider and an embedding provider registered in the `SearchHub` (`LocalBackend(hub)`).
+  Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
+  optional reranking. On a plain index these modes are disabled.
+
+Each page shows 10 hits: rank, id, the scores the engine returned (fused,
+lexical, vector) and the stored fields, with previous and next buttons. For
+lexical search, the total and the parsed query are shown. In hybrid mode, a
+lexical or vector score of 0 can also mean that the channel did not find the
+document. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
+leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
+costly query shows a message instead of running.
+
+Sources and evaluation pages are planned. The index and dataset values come
+from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
@@ -66,8 +85,9 @@ run(
 | `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
 | `LocalBackend(hub, datasets=None)` | Same, from a `SearchHub` and any `DatasetStore`. |
 | `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
-| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)` and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)` and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. |
 | `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | The query sent by the page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, sort, fusion `method` and `alpha`, `rerank`), the page of results (`hits`, `total` for lexical search only, `parsed`) and one hit (`rank`, `doc_id`, `scores`, `fields`). |
 | `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |
 
