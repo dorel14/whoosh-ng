@@ -14,6 +14,7 @@ Version: 0.1.0
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import random
 import time
@@ -23,7 +24,11 @@ from typing import Any
 from whoosh.index import Index
 from whoosh_modern.enrichment.metrics import EnrichmentMetrics
 from whoosh_modern.enrichment.models import EnrichmentRequest, EnrichmentTask, JobStatus
-from whoosh_modern.enrichment.sqlite_store import SqliteEnrichmentStore, SqliteVectorStore
+from whoosh_modern.enrichment.sqlite_store import (
+    SqliteEnrichmentStore,
+    SqliteVectorStore,
+    shared_transaction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -186,15 +191,18 @@ class EnrichmentRunner:
             ("claimed", "done", "stale", "retried", "failed", "deleted"), 0
         )
         t0 = time.perf_counter()
-        tasks = [
-            t
-            for t in map(self._store.get, job_ids)
-            if t is not None
-            and t.status is JobStatus.LEASED
-            and t.lease is not None
-            and t.lease.owner == self._owner
-            and t.key.kind == self._kind
-        ]
+        path = getattr(self._store, "path", None)
+        # One read transaction for the whole batch instead of one per job.
+        with shared_transaction(path) if path is not None else contextlib.nullcontext():
+            tasks = [
+                t
+                for t in map(self._store.get, job_ids)
+                if t is not None
+                and t.status is JobStatus.LEASED
+                and t.lease is not None
+                and t.lease.owner == self._owner
+                and t.key.kind == self._kind
+            ]
         stats["claimed"] = len(tasks)
         if tasks:
             self._process(tasks, stats)
@@ -302,7 +310,18 @@ class EnrichmentRunner:
             return
         self._put(live, vecs, stats)
 
+    def _batch_tx(self) -> contextlib.AbstractContextManager[None]:
+        """One SQLite transaction for the batch when outbox and vectors share a file."""
+        path = getattr(self._store, "path", None)
+        if path is not None and path == getattr(self._vectors, "path", None):
+            return shared_transaction(path)
+        return contextlib.nullcontext()
+
     def _put(self, live: list[EnrichmentTask], vecs: list[Any], stats: dict[str, int]) -> None:
+        with self._batch_tx():
+            self._put_each(live, vecs, stats)
+
+    def _put_each(self, live: list[EnrichmentTask], vecs: list[Any], stats: dict[str, int]) -> None:
         for task, vec in zip(live, vecs, strict=True):
             try:
                 self._write(task, vec)

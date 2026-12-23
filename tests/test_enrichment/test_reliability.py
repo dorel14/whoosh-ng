@@ -13,6 +13,7 @@ from whoosh_modern.enrichment import (
     JobStatus,
     PermanentEnrichmentError,
     SqliteEnrichmentStore,
+    SqliteVectorStore,
     TransientEnrichmentError,
     default_is_retryable,
 )
@@ -172,6 +173,26 @@ def test_crash_between_put_and_complete(env: Env) -> None:
     with pytest.raises(Crash):
         env.runner(owner="w1", lease_seconds=5.0).run_once()
     env.outbox.complete = real  # type: ignore[method-assign]
+    # The batch is one transaction: the vector rolls back with the unfinished job.
+    assert env.vectors.get("ix", "a", "dense") is None
+    env.clock.now += 6  # type: ignore[attr-defined]
+    assert env.runner(owner="w2").run_until_idle()["done"] == 1
+    assert env.vectors.get("ix", "a", "dense") is not None
+    assert len(_by(env, JobStatus.DONE)) == 1
+
+
+def test_crash_between_put_and_complete_separate_files(env: Env, tmp_path: Path) -> None:
+    """Vectors in another file: no shared transaction, the vector stays written."""
+    _add(env, a="alpha")
+    env.vectors = SqliteVectorStore(tmp_path / "vectors.sqlite")
+
+    def crash(*a: Any, **k: Any) -> bool:
+        raise Crash
+
+    real, env.outbox.complete = env.outbox.complete, crash  # type: ignore[method-assign]
+    with pytest.raises(Crash):
+        env.runner(owner="w1", lease_seconds=5.0).run_once()
+    env.outbox.complete = real  # type: ignore[method-assign]
     first = env.vectors.get("ix", "a", "dense")
     assert first is not None  # written, job not done yet
     env.clock.now += 6  # type: ignore[attr-defined]
@@ -179,7 +200,6 @@ def test_crash_between_put_and_complete(env: Env) -> None:
     again = env.vectors.get("ix", "a", "dense")
     assert again is not None
     assert again.vector == first.vector  # idempotent replace
-    assert len(_by(env, JobStatus.DONE)) == 1
 
 
 def test_duplicate_delivery(env: Env) -> None:

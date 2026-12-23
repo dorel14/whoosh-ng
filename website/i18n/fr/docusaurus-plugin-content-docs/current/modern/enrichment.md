@@ -406,4 +406,15 @@ Ce qui change le chiffre :
 
 La réconciliation retrouve désormais chaque document avec `searcher.document_number` au lieu de `searcher.document` (2,7 fois plus rapide), et ne parcourt tous les champs stockés que si le lot représente au moins un tiers de l'index. Sur un index de 100 000 documents, la réconciliation passe de 154 à 107 ms pour 1 000 documents, et de 1 156 à 729 ms pour 10 000.
 
+**Débit du runner.** Le profilage a aussi trouvé un vrai goulet côté worker : le runner ouvrait deux transactions SQLite par document (écrire le vecteur, marquer le job terminé), environ 11 ms chacune, ce qui le plafonnait vers 50 documents par seconde quel que soit le modèle. Un lot est désormais une seule transaction (`shared_transaction`) : chaque appel au store y devient un savepoint, donc un document en échec est toujours annulé seul, et un crash annule tout le lot, dont les jobs loués sont ensuite repris. Un vecteur et sa marque `done` sont maintenant écrits de façon atomique. `process_ids` (le chemin des pipelines) lit aussi ses jobs en une seule transaction. Avec un embedder factice à 0,2 ms par texte (640 jobs, 5 exécutions) :
+
+| Worker | Avant | Après |
+|---|---|---|
+| Runner interne, dense | 51 jobs/s | 1 314 jobs/s |
+| Runners internes, dense puis sparse | 36 jobs/s | 1 327 jobs/s |
+| Pipeline linéaire taskiq-flow (`InMemoryBroker`) | 39 jobs/s | 280 jobs/s |
+| DAG taskiq-flow, dense ∥ sparse (`InMemoryBroker`) | 47 jobs/s | 185 jobs/s |
+
+Les chiffres taskiq-flow attendent le résultat de chaque pipeline (`wait_result` interroge toutes les 0,2 s) : ils surestiment le coût d'orchestration, que des workers qui n'attendent pas de résultat ne paient pas. Les deux branches du DAG se relaient aussi sur le verrou d'écriture SQLite : avec un embedder peu coûteux, dense ∥ sparse ne gagne rien sur les deux runners en séquence ; le DAG devient utile quand les modèles sont lents.
+
 **Verdict.** Aucune étape ne domine : le coût est un travail par document qui paie les garanties (hachage, intention durable, vérification dans l'index). L'architecture ne change pas. Pour limiter le coût, faites des commits d'au moins 1 000 documents et lancez les workers dans des processus séparés.

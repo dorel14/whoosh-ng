@@ -398,4 +398,15 @@ What changes the number:
 
 The reconciliation now finds each document with `searcher.document_number` instead of `searcher.document` (2.7 times faster), and scans all stored fields only when the batch is a third of the index or more. On a 100,000-document index this cuts the reconciliation from 154 to 107 ms for 1,000 documents and from 1,156 to 729 ms for 10,000.
 
+**Runner throughput.** The profiling also found a real bottleneck on the worker side: the runner opened two SQLite transactions per document (store the vector, mark the job done), about 11 ms each, which capped it near 50 documents per second whatever the model. A batch is now one transaction (`shared_transaction`): every store call in it is a savepoint, so a failing document still rolls back alone, and a crash rolls back the whole batch, whose leased jobs are then reclaimed. A vector and its `done` mark are now written atomically. `process_ids` (the pipeline path) also reads its jobs in one transaction. With a fake embedder of 0.2 ms per text (640 jobs, 5 runs):
+
+| Worker | Before | After |
+|---|---|---|
+| Internal runner, dense | 51 jobs/s | 1,314 jobs/s |
+| Internal runners, dense then sparse | 36 jobs/s | 1,327 jobs/s |
+| taskiq-flow linear pipeline (`InMemoryBroker`) | 39 jobs/s | 280 jobs/s |
+| taskiq-flow DAG, dense ∥ sparse (`InMemoryBroker`) | 47 jobs/s | 185 jobs/s |
+
+The taskiq-flow figures wait for each pipeline result (`wait_result` polls every 0.2 s), so they overstate the orchestration cost; workers that do not wait for results do not pay it. The DAG's two branches also take turns on the SQLite write lock, so dense ∥ sparse gains nothing over the two runners in sequence when the embedder is cheap; it pays off when the models are slow.
+
 **Verdict.** No single part dominates: the cost is per-document work that pays for the guarantees (hash, durable intent, check against the index). The architecture does not change. To keep the cost low, commit in batches of 1,000 documents or more and run workers in separate processes.
