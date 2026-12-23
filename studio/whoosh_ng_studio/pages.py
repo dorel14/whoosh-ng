@@ -14,10 +14,12 @@ from urllib.parse import quote
 
 from nicegui import ui
 
+from whoosh_modern.searching.parsing import QueryTooCostlyError
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend, UnknownDatasetError, UnknownIndexError
+from whoosh_ng_studio.query import QueryRequest
 
-__all__ = ["PAGE_SIZE", "dataset_page", "datasets_page", "home", "index_page"]
+__all__ = ["PAGE_SIZE", "dataset_page", "datasets_page", "home", "index_page", "query_page"]
 
 logger = logging.getLogger(__name__)
 
@@ -203,7 +205,11 @@ def index_page(backend: StudioBackend, name: str) -> None:
     """Explorer of one index: schema, statistics and documents tabs."""
     with ui.column().classes("w-full p-6 gap-4"):
         ui.link("Tous les index", "/").classes("body-sm")
-        ui.label(name).classes("h2")
+        with ui.row().classes("items-center gap-4"):
+            ui.label(name).classes("h2")
+            ui.link("Interroger cet index", f"/query/{quote(name, safe='')}").classes("body").mark(
+                "query-link"
+            )
         try:
             backend.schema(name)
         except UnknownIndexError:
@@ -321,3 +327,186 @@ def dataset_page(backend: StudioBackend, name: str) -> None:
         ui.table(columns=columns, rows=rows, row_key="source").props("flat dense").classes(
             "w-full"
         ).mark("mapping")
+
+
+_MODES = {"lexical": "Lexicale", "vector": "Vectorielle", "hybrid": "Hybride"}
+_SCORE_LABELS = {
+    "fusion": "Score fusionné",
+    "lexical": "Score lexical",
+    "vector": "Score vectoriel",
+}
+
+
+def _score(value: float) -> str:
+    return f"{value:.4f}".replace(".", ",")
+
+
+def query_page(backend: StudioBackend, name: str | None = None) -> None:
+    """Query Studio: run lexical, vector or hybrid searches on one index."""
+    with ui.column().classes("w-full p-6 gap-4"):
+        ui.label("Requête").classes("h2")
+        summaries = _load("Impossible de lire les index", backend.indexes)
+        if summaries is None:
+            return
+        names = [s.name for s in summaries]
+        if not names:
+            ui.label("Aucun index à interroger.").classes("body").mark("empty")
+            return
+        if name is not None and name not in names:
+            ui.label(f"Aucun index ne s'appelle « {name} ».").classes("body").mark("not-found")
+            return
+        state: dict[str, Any] = {"index": name or names[0], "offset": 0, "request": None}
+
+        @ui.refreshable
+        def form() -> None:
+            index = state["index"]
+            caps = _load("Impossible de lire l'index", lambda: backend.capabilities(index))
+            fields = _load("Impossible de lire le schéma", lambda: backend.schema(index))
+            if caps is None or fields is None:
+                return
+            text_fields = [f.name for f in fields if f.kind == "text" and f.indexed]
+            sortable = [f.name for f in fields if f.sortable]
+            with ui.row().classes("items-end gap-4 w-full"):
+                ui.select(
+                    names, value=index, label="Index", on_change=lambda e: switch(e.value)
+                ).mark("index-select")
+                mode = ui.toggle(_MODES, value="lexical").mark("mode")
+                if not caps.semantic:
+                    mode.props("disable")
+                    ui.label(
+                        "Vectorielle et hybride : cet index n'a pas de vecteurs ni d'embedder."
+                    ).classes("caption")
+            box = theme.search_field("Votre requête").classes("w-full").mark("query-input")
+            with ui.row().classes("items-end gap-4"):
+                field_select = (
+                    ui.select(text_fields, multiple=True, label="Champs (tous par défaut)")
+                    .classes("min-w-48")
+                    .mark("fields")
+                )
+                group = ui.toggle(
+                    {"and": "Tous les termes", "or": "Au moins un terme"}, value="and"
+                )
+                with (
+                    ui.row()
+                    .classes("items-end gap-2")
+                    .bind_visibility_from(mode, "value", value="lexical")
+                ):
+                    sort = ui.select(
+                        {"": "Pertinence", **{f: f for f in sortable}}, value="", label="Tri"
+                    ).mark("sort")
+                    reverse = ui.checkbox("Décroissant")
+                with (
+                    ui.row()
+                    .classes("items-end gap-2")
+                    .bind_visibility_from(mode, "value", value="hybrid")
+                ):
+                    method = ui.toggle({"rrf": "RRF", "weighted": "Pondérée"}, value="rrf").mark(
+                        "method"
+                    )
+                    alpha = (
+                        ui.slider(min=0, max=1, step=0.05, value=0.5).props("label").classes("w-32")
+                    )
+                    rerank = ui.checkbox("Reranking", value=False)
+                    if not caps.rerank:
+                        rerank.props("disable")
+
+            def run() -> None:
+                state["offset"] = 0
+                state["request"] = dict(
+                    text=box.value or "",
+                    mode=mode.value,
+                    fields=tuple(field_select.value) or None,
+                    group=group.value,
+                    sort_field=sort.value or None,
+                    sort_reverse=bool(reverse.value),
+                    method=method.value,
+                    alpha=float(alpha.value if alpha.value is not None else 0.5),
+                    rerank=bool(rerank.value),
+                )
+                results.refresh()
+
+            box.on("keydown.enter", run)
+            theme.primary_button("Rechercher", on_click=run).mark("run")
+
+        def switch(index: str) -> None:
+            state.update(index=index, offset=0, request=None)
+            form.refresh()
+            results.refresh()
+
+        @ui.refreshable
+        def results() -> None:
+            if state["request"] is None:
+                return
+            if not state["request"]["text"].strip():
+                ui.label("Saisissez une requête.").classes("body").mark("no-query")
+                return
+            try:
+                request = QueryRequest(**state["request"], offset=state["offset"])
+                page = backend.query(state["index"], request)
+            except QueryTooCostlyError as exc:
+                ui.label(f"Requête trop coûteuse : {exc}").classes("body text-warning").props(
+                    "role=alert"
+                ).mark("too-costly")
+                return
+            except Exception as exc:
+                _error("La recherche a échoué", exc)
+                return
+            summary = "" if page.total is None else f"{theme.fr_count(page.total)} résultats · "
+            ui.label(f"{summary}requête analysée : {page.parsed}").classes("body-sm").mark(
+                "summary"
+            )
+            if request.mode == "hybrid":
+                ui.label(
+                    "Un score lexical ou vectoriel de 0 peut aussi signifier que ce canal "
+                    "n'a pas trouvé le document."
+                ).classes("caption")
+            if not page.hits:
+                ui.label("Aucun résultat.").classes("body").mark("no-hits")
+                return
+            score_keys = [k for k in _SCORE_LABELS if any(k in h.scores for h in page.hits)]
+            field_keys = sorted({k for h in page.hits for k in h.fields})
+            columns = [
+                {"name": "rank", "label": "Rang", "field": "rank", "align": "left"},
+                {"name": "doc_id", "label": "Id", "field": "doc_id", "align": "left"},
+            ]
+            columns += [
+                {"name": k, "label": _SCORE_LABELS[k], "field": k, "align": "right"}
+                for k in score_keys
+            ]
+            columns += [
+                {"name": f"f_{k}", "label": k, "field": f"f_{k}", "align": "left"}
+                for k in field_keys
+            ]
+            rows = [
+                {
+                    "rank": hit.rank + 1,
+                    "doc_id": hit.doc_id,
+                    **{k: _score(hit.scores[k]) if k in hit.scores else "" for k in score_keys},
+                    **{f"f_{k}": _cell(v) for k, v in hit.fields.items()},
+                }
+                for hit in page.hits
+            ]
+            ui.table(columns=columns, rows=rows, row_key="rank").props("flat dense").classes(
+                "w-full"
+            ).mark("hits")
+            last = request.offset + len(page.hits)
+            at_end = len(page.hits) < request.limit or (
+                page.total is not None and last >= page.total
+            )
+            with ui.row().classes("items-center gap-3"):
+                theme.secondary_button("Précédent", on_click=lambda: move(-request.limit)).props(
+                    "disable" if request.offset == 0 else ""
+                ).mark("previous")
+                ui.label(f"{theme.fr_count(request.offset + 1)}–{theme.fr_count(last)}").classes(
+                    "body-sm"
+                ).mark("range")
+                theme.secondary_button("Suivant", on_click=lambda: move(request.limit)).props(
+                    "disable" if at_end else ""
+                ).mark("next")
+
+        def move(step: int) -> None:
+            state["offset"] = max(0, state["offset"] + step)
+            results.refresh()
+
+        form()
+        results()

@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from whoosh.index import Index, exists_in, open_dir
 from whoosh_modern.datasets import (
@@ -30,6 +30,7 @@ from whoosh_modern.introspection import (
     index_stats,
 )
 from whoosh_modern.searching.hub import SearchHub
+from whoosh_ng_studio.query import Capabilities, QueryRequest, QueryResults, capabilities, run_query
 
 __all__ = [
     "IndexSummary",
@@ -80,6 +81,14 @@ class StudioBackend(Protocol):
 
     def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
         """Return a page of the stored documents of index ``name``."""
+        ...
+
+    def capabilities(self, name: str) -> Capabilities:
+        """Tell what index ``name`` can do beyond lexical search."""
+        ...
+
+    def query(self, name: str, request: QueryRequest) -> QueryResults:
+        """Run a search on index ``name``."""
         ...
 
     def datasets(self) -> list[Dataset]:
@@ -152,12 +161,33 @@ class LocalBackend:
             summaries.append(IndexSummary(name, index.doc_count(), tuple(index.schema.names())))
         return summaries
 
-    def _index(self, name: str) -> Index:
+    def _target(self, name: str) -> Any:
         try:
-            target = self.hub.get(name)
+            return self.hub.get(name)
         except KeyError:
             raise UnknownIndexError(name) from None
+
+    def _index(self, name: str) -> Index:
+        target = self._target(name)
         return target if isinstance(target, Index) else target.index
+
+    def capabilities(self, name: str) -> Capabilities:
+        """Tell what index ``name`` can do beyond lexical search.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return capabilities(self._target(name))
+
+    def query(self, name: str, request: QueryRequest) -> QueryResults:
+        """Run a search on index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If the query goes beyond the Studio limits.
+            ValueError: If the mode or the sort field is not available.
+        """
+        return run_query(self._target(name), request)
 
     def schema(self, name: str) -> list[FieldInfo]:
         """Describe the fields of index ``name``.
