@@ -100,8 +100,9 @@ def enrichment(tmp_path: Path) -> SqliteEnrichmentStore:
     return store
 
 
-def _sync_backend(manager: SyncManager) -> LocalBackend:
-    return LocalBackend(SearchHub(), manager._datasets, sync=manager)
+def _sync_backend(manager: SyncManager, tmp_path: Path) -> LocalBackend:
+    # The datasets the sync_manager fixture saved in tmp_path / "ds".
+    return LocalBackend(SearchHub(), FileDatasetStore(tmp_path / "ds"), sync=manager)
 
 
 # -- backend ----------------------------------------------------------------------
@@ -136,16 +137,16 @@ def test_operations_unavailable_without_services(indexes_dir: Path) -> None:
     backend.close()
 
 
-def test_sync_unknown_dataset(sync_manager: SyncManager) -> None:
-    backend = _sync_backend(sync_manager)
+def test_sync_unknown_dataset(sync_manager: SyncManager, tmp_path: Path) -> None:
+    backend = _sync_backend(sync_manager, tmp_path)
     with pytest.raises(UnknownDatasetError):
         backend.sync("nope")
     with pytest.raises(UnknownDatasetError):
         backend.sync_history("nope")
 
 
-def test_sync_then_history_newest_first(sync_manager: SyncManager) -> None:
-    backend = _sync_backend(sync_manager)
+def test_sync_then_history_newest_first(sync_manager: SyncManager, tmp_path: Path) -> None:
+    backend = _sync_backend(sync_manager, tmp_path)
     assert backend.sync_history("items") == []
     first = backend.sync("items", "full")
     second = backend.sync("items", "full")
@@ -240,8 +241,8 @@ async def test_sync_section_without_datasets(tmp_path: Path, sync_manager: SyncM
     backend.close()
 
 
-async def test_sync_section_runs_a_sync(sync_manager: SyncManager) -> None:
-    backend = _sync_backend(sync_manager)
+async def test_sync_section_runs_a_sync(sync_manager: SyncManager, tmp_path: Path) -> None:
+    backend = _sync_backend(sync_manager, tmp_path)
     async with user_simulation(build_root(backend)) as user:
         await user.open("/operations")
         await user.should_see(marker="sync-none")
