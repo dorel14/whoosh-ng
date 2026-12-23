@@ -11,6 +11,8 @@ from whoosh_ng_studio.app import AuthMiddleware, build_root, run
 from whoosh_ng_studio.backend import (
     IndexSummary,
     LocalBackend,
+    Operations,
+    OperationUnavailableError,
     StudioBackend,
     UnknownDatasetError,
     UnknownIndexError,
@@ -20,6 +22,8 @@ __all__ = [
     "AuthMiddleware",
     "IndexSummary",
     "LocalBackend",
+    "OperationUnavailableError",
+    "Operations",
     "StudioBackend",
     "UnknownDatasetError",
     "UnknownIndexError",

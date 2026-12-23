@@ -76,6 +76,51 @@ lexicales : on compare alors tous les termes et au moins un terme.
 
 Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
+## Opérations
+
+La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
+services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
+été fourni ; sans aucun, la page le signale :
+
+- **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
+  lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
+  `Complète`). L'historique liste les dernières exécutions : début, fin, mode,
+  déclencheur, statut (en cours, réussie, partielle ou échec), lignes lues,
+  créées, mises à jour et supprimées, et erreurs. Les exemples d'erreurs de la
+  dernière exécution s'affichent sous le tableau.
+- **Enrichissement** (nécessite `enrichment=SqliteEnrichmentStore`) : chaque file
+  (identifiant d'index et nature) avec ses tâches en attente, en échec et au
+  total, sa progression, et si elle est en pause ou active. Mettez une file en
+  pause ou reprenez-la, ou actualisez la liste.
+- **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
+  sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
+  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
+  et vérifiez-en une de bout en bout.
+
+Studio ne restaure et ne supprime jamais rien : utilisez pour cela
+`SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
+sauvegarde et la vérification s'exécutent hors de la boucle d'événements de
+l'interface.
+
+Ce sont des opérations d'écriture. Comme pour l'ensemble de Studio, `auth` est
+obligatoire hors de localhost.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.datasets import FileDatasetStore
+from whoosh_modern.enrichment import SqliteEnrichmentStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+from whoosh_ng_studio import LocalBackend
+
+backend = LocalBackend(
+    hub,
+    FileDatasetStore("datasets"),
+    sync=SyncManager(store, index, FileJobStore("jobs"), FileCheckpointStore("checkpoints")),
+    enrichment=SqliteEnrichmentStore("enrichment.sqlite"),
+    backups="backups",
+)
+```
+
 ## Installation et lancement
 
 ```bash
@@ -112,10 +157,12 @@ run(
 | Nom | Comportement |
 |---|---|
 | `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
-| `LocalBackend(hub, datasets=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. |
+| `LocalBackend(hub, datasets=None, *, sync=None, enrichment=None, backups=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. Les services, passés en arguments nommés, activent les opérations : `sync` un `SyncManager`, `enrichment` un `SqliteEnrichmentStore`, `backups` le répertoire des sauvegardes (un sous-répertoire par index). |
 | `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
-| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (un `SearchExplanation`, ou `None`) et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (un `SearchExplanation`, ou `None`) et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. Opérations : `operations() -> Operations`, `sync_history(dataset, limit=20)` (plus récente d'abord), `sync(dataset, mode="incremental")` (renvoie un `SyncRun`), `enrichment_status()`, `set_enrichment_paused(index_id, kind, paused)`, `backups(name)` (plus ancienne d'abord), `backup(name)` et `verify_backup(name, backup_id)` (renvoient tous deux un `BackupManifest`). |
 | `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
+| `Operations` | Dataclass figée de booléens `sync`, `enrichment` et `backups` : vrai quand le service correspondant a été donné à `LocalBackend`. |
+| `OperationUnavailableError` (`RuntimeError`) | Levée par une méthode d'opération dont le service n'a pas été donné à `LocalBackend`. |
 | `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`, `ranks` (étape vers rang 0-based, hybride) et `docnum` (numéro de document, lexical)). |
 | `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | L'explication d'un résultat renvoyé par `run_query` : un `SearchExplanation`, ou `None` pour un résultat vectoriel. Lève `QueryTooCostlyError` au-delà des limites de Studio. |
 | `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |

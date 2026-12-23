@@ -23,6 +23,7 @@ from whoosh_ng_studio.pages import (
     datasets_page,
     home,
     index_page,
+    operations_page,
     query_page,
 )
 
@@ -93,6 +94,7 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
             ui.link("Requête", "/query").classes("body").mark("nav-query")
             ui.link("Comparer", "/compare").classes("body").mark("nav-compare")
             ui.link("Datasets", "/datasets").classes("body").mark("nav-datasets")
+            ui.link("Opérations", "/operations").classes("body").mark("nav-operations")
         ui.sub_pages(
             {
                 "/": lambda: home(backend),
@@ -100,6 +102,7 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
                 "/query": lambda: query_page(backend),
                 "/query/{name}": lambda name: query_page(backend, name),
                 "/compare": lambda: compare_page(backend),
+                "/operations": lambda: operations_page(backend),
                 "/compare/{name}": lambda name: compare_page(backend, name),
                 "/datasets": lambda: datasets_page(backend),
                 "/dataset/{name}": lambda name: dataset_page(backend, name),

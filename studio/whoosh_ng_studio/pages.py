@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
-from nicegui import ui
+from nicegui import run, ui
 
 from whoosh_modern.searching.parsing import QueryTooCostlyError
 from whoosh_ng_studio import theme
@@ -26,6 +26,7 @@ __all__ = [
     "datasets_page",
     "home",
     "index_page",
+    "operations_page",
     "query_page",
 ]
 
@@ -699,3 +700,233 @@ def compare_page(backend: StudioBackend, name: str | None = None) -> None:
         box.on("keydown.enter", run)
         theme.primary_button("Comparer", on_click=run).mark("run")
         results()
+
+
+_RUN_STATUS = {
+    "running": "En cours",
+    "succeeded": "Réussie",
+    "partial": "Partielle",
+    "failed": "Échec",
+}
+
+
+def _sync_section(backend: StudioBackend) -> None:
+    """Datasets: run a synchronization, read the history of the runs."""
+    ui.label("Synchronisation").classes("h3")
+    datasets = _load("Impossible de lire les datasets", backend.datasets)
+    if datasets is None:
+        return
+    if not datasets:
+        ui.label("Aucun dataset à synchroniser.").classes("body").mark("sync-empty")
+        return
+    names = [d.name for d in datasets]
+
+    @ui.refreshable
+    def history(name: str) -> None:
+        runs = _load("Impossible de lire l'historique", lambda: backend.sync_history(name))
+        if runs is None:
+            return
+        if not runs:
+            ui.label("Aucune synchronisation pour ce dataset.").classes("body").mark("sync-none")
+            return
+        columns = [
+            {"name": k, "label": label, "field": k, "align": "left"}
+            for k, label in (
+                ("started", "Début"),
+                ("finished", "Fin"),
+                ("mode", "Mode"),
+                ("trigger", "Déclencheur"),
+                ("status", "Statut"),
+                ("read", "Lus"),
+                ("created", "Créés"),
+                ("updated", "Mis à jour"),
+                ("deleted", "Supprimés"),
+                ("errors", "Erreurs"),
+            )
+        ]
+        rows = [
+            {
+                "id": r.run_id,
+                "started": r.started,
+                "finished": r.finished,
+                "mode": str(r.mode),
+                "trigger": str(r.trigger),
+                "status": _RUN_STATUS.get(str(r.status), str(r.status)),
+                **r.counters.to_dict(),
+            }
+            for r in runs
+        ]
+        ui.table(columns=columns, rows=rows, row_key="id").props("flat dense").classes(
+            "w-full"
+        ).mark("sync-history")
+        samples = [m for r in runs[:1] for m in r.error_samples]
+        for message in samples:
+            ui.label(message).classes("caption text-negative").mark("sync-error")
+
+    with ui.row().classes("items-end gap-4"):
+        picker = ui.select(
+            names, value=names[0], label="Dataset", on_change=lambda e: history.refresh(e.value)
+        ).mark("sync-dataset")
+        mode = ui.toggle(
+            {"incremental": "Incrémentale", "full": "Complète"}, value="incremental"
+        ).mark("sync-mode")
+
+        async def start() -> None:
+            button.disable()
+            try:
+                await run.io_bound(backend.sync, picker.value, mode.value)
+            except Exception as exc:
+                logger.warning("Search Studio: sync failed", exc_info=True)
+                ui.notify(f"Synchronisation impossible : {exc}", type="warning")
+            finally:
+                button.enable()
+            history.refresh(picker.value)
+
+        button = theme.primary_button("Synchroniser", on_click=start).mark("sync-run")
+    history(names[0])
+
+
+def _enrichment_section(backend: StudioBackend) -> None:
+    """Enrichment queues: progress, backlog, failures; pause and resume."""
+    ui.label("Enrichissement").classes("h3")
+
+    @ui.refreshable
+    def queues() -> None:
+        status = _load("Impossible de lire les files d'enrichissement", backend.enrichment_status)
+        if status is None:
+            return
+        if not status:
+            ui.label("Aucune file d'enrichissement.").classes("body").mark("enrichment-empty")
+            return
+        for queue in status:
+            with ui.row().classes("items-center gap-4").mark("enrichment-queue"):
+                ui.label(f"{queue.index_id} · {queue.kind}").classes("body")
+                ui.label(
+                    f"{theme.fr_count(queue.depth)} en attente · "
+                    f"{theme.fr_count(queue.failed)} en échec · "
+                    f"{theme.fr_count(queue.total)} au total"
+                ).classes("body-sm")
+                ui.linear_progress(value=queue.progress, show_value=False).classes("w-32")
+                ui.label("En pause" if queue.paused else "Active").classes("caption")
+
+                async def toggle(q: Any = queue) -> None:
+                    try:
+                        await run.io_bound(
+                            backend.set_enrichment_paused, q.index_id, q.kind, not q.paused
+                        )
+                    except Exception as exc:
+                        logger.warning("Search Studio: enrichment toggle failed", exc_info=True)
+                        ui.notify(f"Action impossible : {exc}", type="warning")
+                    queues.refresh()
+
+                theme.secondary_button(
+                    "Reprendre" if queue.paused else "Mettre en pause", on_click=toggle
+                ).mark("enrichment-toggle")
+            for error in queue.errors:
+                ui.label(error).classes("caption text-negative").mark("enrichment-error")
+
+    queues()
+    theme.secondary_button("Actualiser", on_click=queues.refresh).mark("enrichment-refresh")
+
+
+def _backup_section(backend: StudioBackend) -> None:
+    """Backups of one index: list, back up now, verify one."""
+    ui.label("Sauvegardes").classes("h3")
+    summaries = _load("Impossible de lire les index", backend.indexes)
+    if summaries is None:
+        return
+    names = [s.name for s in summaries]
+    if not names:
+        ui.label("Aucun index à sauvegarder.").classes("body").mark("backup-empty")
+        return
+
+    @ui.refreshable
+    def listing(name: str) -> None:
+        manifests = _load("Impossible de lire les sauvegardes", lambda: backend.backups(name))
+        if manifests is None:
+            return
+        if not manifests:
+            ui.label("Aucune sauvegarde pour cet index.").classes("body").mark("backup-none")
+            return
+        columns = [
+            {"name": "id", "label": "Sauvegarde", "field": "id", "align": "left"},
+            {"name": "created", "label": "Date", "field": "created", "align": "left"},
+            {"name": "generation", "label": "Génération", "field": "generation", "align": "right"},
+            {"name": "files", "label": "Fichiers", "field": "files", "align": "right"},
+            {"name": "signed", "label": "Signée", "field": "signed", "align": "left"},
+        ]
+        rows = [
+            {
+                "id": m.backup_id,
+                "created": m.created_at,
+                "generation": m.generation,
+                "files": len(m.files),
+                "signed": _yes(m.signed),
+            }
+            for m in reversed(manifests)
+        ]
+        ui.table(columns=columns, rows=rows, row_key="id").props("flat dense").classes(
+            "w-full"
+        ).mark("backup-list")
+        with ui.row().classes("items-end gap-4"):
+            choice = ui.select(
+                [m.backup_id for m in reversed(manifests)],
+                value=manifests[-1].backup_id,
+                label="Sauvegarde à vérifier",
+            ).mark("backup-choice")
+
+            async def check() -> None:
+                try:
+                    await run.io_bound(backend.verify_backup, name, choice.value)
+                except Exception as exc:
+                    logger.warning("Search Studio: backup check failed", exc_info=True)
+                    ui.notify(f"Sauvegarde invalide : {exc}", type="negative")
+                    return
+                ui.notify(f"Sauvegarde {choice.value} intacte.", type="positive")
+
+            theme.secondary_button("Vérifier", on_click=check).mark("backup-verify")
+
+    with ui.row().classes("items-end gap-4"):
+        picker = ui.select(
+            names, value=names[0], label="Index", on_change=lambda e: listing.refresh(e.value)
+        ).mark("backup-index")
+
+        async def save() -> None:
+            button.disable()
+            try:
+                manifest = await run.io_bound(backend.backup, picker.value)
+            except Exception as exc:
+                logger.warning("Search Studio: backup failed", exc_info=True)
+                ui.notify(f"Sauvegarde impossible : {exc}", type="warning")
+            else:
+                ui.notify(f"Sauvegarde {manifest.backup_id} créée.", type="positive")
+            finally:
+                button.enable()
+            listing.refresh(picker.value)
+
+        button = theme.primary_button("Sauvegarder maintenant", on_click=save).mark("backup-run")
+    listing(names[0])
+
+
+def operations_page(backend: StudioBackend) -> None:
+    """Operations: synchronization, enrichment queues and backups (no restore)."""
+    with ui.column().classes("w-full p-6 gap-6"):
+        ui.label("Opérations").classes("h2")
+        available = _load("Impossible de lire les opérations", backend.operations)
+        if available is None:
+            return
+        if not (available.sync or available.enrichment or available.backups):
+            ui.label(
+                "Aucune opération n'est activée : passez un SyncManager, un magasin "
+                "d'enrichissement ou un dossier de sauvegardes au backend."
+            ).classes("body").mark("operations-off")
+            return
+        sections = (
+            (available.sync, _sync_section, "sync"),
+            (available.enrichment, _enrichment_section, "enrichment"),
+            (available.backups, _backup_section, "backups"),
+        )
+        for enabled, section, marker in sections:
+            if enabled:
+                with ui.card().classes("w-full gap-3").mark(marker):
+                    section(backend)
