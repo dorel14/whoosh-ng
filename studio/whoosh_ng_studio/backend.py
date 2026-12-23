@@ -4,6 +4,10 @@ The pages talk to a :class:`StudioBackend`, never to the engine directly, so
 an HTTP client to ``whoosh_fastapi`` can replace :class:`LocalBackend` later
 without touching them. :class:`LocalBackend` runs in the Studio process and
 uses only the public whoosh-ng API (:class:`~whoosh_modern.searching.hub.SearchHub`).
+
+Operations (sync, enrichment queues, backups) are off unless the services are
+handed to :class:`LocalBackend`; Studio starts them but never restores or
+deletes anything.
 """
 
 from __future__ import annotations
@@ -14,6 +18,13 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from whoosh.index import Index, exists_in, open_dir
+from whoosh_modern.backup import (
+    BackupManifest,
+    LocalDestination,
+    backup_index,
+    list_backups,
+    verify_backup,
+)
 from whoosh_modern.datasets import (
     Dataset,
     DatasetError,
@@ -21,6 +32,7 @@ from whoosh_modern.datasets import (
     DatasetStore,
     FileDatasetStore,
 )
+from whoosh_modern.enrichment import QueueStatus, SqliteEnrichmentStore
 from whoosh_modern.introspection import (
     DocumentPage,
     FieldInfo,
@@ -31,6 +43,7 @@ from whoosh_modern.introspection import (
 )
 from whoosh_modern.searching.explanation import SearchExplanation
 from whoosh_modern.searching.hub import SearchHub
+from whoosh_modern.sync import SyncManager, SyncRun
 from whoosh_ng_studio.query import (
     Capabilities,
     QueryHit,
@@ -44,6 +57,8 @@ from whoosh_ng_studio.query import (
 __all__ = [
     "IndexSummary",
     "LocalBackend",
+    "OperationUnavailableError",
+    "Operations",
     "StudioBackend",
     "UnknownDatasetError",
     "UnknownIndexError",
@@ -52,6 +67,10 @@ __all__ = [
 
 class UnknownIndexError(KeyError):
     """No index has the requested name."""
+
+
+class OperationUnavailableError(RuntimeError):
+    """The operation needs a service the backend was not given."""
 
 
 class UnknownDatasetError(KeyError):
@@ -116,9 +135,56 @@ class StudioBackend(Protocol):
         """Return the problems :meth:`Dataset.validate` finds in dataset ``name``."""
         ...
 
+    def operations(self) -> Operations:
+        """Tell which operations are available."""
+        ...
+
+    def sync_history(self, dataset: str, limit: int = 20) -> list[SyncRun]:
+        """Return the latest sync runs of ``dataset``, newest first."""
+        ...
+
+    def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
+        """Synchronize ``dataset`` once and return the run."""
+        ...
+
+    def enrichment_status(self) -> list[QueueStatus]:
+        """Return the state of every enrichment queue."""
+        ...
+
+    def set_enrichment_paused(self, index_id: str, kind: str, paused: bool) -> None:
+        """Pause or resume one enrichment queue."""
+        ...
+
+    def backups(self, name: str) -> list[BackupManifest]:
+        """Return the backups of index ``name``, oldest first."""
+        ...
+
+    def backup(self, name: str) -> BackupManifest:
+        """Back up index ``name`` and return the manifest."""
+        ...
+
+    def verify_backup(self, name: str, backup_id: str) -> BackupManifest:
+        """Check backup ``backup_id`` of index ``name`` without restoring it."""
+        ...
+
     def close(self) -> None:
         """Release the resources held by the backend."""
         ...
+
+
+@dataclass(frozen=True)
+class Operations:
+    """Operations a backend can run.
+
+    Attributes:
+        sync: Dataset synchronization (a ``SyncManager`` is set).
+        enrichment: Enrichment queue status and pause/resume.
+        backups: Index backups (a backup directory is set).
+    """
+
+    sync: bool = False
+    enrichment: bool = False
+    backups: bool = False
 
 
 class LocalBackend:
@@ -127,11 +193,26 @@ class LocalBackend:
     Args:
         hub: The hub holding the indexes (``Index`` or ``SearchApplication``).
         datasets: Store of the dataset definitions, if any.
+        sync: Synchronizes the datasets; turns on the sync operations.
+        enrichment: Enrichment outbox; turns on the queue status and pause/resume.
+        backups: Directory of the backups, one subdirectory per index; turns
+            on the backup operations.
     """
 
-    def __init__(self, hub: SearchHub, datasets: DatasetStore | None = None) -> None:
+    def __init__(
+        self,
+        hub: SearchHub,
+        datasets: DatasetStore | None = None,
+        *,
+        sync: SyncManager | None = None,
+        enrichment: SqliteEnrichmentStore | None = None,
+        backups: str | Path | None = None,
+    ) -> None:
         self.hub = hub
         self.dataset_store = datasets
+        self.sync_manager = sync
+        self.enrichment_store = enrichment
+        self.backup_root = Path(backups) if backups is not None else None
 
     @classmethod
     def from_paths(
@@ -262,6 +343,103 @@ class LocalBackend:
             UnknownDatasetError: If no dataset has that name.
         """
         return self.dataset(name).validate()
+
+    def operations(self) -> Operations:
+        """Tell which operations were given to this backend."""
+        return Operations(
+            sync=self.sync_manager is not None,
+            enrichment=self.enrichment_store is not None,
+            backups=self.backup_root is not None,
+        )
+
+    def _sync(self) -> SyncManager:
+        if self.sync_manager is None:
+            raise OperationUnavailableError("no SyncManager was given to the backend")
+        return self.sync_manager
+
+    def sync_history(self, dataset: str, limit: int = 20) -> list[SyncRun]:
+        """Return the latest sync runs of ``dataset``, newest first.
+
+        Raises:
+            OperationUnavailableError: Without a ``SyncManager``.
+            UnknownDatasetError: If no dataset has that name.
+        """
+        manager = self._sync()
+        return manager.history(self.dataset(dataset).name, limit)
+
+    def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
+        """Synchronize ``dataset`` once (``incremental`` or ``full``).
+
+        A source or index failure is recorded in the run, not raised.
+
+        Raises:
+            OperationUnavailableError: Without a ``SyncManager``.
+            UnknownDatasetError: If no dataset has that name.
+            SyncError: If the dataset is already being synchronized.
+        """
+        manager = self._sync()
+        return manager.run(self.dataset(dataset).name, mode)
+
+    def _enrichment(self) -> SqliteEnrichmentStore:
+        if self.enrichment_store is None:
+            raise OperationUnavailableError("no enrichment store was given to the backend")
+        return self.enrichment_store
+
+    def enrichment_status(self) -> list[QueueStatus]:
+        """Return the state of every enrichment queue.
+
+        Raises:
+            OperationUnavailableError: Without an enrichment store.
+        """
+        return self._enrichment().status()
+
+    def set_enrichment_paused(self, index_id: str, kind: str, paused: bool) -> None:
+        """Pause or resume the enrichment queue ``index_id`` / ``kind``.
+
+        Raises:
+            OperationUnavailableError: Without an enrichment store.
+        """
+        store = self._enrichment()
+        (store.pause if paused else store.resume)(index_id, kind)
+
+    def _destination(self, name: str) -> LocalDestination:
+        if self.backup_root is None:
+            raise OperationUnavailableError("no backup directory was given to the backend")
+        self._target(name)  # unknown names stop here, before any path is built
+        return LocalDestination(self.backup_root / name)
+
+    def backups(self, name: str) -> list[BackupManifest]:
+        """Return the backups of index ``name``, oldest first.
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+        """
+        return list_backups(self._destination(name))
+
+    def backup(self, name: str) -> BackupManifest:
+        """Back up index ``name`` (with its application state for a ``SearchApplication``).
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+            BackupError: On any backup failure.
+        """
+        destination = self._destination(name)
+        target = self._target(name)
+        if isinstance(target, Index):
+            return backup_index(target, destination)
+        return target.backup(destination)
+
+    def verify_backup(self, name: str, backup_id: str) -> BackupManifest:
+        """Check backup ``backup_id`` of index ``name`` end to end, without restoring it.
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+            BackupError: If the backup is missing or damaged.
+        """
+        return verify_backup(self._destination(name), backup_id)
 
     def close(self) -> None:
         """Close the searchers kept by the hub."""
