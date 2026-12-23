@@ -74,4 +74,4 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-ng/security/advisories/new>. Do not open a public issue. See also `SECURITY.md` in the repository root.
+Use GitHub private vulnerability reporting: [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). Do not open a public issue. See also `SECURITY.md` in the repository root.

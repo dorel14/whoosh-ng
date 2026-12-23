@@ -1076,7 +1076,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 - **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
 
-- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+- **cache**: Stream Redis clear/stats, type the client, pin redis&lt;9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
 
 - **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
 
@@ -1403,7 +1403,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
 - process memory fallbacks; share copy_token
 - build registry backends outside the lock; document shared values
-- stream Redis clear/stats, type the client, pin redis<9
+- stream Redis clear/stats, type the client, pin redis&lt;9
 - DFree, PositionBoostWeighting and Index.asearch
 - asearch opens, searches and registers cleanup in one worker call
 - CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
@@ -1522,7 +1522,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
   ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
 
-- **deps**: Pin opentelemetry-api<1.46 in api extra
+- **deps**: Pin opentelemetry-api&lt;1.46 in api extra
   ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
 
 - **embedding**: Flush partial batch on commit and defer indexing until embedded
@@ -1626,10 +1626,10 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- **deps**: Exiger libembedding-ng>=1.17.3,<2
+- **deps**: Exiger libembedding-ng>=1.17.3,&lt;2
   ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
 
-- **deps**: Require libembedding-ng >=2.0,<3
+- **deps**: Require libembedding-ng >=2.0,&lt;3
   ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
 
 ### Documentation
@@ -1873,7 +1873,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - reader relit le TOC si un commit concurrent a supprimé un segment
 - AsyncWriter ne perd plus les écritures pendant le commit
 - float numtype for mixed int/float samples
-- pin opentelemetry-api<1.46 in api extra
+- pin opentelemetry-api&lt;1.46 in api extra
 - drop colliding document cache in BatchAnalyzer
 - keep deferred documents' operation and flush on exit
 - use restricted unpickler in StructFile.read_pickle
@@ -2001,11 +2001,11 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- exiger libembedding-ng>=1.17.3,<2
+- exiger libembedding-ng>=1.17.3,&lt;2
 - déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
 - couverture réelle et gate fail_under=57
 - CHANGELOG.md généré uniquement par semantic-release
-- require libembedding-ng >=2.0,<3
+- require libembedding-ng >=2.0,&lt;3
 
 ### Tests
 
