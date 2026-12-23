@@ -17,7 +17,14 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
-from whoosh_ng_studio.pages import dataset_page, datasets_page, home, index_page, query_page
+from whoosh_ng_studio.pages import (
+    compare_page,
+    dataset_page,
+    datasets_page,
+    home,
+    index_page,
+    query_page,
+)
 
 __all__ = ["AuthMiddleware", "build_root", "is_loopback", "run"]
 
@@ -84,6 +91,7 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
             ui.space()
             ui.link("Index", "/").classes("body").mark("nav-indexes")
             ui.link("Requête", "/query").classes("body").mark("nav-query")
+            ui.link("Comparer", "/compare").classes("body").mark("nav-compare")
             ui.link("Datasets", "/datasets").classes("body").mark("nav-datasets")
         ui.sub_pages(
             {
@@ -91,6 +99,8 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
                 "/index/{name}": lambda name: index_page(backend, name),
                 "/query": lambda: query_page(backend),
                 "/query/{name}": lambda name: query_page(backend, name),
+                "/compare": lambda: compare_page(backend),
+                "/compare/{name}": lambda name: compare_page(backend, name),
                 "/datasets": lambda: datasets_page(backend),
                 "/dataset/{name}": lambda name: dataset_page(backend, name),
             }

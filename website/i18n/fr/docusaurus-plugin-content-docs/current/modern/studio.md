@@ -37,10 +37,12 @@ propose un lien « Interroger cet index ». Trois modes sont proposés :
   index simple, ces modes sont désactivés.
 
 Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
-moteur (fusionné, lexical, vectoriel) et les champs stockés, avec les boutons
-précédent et suivant. Pour la recherche lexicale, le total et la requête
-analysée sont affichés. En mode hybride, un score lexical ou vectoriel de 0 peut
-aussi signifier que ce canal n'a pas trouvé le document. Les requêtes saisies
+moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
+avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
+analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
+trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
+sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
+cellule vide, et non 0. Les requêtes saisies
 sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
 de clauses et imbrication bornés) et par 100 résultats par page ; une requête
 trop coûteuse affiche un message au lieu de s'exécuter.
@@ -49,6 +51,30 @@ Les pages sources et évaluation sont prévues. Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
+
+## Détail du résultat et comparaison
+
+Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
+pour ouvrir sa fiche :
+
+- un tableau des étapes : score, rang dans cette étape (à partir de 1), et
+  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
+  document en mode hybride ;
+- l'explication du moteur (`SearchExplanation` : requête analysée, termes,
+  arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
+  reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
+  résultat vectoriel n'a pas d'explication, seulement la similarité donnée par
+  le fournisseur.
+
+La page **Comparer** (`/compare`, ou `/compare/<nom>`) lance une seule requête
+avec deux stratégies, A et B, chacune avec son mode, tous les termes ou au moins
+un terme, sa fusion (RRF ou pondérée, avec `alpha`) et son reranking. Les deux
+classements apparaissent côte à côte. La colonne **Rang en face** donne le rang
+de chaque document dans l'autre classement, ou `absent` si celui-ci ne le
+renvoie pas. Sans fournisseurs vectoriels ni embedder, les deux stratégies sont
+lexicales : on compare alors tous les termes et au moins un terme.
+
+Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
 ## Installation et lancement
 
@@ -88,9 +114,10 @@ run(
 | `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
 | `LocalBackend(hub, datasets=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. |
 | `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
-| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)` et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (un `SearchExplanation`, ou `None`) et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. |
 | `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
-| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`). |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`, `ranks` (étape vers rang 0-based, hybride) et `docnum` (numéro de document, lexical)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | L'explication d'un résultat renvoyé par `run_query` : un `SearchExplanation`, ou `None` pour un résultat vectoriel. Lève `QueryTooCostlyError` au-delà des limites de Studio. |
 | `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
 | `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |
 

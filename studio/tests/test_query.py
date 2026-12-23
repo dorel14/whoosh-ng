@@ -12,7 +12,7 @@ pytest.importorskip("numpy")
 
 from nicegui.testing import user_simulation
 
-from whoosh.fields import ID, NUMERIC, TEXT, Schema
+from whoosh.fields import ID, KEYWORD, NUMERIC, TEXT, Schema
 from whoosh.index import create_in
 from whoosh_modern import SearchApplication
 from whoosh_modern.searching.hub import SearchHub
@@ -271,13 +271,15 @@ def test_vector_mode_pages(semantic_backend: LocalBackend) -> None:
 
 
 @pytest.mark.parametrize("method", ["rrf", "weighted"])
-def test_hybrid_mode_gives_the_three_scores(semantic_backend: LocalBackend, method: str) -> None:
+def test_hybrid_mode_gives_the_stage_scores(semantic_backend: LocalBackend, method: str) -> None:
     request = QueryRequest("search", mode="hybrid", method=method, limit=4)  # type: ignore[arg-type]
     results = semantic_backend.query("sem", request)
     assert results.total is None
     assert results.hits
     assert [h.rank for h in results.hits] == list(range(len(results.hits)))
-    assert all(set(h.scores) == {"fusion", "lexical", "vector"} for h in results.hits)
+    assert all("fusion" in h.scores for h in results.hits)
+    assert all(set(h.scores) <= {"fusion", "lexical", "vector"} for h in results.hits)
+    assert all(set(h.ranks) == set(h.scores) for h in results.hits)
     assert {h.doc_id for h in results.hits} <= {"doc1", "doc2", "doc3", "doc4"}
 
 
@@ -419,3 +421,13 @@ async def test_query_page_runs_a_vector_search(semantic_backend: LocalBackend) -
         assert [r["doc_id"] for r in rows] == ["doc1", "doc3", "doc4", "doc2"]
         assert rows[0]["vector"] == "1,0000"
         assert "lexical" not in rows[0]
+
+
+def test_default_fields_include_keyword_fields(tmp_path: Path) -> None:
+    ix = create_in(tmp_path, Schema(id=ID(stored=True), auteur=KEYWORD(stored=True), titre=TEXT))
+    with ix.writer() as writer:
+        writer.add_document(id="0", auteur="Stendhal", titre="Le Rouge et le Noir")
+    backend = LocalBackend.from_paths([tmp_path])
+    results = backend.query(tmp_path.name, QueryRequest("Stendhal"))
+    assert [h.doc_id for h in results.hits] == ["0"]
+    assert "auteur:Stendhal" in results.parsed
