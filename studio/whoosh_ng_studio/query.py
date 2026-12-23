@@ -150,8 +150,12 @@ def capabilities(target: Any) -> Capabilities:
 def _sort(index: Index, request: QueryRequest) -> dict[str, Any]:
     if request.sort_field is None:
         return {}
+    from whoosh_modern.fields.vector import VECTOR
+    from whoosh_modern.sparse.field import SPARSE
+
     try:
-        sortable = index.schema[request.sort_field].column_type is not None
+        ftype = index.schema[request.sort_field]
+        sortable = ftype.column_type is not None and not isinstance(ftype, (VECTOR, SPARSE))
     except KeyError:
         sortable = False
     if not sortable:
@@ -164,7 +168,7 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
     for rank, hit in enumerate(results):
         if rank < offset:
             continue
-        fields = dict(hit)
+        fields = hit.fields()
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
         hits.append(QueryHit(rank, str(fields.get("id", hit.docnum)), scores, fields))
     return hits

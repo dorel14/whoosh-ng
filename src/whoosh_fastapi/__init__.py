@@ -386,11 +386,15 @@ try:
         if not sort:
             return None
         from whoosh.sorting import FieldFacet
+        from whoosh_modern.fields.vector import VECTOR
+        from whoosh_modern.sparse.field import SPARSE
 
         facets = []
         for key in sort:
             try:
-                sortable = index.schema[key.field].column_type is not None
+                ftype = index.schema[key.field]
+                # vector/sparse columns have a column_type but no sort key
+                sortable = ftype.column_type is not None and not isinstance(ftype, (VECTOR, SPARSE))
             except KeyError:
                 sortable = False
             if not sortable:
@@ -825,6 +829,7 @@ try:
                 """Validate and run a hybrid search request."""
                 _check_query(request.q)
                 _check_limit(request.limit, max_limit)
+                _check_offset(request.offset)
                 if application.vector_provider is None:
                     return _error(
                         400,
