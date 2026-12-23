@@ -593,6 +593,8 @@ class HybridSearcher:
             for rank, hit in enumerate(self._vector_provider.search(query_vector, k=vector_k)):
                 vector[hit.doc_id] = (hit.score, rank)
 
+        vector = self._restrict(vector, by_docnum, kwargs)
+
         sparse: dict[Any, tuple[float, int]] = {}
         sparse_ran = options.sparse_vector is not None
         if sparse_ran:
@@ -636,6 +638,43 @@ class HybridSearcher:
                 options.rerank_min_score,
             )
         return trace
+
+    def _restrict(
+        self, hits: dict[Any, tuple[float, int]], by_docnum: bool, kwargs: dict[str, Any]
+    ) -> dict[Any, tuple[float, int]]:
+        """Drop the vector hits the search's ``filter`` or ``mask`` excludes.
+
+        The lexical leg applies them in ``Searcher.search``; the vector index
+        does not know them, so its hits are filtered afterwards (the vector
+        leg may then return fewer than ``vector_k`` hits). Ranks are
+        renumbered over the kept hits.
+        """
+        allowed = self._docnums(kwargs.get("filter"))
+        excluded = self._docnums(kwargs.get("mask"))
+        if allowed is None and excluded is None:
+            return hits
+
+        def keep(docnum: int | None) -> bool:
+            if docnum is None:
+                return False
+            if allowed is not None and docnum not in allowed:
+                return False
+            return excluded is None or docnum not in excluded
+
+        if by_docnum:
+            kept = [key for key in hits if keep(key)]
+        else:
+            kept = [key for key in hits if keep(self._id_to_docnum.get(key))]
+        kept.sort(key=lambda key: hits[key][1])
+        return {key: (hits[key][0], rank) for rank, key in enumerate(kept)}
+
+    def _docnums(self, restriction: Any) -> set[int] | None:
+        """Docnums of a ``filter``/``mask`` value: a query or a docnum set."""
+        if restriction is None:
+            return None
+        if isinstance(restriction, set | frozenset):
+            return set(restriction)
+        return set(self._searcher.docs_for_query(restriction))
 
     def _sparse_scores(
         self, options: _Options, by_docnum: bool, kwargs: dict[str, Any]

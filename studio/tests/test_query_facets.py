@@ -205,10 +205,6 @@ def application(tmp_path: Path) -> Iterator[SearchApplication]:
     app.close()
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="hybrid filter restricts the lexical leg only: the vector leg returns unfiltered hits",
-)
 def test_hybrid_applies_the_filter_and_counts_facets(application: SearchApplication) -> None:
     request = QueryRequest("python", mode="hybrid", limit=10, filters=(("color", "red"),))
     results = run_query(application, request)
