@@ -99,3 +99,51 @@ async def test_home_card_links_to_the_index_page(indexes_dir: Path) -> None:
         links = [el for el in user.find(ui.link).elements if el.props.get("href") == "/index/books"]
         assert len(links) == 1
     backend.close()
+
+
+async def test_datasets_page_lists_datasets_with_their_state(
+    indexes_dir: Path, datasets_dir: Path
+) -> None:
+    backend = LocalBackend.from_paths([indexes_dir], datasets_dir)
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/datasets")
+        with user.scope(marker="dataset-books"):
+            await user.should_see("Valide")
+            await user.should_see("csv")
+        with user.scope(marker="dataset-broken"):
+            await user.should_see("1 problème(s)")
+    backend.close()
+
+
+async def test_dataset_page_shows_source_issues_and_mapping(
+    indexes_dir: Path, datasets_dir: Path
+) -> None:
+    backend = LocalBackend.from_paths([indexes_dir], datasets_dir)
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/dataset/books")
+        await user.should_see(marker="no-issues")
+        await user.should_see("Connecteur : csv")
+        mapping = user.find(marker="mapping").elements.pop()
+        assert [(r["source"], r["role"]) for r in mapping.rows] == [("id", "id"), ("title", "text")]
+        await user.open("/dataset/broken")
+        await user.should_see("id_not_in_mapping : id field 'id' is not mapped")
+    backend.close()
+
+
+async def test_unknown_dataset_and_empty_store(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/datasets")
+        await user.should_see(marker="empty")
+        await user.open("/dataset/nope")
+        await user.should_see(marker="not-found")
+    backend.close()
+
+
+async def test_header_links_to_both_sections(indexes_dir: Path) -> None:
+    backend = LocalBackend.from_paths([indexes_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="nav-indexes")
+        await user.should_see(marker="nav-datasets")
+    backend.close()

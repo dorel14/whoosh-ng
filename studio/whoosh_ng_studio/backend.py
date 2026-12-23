@@ -14,6 +14,13 @@ from pathlib import Path
 from typing import Protocol
 
 from whoosh.index import Index, exists_in, open_dir
+from whoosh_modern.datasets import (
+    Dataset,
+    DatasetError,
+    DatasetIssue,
+    DatasetStore,
+    FileDatasetStore,
+)
 from whoosh_modern.introspection import (
     DocumentPage,
     FieldInfo,
@@ -24,11 +31,21 @@ from whoosh_modern.introspection import (
 )
 from whoosh_modern.searching.hub import SearchHub
 
-__all__ = ["IndexSummary", "LocalBackend", "StudioBackend", "UnknownIndexError"]
+__all__ = [
+    "IndexSummary",
+    "LocalBackend",
+    "StudioBackend",
+    "UnknownDatasetError",
+    "UnknownIndexError",
+]
 
 
 class UnknownIndexError(KeyError):
     """No index has the requested name."""
+
+
+class UnknownDatasetError(KeyError):
+    """No dataset has the requested name."""
 
 
 @dataclass(frozen=True)
@@ -65,6 +82,18 @@ class StudioBackend(Protocol):
         """Return a page of the stored documents of index ``name``."""
         ...
 
+    def datasets(self) -> list[Dataset]:
+        """Return every dataset definition, sorted by name (empty without a store)."""
+        ...
+
+    def dataset(self, name: str) -> Dataset:
+        """Return dataset ``name``."""
+        ...
+
+    def dataset_issues(self, name: str) -> list[DatasetIssue]:
+        """Return the problems :meth:`Dataset.validate` finds in dataset ``name``."""
+        ...
+
     def close(self) -> None:
         """Release the resources held by the backend."""
         ...
@@ -75,13 +104,17 @@ class LocalBackend:
 
     Args:
         hub: The hub holding the indexes (``Index`` or ``SearchApplication``).
+        datasets: Store of the dataset definitions, if any.
     """
 
-    def __init__(self, hub: SearchHub) -> None:
+    def __init__(self, hub: SearchHub, datasets: DatasetStore | None = None) -> None:
         self.hub = hub
+        self.dataset_store = datasets
 
     @classmethod
-    def from_paths(cls, paths: Iterable[str | Path]) -> LocalBackend:
+    def from_paths(
+        cls, paths: Iterable[str | Path], datasets: str | Path | None = None
+    ) -> LocalBackend:
         """Open the indexes found at ``paths``.
 
         A path holding an index is registered under its directory name; any
@@ -90,6 +123,7 @@ class LocalBackend:
 
         Args:
             paths: Index directories or parents of index directories.
+            datasets: Directory of a :class:`FileDatasetStore`, if any.
 
         Returns:
             A backend over the indexes found.
@@ -104,7 +138,7 @@ class LocalBackend:
                 hub.register(path.resolve().name, open_dir(path))
             else:
                 hub.auto_discover(path)
-        return cls(hub)
+        return cls(hub, FileDatasetStore(datasets) if datasets is not None else None)
 
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index of the hub.
@@ -148,6 +182,34 @@ class LocalBackend:
             UnknownIndexError: If no index has that name.
         """
         return browse(self._index(name), offset=offset, limit=limit)
+
+    def datasets(self) -> list[Dataset]:
+        """Return every dataset definition, sorted by name (empty without a store)."""
+        if self.dataset_store is None:
+            return []
+        return sorted(self.dataset_store.list(), key=lambda d: d.name)
+
+    def dataset(self, name: str) -> Dataset:
+        """Return dataset ``name``.
+
+        Raises:
+            UnknownDatasetError: If no dataset has that name.
+        """
+        try:
+            found = self.dataset_store.get(name) if self.dataset_store is not None else None
+        except DatasetError:  # not a valid dataset name, e.g. typed in the URL
+            found = None
+        if found is None:
+            raise UnknownDatasetError(name)
+        return found
+
+    def dataset_issues(self, name: str) -> list[DatasetIssue]:
+        """Return the problems found in dataset ``name``.
+
+        Raises:
+            UnknownDatasetError: If no dataset has that name.
+        """
+        return self.dataset(name).validate()
 
     def close(self) -> None:
         """Close the searchers kept by the hub."""

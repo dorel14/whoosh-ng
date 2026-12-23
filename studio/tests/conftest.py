@@ -27,3 +27,36 @@ def indexes_dir(tmp_path: Path) -> Path:
     make_index(tmp_path / "books", 3)
     make_index(tmp_path / "news", 1200)
     return tmp_path
+
+
+@pytest.fixture
+def datasets_dir(tmp_path: Path) -> Path:
+    """A FileDatasetStore with ``books`` (valid) and ``broken`` (no id mapping)."""
+    from whoosh_modern.datasets import (
+        Dataset,
+        FieldMapping,
+        FileDatasetStore,
+        MappingSpec,
+        SourceRef,
+    )
+
+    store = FileDatasetStore(tmp_path / "datasets")
+    store.save(
+        Dataset(
+            name="books",
+            source_ref=SourceRef("csv", {"path": "books.csv", "password": "env:BOOKS_PW"}),
+            id_field="id",
+            mapping=MappingSpec(
+                fields=(FieldMapping(source="id", role="id"), FieldMapping(source="title"))
+            ),
+        )
+    )
+    store.save(
+        Dataset(
+            name="broken",
+            source_ref=SourceRef("csv"),
+            id_field="id",
+            mapping=MappingSpec(fields=(FieldMapping(source="title"),)),
+        )
+    )
+    return tmp_path / "datasets"
