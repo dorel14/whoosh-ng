@@ -528,7 +528,9 @@ manager.history("books")                    # dernières exécutions, la plus r�
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis
   le checkpoint enregistré, via `iter_changes(since)` de la source (par exemple `sql_table` avec un
   `incremental_field`) ou `iter_change_events(since)` ; une source sans l'un ni l'autre est
-  refusée avec une erreur claire, utilisez `full`.
+  refusée avec une erreur claire, utilisez `full`. De même pour une source dont
+  l'`incremental_field` est vide (un dataset CSV ou `sql_table` sans ce champ) : l'exécution est
+  enregistrée en `failed` au lieu d'un succès vide.
 - **Une absence n'est pas une suppression.** Les documents absents de la source ne sont jamais
   supprimés. Seuls les événements de suppression explicites (un `Change` source de type `delete`,
   par exemple une ligne supprimée logiquement) suppriment.

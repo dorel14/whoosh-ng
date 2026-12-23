@@ -503,7 +503,8 @@ manager.history("books")                    # latest runs, newest first
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
   saved checkpoint, through the source's `iter_changes(since)` (for example `sql_table` with an
   `incremental_field`) or `iter_change_events(since)`; a source with neither is refused with a
-  clear error, use `full`.
+  clear error, use `full`. So is a source that has an empty `incremental_field` (a CSV or
+  `sql_table` dataset without one): the run is recorded as `failed` instead of an empty success.
 - **An absence is not a deletion.** Documents missing from the source are never removed. Only
   explicit delete events (a source `Change` of kind `delete`, such as a soft-deleted row) delete.
 - **Idempotence and delivery.** Writes go through `BatchIndexWriter.apply_changes`, so replaying
