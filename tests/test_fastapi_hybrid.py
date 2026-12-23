@@ -312,3 +312,15 @@ def test_hybrid_search_explained_matches_explain(application: SearchApplication)
     for result, explanation in pairs:
         assert explanation.rank == result.rank
         assert explanation.score == pytest.approx(result.score)
+
+
+def test_hits_carry_the_channels_that_scored_them(application: SearchApplication) -> None:
+    client = TestClient(create_app(application.index, application=application))
+    hits = client.post("/api/v1/hybrid-search", json={"q": "python", "limit": 4}).json()["hits"]
+    by_id = {hit["id"]: hit for hit in hits}
+    assert set(by_id["doc1"]["channels"]) == {"lexical", "vector", "fusion"}
+    assert "lexical" not in by_id["doc2"]["channels"]
+    assert by_id["doc1"]["channels"]["fusion"] == {
+        "score": by_id["doc1"]["score"],
+        "rank": by_id["doc1"]["rank"],
+    }
