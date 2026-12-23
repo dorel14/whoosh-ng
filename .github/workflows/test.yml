@@ -74,17 +74,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners are scarce during the day: pull requests skip macOS.
-        # Pushes to dev/master still run it (the release waits for it), and
-        # macos-nightly.yml tests dev every evening.
-        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest", "windows-latest"]' || '["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # macOS is not in this workflow: GitHub's macOS runners are often
+        # unavailable, and a job that never gets a runner blocked the release
+        # (semantic-release waits for this workflow). macos-nightly.yml tests
+        # dev on macOS every evening instead.
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.11", "3.12", "3.13", "3.14"]
-        # On macOS, test only the oldest and newest Python.
-        exclude:
-          - os: macos-latest
-            python-version: "3.12"
-          - os: macos-latest
-            python-version: "3.13"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -97,7 +92,7 @@ jobs:
           cache-suffix: ${{ matrix.python-version }}
           python-version: ${{ matrix.python-version }}
       - name: Install deps
-        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics
+        run: uv sync --frozen --extra dev --extra vector --extra models --extra api --extra embeddings --extra metrics --extra enrichment-flow
       - name: Run pytest
         run: uv run pytest tests
 

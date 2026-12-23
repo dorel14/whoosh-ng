@@ -274,7 +274,7 @@ class adatetime:
             ms = 999999
         return datetime(y, m, d, h, mn, s, ms, tzinfo=UTC)
 
-    def disambiguated(self, basedate):
+    def disambiguated(self, basedate=None):
         """Returns either a ``datetime`` or unambiguous ``timespan`` version
         of this object.
 
@@ -325,7 +325,7 @@ class timespan:
     def __repr__(self):
         return f"{self.__class__.__name__}({self.start!r}, {self.end!r})"
 
-    def disambiguated(self, basedate, debug=0):
+    def disambiguated(self, basedate=None, debug=0):
         """Returns an unambiguous version of this object.
 
         >>> start = adatetime(year=2009, month=2)
@@ -336,6 +336,9 @@ class timespan:
         >>> td.disambiguated(datetime.now())
         timespan(datetime(2009, 2, 28, 0, 0, 0, 0), datetime(2009, 10, 31, 23, 59 ,59, 999999)
         """
+
+        if basedate is None:
+            basedate = datetime.now(tz=UTC)
 
         # - If year is in start but not end, use basedate.year for end
         # -- If year is in start but not end, but startdate is > basedate,

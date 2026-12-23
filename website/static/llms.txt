@@ -116,6 +116,7 @@
 - [Vector](https://dorel14.github.io/whoosh-ng/en/modern/vector/)
 - [Security](https://dorel14.github.io/whoosh-ng/en/security/)
 - [Stability](https://dorel14.github.io/whoosh-ng/en/stability/)
+- [Upstream Fixes](https://dorel14.github.io/whoosh-ng/en/upstream-fixes/)
 
 ## Documentation Française
 
@@ -231,5 +232,6 @@
 - [Vector](https://dorel14.github.io/whoosh-ng/fr/modern/vector/)
 - [Security](https://dorel14.github.io/whoosh-ng/fr/security/)
 - [Stability](https://dorel14.github.io/whoosh-ng/fr/stability/)
+- [Upstream Fixes](https://dorel14.github.io/whoosh-ng/fr/upstream-fixes/)
 
 ## Code Examples & Recipes

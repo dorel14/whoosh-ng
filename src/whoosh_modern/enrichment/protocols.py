@@ -49,16 +49,30 @@ class EnrichmentStore(Protocol):
         ...
 
     def claim(
-        self, owner: str, limit: int = 1, lease_seconds: float = 60.0
+        self,
+        owner: str,
+        limit: int = 1,
+        lease_seconds: float = 60.0,
+        *,
+        max_attempts: int | None = None,
+        kind: str | None = None,
     ) -> list[EnrichmentTask]:
-        """Lease up to ``limit`` ready jobs (expired leases are reclaimed first)."""
+        """Lease up to ``limit`` ready jobs, of ``kind`` if given (expired leases first)."""
         ...
 
     def complete(self, job_id: int, owner: str) -> bool:
         """Mark a leased job done; False when the lease or the document is gone."""
         ...
 
-    def fail(self, job_id: int, owner: str, error: str, *, retry: bool = True) -> bool:
+    def fail(
+        self,
+        job_id: int,
+        owner: str,
+        error: str,
+        *,
+        retry: bool = True,
+        retry_after: float | None = None,
+    ) -> bool:
         """Release a leased job as ``READY`` (retry) or ``FAILED``."""
         ...
 

@@ -365,7 +365,8 @@ class CollapseCollector(WrappingCollector):
         for sub_docnum in child.matches():
             # Collapsing category key
             ckey = keyer.key_to_name(keyer.key_for(matcher, sub_docnum))
-            if not ckey:
+            # Explicit check: a key of 0 (NUMERIC) is a valid category
+            if ckey is None or ckey == "" or ckey == b"":
                 # If the document isn't in a collapsing category, just add it
                 child.collect(sub_docnum)
             else:
@@ -456,6 +457,10 @@ class TimeLimitCollector(WrappingCollector):
         self.child.prepare(top_searcher, q, context)
 
         self.timedout = False
+        # signal handlers can only be installed from the main thread; elsewhere
+        # fall back to the timer flag checked in collect_matches()
+        if self.use_alarm and threading.current_thread() is not threading.main_thread():
+            self.use_alarm = False
         if self.use_alarm:
             import signal
 

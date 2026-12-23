@@ -35,6 +35,24 @@ __version_string__ = "7.2.0"
 __all__ = ["WhooshError", "__version__", "__version_string__", "versionstring"]
 
 
+_LAZY_SUBMODULES = frozenset(
+    {
+        "analysis", "codec", "collectors", "columns", "fields", "filedb", "formats",
+        "highlight", "index", "qparser", "query", "reading", "scoring", "searching",
+        "sorting", "spelling", "util", "writing",
+    }
+)  # fmt: skip
+
+
+def __getattr__(name):
+    """Import the main submodules on first access (``whoosh.index`` after ``import whoosh``)."""
+    if name in _LAZY_SUBMODULES:
+        import importlib
+
+        return importlib.import_module(f"whoosh.{name}")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 class WhooshError(Exception):
     """Base class for all Whoosh exceptions."""
 

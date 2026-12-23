@@ -40,6 +40,22 @@ Les scores BM25 de deux index ne sont pas comparables : l'idf et la longueur moy
 
 `limit` plafonne la liste fusionnée (None pour tout). `per_index_limit` fixe le nombre de résultats pris dans chaque index (par défaut `limit`).
 
+## Filtres
+
+`filter` ne garde que les documents qui lui correspondent, et `mask` écarte les documents qui lui correspondent. Chacun accepte soit une seule requête, appliquée à tous les index, soit un dictionnaire nom d'index → requête, pour donner à chaque index son propre filtre :
+
+```python
+from whoosh.query import Term
+
+results = searcher.search(
+    "iphone",
+    filter={"products": Term("in_stock", "yes")},  # docs n'est pas filtré
+    mask={"docs": Term("status", "draft")},
+)
+```
+
+Un index absent du dictionnaire n'est pas filtré. Un nom d'index inconnu lève `KeyError`. Une requête unique est appliquée telle quelle : un index qui n'a pas son champ ne renvoie aucun résultat.
+
 ## Résultats
 
 Chaque `MultiHit` a `index`, `docnum`, `score` (fusionné), `raw_score`, `rank` (global, à partir de 0), `index_rank` et `fields` (copie des champs stockés, lisible après fermeture des searchers). `MultiResults` est itérable et a `counts`, `total`, `errors`, `fusion` et `to_dict()` (prêt pour JSON).

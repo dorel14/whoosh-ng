@@ -141,10 +141,12 @@ class ListCorrector(Corrector):
             self.i = 0
 
         def __call__(self, w):
+            if self.i >= len(self.data):
+                return None
             if self.data[self.i] == w:
                 return w
-            self.i += 1
-            pos = bisect_left(self.data, w, self.i)
+            # Inclusive lower bound: do not skip the word at the cursor
+            pos = self.i = bisect_left(self.data, w, self.i)
             if pos < len(self.data):
                 return self.data[pos]
             else:
@@ -169,7 +171,7 @@ class MultiCorrector(Corrector):
                     seen[sug] = op(seen[sug], score)
                 else:
                     seen[sug] = score
-        return seen.items()
+        return [(score, sug) for sug, score in seen.items()]
 
 
 # Query correction

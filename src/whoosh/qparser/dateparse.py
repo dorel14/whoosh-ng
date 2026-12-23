@@ -601,16 +601,18 @@ class DateParser:
         simple_second = "(?P<second>[0-5][0-9])"
         simple_usec = "(?P<microsecond>[0-9]{6})"
 
-        tup = (
-            simple_year,
-            simple_month,
-            simple_day,
-            simple_hour,
-            simple_minute,
-            simple_second,
-            simple_usec,
+        # A time of day may only follow a date that reached day precision, and
+        # only the time part accepts ":" (otherwise "2026-08 15:00" would read
+        # 15 as the day). "T" is the ISO-8601 date/time separator.
+        date_tup = (simple_year, simple_month, simple_day)
+        time_tup = (simple_hour, simple_minute, simple_second, simple_usec)
+        simple_full_date = Sequence(date_tup, sep="[-/. ]*", name="simple_full_date")
+        simple_time = Sequence(time_tup, sep="[:. ]*", name="simple_time", progressive=True)
+        simple_datetime = Sequence(
+            (simple_full_date, simple_time), sep="[-/.tT ]*", name="simple_datetime"
         )
-        simple_seq = Sequence(tup, sep="[- .:/]*", name="simple", progressive=True)
+        simple_date = Sequence(date_tup, sep="[-/. ]*", name="simple_date", progressive=True)
+        simple_seq = Choice((simple_datetime, simple_date), name="simple")
         self.simple = Sequence((simple_seq, "(?=(\\s|$))"), sep="")
 
         self.setup()
@@ -744,7 +746,7 @@ class English(DateParser):
         )
 
         self.datetime = Bag((self.time, self.dmy), name="datetime")
-        self.bundle = Choice((self.plusdate, self.datetime, self.simple), name="bundle")
+        self.bundle = Choice((self.plusdate, self.simple, self.datetime), name="bundle")
         self.torange = Combo((self.bundle, "to", self.bundle), name="torange")
 
         self.all = Choice((self.torange, self.bundle), name="all")

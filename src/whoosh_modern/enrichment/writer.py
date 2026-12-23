@@ -19,7 +19,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from typing import Any
@@ -62,7 +62,8 @@ class EnrichingBatchWriter:
         kinds: Enrichment kinds to request for each document.
         dispatcher: Notified after commit; none by default.
         hash_field: Stored schema field holding the content hash.
-        model_revision: Part of the idempotency key.
+        model_revision: Part of the idempotency key: one string, or a ``{kind: revision}``
+            mapping covering every kind.
         profile_version: Part of the idempotency key.
         **batch_kwargs: Forwarded to ``BatchIndexWriter``.
 
@@ -81,7 +82,7 @@ class EnrichingBatchWriter:
         kinds: Iterable[str] = ("dense",),
         dispatcher: EnrichmentDispatcher | None = None,
         hash_field: str = "enr_hash",
-        model_revision: str = "",
+        model_revision: str | Mapping[str, str] = "",
         profile_version: str = "",
         **batch_kwargs: Any,
     ) -> None:
@@ -97,6 +98,10 @@ class EnrichingBatchWriter:
         self._dispatcher = dispatcher
         self._hash_field = hash_field
         self._revision = model_revision
+        if not isinstance(model_revision, str) and (
+            missing := set(self._kinds) - set(model_revision)
+        ):
+            raise ValueError(f"model_revision lacks kind(s) {sorted(missing)}")
         self._profile = profile_version
         self._inner = BatchIndexWriter(index, unique_field=unique_field, **batch_kwargs)
         self._uid = self._inner._resolve_unique_field()  # pyright: ignore[reportPrivateUsage]
@@ -111,10 +116,10 @@ class EnrichingBatchWriter:
             raise ValueError(f"{missing} document(s) lack the unique field {self._uid!r}")
         digests = [content_hash(d, self._fields) for d in docs]
         ids = [str(d[self._uid]) for d in docs]
-        entries = [(i, k, h) for i, h in zip(ids, digests, strict=True) for k in self._kinds]
-        self._jobs += self._store.enqueue_next(
-            self._index_id, entries, self._revision, self._profile
-        )
+        for kind in self._kinds:
+            rev = self._revision if isinstance(self._revision, str) else self._revision[kind]
+            entries = [(i, kind, h) for i, h in zip(ids, digests, strict=True)]
+            self._jobs += self._store.enqueue_next(self._index_id, entries, rev, self._profile)
         for doc_id in ids:
             self._deletes.pop(doc_id, None)
         return [{**d, self._hash_field: h} for d, h in zip(docs, digests, strict=True)]
@@ -202,13 +207,14 @@ class EnrichingBatchWriter:
     def _hash_lookup(self, searcher: Any, pending: int) -> Callable[[str, str], str | None]:
         """Return ``(index_id, doc_id) -> indexed hash``.
 
-        A per-document term lookup costs ~100x one stored-field read, so when
-        the pending intents are a sizeable part of the index (1/16 or more) one
-        scan of the stored fields replaces them. The first document with a
-        given id wins, as with ``searcher.document``.
+        A per-document term lookup costs ~3x one stored-field read in a full
+        scan (measured on a 100k-document index), so when the pending intents
+        are a third of the index or more one scan of the stored fields replaces
+        them. The first document with a given id wins, as with
+        ``searcher.document``.
         """
         reader = searcher.reader()
-        if self._index.schema[self._uid].stored and pending * 16 >= reader.doc_count():
+        if self._index.schema[self._uid].stored and pending * 3 >= reader.doc_count():
             seen: dict[str, str | None] = {}
             for stored in reader.all_stored_fields():
                 if (uid := stored.get(self._uid)) is not None:
@@ -216,8 +222,9 @@ class EnrichingBatchWriter:
             return lambda _i, d: seen.get(d)
 
         def lookup(_index_id: str, doc_id: str) -> str | None:
-            stored = searcher.document(**{self._uid: doc_id})
-            return None if stored is None else stored.get(self._hash_field)
+            # document_number skips the query machinery of searcher.document (~2.7x faster).
+            docnum = searcher.document_number(**{self._uid: doc_id})
+            return None if docnum is None else reader.stored_fields(docnum).get(self._hash_field)
 
         return lookup
 

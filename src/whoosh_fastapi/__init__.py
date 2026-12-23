@@ -500,6 +500,38 @@ try:
             hits.append(hit)
         return hits
 
+    def _mount_enrichment(app: FastAPI, store: Any, base: str, guard: list[Any]) -> None:
+        """Mount the enrichment queue routes (status, pause, resume, retry-failed)."""
+
+        @app.get(f"{base}/status", dependencies=guard)
+        async def enrichment_status(index_id: str | None = None) -> dict[str, Any]:
+            """Queue state per index and kind: ``queues`` and the generic ``jobs`` view."""
+            queues = await run_sync(store.status, index_id)
+            return {
+                "queues": [q.to_dict() for q in queues],
+                "jobs": [q.report().to_dict() for q in queues],
+            }
+
+        @app.post(f"{base}/pause", dependencies=guard)
+        async def enrichment_pause(index_id: str, kind: str | None = None) -> dict[str, Any]:
+            """Stop runners from claiming the queue; nothing is dropped."""
+            await run_sync(store.pause, index_id, kind)
+            return {"index_id": index_id, "kind": kind, "paused": True}
+
+        @app.post(f"{base}/resume", dependencies=guard)
+        async def enrichment_resume(index_id: str, kind: str | None = None) -> dict[str, Any]:
+            """Let runners claim the queue again (all kinds when ``kind`` is omitted)."""
+            await run_sync(store.resume, index_id, kind)
+            return {"index_id": index_id, "kind": kind, "paused": False}
+
+        @app.post(f"{base}/retry-failed", dependencies=guard)
+        async def enrichment_retry(index_id: str) -> dict[str, Any]:
+            """Send the dead-lettered jobs of the index back to ``ready``."""
+            return {
+                "index_id": index_id,
+                "requeued": await run_sync(store.requeue_failed, index_id),
+            }
+
     def create_app(
         index: Index,
         *,
@@ -511,6 +543,7 @@ try:
         metrics: bool = False,
         metrics_registry: Any = None,
         application: Any = None,
+        enrichment: Any = None,
     ) -> FastAPI:
         """Create a FastAPI application for Whoosh-NG.
 
@@ -543,6 +576,11 @@ try:
                 given, ``POST {prefix}/hybrid-search`` is mounted (same
                 ``auth``, ``max_limit``, ``search_timeout`` and ``metrics``
                 as ``/search``). Without it the route does not exist (404).
+            enrichment: Optional ``SqliteEnrichmentStore``. When given, the
+                enrichment queue routes are mounted under
+                ``{prefix}/enrichment`` (same ``auth``): ``GET /status``,
+                ``POST /pause``, ``POST /resume`` and ``POST /retry-failed``.
+                Without it they do not exist (404).
 
         Raises:
             ImportError: If ``metrics`` is true and ``prometheus_client`` is
@@ -691,6 +729,9 @@ try:
                 "facets": out["facets"],
                 "aggregations": out["aggregations"],
             }
+
+        if enrichment is not None:
+            _mount_enrichment(app, enrichment, f"{prefix}/enrichment", guard)
 
         if application is not None:
 

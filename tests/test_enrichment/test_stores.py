@@ -362,3 +362,27 @@ def test_backup_restore_enrichment_sqlite(tmp_path: Path, db: Path) -> None:
     con = sqlite3.connect(db)
     assert con.execute("pragma integrity_check").fetchone()[0] == "ok"
     con.close()
+
+
+def test_shared_transaction_commits_once_and_isolates_failures(tmp_path: Path) -> None:
+    """Calls inside shared_transaction are savepoints: a failing one rolls back alone."""
+    from whoosh_modern.enrichment.sqlite_store import shared_transaction
+
+    db = tmp_path / "e.sqlite"
+    vectors = SqliteVectorStore(db)
+    with shared_transaction(db):
+        assert vectors.put("ix", "a", "dense", 1, "m", [1.0, 0.0])
+        with pytest.raises(ValueError, match="dim"):
+            vectors.put("ix", "b", "dense", 1, "m", [1.0])  # wrong dimensions
+        assert SqliteVectorStore(db).get("ix", "a", "dense") is not None  # same transaction
+    assert vectors.get("ix", "a", "dense") is not None
+    assert vectors.get("ix", "b", "dense") is None
+
+    def crash() -> None:
+        with shared_transaction(db):
+            vectors.put("ix", "c", "dense", 1, "m", [1.0, 0.0])
+            raise RuntimeError("crash")
+
+    with pytest.raises(RuntimeError):
+        crash()
+    assert vectors.get("ix", "c", "dense") is None  # whole block rolled back

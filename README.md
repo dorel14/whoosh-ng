@@ -77,6 +77,10 @@ pip install "whoosh-ng[dev]"
 - **[French Documentation](https://dorel14.github.io/whoosh-ng/fr/core/quickstart)** — Documentation en français
 - **LLM-Friendly Docs**: [`llms.txt`](https://dorel14.github.io/whoosh-ng/llms.txt) (index) | [`llms-full.txt`](https://dorel14.github.io/whoosh-ng/llms-full.txt) (complete API)
 
+## Long-standing Whoosh bugs, fixed
+
+The original Whoosh has had no release since 2016. We checked every open issue of Whoosh and whoosh-reloaded against whoosh-NG: **39 long-standing bugs are fixed**, among them infinite loops in matchers, query-correction crashes, AsyncWriter and BufferedWriter thread-safety problems, temporary-file races and wrong result counts. See the [full list with links to each original issue](https://dorel14.github.io/whoosh-ng/upstream-fixes).
+
 ## Recent Changes in 7.2.0
 
 ### Performance Highlights

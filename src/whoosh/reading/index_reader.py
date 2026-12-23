@@ -164,8 +164,11 @@ class IndexReader:
         field.
         """
 
-        from_bytes = self.schema[fieldname].from_bytes
-        for btext in self.lexicon(fieldname):
+        fieldobj = self.schema[fieldname]
+        from_bytes = fieldobj.from_bytes
+        # NUMERIC/DATETIME also store lower-precision "shifted" terms that are
+        # not real values; sortable_terms() skips them (all terms otherwise)
+        for btext in fieldobj.sortable_terms(self, fieldname):
             yield from_bytes(btext)
 
     def __iter__(self):

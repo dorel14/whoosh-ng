@@ -353,3 +353,40 @@ def test_facets_keep_the_per_index_limit(shops: dict[str, Index]) -> None:
     assert results.counts == {"a": 3, "b": 1}
     assert [hit.index for hit in results] == ["a", "b"]
     assert results.facets["brand"] == {"acme": 3, "zeta": 1}
+
+
+# -- filter and mask -------------------------------------------------------------
+
+
+def test_per_index_filter(products: Index, docs: Index) -> None:
+    searcher = MultiIndexSearcher({"products": products, "docs": docs})
+    results = searcher.search("iphone", filter={"products": Term("sku", "p2")})
+    # products is filtered to p2; docs has no filter.
+    assert sorted(_keys(results)) == [("docs", "d1"), ("products", "p2")]
+
+
+def test_one_filter_for_every_index(products: Index, docs: Index) -> None:
+    searcher = MultiIndexSearcher({"products": products, "docs": docs})
+    results = searcher.search("iphone", filter=Term("sku", "p1"))
+    # docs has no sku field, so the shared filter leaves it empty.
+    assert _keys(results) == [("products", "p1")]
+
+
+def test_per_index_mask(products: Index, docs: Index) -> None:
+    searcher = MultiIndexSearcher({"products": products, "docs": docs})
+    results = searcher.search(
+        "iphone", mask={"products": Term("sku", "p1"), "docs": Term("path", "d1")}
+    )
+    assert _keys(results) == [("products", "p2")]
+
+
+def test_filter_unknown_index(products: Index) -> None:
+    searcher = MultiIndexSearcher({"products": products})
+    with pytest.raises(KeyError, match="nope"):
+        searcher.search("iphone", filter={"nope": Term("sku", "p1")})
+
+
+def test_per_index_mask_on_application(products: Index, tickets: SearchApplication) -> None:
+    multi = MultiIndexSearcher({"products": products, "tickets": tickets})
+    results = multi.search("iphone", limit=None, mask={"tickets": Term("author", "ann")})
+    assert results.counts == {"products": 2, "tickets": 0}

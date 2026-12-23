@@ -12659,49 +12659,21 @@ with ix.writer() as w:
 
 # Field caches
 
-The default (`filedb`) backend uses *field caches* in certain circumstances.
-The field cache basically pre-computes the order of documents in the index to
-speed up sorting and faceting.
+Whoosh 2.x pre-computed document order in *field caches*
+(`whoosh.filedb.fieldcache`). That module no longer exists, and neither do
+`set_caching_policy()` and `FieldCachingPolicy`.
 
-Generating field caches can take time the first time you sort/facet on a large
-index. The field cache is kept in memory (and by default written to disk when
-it is generated) so subsequent sorted/faceted searches should be faster.
-
-The default caching policy never expires field caches, so reused searchers
-and/or sorting a lot of different fields could use up quite a bit of memory
-with large indexes.
-
-## Customizing cache behaviour
-
-(By default, Whoosh saves field caches to disk. To prevent a reader or
-searcher from writing out field caches, do this before you start using it:)
+Sorting and faceting now read per-document *column* data written at indexing
+time. To sort or facet on a field, declare it `sortable=True` in the schema:
 
 ```python
-searcher.set_caching_policy(save=False)
+from whoosh import fields
+
+schema = fields.Schema(title=fields.TEXT(stored=True), price=fields.NUMERIC(sortable=True))
 ```
 
-By default, if caches are written to disk they are saved in the index
-directory. To tell a reader or searcher to save cache files to a different
-location, create a storage object and pass it to the `storage` keyword
-argument:
-
-```python
-from whoosh.filedb.filestore import FileStorage
-
-mystorage = FileStorage("path/to/cachedir")
-reader.set_caching_policy(storage=mystorage)
-```
-
-## Creating a custom caching policy
-
-Expert users who want to implement a custom caching policy (for example, to add
-cache expiration) should subclass `whoosh.filedb.fieldcache.FieldCachingPolicy`.
-Then you can pass an instance of your policy object to the `set_caching_policy`
-method:
-
-```python
-searcher.set_caching_policy(MyPolicy())
-```
+Columns are stored in the index segment, so there is nothing to generate,
+cache or expire at search time.
 
 ## See also
 
@@ -20497,6 +20469,10 @@ model loads on the first search. It needs `pip install whoosh-ng[libembedding]`
 and raises an `ImportError` naming that extra otherwise. Unknown keys and bad
 values raise a validation error. See [Reranking](./reranking.md).
 
+## Enrichment block
+
+The `enrichment:` section holds per-source enrichment profiles (`EnrichmentProfile`). It is validated by `WhooshNGConfig` but not wired by `build()`. See [Asynchronous Enrichment](./enrichment.md#profiles-per-source-enr-6).
+
 ## Module reference
 
 | Module | Purpose |
@@ -22251,6 +22227,196 @@ several applications can read one store. `vector_refresh_interval` (default
 `None`, off) starts a daemon thread, stopped by `close()`. `build()` and
 `restore()` force a refresh.
 
+## Taskiq and taskiq-flow
+
+Optional: a Taskiq broker can deliver "work is ready" and run the job on a worker
+process. The SQLite outbox stays the source of truth (leases, generations,
+tombstones, retries); Taskiq never replaces it. Core code imports nothing from
+Taskiq: the integration lives in `whoosh_modern.integrations.taskiq` and raises an
+`ImportError` naming the extra when the package is missing.
+
+```bash
+pip install "whoosh-ng[enrichment-taskiq]"   # taskiq
+pip install "whoosh-ng[enrichment-flow]"     # + taskiq-flow
+pip install taskiq-redis                     # example broker, your choice
+```
+
+`taskiq-redis` needs `redis>=8`, while the `redis` extra of whoosh-NG allows
+`>=5,<9`: install both only with `redis>=8`.
+
+Worker module (any broker; Redis is just an example):
+
+```python
+from taskiq import InMemoryBroker              # tests / single process
+# from taskiq_redis import ListQueueBroker     # production example
+from whoosh_modern.integrations.taskiq import make_enrichment_task
+
+broker = InMemoryBroker()                      # ListQueueBroker("redis://localhost:6379")
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="ix", fields=["body"])
+make_enrichment_task(broker, runner)           # registers "whoosh_ng.enrichment.run"
+```
+
+```bash
+taskiq worker my_module:broker
+```
+
+Producer side, in the indexing process (the broker needs `await broker.startup()`):
+
+```python
+from whoosh_modern.integrations.taskiq import TaskiqDispatcher
+
+writer = EnrichingBatchWriter(index, outbox, index_id="ix", fields=["body"],
+                              dispatcher=TaskiqDispatcher(broker))
+```
+
+The message holds `index_id`, document ids, `kind` and `request_id` only: never
+text or vectors. The producer does not import the worker code.
+
+`make_enrichment_pipeline(broker, runner)` (module
+`whoosh_modern.integrations.taskiq.flow`) builds a linear taskiq-flow `Pipeline`
+`load -> process -> status` and adds `PipelineMiddleware` to the broker. `load`
+leases a batch and passes job ids, `process` prepares, embeds, validates and
+persists them with the runner, `status` returns the counts. Run it with
+`await pipeline.kiq()`.
+
+Guarantees:
+
+- At-least-once delivery. A duplicate or late message claims nothing: a job already
+  leased, done, discarded (stale generation) or cancelled is a no-op.
+- A failing embedding goes back through the outbox retry path (`READY`, then
+  `FAILED` after `max_attempts`); lost leases expire and are reclaimed.
+- If the broker is down at commit time, the commit still succeeds and the jobs
+  stay in the outbox for the next run.
+
+## Dense and sparse in parallel (ENR-5)
+
+A document has independent channels: `dense` (embedding) and `sparse` (`{term: weight}` from a `SparseEncoder` of `whoosh_modern.sparse`). Request both with `EnrichingBatchWriter(..., kinds=("dense", "sparse"))`. `SparseEnrichmentRunner` processes the `sparse` kind and writes to `SqliteSparseStore` (same file, own table); `EnrichmentRunner(kind=...)` only claims jobs of its kind. Leases, retries, backoff, stale-generation rejection and tombstones work as for dense. A missing or failed sparse (or dense) vector never hides the document from lexical search.
+
+```python
+from whoosh_modern.enrichment import SparseEnrichmentRunner, SqliteSparseStore
+from whoosh_modern.integrations.taskiq.flow import make_dense_sparse_pipeline
+
+sparse = SparseEnrichmentRunner(index, outbox, SqliteSparseStore(db), encoder,
+                                index_id="ix", fields=["body"], owner="sparse-1")
+pipeline = make_dense_sparse_pipeline(
+    broker, dense_runner, sparse,
+    max_parallel_batches={"dense": 2, "sparse": 1},
+)
+result = await pipeline.kiq_dataflow()   # result["status"]
+```
+
+The DAG (`extra enrichment-flow`) is `load` (lease a batch per kind), then `dense` and `sparse` in parallel, then `status` (fan-in). A branch that raises is reported as `{"error": ...}` and does not stop the other. `max_parallel_batches` is a per-kind, per-process limit: extra batches wait, none is dropped.
+
+Pipelines are registered by name and version (`register_pipeline`, `build_pipeline`). The version appears in the task names (`whoosh_ng.enrichment.dag.<name>.v<version>.<step>`) and in `status`; register a new version instead of changing an existing one.
+
+## Profiles per source (ENR-6)
+
+An `EnrichmentProfile` declares, for one source, which kinds are enriched, with which model, on which fields and in which batch size. `name@version` goes into the outbox `profile_version` and each kind's model id into `model_revision`, so queued jobs stay reproducible. Profiles load from the `enrichment:` section of the configuration, keyed by source name (`WhooshNGConfig.enrichment`); the section is validated but `ConfigEngine.build()` does not wire it, you pass the profile to the writer or the sync yourself. Unknown keys, empty `fields`, `batch_size < 1` and a `name` containing `@` are rejected. `fields` is shared by all kinds (one content hash per document).
+
+```yaml
+enrichment:
+  shop:                       # e-commerce: dense + sparse
+    version: 1
+    fields: [title, description]
+    dense:  {model: multilingual-e5-small, batch_size: 32}
+    sparse: {model: splade-v3-distil}
+  docs:                       # documentation: dense + sparse, larger batches
+    version: 1
+    fields: [title, body]
+    dense:  {model: bge-m3, batch_size: 64}
+    sparse: {model: bge-m3-sparse, batch_size: 64}
+  logs:                       # logs: selective, dense only
+    version: 1
+    fields: [message]
+    dense:  {model: multilingual-e5-small}
+```
+
+These are examples, not defaults: with no `enrichment:` section nothing is enriched.
+
+```python
+from whoosh_modern.config.models import WhooshNGConfig
+from whoosh_modern.enrichment import profile_writer_factory, reenrich
+
+profile = WhooshNGConfig.model_validate(cfg).enrichment["shop"]
+
+# Incremental enrichment: synced adds, updates and deletes feed the outbox.
+sync = SyncManager(datasets, index, jobs, checkpoints,
+                   writer_factory=profile_writer_factory(outbox, profile, index_id="ix"))
+
+# After changing a model id or bumping `version`: one call, no lexical reindex.
+reenrich(outbox, "ix", profile, batch=1000)   # returns the number of jobs created
+```
+
+`reenrich` calls `SqliteEnrichmentStore.reprocess` for each enabled kind (or only `kind=`), `batch` documents at a time, until nothing is left. A document whose latest `DONE` job carries another model or another `profile_version` gets a job at the next generation, so a result computed under the older generation is rejected as stale. The call is idempotent and resumable. Limits: only `DONE` documents are requeued (a job still queued keeps the profile it was created with), and `EnrichingBatchWriter` also accepts `model_revision` as a `{kind: revision}` mapping.
+
+## Reliability
+
+**Error categories.** `EnrichmentRunner` classifies each provider or store error
+with `is_retryable(exc) -> bool` (default `default_is_retryable`):
+
+| Category | Examples | Outcome |
+|---|---|---|
+| Permanent | `PermanentEnrichmentError`, `ValueError` (invalid input, dimension mismatch), `TypeError`, `KeyError` | `FAILED` at once, error stored in `last_error` |
+| Transient | `TimeoutError`, `OSError`, SQLite busy or locked, `TransientEnrichmentError`, unknown errors | `READY` again with a backoff, `FAILED` after `max_attempts` |
+
+A batch rejected with a permanent error is re-embedded document by document, so
+one bad document does not fail its neighbours.
+
+**Backoff.** The delay after attempt `n` is `min(backoff_max, backoff_base * 2**(n-1))`,
+reduced by a random `jitter` fraction (defaults 1 s, 300 s, 0.5). The job stays
+unclaimable until its `not_before` time. `backoff_base=0` disables the wait.
+
+**Poison jobs and requeue.** After `max_attempts` a job is `FAILED` with its last
+error, including a job whose worker keeps crashing (its expired lease counts as
+an attempt). List the dead letters with `store.list_by_status(JobStatus.FAILED)`
+and send them back with `store.requeue_failed("ix")` (or `job_ids=[...]`); the
+attempt budget restarts unless `reset_attempts=False`.
+
+**Model change.** `store.reprocess("ix", "model-v2", limit=1000)` queues a new
+`READY` job (same content hash, next generation) for every document whose last
+done job used another `model_revision`, without touching the index. Run a runner
+with `model_id="model-v2"`: its vectors replace the old ones. The call is
+idempotent; repeat it until it returns 0 to resume a batched run.
+
+**Schema migration.** `enrichment.sqlite` is versioned with `PRAGMA user_version`.
+An older file is upgraded on open (column `not_before`).
+
+## Status, pause and metrics (ENR-7)
+
+`store.status(index_id=None)` returns one `QueueStatus` per index and kind:
+`counts` per job state, `depth` (jobs `ready`), `oldest_ready_age` (backlog age in
+seconds), `failed`, `progress` (`done / total`), `paused` and the last `errors`.
+`status.report()` gives the generic `JobReport(type, target, state, progress, errors)`
+(`state`: `idle`, `running`, `paused`, `failed`) that other job clients (sync,
+backup) can publish in the same shape.
+
+```python
+store.pause("ix")              # or store.pause("ix", "sparse")
+store.enqueue(key, "hash")     # still accepted: nothing is dropped
+store.resume("ix")             # clears every pause of the index
+```
+
+The pause is stored in `enrichment.sqlite`. Runners do not claim a paused queue;
+jobs already leased finish normally.
+
+**Metrics.** `EnrichmentRunner(..., metrics=EnrichmentMetrics(registry))` updates,
+per `index` and `kind`: `whoosh_enrichment_requests_total`, `_completed_total`,
+`_failed_total`, `_retries_total`, `_stale_total`, `whoosh_enrichment_queue_depth`,
+`whoosh_enrichment_processing_seconds` and `whoosh_enrichment_batch_size`. Without
+`prometheus_client` (`pip install whoosh-ng[metrics]`) the object is a no-op.
+
+**HTTP.** `create_app(index, enrichment=store, auth=...)` mounts, behind `auth`,
+under `{prefix}/enrichment`:
+
+| Route | Result |
+|---|---|
+| `GET /status?index_id=` | `{"queues": [QueueStatus...], "jobs": [JobReport...]}` |
+| `POST /pause?index_id=&kind=` | `{"index_id", "kind", "paused": true}` |
+| `POST /resume?index_id=&kind=` | `{"index_id", "kind", "paused": false}` |
+| `POST /retry-failed?index_id=` | `{"index_id", "requeued": n}` |
+
+Without `enrichment=` the routes do not exist (404).
+
 ## Backup
 
 `enrichment.sqlite` (vectors, outbox, resume state) is part of the backup: when
@@ -22283,13 +22449,42 @@ This 32 % is a **provisional ENR-1 baseline**, not a met performance goal. It pa
 - lexical indexing does not wait for enrichment workers;
 - enrichment stays asynchronous and idempotent, and survives a crash.
 
-Next steps, before any architecture change:
+### Profiling (ENR-PERF, idle machine, 2026-12-23)
 
-1. Profile the write path: SQLite transactions, outbox writes, disk syncs.
-2. Measure the three cases (indexing only, with outbox, with outbox and workers) over several batch sizes and corpus sizes.
-3. Optimize locally (transactions, batching) without changing the consistency model, and check crash recovery and idempotence after each change.
+Where the cost goes, for 20,000 documents in one commit (medians of 5 runs, points of throughput lost against lexical indexing alone):
 
-The architecture changes only if profiling shows the cost is structural.
+| Part | Cost |
+|---|---|
+| Content hash (computed, then stored in the index) | 7.6 points |
+| Outbox intents (one SQLite transaction per batch) | about 12 points |
+| Reconciliation after commit (hash lookup in the index, status update) | about 13 points |
+
+What does not matter:
+
+- **Disk syncs.** `PRAGMA synchronous=NORMAL` gains nothing measurable, so the outbox keeps the default full durability.
+- **SQL indexes of the outbox.** Dropping them gains under 3 %, within noise.
+
+What changes the number:
+
+- **Corpus size.** 53 % at 2,000 documents (fixed costs dominate), 38 % at 10,000, 37 % at 50,000.
+- **On-disk index.** 29 % against an on-disk lexical index, instead of 32 % against an index in RAM.
+- **Commit size.** Each commit pays about 40 ms of fixed cost on a 100,000-document index (two SQLite transactions and opening a searcher). Commits of 100 documents lose 60 to 70 %; commits of 1,000 or more lose about 45 to 55 %.
+- **Workers.** A worker in a separate process (the Taskiq deployment) raises the cost from 45 % to 57 % (20 commits of 1,000 documents). A worker thread in the same process costs more, because it competes for the GIL.
+
+The reconciliation now finds each document with `searcher.document_number` instead of `searcher.document` (2.7 times faster), and scans all stored fields only when the batch is a third of the index or more. On a 100,000-document index this cuts the reconciliation from 154 to 107 ms for 1,000 documents and from 1,156 to 729 ms for 10,000.
+
+**Runner throughput.** The profiling also found a real bottleneck on the worker side: the runner opened two SQLite transactions per document (store the vector, mark the job done), about 11 ms each, which capped it near 50 documents per second whatever the model. A batch is now one transaction (`shared_transaction`): every store call in it is a savepoint, so a failing document still rolls back alone, and a crash rolls back the whole batch, whose leased jobs are then reclaimed. A vector and its `done` mark are now written atomically. `process_ids` (the pipeline path) also reads its jobs in one transaction. With a fake embedder of 0.2 ms per text (640 jobs, 5 runs):
+
+| Worker | Before | After |
+|---|---|---|
+| Internal runner, dense | 51 jobs/s | 1,314 jobs/s |
+| Internal runners, dense then sparse | 36 jobs/s | 1,327 jobs/s |
+| taskiq-flow linear pipeline (`InMemoryBroker`) | 39 jobs/s | 280 jobs/s |
+| taskiq-flow DAG, dense ∥ sparse (`InMemoryBroker`) | 47 jobs/s | 185 jobs/s |
+
+The taskiq-flow figures wait for each pipeline result (`wait_result` polls every 0.2 s), so they overstate the orchestration cost; workers that do not wait for results do not pay it. The DAG's two branches also take turns on the SQLite write lock, so dense ∥ sparse gains nothing over the two runners in sequence when the embedder is cheap; it pays off when the models are slow.
+
+**Verdict.** No single part dominates: the cost is per-document work that pays for the guarantees (hash, durable intent, check against the index). The architecture does not change. To keep the cost low, commit in batches of 1,000 documents or more and run workers in separate processes.
 
 
 ## DOCUMENT: Evaluation
@@ -24710,6 +24905,22 @@ BM25 scores of different indexes are not comparable, because idf and average fie
 `weights={"products": 2.0}` favours an index (default 1.0). `rrf_k` (default 60) is set on the constructor. Ties are broken by index name, then rank inside the index.
 
 `limit` caps the fused list (None for all). `per_index_limit` sets how many hits each index contributes (default `limit`).
+
+## Filters
+
+`filter` keeps only the documents that match it, and `mask` leaves out the documents that match it. Each one takes either a single query, applied to every index, or a mapping of index name to query, so each index gets its own filter:
+
+```python
+from whoosh.query import Term
+
+results = searcher.search(
+    "iphone",
+    filter={"products": Term("in_stock", "yes")},  # docs is not filtered
+    mask={"docs": Term("status", "draft")},
+)
+```
+
+An index missing from the mapping is not filtered. An unknown index name raises `KeyError`. A single query is applied as is: an index without its field returns no hits.
 
 ## Results
 
@@ -28441,6 +28652,68 @@ No guarantee, even in patch releases.
 `SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) warns on construction: "SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead". Plugin entry-point groups other than `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, and others, see `LEGACY_GROUPS` in `whoosh.plugins.manager`) are still scanned but emit a `DeprecationWarning`.
 
 See the [Migration Guide](core/migration.md) for upgrade notes.
+
+
+## DOCUMENT: Upstream Fixes
+
+# Upstream Whoosh bugs fixed
+
+The original Whoosh project has had no release since 2016, and many of its issues are still open. We checked every open issue of [whoosh-community/whoosh](https://github.com/whoosh-community/whoosh/issues) and [whoosh-reloaded](https://github.com/Sygil-Dev/whoosh-reloaded/issues) against whoosh-NG. Each bug below was confirmed fixed by a test or a reproduction.
+
+**39 long-standing bugs are fixed in whoosh-NG**, including infinite loops in matchers, crashes in query correction, AsyncWriter and BufferedWriter thread-safety problems, temporary-file races, and wrong result counts.
+
+The issue titles are the original ones.
+
+| Upstream issue | Problem | whoosh-NG |
+|---|---|---|
+| [Whoosh #2](https://github.com/whoosh-community/whoosh/issues/2) | Normalizing should take into account subquery boosts | already fixed |
+| [Whoosh #124](https://github.com/whoosh-community/whoosh/issues/124) | AndMaybeMatcher IndexError in quality | already fixed |
+| [Whoosh #193](https://github.com/whoosh-community/whoosh/issues/193) | StructFile('_foo_4.dag') does not seem to be a graph file | already fixed |
+| [Whoosh #194](https://github.com/whoosh-community/whoosh/issues/194) | query correction gives bad query string | already fixed |
+| [Whoosh #218](https://github.com/whoosh-community/whoosh/issues/218) | divide by zero error in ReaderCorrector._suggestions | already fixed |
+| [Whoosh #229](https://github.com/whoosh-community/whoosh/issues/229) | Searching on some keyword hangs | already fixed |
+| [Whoosh #319](https://github.com/whoosh-community/whoosh/issues/319) | correct_query error: _suggestions() takes exactly 5 arguments (4 given) | already fixed |
+| [Whoosh #341](https://github.com/whoosh-community/whoosh/issues/341) | single-segment buffer object expected | already fixed |
+| [Whoosh #359](https://github.com/whoosh-community/whoosh/issues/359) | NUMERIC.__setstate__ loses min/max values | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #363](https://github.com/whoosh-community/whoosh/issues/363) | str() of a parsed NUMERIC query shows raw bytes | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #369](https://github.com/whoosh-community/whoosh/issues/369) | LockError thrown from AsyncWriter | already fixed |
+| [Whoosh #380](https://github.com/whoosh-community/whoosh/issues/380) | ValueError: mmap length is too large | already fixed |
+| [Whoosh #382](https://github.com/whoosh-community/whoosh/issues/382) | Use of TimeLimitCollector results in an AttributeError if timeout happens early in the query process. | already fixed |
+| [Whoosh #383](https://github.com/whoosh-community/whoosh/issues/383) | AttributeError when attempting to invoke Searcher.correct_query() on a query with a range. | already fixed |
+| [Whoosh #387](https://github.com/whoosh-community/whoosh/issues/387) | extending a result doesn't update its total | already fixed |
+| [Whoosh #391](https://github.com/whoosh-community/whoosh/issues/391) | Race conditions with temp storage | already fixed |
+| [Whoosh #429](https://github.com/whoosh-community/whoosh/issues/429) | NestedParent does not honor optional score_fn | already fixed |
+| [Whoosh #432](https://github.com/whoosh-community/whoosh/issues/432) | Temporary files should be using the Storage class's temp_storage | already fixed |
+| [Whoosh #435](https://github.com/whoosh-community/whoosh/issues/435) | FunctionWeighting.FunctionScorer not implement max_quality method | already fixed |
+| [Whoosh #437](https://github.com/whoosh-community/whoosh/issues/437) | AsyncWriter - RuntimeError("threads can only be started once") | already fixed |
+| [Whoosh #441](https://github.com/whoosh-community/whoosh/issues/441) | UnicodeDecodeError on search | already fixed |
+| [Whoosh #446](https://github.com/whoosh-community/whoosh/issues/446) | Infinite loop in UnionMatcher#skip_to_quality | already fixed |
+| [Whoosh #448](https://github.com/whoosh-community/whoosh/issues/448) | Whoosh NUMERIC float fields | already fixed |
+| [Whoosh #449](https://github.com/whoosh-community/whoosh/issues/449) | BufferedWriter.Searcher is not thread safe | already fixed |
+| [Whoosh #450](https://github.com/whoosh-community/whoosh/issues/450) | RamStorage wants /tmp | already fixed |
+| [Whoosh #451](https://github.com/whoosh-community/whoosh/issues/451) | import whoosh; whoosh.index raises AttributeError | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #453](https://github.com/whoosh-community/whoosh/issues/453) | Collapse with reversed collapse_order reports a wrong result count | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #454](https://github.com/whoosh-community/whoosh/issues/454) | Problem with OR groups | already fixed |
+| [Whoosh #465](https://github.com/whoosh-community/whoosh/issues/465) | optimize=True rewrites an already optimal single segment | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #477](https://github.com/whoosh-community/whoosh/issues/477) | writer(procs>1) on RamStorage fails with an obscure pickling error | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #479](https://github.com/whoosh-community/whoosh/issues/479) | UnlimitedCollector doesn't return *all* results only top ones | already fixed |
+| [Whoosh #481](https://github.com/whoosh-community/whoosh/issues/481) | Block corruption? | already fixed |
+| [Whoosh #488](https://github.com/whoosh-community/whoosh/issues/488) | BufferedWriter causes sort order to be reversed | already fixed |
+| [Whoosh #489](https://github.com/whoosh-community/whoosh/issues/489) | Docs describe whoosh.filedb.fieldcache, which does not exist | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #492](https://github.com/whoosh-community/whoosh/issues/492) | Unnecessary (and leaked?) memory usage of deleted documents | already fixed |
+| [Whoosh #552](https://github.com/whoosh-community/whoosh/issues/552) | Date parser doesn't properly parse ISO date | already fixed |
+| [Whoosh #567](https://github.com/whoosh-community/whoosh/issues/567) | TimeLimitCollector breaks filter of underlying FilterCollector | already fixed |
+| [Whoosh #573](https://github.com/whoosh-community/whoosh/issues/573) | NestedParent query missing valid result | already fixed |
+| [whoosh-reloaded #99](https://github.com/Sygil-Dev/whoosh-reloaded/issues/99) | MultiFilter raises StopIteration | already fixed |
+
+## Still open
+
+Two upstream bugs still need work, because their fix changes indexed data:
+
+- Hindi text produces no tokens with `StandardAnalyzer` ([Whoosh #440](https://github.com/whoosh-community/whoosh/issues/440)); the fix requires reindexing.
+- Stored columns over 4 GiB raise `OverflowError` ([Whoosh #460](https://github.com/whoosh-community/whoosh/issues/460)); the fix changes the on-disk format.
+
+[Whoosh #471](https://github.com/whoosh-community/whoosh/issues/471) (n-gram queries use only the largest gram size) is left as is: it is a deliberate design choice, and changing it would alter the results of existing indexes.
 
 
 ## DOCUMENT (FR): Analysis
@@ -39686,68 +39959,29 @@ with ix.writer() as w:
 
 ## DOCUMENT (FR): Fieldcaches
 
-﻿---
-title: "Field Caches"
-sidebar_position: 16
-Module: whoosh.filedb.fieldcache
-Version: 2.7.4
----
-> **Note de traduction** : Cette page n'est pas encore traduite en francais.
-> Le contenu anglais est affiche ci-dessous en attendant la traduction.
+# Caches de champs
 
-<!-- Creez une version francaise de ce fichier et supprimez ce message. -->
+Whoosh 2.x pré-calculait l'ordre des documents dans des *field caches*
+(`whoosh.filedb.fieldcache`). Ce module n'existe plus, pas plus que
+`set_caching_policy()` et `FieldCachingPolicy`.
 
-
-# Field caches
-
-The default (`filedb`) backend uses *field caches* in certain circumstances.
-The field cache basically pre-computes the order of documents in the index to
-speed up sorting and faceting.
-
-Generating field caches can take time the first time you sort/facet on a large
-index. The field cache is kept in memory (and by default written to disk when
-it is generated) so subsequent sorted/faceted searches should be faster.
-
-The default caching policy never expires field caches, so reused searchers
-and/or sorting a lot of different fields could use up quite a bit of memory
-with large indexes.
-
-## Customizing cache behaviour
-
-(By default, Whoosh saves field caches to disk. To prevent a reader or
-searcher from writing out field caches, do this before you start using it:)
+Le tri et les facettes lisent désormais des données de *colonnes* écrites à
+l'indexation. Pour trier ou facetter sur un champ, déclarez-le
+`sortable=True` dans le schéma :
 
 ```python
-searcher.set_caching_policy(save=False)
+from whoosh import fields
+
+schema = fields.Schema(title=fields.TEXT(stored=True), price=fields.NUMERIC(sortable=True))
 ```
 
-By default, if caches are written to disk they are saved in the index
-directory. To tell a reader or searcher to save cache files to a different
-location, create a storage object and pass it to the `storage` keyword
-argument:
+Les colonnes sont stockées dans le segment de l'index : rien à générer, à
+mettre en cache ou à expirer au moment de la recherche.
 
-```python
-from whoosh.filedb.filestore import FileStorage
+## Voir aussi
 
-mystorage = FileStorage("path/to/cachedir")
-reader.set_caching_policy(storage=mystorage)
-```
-
-## Creating a custom caching policy
-
-Expert users who want to implement a custom caching policy (for example, to add
-cache expiration) should subclass `whoosh.filedb.fieldcache.FieldCachingPolicy`.
-Then you can pass an instance of your policy object to the `set_caching_policy`
-method:
-
-```python
-searcher.set_caching_policy(MyPolicy())
-```
-
-## See also
-
-- [Sorting](/core/sorting) â€” Facets and sort keys
-- [API: sorting](../api/sorting) â€” Sorting and faceting reference
+- [Tri](/core/sorting) — Facettes et clés de tri
+- [API : sorting](../api/sorting) — Référence du tri et des facettes
 
 
 ## DOCUMENT (FR): Glossary
@@ -46828,6 +47062,10 @@ se charge à la première recherche. Il demande `pip install whoosh-ng[libembedd
 et lève sinon une `ImportError` qui nomme cet extra. Une clé inconnue ou une
 valeur invalide lève une erreur de validation. Voir [Reranking](./reranking.md).
 
+## Bloc enrichment
+
+La section `enrichment:` contient les profils d'enrichissement par source (`EnrichmentProfile`). Elle est validée par `WhooshNGConfig` mais pas câblée par `build()`. Voir [Enrichissement asynchrone](./enrichment.md#profils-par-source-enr-6).
+
 ## Référence des modules
 
 | Module | Rôle |
@@ -48619,6 +48857,202 @@ watermark propre à l'instance : plusieurs applications peuvent lire un même
 magasin. `vector_refresh_interval` (défaut `None`, désactivé) démarre un thread
 daemon, arrêté par `close()`. `build()` et `restore()` forcent un rafraîchissement.
 
+## Taskiq et taskiq-flow
+
+Optionnel : un broker Taskiq peut livrer « du travail est prêt » et exécuter le
+job dans un processus worker. L'outbox SQLite reste la source de vérité (baux,
+générations, tombstones, retries) ; Taskiq ne la remplace jamais. Le cœur
+n'importe rien de Taskiq : l'intégration vit dans
+`whoosh_modern.integrations.taskiq` et lève une `ImportError` qui nomme l'extra
+quand le paquet manque.
+
+```bash
+pip install "whoosh-ng[enrichment-taskiq]"   # taskiq
+pip install "whoosh-ng[enrichment-flow]"     # + taskiq-flow
+pip install taskiq-redis                     # broker d'exemple, au choix
+```
+
+`taskiq-redis` exige `redis>=8`, alors que l'extra `redis` de whoosh-NG autorise
+`>=5,<9` : n'installez les deux qu'avec `redis>=8`.
+
+Module worker (n'importe quel broker ; Redis n'est qu'un exemple) :
+
+```python
+from taskiq import InMemoryBroker              # tests / un seul processus
+# from taskiq_redis import ListQueueBroker     # exemple de production
+from whoosh_modern.integrations.taskiq import make_enrichment_task
+
+broker = InMemoryBroker()                      # ListQueueBroker("redis://localhost:6379")
+runner = EnrichmentRunner(index, outbox, vectors, provider, index_id="ix", fields=["body"])
+make_enrichment_task(broker, runner)           # enregistre "whoosh_ng.enrichment.run"
+```
+
+```bash
+taskiq worker mon_module:broker
+```
+
+Côté producteur, dans le processus d'indexation (le broker doit avoir fait
+`await broker.startup()`) :
+
+```python
+from whoosh_modern.integrations.taskiq import TaskiqDispatcher
+
+writer = EnrichingBatchWriter(index, outbox, index_id="ix", fields=["body"],
+                              dispatcher=TaskiqDispatcher(broker))
+```
+
+Le message ne contient que `index_id`, les ids de documents, `kind` et
+`request_id` : jamais de texte ni de vecteurs. Le producteur n'importe pas le
+code du worker.
+
+`make_enrichment_pipeline(broker, runner)` (module
+`whoosh_modern.integrations.taskiq.flow`) construit un `Pipeline` taskiq-flow
+linéaire `load -> process -> status` et ajoute `PipelineMiddleware` au broker.
+`load` prend un bail sur un lot et transmet les ids de jobs, `process` prépare,
+embarque, valide et persiste avec le runner, `status` renvoie les compteurs.
+Lancement : `await pipeline.kiq()`.
+
+Garanties :
+
+- Livraison au moins une fois. Un message en double ou tardif ne réclame rien :
+  un job déjà sous bail, terminé, écarté (génération périmée) ou annulé est sans
+  effet.
+- Un embedding en échec repasse par le retry de l'outbox (`READY`, puis `FAILED`
+  après `max_attempts`) ; les baux perdus expirent et sont repris.
+- Si le broker est indisponible au commit, le commit réussit quand même et les
+  jobs restent dans l'outbox pour la prochaine exécution.
+
+## Dense et sparse en parallèle (ENR-5)
+
+Un document a des canaux indépendants : `dense` (embedding) et `sparse` (`{terme: poids}` d'un `SparseEncoder` de `whoosh_modern.sparse`). Demandez les deux avec `EnrichingBatchWriter(..., kinds=("dense", "sparse"))`. `SparseEnrichmentRunner` traite le type `sparse` et écrit dans `SqliteSparseStore` (même fichier, table propre) ; `EnrichmentRunner(kind=...)` ne réclame que les jobs de son type. Baux, reprises, backoff, rejet des générations obsolètes et tombstones fonctionnent comme pour le dense. Un vecteur sparse (ou dense) manquant ou en échec ne cache jamais le document de la recherche lexicale.
+
+```python
+from whoosh_modern.enrichment import SparseEnrichmentRunner, SqliteSparseStore
+from whoosh_modern.integrations.taskiq.flow import make_dense_sparse_pipeline
+
+sparse = SparseEnrichmentRunner(index, outbox, SqliteSparseStore(db), encoder,
+                                index_id="ix", fields=["body"], owner="sparse-1")
+pipeline = make_dense_sparse_pipeline(
+    broker, dense_runner, sparse,
+    max_parallel_batches={"dense": 2, "sparse": 1},
+)
+result = await pipeline.kiq_dataflow()   # result["status"]
+```
+
+Le DAG (extra `enrichment-flow`) est : `load` (bail d'un lot par type), puis `dense` et `sparse` en parallèle, puis `status` (fan-in). Une branche qui lève une exception est signalée par `{"error": ...}` et n'arrête pas l'autre. `max_parallel_batches` est une limite par type et par processus : les lots en trop attendent, aucun n'est perdu.
+
+Les pipelines sont enregistrés par nom et version (`register_pipeline`, `build_pipeline`). La version figure dans les noms de tâches (`whoosh_ng.enrichment.dag.<nom>.v<version>.<étape>`) et dans `status` ; enregistrez une nouvelle version plutôt que de modifier une existante.
+
+## Profils par source (ENR-6)
+
+Un `EnrichmentProfile` déclare, pour une source, les types enrichis, le modèle, les champs et la taille de lot. `nom@version` est écrit dans la colonne `profile_version` de l'outbox et l'identifiant de modèle de chaque type dans `model_revision` : les jobs en file restent reproductibles. Les profils se chargent depuis la section `enrichment:` de la configuration, indexés par nom de source (`WhooshNGConfig.enrichment`) ; la section est validée mais `ConfigEngine.build()` ne la câble pas, on passe le profil au writer ou à la synchronisation soi-même. Les clés inconnues, `fields` vide, `batch_size < 1` et un `name` contenant `@` sont rejetés. `fields` est partagé par tous les types (un seul hash de contenu par document).
+
+```yaml
+enrichment:
+  shop:                       # e-commerce : dense + sparse
+    version: 1
+    fields: [title, description]
+    dense:  {model: multilingual-e5-small, batch_size: 32}
+    sparse: {model: splade-v3-distil}
+  docs:                       # documentation : dense + sparse, lots plus grands
+    version: 1
+    fields: [title, body]
+    dense:  {model: bge-m3, batch_size: 64}
+    sparse: {model: bge-m3-sparse, batch_size: 64}
+  logs:                       # logs : sélectif, dense seul
+    version: 1
+    fields: [message]
+    dense:  {model: multilingual-e5-small}
+```
+
+Ce sont des exemples, pas des valeurs par défaut : sans section `enrichment:`, rien n'est enrichi.
+
+```python
+from whoosh_modern.config.models import WhooshNGConfig
+from whoosh_modern.enrichment import profile_writer_factory, reenrich
+
+profile = WhooshNGConfig.model_validate(cfg).enrichment["shop"]
+
+# Enrichissement incrémental : ajouts, mises à jour et suppressions synchronisés alimentent l'outbox.
+sync = SyncManager(datasets, index, jobs, checkpoints,
+                   writer_factory=profile_writer_factory(outbox, profile, index_id="ix"))
+
+# Après changement d'un modèle ou incrément de `version` : un appel, sans réindexation lexicale.
+reenrich(outbox, "ix", profile, batch=1000)   # renvoie le nombre de jobs créés
+```
+
+`reenrich` appelle `SqliteEnrichmentStore.reprocess` pour chaque type activé (ou seulement `kind=`), `batch` documents à la fois, jusqu'à épuisement. Un document dont le dernier job `DONE` porte un autre modèle ou un autre `profile_version` reçoit un job à la génération suivante : un résultat calculé sous l'ancienne génération est rejeté comme périmé. L'appel est idempotent et reprenable. Limites : seuls les documents `DONE` sont remis en file (un job déjà en file garde son profil), et `EnrichingBatchWriter` accepte aussi `model_revision` sous forme de dictionnaire `{type: révision}`.
+
+## Fiabilité
+
+**Catégories d'erreurs.** `EnrichmentRunner` classe chaque erreur du fournisseur
+ou du store avec `is_retryable(exc) -> bool` (par défaut `default_is_retryable`) :
+
+| Catégorie | Exemples | Résultat |
+|---|---|---|
+| Permanente | `PermanentEnrichmentError`, `ValueError` (entrée invalide, dimensions incohérentes), `TypeError`, `KeyError` | `FAILED` immédiat, erreur stockée dans `last_error` |
+| Transitoire | `TimeoutError`, `OSError`, SQLite occupé ou verrouillé, `TransientEnrichmentError`, erreurs inconnues | de nouveau `READY` avec un backoff, `FAILED` après `max_attempts` |
+
+Un lot rejeté par une erreur permanente est ré-encodé document par document :
+un document invalide ne fait pas échouer ses voisins.
+
+**Backoff.** Le délai après la tentative `n` vaut `min(backoff_max, backoff_base * 2**(n-1))`,
+réduit d'une fraction aléatoire `jitter` (défauts 1 s, 300 s, 0,5). Le job reste
+non réclamable jusqu'à son heure `not_before`. `backoff_base=0` supprime l'attente.
+
+**Jobs empoisonnés et remise en file.** Après `max_attempts`, un job passe en
+`FAILED` avec sa dernière erreur, y compris un job dont le worker plante à chaque
+fois (un bail expiré compte comme une tentative). Listez les jobs morts avec
+`store.list_by_status(JobStatus.FAILED)` et remettez-les en file avec
+`store.requeue_failed("ix")` (ou `job_ids=[...]`) ; le budget de tentatives
+repart à zéro sauf `reset_attempts=False`.
+
+**Changement de modèle.** `store.reprocess("ix", "model-v2", limit=1000)` crée un
+nouveau job `READY` (même hash de contenu, génération suivante) pour chaque
+document dont le dernier job terminé utilisait un autre `model_revision`, sans
+toucher à l'index. Lancez un runner avec `model_id="model-v2"` : ses vecteurs
+remplacent les anciens. L'appel est idempotent ; répétez-le jusqu'à ce qu'il
+renvoie 0 pour reprendre un traitement par lots.
+
+**Migration du schéma.** `enrichment.sqlite` est versionné par `PRAGMA user_version`.
+Un ancien fichier est mis à niveau à l'ouverture (colonne `not_before`).
+
+## Statut, pause et métriques (ENR-7)
+
+`store.status(index_id=None)` renvoie un `QueueStatus` par index et par kind :
+`counts` par état, `depth` (jobs `ready`), `oldest_ready_age` (âge du backlog en
+secondes), `failed`, `progress` (`done / total`), `paused` et les dernières `errors`.
+`status.report()` donne le `JobReport(type, target, state, progress, errors)`
+générique (`state` : `idle`, `running`, `paused`, `failed`) que les autres clients
+de jobs (sync, sauvegarde) peuvent publier sous la même forme.
+
+```python
+store.pause("ix")              # ou store.pause("ix", "sparse")
+store.enqueue(key, "hash")     # toujours accepté : rien n'est perdu
+store.resume("ix")             # lève toutes les pauses de l'index
+```
+
+La pause est stockée dans `enrichment.sqlite`. Les runners ne prennent plus de job
+d'une file en pause ; les jobs déjà loués se terminent normalement.
+
+**Métriques.** `EnrichmentRunner(..., metrics=EnrichmentMetrics(registry))` met à jour,
+par `index` et `kind` : `whoosh_enrichment_requests_total`, `_completed_total`,
+`_failed_total`, `_retries_total`, `_stale_total`, `whoosh_enrichment_queue_depth`,
+`whoosh_enrichment_processing_seconds` et `whoosh_enrichment_batch_size`. Sans
+`prometheus_client` (`pip install whoosh-ng[metrics]`), l'objet ne fait rien.
+
+**HTTP.** `create_app(index, enrichment=store, auth=...)` monte, derrière `auth`,
+sous `{prefix}/enrichment` :
+
+| Route | Résultat |
+|---|---|
+| `GET /status?index_id=` | `{"queues": [QueueStatus...], "jobs": [JobReport...]}` |
+| `POST /pause?index_id=&kind=` | `{"index_id", "kind", "paused": true}` |
+| `POST /resume?index_id=&kind=` | `{"index_id", "kind", "paused": false}` |
+| `POST /retry-failed?index_id=` | `{"index_id", "requeued": n}` |
+
+Sans `enrichment=`, les routes n'existent pas (404).
+
 ## Sauvegarde
 
 `enrichment.sqlite` (vecteurs, outbox, états de reprise) fait partie de la
@@ -48651,13 +49085,42 @@ Ces 32 % sont une **baseline provisoire ENR-1**, pas un objectif de performance 
 - l'indexation lexicale n'attend pas les workers d'enrichissement ;
 - l'enrichissement reste asynchrone, idempotent, et survit à un crash.
 
-Étapes suivantes, avant tout changement d'architecture :
+### Profilage (ENR-PERF, machine au repos, 23/12/2026)
 
-1. Profiler le chemin d'écriture : transactions SQLite, écritures dans l'outbox, synchronisations disque.
-2. Mesurer les trois cas (indexation seule, avec outbox, avec outbox et workers) sur plusieurs tailles de lots et de corpus.
-3. Optimiser localement (transactions, regroupement) sans changer le modèle de cohérence, et vérifier la reprise après crash et l'idempotence après chaque changement.
+Où part le coût, pour 20 000 documents en un seul commit (médianes de 5 exécutions, points de débit perdus par rapport à l'indexation lexicale seule) :
 
-L'architecture ne change que si le profilage montre que le coût est structurel.
+| Étape | Coût |
+|---|---|
+| Hachage du contenu (calculé, puis stocké dans l'index) | 7,6 points |
+| Intentions dans l'outbox (une transaction SQLite par lot) | environ 12 points |
+| Réconciliation après commit (lecture du hachage dans l'index, mise à jour du statut) | environ 13 points |
+
+Ce qui ne compte pas :
+
+- **Les synchronisations disque.** `PRAGMA synchronous=NORMAL` ne gagne rien de mesurable : l'outbox garde la durabilité complète par défaut.
+- **Les index SQL de l'outbox.** Les supprimer gagne moins de 3 %, dans le bruit de mesure.
+
+Ce qui change le chiffre :
+
+- **La taille du corpus.** 53 % à 2 000 documents (les coûts fixes dominent), 38 % à 10 000, 37 % à 50 000.
+- **Un index sur disque.** 29 % face à un index lexical sur disque, au lieu de 32 % face à un index en RAM.
+- **La taille des commits.** Chaque commit paie environ 40 ms de coût fixe sur un index de 100 000 documents (deux transactions SQLite et l'ouverture d'un searcher). Des commits de 100 documents perdent 60 à 70 % ; des commits de 1 000 documents ou plus perdent environ 45 à 55 %.
+- **Les workers.** Un worker dans un processus séparé (le déploiement Taskiq) fait passer le coût de 45 % à 57 % (20 commits de 1 000 documents). Un worker en thread dans le même processus coûte davantage, car il se dispute le GIL.
+
+La réconciliation retrouve désormais chaque document avec `searcher.document_number` au lieu de `searcher.document` (2,7 fois plus rapide), et ne parcourt tous les champs stockés que si le lot représente au moins un tiers de l'index. Sur un index de 100 000 documents, la réconciliation passe de 154 à 107 ms pour 1 000 documents, et de 1 156 à 729 ms pour 10 000.
+
+**Débit du runner.** Le profilage a aussi trouvé un vrai goulet côté worker : le runner ouvrait deux transactions SQLite par document (écrire le vecteur, marquer le job terminé), environ 11 ms chacune, ce qui le plafonnait vers 50 documents par seconde quel que soit le modèle. Un lot est désormais une seule transaction (`shared_transaction`) : chaque appel au store y devient un savepoint, donc un document en échec est toujours annulé seul, et un crash annule tout le lot, dont les jobs loués sont ensuite repris. Un vecteur et sa marque `done` sont maintenant écrits de façon atomique. `process_ids` (le chemin des pipelines) lit aussi ses jobs en une seule transaction. Avec un embedder factice à 0,2 ms par texte (640 jobs, 5 exécutions) :
+
+| Worker | Avant | Après |
+|---|---|---|
+| Runner interne, dense | 51 jobs/s | 1 314 jobs/s |
+| Runners internes, dense puis sparse | 36 jobs/s | 1 327 jobs/s |
+| Pipeline linéaire taskiq-flow (`InMemoryBroker`) | 39 jobs/s | 280 jobs/s |
+| DAG taskiq-flow, dense ∥ sparse (`InMemoryBroker`) | 47 jobs/s | 185 jobs/s |
+
+Les chiffres taskiq-flow attendent le résultat de chaque pipeline (`wait_result` interroge toutes les 0,2 s) : ils surestiment le coût d'orchestration, que des workers qui n'attendent pas de résultat ne paient pas. Les deux branches du DAG se relaient aussi sur le verrou d'écriture SQLite : avec un embedder peu coûteux, dense ∥ sparse ne gagne rien sur les deux runners en séquence ; le DAG devient utile quand les modèles sont lents.
+
+**Verdict.** Aucune étape ne domine : le coût est un travail par document qui paie les garanties (hachage, intention durable, vérification dans l'index). L'architecture ne change pas. Pour limiter le coût, faites des commits d'au moins 1 000 documents et lancez les workers dans des processus séparés.
 
 
 ## DOCUMENT (FR): Evaluation
@@ -51089,6 +51552,22 @@ Les scores BM25 de deux index ne sont pas comparables : l'idf et la longueur moy
 `weights={"products": 2.0}` favorise un index (poids 1.0 par défaut). `rrf_k` (60 par défaut) se règle dans le constructeur. Les égalités sont départagées par le nom de l'index, puis par le rang dans l'index.
 
 `limit` plafonne la liste fusionnée (None pour tout). `per_index_limit` fixe le nombre de résultats pris dans chaque index (par défaut `limit`).
+
+## Filtres
+
+`filter` ne garde que les documents qui lui correspondent, et `mask` écarte les documents qui lui correspondent. Chacun accepte soit une seule requête, appliquée à tous les index, soit un dictionnaire nom d'index → requête, pour donner à chaque index son propre filtre :
+
+```python
+from whoosh.query import Term
+
+results = searcher.search(
+    "iphone",
+    filter={"products": Term("in_stock", "yes")},  # docs n'est pas filtré
+    mask={"docs": Term("status", "draft")},
+)
+```
+
+Un index absent du dictionnaire n'est pas filtré. Un nom d'index inconnu lève `KeyError`. Une requête unique est appliquée telle quelle : un index qui n'a pas son champ ne renvoie aucun résultat.
 
 ## Résultats
 
@@ -54817,6 +55296,68 @@ Aucune garantie, même en version corrective.
 `SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) avertit à la construction : « SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead ». Les groupes d'entry points de plugins autres que `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, etc., voir `LEGACY_GROUPS` dans `whoosh.plugins.manager`) sont encore lus mais émettent un `DeprecationWarning`.
 
 Voir le [guide de migration](core/migration.md) pour les notes de mise à jour.
+
+
+## DOCUMENT (FR): Upstream Fixes
+
+# Bugs de Whoosh corrigés
+
+Le projet Whoosh d'origine n'a plus publié de version depuis 2016, et beaucoup de ses issues restent ouvertes. Nous avons vérifié chaque issue ouverte de [whoosh-community/whoosh](https://github.com/whoosh-community/whoosh/issues) et de [whoosh-reloaded](https://github.com/Sygil-Dev/whoosh-reloaded/issues) dans whoosh-NG. Chaque bug ci-dessous a été confirmé corrigé par un test ou une reproduction.
+
+**39 bugs anciens sont corrigés dans whoosh-NG**, dont des boucles infinies dans les matchers, des plantages de la correction de requêtes, des problèmes de concurrence dans AsyncWriter et BufferedWriter, des conflits sur les fichiers temporaires et des nombres de résultats faux.
+
+Les titres des issues sont les titres d'origine, en anglais.
+
+| Issue d'origine | Problème | whoosh-NG |
+|---|---|---|
+| [Whoosh #2](https://github.com/whoosh-community/whoosh/issues/2) | Normalizing should take into account subquery boosts | déjà corrigé |
+| [Whoosh #124](https://github.com/whoosh-community/whoosh/issues/124) | AndMaybeMatcher IndexError in quality | déjà corrigé |
+| [Whoosh #193](https://github.com/whoosh-community/whoosh/issues/193) | StructFile('_foo_4.dag') does not seem to be a graph file | déjà corrigé |
+| [Whoosh #194](https://github.com/whoosh-community/whoosh/issues/194) | query correction gives bad query string | déjà corrigé |
+| [Whoosh #218](https://github.com/whoosh-community/whoosh/issues/218) | divide by zero error in ReaderCorrector._suggestions | déjà corrigé |
+| [Whoosh #229](https://github.com/whoosh-community/whoosh/issues/229) | Searching on some keyword hangs | déjà corrigé |
+| [Whoosh #319](https://github.com/whoosh-community/whoosh/issues/319) | correct_query error: _suggestions() takes exactly 5 arguments (4 given) | déjà corrigé |
+| [Whoosh #341](https://github.com/whoosh-community/whoosh/issues/341) | single-segment buffer object expected | déjà corrigé |
+| [Whoosh #359](https://github.com/whoosh-community/whoosh/issues/359) | NUMERIC.__setstate__ loses min/max values | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #363](https://github.com/whoosh-community/whoosh/issues/363) | str() of a parsed NUMERIC query shows raw bytes | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #369](https://github.com/whoosh-community/whoosh/issues/369) | LockError thrown from AsyncWriter | déjà corrigé |
+| [Whoosh #380](https://github.com/whoosh-community/whoosh/issues/380) | ValueError: mmap length is too large | déjà corrigé |
+| [Whoosh #382](https://github.com/whoosh-community/whoosh/issues/382) | Use of TimeLimitCollector results in an AttributeError if timeout happens early in the query process. | déjà corrigé |
+| [Whoosh #383](https://github.com/whoosh-community/whoosh/issues/383) | AttributeError when attempting to invoke Searcher.correct_query() on a query with a range. | déjà corrigé |
+| [Whoosh #387](https://github.com/whoosh-community/whoosh/issues/387) | extending a result doesn't update its total | déjà corrigé |
+| [Whoosh #391](https://github.com/whoosh-community/whoosh/issues/391) | Race conditions with temp storage | déjà corrigé |
+| [Whoosh #429](https://github.com/whoosh-community/whoosh/issues/429) | NestedParent does not honor optional score_fn | déjà corrigé |
+| [Whoosh #432](https://github.com/whoosh-community/whoosh/issues/432) | Temporary files should be using the Storage class's temp_storage | déjà corrigé |
+| [Whoosh #435](https://github.com/whoosh-community/whoosh/issues/435) | FunctionWeighting.FunctionScorer not implement max_quality method | déjà corrigé |
+| [Whoosh #437](https://github.com/whoosh-community/whoosh/issues/437) | AsyncWriter - RuntimeError("threads can only be started once") | déjà corrigé |
+| [Whoosh #441](https://github.com/whoosh-community/whoosh/issues/441) | UnicodeDecodeError on search | déjà corrigé |
+| [Whoosh #446](https://github.com/whoosh-community/whoosh/issues/446) | Infinite loop in UnionMatcher#skip_to_quality | déjà corrigé |
+| [Whoosh #448](https://github.com/whoosh-community/whoosh/issues/448) | Whoosh NUMERIC float fields | déjà corrigé |
+| [Whoosh #449](https://github.com/whoosh-community/whoosh/issues/449) | BufferedWriter.Searcher is not thread safe | déjà corrigé |
+| [Whoosh #450](https://github.com/whoosh-community/whoosh/issues/450) | RamStorage wants /tmp | déjà corrigé |
+| [Whoosh #451](https://github.com/whoosh-community/whoosh/issues/451) | import whoosh; whoosh.index raises AttributeError | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #453](https://github.com/whoosh-community/whoosh/issues/453) | Collapse with reversed collapse_order reports a wrong result count | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #454](https://github.com/whoosh-community/whoosh/issues/454) | Problem with OR groups | déjà corrigé |
+| [Whoosh #465](https://github.com/whoosh-community/whoosh/issues/465) | optimize=True rewrites an already optimal single segment | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #477](https://github.com/whoosh-community/whoosh/issues/477) | writer(procs>1) on RamStorage fails with an obscure pickling error | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #479](https://github.com/whoosh-community/whoosh/issues/479) | UnlimitedCollector doesn't return *all* results only top ones | déjà corrigé |
+| [Whoosh #481](https://github.com/whoosh-community/whoosh/issues/481) | Block corruption? | déjà corrigé |
+| [Whoosh #488](https://github.com/whoosh-community/whoosh/issues/488) | BufferedWriter causes sort order to be reversed | déjà corrigé |
+| [Whoosh #489](https://github.com/whoosh-community/whoosh/issues/489) | Docs describe whoosh.filedb.fieldcache, which does not exist | [#616](https://github.com/dorel14/whoosh-ng/pull/616) |
+| [Whoosh #492](https://github.com/whoosh-community/whoosh/issues/492) | Unnecessary (and leaked?) memory usage of deleted documents | déjà corrigé |
+| [Whoosh #552](https://github.com/whoosh-community/whoosh/issues/552) | Date parser doesn't properly parse ISO date | déjà corrigé |
+| [Whoosh #567](https://github.com/whoosh-community/whoosh/issues/567) | TimeLimitCollector breaks filter of underlying FilterCollector | déjà corrigé |
+| [Whoosh #573](https://github.com/whoosh-community/whoosh/issues/573) | NestedParent query missing valid result | déjà corrigé |
+| [whoosh-reloaded #99](https://github.com/Sygil-Dev/whoosh-reloaded/issues/99) | MultiFilter raises StopIteration | déjà corrigé |
+
+## Encore ouverts
+
+Deux bugs d'origine demandent encore du travail, car leur correction modifie les données indexées :
+
+- Le texte hindi ne produit aucun token avec `StandardAnalyzer` ([Whoosh #440](https://github.com/whoosh-community/whoosh/issues/440)) ; la correction impose de réindexer.
+- Les colonnes stockées de plus de 4 Gio lèvent `OverflowError` ([Whoosh #460](https://github.com/whoosh-community/whoosh/issues/460)) ; la correction change le format sur disque.
+
+[Whoosh #471](https://github.com/whoosh-community/whoosh/issues/471) (les requêtes n-grammes n'utilisent que la plus grande taille) est laissé tel quel : c'est un choix de conception, et le changer modifierait les résultats des index existants.
 
 
 # Code Examples

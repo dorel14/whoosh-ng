@@ -944,10 +944,16 @@ class Searcher:
 
         # Get any missing terms in the query in the fields we're correcting
         if terms is None:
+            from whoosh.fields import BOOLEAN, NUMERIC
+
             terms = []
             for token in q.all_tokens():
                 aname = aliases.get(token.fieldname, token.fieldname)
                 text = token.text
+                # Numeric/date/boolean values are not words: nothing to spell
+                fieldobj = self.schema[token.fieldname] if token.fieldname in self.schema else None  # noqa: SIM401
+                if isinstance(fieldobj, NUMERIC | BOOLEAN):
+                    continue
                 if aname in correctors and (aname, text) not in reader:
                     # Note that we use the original, not aliases fieldname here
                     # so if we correct the query we know what it was
