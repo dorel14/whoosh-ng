@@ -394,7 +394,7 @@ try:
             try:
                 ftype = index.schema[key.field]
                 # vector/sparse columns have a column_type but no sort key
-                sortable = ftype.column_type is not None and not isinstance(ftype, (VECTOR, SPARSE))
+                sortable = ftype.column_type is not None and not isinstance(ftype, VECTOR | SPARSE)
             except KeyError:
                 sortable = False
             if not sortable:
