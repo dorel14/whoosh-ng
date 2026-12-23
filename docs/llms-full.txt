@@ -26745,6 +26745,24 @@ Returns `self` for chaining.
 
 Raises `ValueError` if no data source was provided.
 
+### `open()`
+
+```python
+def open(self) -> SearchApplication
+```
+
+Open the index already built in `storage`, without a data source: search an index built earlier, by this application or another process (a worker, a previous run). Search, facets, explain, hybrid search and reranking work as after `build()`, and the vector provider is filled from the stored vectors.
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.storage import FileStorage
+
+app = SearchApplication(storage=FileStorage("indexdir")).open()
+results = app.search("python")
+```
+
+Returns `self` for chaining. Raises `ValueError` if `storage` is not a `FileStorageProvider`, and `FileNotFoundError` if it holds no index. Index files use pickle: open only directories you control.
+
 ### `search()`
 
 ```python
@@ -53509,6 +53527,24 @@ Construit l'index à partir de la source de données.
 Retourne `self` pour permettre le chaînage.
 
 Lève `ValueError` si aucune source de données n'a été fournie.
+
+### `open()`
+
+```python
+def open(self) -> SearchApplication
+```
+
+Ouvre l'index déjà construit dans `storage`, sans source de données : on interroge ainsi un index construit plus tôt, par cette application ou par un autre processus (un worker, une exécution précédente). Recherche, facettes, explication, recherche hybride et reranking fonctionnent comme après `build()`, et le fournisseur de vecteurs est rempli à partir des vecteurs stockés.
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.storage import FileStorage
+
+app = SearchApplication(storage=FileStorage("indexdir")).open()
+results = app.search("python")
+```
+
+Renvoie `self` pour chaîner les appels. Lève `ValueError` si `storage` n'est pas un `FileStorageProvider`, et `FileNotFoundError` s'il ne contient aucun index. Les fichiers d'index utilisent pickle : n'ouvrez que des dossiers que vous maîtrisez.
 
 ### `search()`
 
