@@ -614,8 +614,8 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
             with ui.expansion("Détail technique (arbre de score du moteur)").classes("w-full"):
                 if explanation.lexical_tree is not None:
                     ui.tree([_tree_node(explanation.lexical_tree, "0")], label_key="label").props(
-                        "dense default-expand-all"
-                    ).classes("w-full").mark("score-tree")
+                        "dense"
+                    ).classes("w-full").mark("score-tree").expand()
                 with ui.expansion("Texte brut").classes("w-full"):
                     ui.label(str(explanation)).classes(
                         "body-sm font-mono whitespace-pre-wrap"
