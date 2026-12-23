@@ -59,6 +59,10 @@ Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearch
 
 `app.hybrid_search_explained(query, **options)` prend les mêmes arguments et renvoie des paires `(HybridResult, SearchExplanation)` en une seule passe de recherche. Chaque `SearchExplanation` contient le score et le rang texte (BM25), l'arbre de score BM25F, le score et le rang vectoriel, la fusion avec la part de chaque liste, et l'étape du reranker s'il y en a eu un. `to_dict()` donne des données JSON simples. Pour expliquer un seul document, utilisez `HybridSearcher.explain()` (voir [Recherche vectorielle](./vector.md)).
 
+### Pagination
+
+`hybrid_search(..., offset=n)` et `hybrid_search_explained(..., offset=n)` sautent les `n` premiers résultats fusionnés. Les rangs restent globaux : le premier résultat de la page 2 a le rang `n`. Pour la recherche vectorielle seule, voir `SearchApplication.vector_search()` dans [SearchApplication](./search-application.md).
+
 ## Via HTTP
 
 Passez l'application construite à `create_app()` : la route `POST {prefix}/hybrid-search` apparaît. Sans `application=`, la route n'existe pas (404) et rien d'autre ne change.
@@ -86,6 +90,7 @@ La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` 
 | `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
 | `rerank` | booléen ou null | null | Null rerank si l'application a un reranker ; `false` l'ignore ; `true` en exige un. |
 | `rerank_top_n` | entier | `top_n` de la config | Supérieur à 0. Candidats fusionnés envoyés au reranker. |
+| `offset` | entier | 0 | Au moins 0. Résultats fusionnés à sauter ; la réponse le renvoie. |
 | `rerank_min_score` | flottant | `min_score` de la config | Écarte les résultats reranqués dont le score est inférieur. |
 
 ```bash
@@ -127,6 +132,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -144,6 +150,7 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 | 400 | `rerank_unavailable` | `rerank` vaut true et l'application n'a pas de reranker. |
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` est défini et la requête dépasse une limite. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |
 | 504 | `search_timeout` | La recherche a dépassé `search_timeout`. La recherche texte s'arrête à l'échéance (vérifiée aussi après l'embedding de la requête) : le thread ne continue pas inutilement ; la recherche vectorielle et un embedding déjà lancés vont à leur terme. |
 | 500 | `internal_error` | Erreur inattendue (journalisée, jamais renvoyée). |

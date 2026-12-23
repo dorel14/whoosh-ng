@@ -186,6 +186,19 @@ that is not a bucket, or an invalid aggregation answers
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. See the
 [e-commerce example](ecommerce-search.md) for a complete case.
 
+## 6c. Sorting and query limits
+
+`POST /search` accepts `sort`, a list such as `[{"field": "price", "reverse": false}]`. Only sortable fields are allowed (422 otherwise). It works with facets too.
+
+`create_app(..., query_limits=None)`: off by default. Pass `QueryLimits()` (see [SearchApplication](../modern/search-application.md)) and `/search` (plain and faceted) and `/hybrid-search` answer `400 {"error": {"code": "query_too_costly", ...}}` for a query that goes over a limit, such as a leading wildcard.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Key points
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
