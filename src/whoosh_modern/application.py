@@ -483,13 +483,49 @@ class SearchApplication:
         for searcher in stale:
             searcher.close()
         index = view.build(index_path)
+        self._view = view
+        self._adopt(index)
+        return self
+
+    def open(self) -> SearchApplication:
+        """Open the index already built in ``storage``, without reading the source.
+
+        Searches an index built earlier, by this application or another
+        process: search, facets, explain, hybrid search and reranking work as
+        after :meth:`build`, and the vector provider is filled from the
+        stored vectors. No source is needed. Index files use pickle: open
+        only directories you control.
+
+        Returns:
+            self for chaining.
+
+        Raises:
+            ValueError: If ``storage`` is not a :class:`FileStorageProvider`.
+            FileNotFoundError: If the storage holds no index.
+        """
+        from whoosh.index import exists_in, open_dir
+
+        if not isinstance(self._storage, FileStorageProvider):
+            raise ValueError("open() needs a FileStorageProvider storage")
+        path = self._storage.root
+        with self._build_lock:
+            if not exists_in(path):
+                raise FileNotFoundError(f"no index in {path}")
+            with self._searcher_lock:
+                stale, self._open_searchers = list(self._open_searchers.values()), {}
+            for searcher in stale:
+                searcher.close()
+            self._adopt(open_dir(path))
+        return self
+
+    def _adopt(self, index: Index) -> None:
+        """Make ``index`` the application's index; the caller holds ``_build_lock``."""
         with self._searcher_lock:
             self._index = index
             self._facet_manager = None
         # The index schema, with the field overrides: queries must be parsed
         # with the analyzers the documents were indexed with.
         self._schema = index.schema
-        self._view = view
         self._fill_vector_provider(index)
         self.refresh_vectors(force=True)
         self._start_periodic_refresh()
@@ -497,8 +533,6 @@ class SearchApplication:
             from whoosh_modern.config.engines.query_expansion import QueryExpansionEngine
 
             self._expansion = QueryExpansionEngine(self._config).build(index.schema)
-
-        return self
 
     def _id_field(self) -> str:
         """Return the stored field that identifies a document (default ``id``)."""
