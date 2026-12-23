@@ -74,4 +74,4 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Signaler une vulnérabilité
 
-Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.com/dorel14/whoosh-ng/security/advisories/new>. N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
+Utilisez le signalement privé de vulnérabilités de GitHub : [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.

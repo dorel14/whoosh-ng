@@ -131,7 +131,7 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 ### LogHub baseline (research and academic data)
 
-> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to <https://github.com/logpai/loghub> and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
+> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to [https://github.com/logpai/loghub](https://github.com/logpai/loghub) and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
 
 The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
 
