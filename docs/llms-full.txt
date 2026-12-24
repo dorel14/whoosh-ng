@@ -28317,7 +28317,8 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 # Search Studio
 
 Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
-early preview of the 8.0.0 line. The home page lists every index with its
+separate distribution, `whoosh-ng-studio`, versioned on its own from 0.1.0
+(which requires whoosh-NG 8.0.0). The home page lists every index with its
 document count and fields; each card opens the index explorer at
 `/index/<name>`, with three tabs:
 
@@ -55417,7 +55418,8 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 # Search Studio
 
 Search Studio est un atelier NiceGUI pour explorer les index whoosh-NG. C'est
-un aperçu précoce de la ligne 8.0.0. La page d'accueil liste chaque index
+une distribution séparée, `whoosh-ng-studio`, avec ses propres versions à
+partir de 0.1.0 (qui requiert whoosh-NG 8.0.0). La page d'accueil liste chaque index
 avec son nombre de documents et ses champs ; chaque carte ouvre l'explorateur
 de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
 
