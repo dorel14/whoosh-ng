@@ -133,11 +133,13 @@ backend = LocalBackend(
 )
 ```
 
+See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer** page.
+
 ## Install and run
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -145,6 +147,8 @@ whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
+| `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
 | `--no-browser` | Do not open a browser tab. |
 
 ## Security
