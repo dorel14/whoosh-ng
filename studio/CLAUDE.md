@@ -1,6 +1,6 @@
 ## Design system (interface NiceGUI)
 
-Ce dossier deviendra la distribution séparée `whoosh-ng-studio` (module `whoosh_ng_studio`) avec la version 8.0.0. Le Studio n'utilise que l'API publique de whoosh-ng (`whoosh_modern`, FastAPI) ; le core ne l'importe jamais.
+Ce dossier deviendra la distribution séparée `whoosh-ng-studio` (module `whoosh_ng_studio`) (versions propres, à partir de 0.1.0, qui requiert whoosh-ng 8.0.0). Le Studio n'utilise que l'API publique de whoosh-ng (`whoosh_modern`, FastAPI) ; le core ne l'importe jamais.
 
 Toute interface de ce projet est en NiceGUI et suit le design system whoosh-ng, dans `whoosh_ng_studio/design/whoosh-ng-design-system/`.
 - Lis `whoosh_ng_studio/design/whoosh-ng-design-system/README.md` avant tout travail d'interface (couleurs, typographie, ton, logo), puis le guide du composant concerné dans `components/`.

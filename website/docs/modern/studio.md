@@ -6,7 +6,8 @@ sidebar_position: 280
 # Search Studio
 
 Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
-early preview of the 8.0.0 line. The home page lists every index with its
+separate distribution, `whoosh-ng-studio`, versioned on its own from 0.1.0
+(which requires whoosh-NG 8.0.0). The home page lists every index with its
 document count and fields; each card opens the index explorer at
 `/index/<name>`, with three tabs:
 
