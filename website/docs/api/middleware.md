@@ -223,42 +223,6 @@ Return collected metrics.
 
 ---
 
-### CacheMiddleware
-
-```python
-class whoosh.middleware.base.CacheMiddleware
-```
-
-In-memory search cache.
-
-:::warning Deprecated
-Constructing `CacheMiddleware` emits a `DeprecationWarning`. Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead. The behaviour is unchanged until removal.
-:::
-
-#### Methods
-
-##### `before_search()`
-
-Check cache for query.
-
-##### `after_search()`
-
-Store results in cache.
-
-##### `get_cached()`
-
-```python
-cached = cache_mw.get_cached(query: str) -> Any
-```
-
-##### `set_cached()`
-
-```python
-cache_mw.set_cached(query: str, results: Any)
-```
-
----
-
 ### CompressionMiddleware
 
 ```python
@@ -318,4 +282,4 @@ def apply_middleware_to_searcher(
 - [Middleware](../modern/middleware.md) — concepts and usage
 - [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
 - [Middleware Examples](../examples/middleware.md) — practical patterns
-- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
+- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough

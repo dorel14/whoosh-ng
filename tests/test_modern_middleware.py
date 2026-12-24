@@ -3,13 +3,10 @@
 import pytest
 
 from whoosh_modern.middleware import (
-    CacheMiddleware,
     LoggingMiddleware,
     MiddlewarePipeline,
     RetryMiddleware,
 )
-
-pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
 
 
 class TestRetryMiddleware:
@@ -66,63 +63,6 @@ class TestLoggingMiddleware:
         with caplog.at_level(logging.ERROR), pytest.raises(RuntimeError):
             wrapped()
         assert "failed" in caplog.text
-
-
-class TestCacheMiddleware:
-    def test_caches_result(self):
-        counter = [0]
-
-        def operation():
-            counter[0] += 1
-            return 42
-
-        middleware = CacheMiddleware()
-        wrapped = middleware.wrap(operation)
-        assert wrapped() == 42
-        assert wrapped() == 42
-        assert counter[0] == 1
-
-    def test_different_args_different_cache_keys(self):
-        counter = [0]
-
-        def operation(x):
-            counter[0] += 1
-            return x * 2
-
-        middleware = CacheMiddleware()
-        wrapped = middleware.wrap(operation)
-        assert wrapped(1) == 2
-        assert wrapped(2) == 4
-        assert counter[0] == 2
-
-    def test_stats_track_hits_and_misses(self):
-        middleware = CacheMiddleware()
-        wrapped = middleware.wrap(lambda: "value")
-        wrapped()
-        wrapped()
-        stats = middleware.stats
-        assert stats["hits"] == 1
-        assert stats["misses"] == 1
-        assert stats["size"] == 1
-
-    def test_clear_resets_cache(self):
-        middleware = CacheMiddleware()
-        wrapped = middleware.wrap(lambda: "value")
-        wrapped()
-        middleware.clear()
-        stats = middleware.stats
-        assert stats["hits"] == 0
-        assert stats["misses"] == 0
-        assert stats["size"] == 0
-
-    def test_maxsize_evicts_oldest(self):
-        middleware = CacheMiddleware(maxsize=2)
-        wrapped = middleware.wrap(lambda x: x)
-        wrapped(1)
-        wrapped(2)
-        wrapped(3)
-        stats = middleware.stats
-        assert stats["size"] == 2
 
 
 class TestMiddlewarePipeline:

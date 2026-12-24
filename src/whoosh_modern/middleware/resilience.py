@@ -1,4 +1,4 @@
-"""Resilience middleware (retry, logging, caching) built on the core hooks.
+"""Resilience middleware (retry, logging) built on the core hooks.
 
 This module re-expresses the former ``whoosh_modern.middleware.pipeline``
 wrap-style middleware as subclasses of :class:`whoosh.middleware.base.Middleware`.
@@ -9,9 +9,6 @@ through the standard hooks (``before_index``/``after_index``/``before_search``/
 
 :class:`MiddlewarePipeline` is a thin wrapper around ``MiddlewareChain`` that
 executes a callable through the chain hooks and returns its result.
-
-``CacheMiddleware`` is the core :class:`whoosh.middleware.base.CacheMiddleware`,
-re-exported here for backwards compatibility.
 
 Author: dorel14
 Version: 3.0.0
@@ -25,7 +22,7 @@ import time
 from collections.abc import Callable
 from typing import Any, cast
 
-from whoosh.middleware.base import CacheMiddleware, Middleware
+from whoosh.middleware.base import Middleware
 from whoosh.middleware.chain import MiddlewareChain
 from whoosh.middleware.context import MiddlewareContext
 
@@ -387,6 +384,5 @@ class MiddlewarePipeline:
 __all__ = [
     "RetryMiddleware",
     "LoggingMiddleware",
-    "CacheMiddleware",
     "MiddlewarePipeline",
 ]

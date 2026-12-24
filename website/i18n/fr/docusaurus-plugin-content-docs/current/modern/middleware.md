@@ -46,7 +46,7 @@ class MonMiddleware(Middleware):
 (l'objet requête reçu) et `context.metadata["search_kwargs"]`, tels que les
 hooks `before_search` les laissent. Un hook peut remplacer la requête, ou
 ajouter et retirer des arguments. S'il remplace la requête, il met aussi à jour
-`context.query`, la forme texte qui sert de clé à `CacheMiddleware`.
+`context.query`, la forme texte de la requête.
 `QueryExpansionMiddleware` fonctionne ainsi.
 
 ## Classes intégrées
@@ -60,16 +60,6 @@ metrics = MetricsMiddleware()
 # Après opérations:
 stats = metrics.get_metrics()
 # Retourne: {"documents_indexed": N, "searches_executed": N}
-```
-
-### CacheMiddleware
-
-```python
-from whoosh.middleware import CacheMiddleware
-
-cache = CacheMiddleware()
-cached = cache.get_cached("requête utilisateur")
-cache.set_cached("requête utilisateur", results)
 ```
 
 ### EmbeddingMiddleware
@@ -134,7 +124,6 @@ from whoosh.middleware import MiddlewareChain
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 # Exécuter un hook before

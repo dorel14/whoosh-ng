@@ -56,21 +56,6 @@ result = tracked_op()
 # On error: "Operation wrapped failed after 0.123s: <error>"
 ```
 
-## CacheMiddleware
-
-```python
-from whoosh_modern.middleware import CacheMiddleware
-
-cache = CacheMiddleware(maxsize=128)
-
-cached_op = cache.wrap(expensive_query)
-result1 = cached_op(args)  # cache miss
-result2 = cached_op(args)  # cache hit
-
-print(cache.stats)  # {"hits": 1, "misses": 1, "size": 1}
-cache.clear()
-```
-
 ## Custom Middleware
 
 ```python

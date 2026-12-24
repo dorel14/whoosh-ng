@@ -45,6 +45,6 @@ No guarantee, even in patch releases.
 
 ### Example
 
-`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) warns on construction: "SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead". Plugin entry-point groups other than `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, and others, see `LEGACY_GROUPS` in `whoosh.plugins.manager`) are still scanned but emit a `DeprecationWarning`.
+In 7.x, `SynonymMiddleware` warned on construction ("use SynonymExpansionMiddleware instead"). It stayed available for the 7.x series and was removed in 8.0, the next major release. See [Upgrading to 8.0](core/migration.md).
 
 See the [Migration Guide](core/migration.md) for upgrade notes.
