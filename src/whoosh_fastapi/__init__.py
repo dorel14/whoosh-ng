@@ -4,7 +4,7 @@ Provides HTTP endpoints for search, hybrid search, autocomplete, suggest, health
 and (:func:`create_hub_app`) a multi-index search over a
 :class:`~whoosh_modern.searching.hub.SearchHub`.
 All blocking core calls are executed off the event loop via
-:func:`whoosh.utils.async_utils.run_sync` so the async server stays responsive.
+:func:`whoosh.util.async_utils.run_sync` so the async server stays responsive.
 
 This module is part of the optional ``api`` extra. ``fastapi`` and ``pydantic``
 are **not** installed by default. The ``try/except ImportError`` guard ensures

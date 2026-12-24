@@ -33,7 +33,7 @@ No guarantee, even in patch releases.
 
 - Any name starting with `_`.
 - `whoosh.backends` (not wired into `whoosh.index`).
-- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- `whoosh.util`, `whoosh.support`.
 - Codec internals (`whoosh.codec`), including the on-disk format details.
 
 ## Deprecation policy

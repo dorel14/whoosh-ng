@@ -37,7 +37,7 @@ class AsyncStorageProvider(ABC):
     Plugins that talk to networked or async-native backends (PostgreSQL via
     asyncpg, S3, MinIO, Redis, ...) should subclass this provider and implement
     the ``a*`` coroutine methods. All async plugin code should call sync core
-    methods through :func:`whoosh.utils.async.run_sync`.
+    methods through :func:`whoosh.util.async_utils.run_sync`.
     """
 
     @abstractmethod

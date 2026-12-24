@@ -33,7 +33,7 @@ Aucune garantie, même en version corrective.
 
 - Tout nom commençant par `_`.
 - `whoosh.backends` (non branché sur `whoosh.index`).
-- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- `whoosh.util`, `whoosh.support`.
 - Détails internes des codecs (`whoosh.codec`), y compris le format disque.
 
 ## Politique de dépréciation
