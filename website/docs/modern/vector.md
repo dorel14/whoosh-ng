@@ -43,6 +43,8 @@ for hit in hits:
     print(hit.doc_id, hit.score)
 ```
 
+`add()` with an id already present replaces its vector (it used to add a duplicate row, so a search returned the document twice). `remove()` accepts any iterable of ids, including a generator.
+
 **Optimizations v4.0:**
 - Vectorized cosine similarity via `matrix @ query`
 - Lazy matrix consolidation (built only at search time)

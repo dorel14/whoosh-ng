@@ -57,6 +57,7 @@ def sql_source(sqlite_conn):
         query="SELECT * FROM articles",
         incremental_field="created_at",
         id_field="id",
+        allow_free_query=True,
     )
 
 

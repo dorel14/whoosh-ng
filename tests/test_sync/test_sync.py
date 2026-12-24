@@ -268,6 +268,22 @@ def test_unknown_dataset_and_incremental_unsupported(tmp_path: Path, db: str) ->
     assert "full" in run.error_samples[0]
 
 
+def test_incremental_without_incremental_field_fails(tmp_path: Path, db: str) -> None:
+    ds = _dataset(db)
+    options = {k: v for k, v in ds.source_ref.options.items() if k != "incremental_field"}
+    ds = Dataset(
+        name=ds.name,
+        source_ref=SourceRef("sql_table", options),
+        id_field="id",
+        mapping=ds.mapping,
+    )
+    e = _Env(tmp_path, ds)
+    run = e.manager.run("items", "incremental")
+    assert run.status is RunStatus.FAILED  # not an empty "succeeded" run
+    assert "incremental_field" in run.error_samples[0]
+    assert e.manager.run("items", "full").counters.read == 3
+
+
 def test_error_samples_redacted_and_bounded(tmp_path: Path, db: str, monkeypatch: Any) -> None:
     monkeypatch.setenv("SYNC_TEST_PW", "s3cretvalue")
     ds = _dataset(db)

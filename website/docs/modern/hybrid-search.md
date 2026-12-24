@@ -41,6 +41,8 @@ for r in results:
     print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+`bm25_score` and `vector_score` are `0.0` when that search did not find the document, which is not the same as a real score of zero. `r.channels` tells them apart: it maps each stage that actually scored the document to a `ChannelScore(score, rank)`. Keys: `lexical`, `vector` and `sparse` when that search found the document, `fusion` always (the fused score and rank), and `rerank` when the reranker scored it (`r.score` is then the reranker score, the fused one stays in `channels["fusion"]`). Over HTTP each hit has the same data in `"channels": {"lexical": {"score": 1.82, "rank": 0}, ...}`.
+
 | Option | Meaning |
 |---|---|
 | `limit` | Number of fused hits. |
@@ -51,6 +53,8 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
+`filter` and `mask` restrict the vector leg too. Vector hits outside the `filter`, or inside the `mask`, are dropped after the vector search, so the vector leg can return fewer than `vector_k` hits. The lexical leg applies both in the search itself.
+
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
 The reranker reads the query as text. When you pass `HybridSearcher.search()` a parsed `Query` object, also pass the user's original text as `rerank_query=`. Without it, the reranker gets the query's terms joined by spaces, which loses stopwords, word order and stemming.
@@ -58,6 +62,12 @@ The reranker reads the query as text. When you pass `HybridSearcher.search()` a 
 ### Explaining the hits
 
 `app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
+
+### Paging
+
+`hybrid_search(..., offset=n)` and `hybrid_search_explained(..., offset=n)` skip the first `n` fused hits. Ranks stay global: the first hit of page 2 has rank `n`. For vector search alone, see `SearchApplication.vector_search()` in [SearchApplication](./search-application.md).
+
+Each `HybridResult` also has `docnum`: the document number in the searcher that ran the search, or `None` when the document is not in the lexical index. It lets you look up the document again (stored fields, matched terms) until the index changes.
 
 ## Over HTTP
 
@@ -86,6 +96,7 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `explain` | bool | false | Attach the full explanation to each hit. |
 | `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
 | `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `offset` | int | 0 | At least 0. Fused hits to skip; the response echoes it. |
 | `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
@@ -105,6 +116,11 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
       "rank": 0,
       "bm25_score": 1.82,
       "vector_score": 1.0,
+      "channels": {
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {"score": 0.0327, "rank": 0}
+      },
       "fields": {"id": "doc1", "title": "python search"},
       "explanation": {
         "query": "python search",
@@ -127,6 +143,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -144,6 +161,7 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 | 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` is set and the query goes over a limit. |
 | 503 | `index_unavailable` | The application is not built. |
 | 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
 | 500 | `internal_error` | Unexpected error (logged, never returned). |

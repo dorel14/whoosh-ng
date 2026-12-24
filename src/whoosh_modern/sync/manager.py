@@ -210,6 +210,12 @@ class SyncManager:
         elif hasattr(source, "iter_change_events"):
             yield from source.iter_change_events(since.cursor if since else None)
         elif hasattr(source, "iter_changes"):
+            # Such sources yield nothing without the field: a silent empty run.
+            if not getattr(source, "incremental_field", None):
+                raise SyncError(
+                    f"source {type(source).__name__} has no incremental_field, so an "
+                    "incremental sync would read nothing: set one or use mode 'full'"
+                )
             for row in source.iter_changes(since):
                 yield SourceChange.upsert(row)
         else:

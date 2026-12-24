@@ -351,3 +351,38 @@ def test_http_rerank_unavailable(tmp_path: Any) -> None:
 def test_http_validation(application: SearchApplication, extra: dict[str, Any]) -> None:
     with _client(application) as client:
         assert client.post(URL, json={"q": "python", **extra}).status_code == 422
+
+
+# -- per-stage channels (Search Studio, G1) ---------------------------------------
+
+
+def test_channels_list_only_the_stages_that_found_the_document(
+    application: SearchApplication,
+) -> None:
+    results = {r.doc_id: r for r in application.hybrid_search("python", rerank=False, limit=4)}
+    # doc1 and doc3 contain "python": found by the text search; doc2 is not.
+    assert "lexical" in results["doc1"].channels
+    assert "lexical" in results["doc3"].channels
+    assert "lexical" not in results["doc2"].channels
+    assert results["doc2"].bm25_score == 0.0  # legacy field: 0.0 means "absent" here
+    for result in results.values():
+        assert "vector" in result.channels
+        assert "rerank" not in result.channels
+        assert result.channels["fusion"].score == result.score
+        assert result.channels["fusion"].rank == result.rank
+    lexical_ranks = sorted(
+        r.channels["lexical"].rank for r in results.values() if "lexical" in r.channels
+    )
+    assert lexical_ranks == [0, 1]
+
+
+def test_channels_keep_the_fused_score_when_reranked(application: SearchApplication) -> None:
+    results = application.hybrid_search("java", rerank=True, limit=4)
+    reranked = [r for r in results if "rerank" in r.channels]
+    assert reranked
+    for result in reranked:
+        assert result.channels["rerank"].score == result.score
+        assert "fusion" in result.channels  # the score before reranking stays visible
+    # doc3 has the most "java" words: first for the reranker.
+    best = min(reranked, key=lambda r: r.channels["rerank"].rank)
+    assert best.doc_id == "doc3"

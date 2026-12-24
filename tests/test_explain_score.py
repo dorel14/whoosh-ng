@@ -213,3 +213,31 @@ def test_list_matcher_copy_keeps_term() -> None:
     copied = m.copy()
     assert copied.term() == ("body", b"blue")
     assert copied._terminfo == "info"
+
+
+def test_term_nodes_carry_field_and_term() -> None:
+    """Leaves and unmatched terms give their (field, text) as data."""
+    from whoosh import fields
+    from whoosh.filedb.filestore import RamStorage
+    from whoosh.qparser import MultifieldParser
+    from whoosh.searching.explain import explain
+
+    schema = fields.Schema(title=fields.TEXT(), body=fields.TEXT())
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as w:
+        w.add_document(title="novak", body="other words")
+        w.add_document(title="filler", body="novak filler")
+    query = MultifieldParser(["title", "body"], schema).parse("novak")
+    with ix.searcher() as s:
+        tree = explain(s, query, 0)
+    nodes = []
+    stack = [tree]
+    while stack:
+        node = stack.pop()
+        nodes.append(node)
+        stack.extend(node.children)
+    terms = {(n.term, n.matched) for n in nodes if n.term is not None}
+    assert (("title", "novak"), True) in terms
+    assert (("body", "novak"), False) in terms
+    leaf = next(n for n in nodes if n.term == ("title", "novak"))
+    assert leaf.to_dict()["term"] == ["title", "novak"]

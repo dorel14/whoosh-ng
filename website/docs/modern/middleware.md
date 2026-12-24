@@ -46,7 +46,7 @@ class MyMiddleware(Middleware):
 (the query object passed in) and `context.metadata["search_kwargs"]`, as the
 `before_search` hooks leave them. A hook can replace the query or add and
 remove keyword arguments. When it replaces the query, it should also set
-`context.query`, the string form that `CacheMiddleware` uses as its key.
+`context.query`, the string form of the query.
 `QueryExpansionMiddleware` works this way.
 
 ## Built-in Middlewares
@@ -62,22 +62,6 @@ metrics = MetricsMiddleware()
 # After operations:
 stats = metrics.get_metrics()
 # Returns: {"documents_indexed": N, "searches_executed": N}
-```
-
-### CacheMiddleware
-
-Caches search results in memory:
-
-```python
-from whoosh.middleware import CacheMiddleware
-
-cache = CacheMiddleware()
-
-# Check cache
-cached = cache.get_cached("user query string")
-
-# Store manually
-cache.set_cached("user query string", results)
 ```
 
 ### CompressionMiddleware
@@ -147,7 +131,6 @@ from whoosh.middleware import MiddlewareChain
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 # Execute before hook

@@ -201,12 +201,11 @@ async_writer.commit()
 ## Middleware Integration
 
 ```python
-from whoosh.middleware import MiddlewareChain, MetricsMiddleware, CacheMiddleware
+from whoosh.middleware import MiddlewareChain, MetricsMiddleware
 from whoosh.middleware.integration import apply_middleware_to_writer
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 with apply_middleware_to_writer(ix.writer(), chain.middlewares) as writer:

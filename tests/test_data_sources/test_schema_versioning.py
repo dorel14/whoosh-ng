@@ -39,7 +39,7 @@ def _create_test_db():
 class TestSchemaVersioning:
     def test_build_stores_schema_version(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         view = SearchView(name="test", source=source, schema_version="2.0")
         tmp = tempfile.mkdtemp()
         try:
@@ -53,7 +53,7 @@ class TestSchemaVersioning:
 
     def test_check_schema_version(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         view = SearchView(name="test", source=source, schema_version="1.0")
         tmp = tempfile.mkdtemp()
         try:
@@ -69,7 +69,7 @@ class TestSchemaVersioning:
 class TestSchemaEvolution:
     def test_evolve_schema_adds_fields(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         view = SearchView(name="test", source=source)
         tmp = tempfile.mkdtemp()
         try:
@@ -83,7 +83,7 @@ class TestSchemaEvolution:
 
     def test_evolve_schema_raises_before_build(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         view = SearchView(name="test", source=source)
         with pytest.raises(RuntimeError, match="Index not built yet"):
             view.evolve_schema({"new_field": TEXT(stored=True)})
@@ -91,7 +91,7 @@ class TestSchemaEvolution:
 
     def test_evolve_schema_skips_existing_fields(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         view = SearchView(name="test", source=source)
         tmp = tempfile.mkdtemp()
         try:

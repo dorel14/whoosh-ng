@@ -258,7 +258,7 @@ ignore = [
 max-complexity = 45
 
 [tool.ruff.lint.isort]
-known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"]
+known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin", "whoosh_ng_studio"]
 
 [tool.ruff.lint.per-file-ignores]
 "src/whoosh/compat.py" = ["F821"]
@@ -268,7 +268,7 @@ known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"
 "src/whoosh/support/charset.py" = ["E501", "B905", "SIM105"]
 "src/whoosh/lang/morph_en.py" = ["E501", "UP031"]
 # Inline HTML/SVG strings of the Studio theme.
-"studio/whoosh_theme.py" = ["E501"]
+"studio/whoosh_ng_studio/theme.py" = ["E501"]
 "src/whoosh/lang/stopwords.py" = ["E501"]
 "src/whoosh/query/ranges.py" = ["E501"]
 "tests/test_parsing.py" = ["E501", "N802"]
@@ -365,7 +365,6 @@ known-first-party = ["whoosh", "whoosh_modern", "whoosh_fastapi", "whoosh_admin"
 "src/whoosh/util/numeric.py" = ["E731", "B023", "SIM108"]
 "src/whoosh/util/numlists.py" = ["B007"]
 "src/whoosh/util/times.py" = ["N801", "E501"]
-"src/whoosh/utils/async_utils.py" = ["B004"]
 "src/whoosh/writing/merge_policies.py" = ["N802", "B007"]
 "src/whoosh/writing/segment_writer.py" = ["SIM108"]
 "src/whoosh/writing/writer.py" = ["SIM108"]

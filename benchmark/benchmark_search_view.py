@@ -41,6 +41,7 @@ class BenchmarkSearchViewPipeline:
             query="SELECT * FROM reuters_articles",
             incremental_field="article_date",
             id_field="id",
+            allow_free_query=True,
         )
 
     def teardown_method(self):

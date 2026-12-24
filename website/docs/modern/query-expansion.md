@@ -96,7 +96,6 @@ with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
 - `kwarg="qe"` renames the keyword.
 - Only query objects are expanded. `find()` query strings and
   `search_with_collector()` pass through unchanged.
-- Put it before `CacheMiddleware`, so the cache keys on the expanded query.
 
 ## Expansion in hybrid search
 

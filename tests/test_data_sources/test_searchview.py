@@ -46,6 +46,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -63,6 +64,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -82,6 +84,7 @@ class TestSearchView:
             query="SELECT * FROM articles",
             incremental_field="created_at",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -100,6 +103,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -116,6 +120,7 @@ class TestSearchView:
         source = SQLSource(
             connection=conn,
             query="SELECT * FROM articles",
+            allow_free_query=True,
         )
         view = SearchView(
             name="test_view",
@@ -130,6 +135,7 @@ class TestSearchView:
         source = SQLSource(
             connection=conn,
             query="SELECT * FROM articles",
+            allow_free_query=True,
         )
         view = SearchView(name="test_view", source=source)
         with pytest.raises(RuntimeError):
@@ -142,6 +148,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -159,6 +166,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(
@@ -176,6 +184,7 @@ class TestSearchView:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         view = SearchView(name="test_view", source=source)
         results = view.validate()
@@ -187,6 +196,7 @@ class TestSearchView:
         source = SQLSource(
             connection=conn,
             query="SELECT * FROM articles",
+            allow_free_query=True,
         )
         with tempfile.TemporaryDirectory() as tmpdir:
             view = SearchView(name="test_view", source=source)
@@ -199,6 +209,7 @@ class TestSearchView:
         source = SQLSource(
             connection=_create_test_db(),
             query="SELECT * FROM articles",
+            allow_free_query=True,
         )
         view = SearchView(name="test", source=source)
         schema = Schema(

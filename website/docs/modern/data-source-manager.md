@@ -293,25 +293,22 @@ source = DataSourceConfig(
         # "statement_timeout_ms": 30000,  # opt-in, e.g. 30000; default: no limit
         "busy_timeout_ms": 5000,      # SQLite only
         "preview_limit": 100,
-        "allow_free_query": True,     # opt in; default None: allowed with a DeprecationWarning
+        "allow_free_query": True,     # required for a free query; default None: refused
     },
 ).create()
 ```
 
-### Free queries are deprecated
+### Free queries need an explicit opt-in
 
 A free `query` is the riskiest input. `allow_free_query` sets the policy:
 
-- `None` (default for direct Python use): the query still runs, with a `DeprecationWarning`
-  saying that free queries will need `allow_free_query=True`. The query is validated on first
-  use and fails closed: an unsafe, empty or unparsable query raises `UnsafeQueryError`. The only
-  leniency is a missing `sqlglot`: the query then runs unvalidated, with the warning and a log
-  message, so installs without the `sql` extra keep working.
+- `None` (default): refused with `DataSourceSecurityError`, like `False`, with a message asking for
+  `allow_free_query=True`.
 - `True`: allowed, and validated (requires `sqlglot`).
 - `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
   setting for Studio and API paths, where only administrators may enable free queries.
 
-After one minor version the default will change to refusal. The table mode below (SQL
+Since 8.0 the default is refusal. The table mode below (SQL
 generated from a table and columns) is the normal path.
 
 ## SQL table mode
@@ -503,7 +500,8 @@ manager.history("books")                    # latest runs, newest first
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
   saved checkpoint, through the source's `iter_changes(since)` (for example `sql_table` with an
   `incremental_field`) or `iter_change_events(since)`; a source with neither is refused with a
-  clear error, use `full`.
+  clear error, use `full`. So is a source that has an empty `incremental_field` (a CSV or
+  `sql_table` dataset without one): the run is recorded as `failed` instead of an empty success.
 - **An absence is not a deletion.** Documents missing from the source are never removed. Only
   explicit delete events (a source `Change` of kind `delete`, such as a soft-deleted row) delete.
 - **Idempotence and delivery.** Writes go through `BatchIndexWriter.apply_changes`, so replaying

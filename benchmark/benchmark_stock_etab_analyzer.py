@@ -41,6 +41,7 @@ class BenchmarkStockEtabAnalyzer:
             query="SELECT * FROM stock_etablissements",
             incremental_field=None,
             id_field="siret",
+            allow_free_query=True,
         )
         self._schema = self._source.discover_schema()
         self._french_fields = [
@@ -63,6 +64,7 @@ class BenchmarkStockEtabAnalyzer:
             query="SELECT * FROM stock_etablissements",
             incremental_field=None,
             id_field="siret",
+            allow_free_query=True,
         )
         benchmark(source.discover_schema)
 
@@ -73,6 +75,7 @@ class BenchmarkStockEtabAnalyzer:
             query="SELECT * FROM stock_etablissements",
             incremental_field=None,
             id_field="siret",
+            allow_free_query=True,
         )
         schema = source.discover_schema()
         text_fields = [name for name, field in schema.items() if isinstance(field, fields.TEXT)]
@@ -94,6 +97,7 @@ class BenchmarkStockEtabAnalyzer:
             query="SELECT * FROM stock_etablissements",
             incremental_field=None,
             id_field="siret",
+            allow_free_query=True,
         )
         schema = source.discover_schema()
         docs = list(source.iter_documents())
@@ -120,6 +124,7 @@ class BenchmarkStockEtabAnalyzer:
             query="SELECT * FROM stock_etablissements",
             incremental_field=None,
             id_field="siret",
+            allow_free_query=True,
         )
         schema = source.discover_schema()
         french_fields = [

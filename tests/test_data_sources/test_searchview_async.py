@@ -37,6 +37,7 @@ def _source(path: Path) -> AsyncSQLAlchemySource:
         "SELECT * FROM docs ORDER BY id",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     )
 
 

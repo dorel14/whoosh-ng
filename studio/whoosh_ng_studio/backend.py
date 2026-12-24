@@ -1,0 +1,478 @@
+"""Engine access for Search Studio.
+
+The pages talk to a :class:`StudioBackend`, never to the engine directly, so
+an HTTP client to ``whoosh_fastapi`` can replace :class:`LocalBackend` later
+without touching them. :class:`LocalBackend` runs in the Studio process and
+uses only the public whoosh-ng API (:class:`~whoosh_modern.searching.hub.SearchHub`).
+
+Operations (sync, enrichment queues, backups) are off unless the services are
+handed to :class:`LocalBackend`; Studio starts them but never restores or
+deletes anything.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+from whoosh.index import Index, exists_in, open_dir
+from whoosh_modern.backup import (
+    BackupManifest,
+    LocalDestination,
+    backup_index,
+    list_backups,
+    verify_backup,
+)
+from whoosh_modern.datasets import (
+    Dataset,
+    DatasetError,
+    DatasetIssue,
+    DatasetStore,
+    FileDatasetStore,
+)
+from whoosh_modern.enrichment import QueueStatus, SqliteEnrichmentStore
+from whoosh_modern.introspection import (
+    DocumentPage,
+    FieldInfo,
+    IndexStats,
+    browse,
+    describe_schema,
+    index_stats,
+)
+from whoosh_modern.searching.explanation import SearchExplanation
+from whoosh_modern.searching.hub import SearchHub
+from whoosh_modern.sync import SyncManager, SyncRun
+from whoosh_ng_studio.query import (
+    Capabilities,
+    QueryHit,
+    QueryRequest,
+    QueryResults,
+    capabilities,
+    explain_hit,
+    run_query,
+)
+
+__all__ = [
+    "IndexSummary",
+    "LocalBackend",
+    "OperationUnavailableError",
+    "Operations",
+    "StudioBackend",
+    "UnknownDatasetError",
+    "UnknownIndexError",
+]
+
+
+class UnknownIndexError(KeyError):
+    """No index has the requested name."""
+
+
+class OperationUnavailableError(RuntimeError):
+    """The operation needs a service the backend was not given."""
+
+
+class UnknownDatasetError(KeyError):
+    """No dataset has the requested name."""
+
+
+@dataclass(frozen=True)
+class IndexSummary:
+    """What the Studio home page shows about one index.
+
+    Attributes:
+        name: Name of the index in the backend.
+        doc_count: Number of live documents.
+        fields: Schema field names, in schema order.
+    """
+
+    name: str
+    doc_count: int
+    fields: tuple[str, ...]
+
+
+class StudioBackend(Protocol):
+    """The engine operations Search Studio uses."""
+
+    def indexes(self) -> list[IndexSummary]:
+        """Return a summary of every index, in registration order."""
+        ...
+
+    def schema(self, name: str) -> list[FieldInfo]:
+        """Describe the fields of index ``name``."""
+        ...
+
+    def stats(self, name: str, top_terms: int = 10) -> IndexStats:
+        """Read the statistics of index ``name``."""
+        ...
+
+    def top_terms(self, name: str, field: str, limit: int = 10) -> list[tuple[str, float]]:
+        """Return the most frequent terms of ``field``, most frequent first."""
+        ...
+
+    def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
+        """Return a page of the stored documents of index ``name``."""
+        ...
+
+    def capabilities(self, name: str) -> Capabilities:
+        """Tell what index ``name`` can do beyond lexical search."""
+        ...
+
+    def query(self, name: str, request: QueryRequest) -> QueryResults:
+        """Run a search on index ``name``."""
+        ...
+
+    def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
+        """Explain why ``hit`` of ``request`` ranks where it does on index ``name``."""
+        ...
+
+    def datasets(self) -> list[Dataset]:
+        """Return every dataset definition, sorted by name (empty without a store)."""
+        ...
+
+    def dataset(self, name: str) -> Dataset:
+        """Return dataset ``name``."""
+        ...
+
+    def dataset_issues(self, name: str) -> list[DatasetIssue]:
+        """Return the problems :meth:`Dataset.validate` finds in dataset ``name``."""
+        ...
+
+    def operations(self) -> Operations:
+        """Tell which operations are available."""
+        ...
+
+    def sync_history(self, dataset: str, limit: int = 20) -> list[SyncRun]:
+        """Return the latest sync runs of ``dataset``, newest first."""
+        ...
+
+    def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
+        """Synchronize ``dataset`` once and return the run."""
+        ...
+
+    def enrichment_status(self) -> list[QueueStatus]:
+        """Return the state of every enrichment queue."""
+        ...
+
+    def set_enrichment_paused(self, index_id: str, kind: str, paused: bool) -> None:
+        """Pause or resume one enrichment queue."""
+        ...
+
+    def backups(self, name: str) -> list[BackupManifest]:
+        """Return the backups of index ``name``, oldest first."""
+        ...
+
+    def backup(self, name: str) -> BackupManifest:
+        """Back up index ``name`` and return the manifest."""
+        ...
+
+    def verify_backup(self, name: str, backup_id: str) -> BackupManifest:
+        """Check backup ``backup_id`` of index ``name`` without restoring it."""
+        ...
+
+    def close(self) -> None:
+        """Release the resources held by the backend."""
+        ...
+
+
+@dataclass(frozen=True)
+class Operations:
+    """Operations a backend can run.
+
+    Attributes:
+        sync: Dataset synchronization (a ``SyncManager`` is set).
+        enrichment: Enrichment queue status and pause/resume.
+        backups: Index backups (a backup directory is set).
+    """
+
+    sync: bool = False
+    enrichment: bool = False
+    backups: bool = False
+
+
+class LocalBackend:
+    """In-process backend over a :class:`SearchHub`.
+
+    Args:
+        hub: The hub holding the indexes (``Index`` or ``SearchApplication``).
+        datasets: Store of the dataset definitions, if any.
+        sync: Synchronizes the datasets; turns on the sync operations.
+        enrichment: Enrichment outbox; turns on the queue status and pause/resume.
+        backups: Directory of the backups, one subdirectory per index; turns
+            on the backup operations.
+    """
+
+    def __init__(
+        self,
+        hub: SearchHub,
+        datasets: DatasetStore | None = None,
+        *,
+        sync: SyncManager | None = None,
+        enrichment: SqliteEnrichmentStore | None = None,
+        backups: str | Path | None = None,
+    ) -> None:
+        self.hub = hub
+        self.dataset_store = datasets
+        self.sync_manager = sync
+        self.enrichment_store = enrichment
+        self.backup_root = Path(backups) if backups is not None else None
+
+    @classmethod
+    def from_paths(
+        cls, paths: Iterable[str | Path], datasets: str | Path | None = None
+    ) -> LocalBackend:
+        """Open the indexes found at ``paths``.
+
+        A path holding an index is registered under its directory name; any
+        other directory is searched for one index per subdirectory. Index
+        files use pickle: only open directories you control.
+
+        Args:
+            paths: Index directories or parents of index directories.
+            datasets: Directory of a :class:`FileDatasetStore`, if any.
+
+        Returns:
+            A backend over the indexes found.
+
+        Raises:
+            NotADirectoryError: If a path is not a directory.
+        """
+        hub = SearchHub()
+        try:
+            for raw in paths:
+                path = Path(raw)
+                if exists_in(path):
+                    hub.register(path.resolve().name, open_dir(path))
+                else:
+                    hub.auto_discover(path)
+        except BaseException:
+            hub.close()  # do not leak the indexes opened so far
+            raise
+        return cls(hub, FileDatasetStore(datasets) if datasets is not None else None)
+
+    def indexes(self) -> list[IndexSummary]:
+        """Return a summary of every index of the hub.
+
+        Returns:
+            One summary per index, in registration order.
+        """
+        summaries = []
+        for name in self.hub.names():
+            index = self._index(name)
+            summaries.append(IndexSummary(name, index.doc_count(), tuple(index.schema.names())))
+        return summaries
+
+    def _target(self, name: str) -> Any:
+        try:
+            return self.hub.get(name)
+        except KeyError:
+            raise UnknownIndexError(name) from None
+
+    def _index(self, name: str) -> Index:
+        target = self._target(name)
+        return target if isinstance(target, Index) else target.index
+
+    def capabilities(self, name: str) -> Capabilities:
+        """Tell what index ``name`` can do beyond lexical search.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return capabilities(self._target(name))
+
+    def query(self, name: str, request: QueryRequest) -> QueryResults:
+        """Run a search on index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If the query goes beyond the Studio limits.
+            ValueError: If the mode or the sort field is not available.
+        """
+        return run_query(self._target(name), request)
+
+    def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
+        """Explain why ``hit`` of ``request`` ranks where it does on index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If the query goes beyond the Studio limits.
+        """
+        return explain_hit(self._target(name), request, hit)
+
+    def schema(self, name: str) -> list[FieldInfo]:
+        """Describe the fields of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return describe_schema(self._index(name).schema)
+
+    def stats(self, name: str, top_terms: int = 10) -> IndexStats:
+        """Read the statistics of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return index_stats(self._index(name), top_terms=top_terms)
+
+    def top_terms(self, name: str, field: str, limit: int = 10) -> list[tuple[str, float]]:
+        """Return the most frequent terms of ``field`` in index ``name``.
+
+        Reads the whole term dictionary of the field, so the Studio runs it on
+        demand only.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            ValueError: If the index has no indexed field ``field``.
+        """
+        index = self._index(name)
+        if field not in index.schema.names() or not index.schema[field].indexed:
+            raise ValueError(f"index {name!r} has no indexed field {field!r}")
+        fieldtype = index.schema[field]
+        with index.reader() as reader:
+            return [
+                (str(fieldtype.from_bytes(term)), weight)
+                for weight, term in reader.most_frequent_terms(field, number=limit)
+            ]
+
+    def browse(self, name: str, offset: int = 0, limit: int = 20) -> DocumentPage:
+        """Return a page of the stored documents of index ``name``.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return browse(self._index(name), offset=offset, limit=limit)
+
+    def datasets(self) -> list[Dataset]:
+        """Return every dataset definition, sorted by name (empty without a store)."""
+        if self.dataset_store is None:
+            return []
+        return sorted(self.dataset_store.list(), key=lambda d: d.name)
+
+    def dataset(self, name: str) -> Dataset:
+        """Return dataset ``name``.
+
+        Raises:
+            UnknownDatasetError: If no dataset has that name.
+        """
+        try:
+            found = self.dataset_store.get(name) if self.dataset_store is not None else None
+        except DatasetError:  # not a valid dataset name, e.g. typed in the URL
+            found = None
+        if found is None:
+            raise UnknownDatasetError(name)
+        return found
+
+    def dataset_issues(self, name: str) -> list[DatasetIssue]:
+        """Return the problems found in dataset ``name``.
+
+        Raises:
+            UnknownDatasetError: If no dataset has that name.
+        """
+        return self.dataset(name).validate()
+
+    def operations(self) -> Operations:
+        """Tell which operations were given to this backend."""
+        return Operations(
+            sync=self.sync_manager is not None,
+            enrichment=self.enrichment_store is not None,
+            backups=self.backup_root is not None,
+        )
+
+    def _sync(self) -> SyncManager:
+        if self.sync_manager is None:
+            raise OperationUnavailableError("no SyncManager was given to the backend")
+        return self.sync_manager
+
+    def sync_history(self, dataset: str, limit: int = 20) -> list[SyncRun]:
+        """Return the latest sync runs of ``dataset``, newest first.
+
+        Raises:
+            OperationUnavailableError: Without a ``SyncManager``.
+            UnknownDatasetError: If no dataset has that name.
+        """
+        manager = self._sync()
+        return manager.history(self.dataset(dataset).name, limit)
+
+    def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
+        """Synchronize ``dataset`` once (``incremental`` or ``full``).
+
+        A source or index failure is recorded in the run, not raised.
+
+        Raises:
+            OperationUnavailableError: Without a ``SyncManager``.
+            UnknownDatasetError: If no dataset has that name.
+            SyncError: If the dataset is already being synchronized.
+        """
+        manager = self._sync()
+        return manager.run(self.dataset(dataset).name, mode)
+
+    def _enrichment(self) -> SqliteEnrichmentStore:
+        if self.enrichment_store is None:
+            raise OperationUnavailableError("no enrichment store was given to the backend")
+        return self.enrichment_store
+
+    def enrichment_status(self) -> list[QueueStatus]:
+        """Return the state of every enrichment queue.
+
+        Raises:
+            OperationUnavailableError: Without an enrichment store.
+        """
+        return self._enrichment().status()
+
+    def set_enrichment_paused(self, index_id: str, kind: str, paused: bool) -> None:
+        """Pause or resume the enrichment queue ``index_id`` / ``kind``.
+
+        Raises:
+            OperationUnavailableError: Without an enrichment store.
+        """
+        store = self._enrichment()
+        (store.pause if paused else store.resume)(index_id, kind)
+
+    def _destination(self, name: str) -> LocalDestination:
+        if self.backup_root is None:
+            raise OperationUnavailableError("no backup directory was given to the backend")
+        self._target(name)  # unknown names stop here, before any path is built
+        root = self.backup_root.resolve()
+        path = (root / name).resolve()
+        if path == root or root not in path.parents:
+            raise OperationUnavailableError(f"unsafe index name for a backup path: {name!r}")
+        return LocalDestination(path)
+
+    def backups(self, name: str) -> list[BackupManifest]:
+        """Return the backups of index ``name``, oldest first.
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+        """
+        return list_backups(self._destination(name))
+
+    def backup(self, name: str) -> BackupManifest:
+        """Back up index ``name`` (with its application state for a ``SearchApplication``).
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+            BackupError: On any backup failure.
+        """
+        destination = self._destination(name)
+        target = self._target(name)
+        if isinstance(target, Index):
+            return backup_index(target, destination)
+        return target.backup(destination)
+
+    def verify_backup(self, name: str, backup_id: str) -> BackupManifest:
+        """Check backup ``backup_id`` of index ``name`` end to end, without restoring it.
+
+        Raises:
+            OperationUnavailableError: Without a backup directory.
+            UnknownIndexError: If no index has that name.
+            BackupError: If the backup is missing or damaged.
+        """
+        return verify_backup(self._destination(name), backup_id)
+
+    def close(self) -> None:
+        """Close the searchers kept by the hub."""
+        self.hub.close()

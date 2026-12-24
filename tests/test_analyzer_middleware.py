@@ -1,4 +1,4 @@
-"""Tests for analyzer middleware (stemming + synonym placeholder)."""
+"""Tests for analyzer middleware (stemming)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from whoosh.middleware.context import MiddlewareContext
 from whoosh_modern.middleware import (
     AnalyzerMiddleware,
     StemmingMiddleware,
-    SynonymMiddleware,
 )
 
 
@@ -51,37 +50,13 @@ def test_analyzer_middleware_is_base() -> None:
     assert mw.before_index(ctx) is ctx
 
 
-def test_synonym_middleware_placeholder_noop_without_expander() -> None:
-    with pytest.warns(DeprecationWarning, match="SynonymMiddleware is deprecated"):
-        mw = SynonymMiddleware()
-    ctx = MiddlewareContext("search")
-    ctx.query = "car"
-    assert mw.before_search(ctx).query == "car"
-
-
-def test_synonym_middleware_expands_query() -> None:
-    with pytest.warns(DeprecationWarning, match="SynonymMiddleware is deprecated"):
-        mw = SynonymMiddleware(expand=lambda w: ["auto"] if w == "car" else [])
-    ctx = MiddlewareContext("search")
-    ctx.query = "car"
-    assert mw.before_search(ctx).query == "car auto"
-
-
 def test_analyzer_middleware_in_chain() -> None:
-    with pytest.warns(DeprecationWarning, match="SynonymMiddleware is deprecated"):
-        synonym_mw = SynonymMiddleware(expand=lambda w: ["auto"] if w == "car" else [])
-    chain = MiddlewareChain(
-        [
-            StemmingMiddleware(stemmer=_dummy_stemmer, fields=["title"]),
-            synonym_mw,
-        ]
-    )
+    chain = MiddlewareChain([StemmingMiddleware(stemmer=_dummy_stemmer, fields=["title"])])
     ctx = MiddlewareContext("search")
     ctx.query = "car running"
     ctx.document = {"title": "running car", "body": "car"}
     ctx = chain.run_before("before_index", ctx)
     ctx = chain.run_before("before_search", ctx)
     assert ctx.document is not None
-    assert ctx.document["title"] == "run car auto"
-    assert ctx.document["body"] == "car auto"
-    assert ctx.query == "car auto run"
+    assert ctx.document["title"] == "run car"
+    assert ctx.document["body"] == "car"

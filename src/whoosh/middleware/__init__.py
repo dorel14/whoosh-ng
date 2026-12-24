@@ -1,5 +1,4 @@
 from whoosh.middleware.base import (
-    CacheMiddleware,
     CompressionMiddleware,
     EncryptionMiddleware,
     MetricsMiddleware,
@@ -27,6 +26,5 @@ __all__ = [
     "CompressionMiddleware",
     "EncryptionMiddleware",
     "MetricsMiddleware",
-    "CacheMiddleware",
     "PrometheusMiddleware",
 ]

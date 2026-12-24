@@ -1,0 +1,201 @@
+---
+title: "Search Studio"
+sidebar_position: 280
+---
+
+# Search Studio
+
+Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
+separate distribution, `whoosh-ng-studio`, versioned on its own from 0.1.0
+(which requires whoosh-NG 8.0.0). The home page lists every index with its
+document count and fields; each card opens the index explorer at
+`/index/<name>`, with three tabs:
+
+- **Schema**: every field with its type, kind (text, numeric, vector...),
+  and whether it is indexed, stored, unique, sortable or scored, and its
+  analyzer.
+- **Statistics**: live and deleted documents, segments, and for each indexed
+  text field its distinct terms, total terms and average length. The most
+  frequent terms of a field are read on demand with its **Calculer** button,
+  since that scans the field's term dictionary; identifiers and unique keys
+  have no button (each value is in one document).
+- **Documents**: the stored documents, 20 per page, in index order.
+
+The **Datasets** section (`/datasets`) lists the dataset definitions of a
+`FileDatasetStore` with their connector, id field, version and the problems
+found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
+secret references only, never values), the problems and the field mapping.
+
+The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
+searches. Its header link is "Requête", and each index page has an "Interroger
+cet index" link. Three modes are offered:
+
+- **Lexical** (BM25): options for the fields searched, all terms or any term,
+  and a sort by a sortable field, ascending or descending.
+- **Vector** and **hybrid**: they need a `SearchApplication` with a vector
+  provider and an embedding provider registered in the `SearchHub` (`LocalBackend(hub)`).
+  Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
+  optional reranking. On a plain index these modes are disabled.
+
+Each page shows 10 hits: rank, id, the scores the engine returned (fused,
+lexical, vector, sparse, rerank) and the stored fields, with previous and next
+buttons. For lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
+fused score, and the lexical, vector, sparse and rerank scores when present.
+A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
+leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
+costly query shows a message instead of running.
+
+Lexical and hybrid results have a **Trouvé dans** column: for each field, the
+query terms found in it (`title : python`). It comes from the engine's matched
+terms, so it works even when the fields are not stored. A hybrid hit found only
+by the vector search leaves it empty.
+A note says when the index stores no field: stored fields then cannot be shown,
+but the id, the scores and the matched terms still are.
+
+The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
+and `BOOLEAN` fields, with the number of matching documents counted by the
+engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
+whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
+top 5, without a new search. A click on a value
+filters the results. Values of one field are alternatives, and different fields
+must all match. Active filters appear as removable chips above the results.
+Facets apply to lexical and hybrid search only (vector search takes none), and
+the counts follow the active filters. A field's counts apply the filters of
+the other fields but not its own, so after picking one value of a field its
+other values stay listed, with the number of documents each would add.
+
+Sources and evaluation pages are planned. The index and dataset values come
+from `whoosh_modern.introspection`.
+
+> **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
+
+## Hit detail and comparison
+
+Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+
+- a plain-French summary: the fields where the query matched and each field's
+  share of the score, whether the terms are rare or common in their field, the
+  stages of a hybrid search, and the rerank move when a reranker moved the hit;
+- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
+  for a lexical or vector stage that did not find the document in hybrid mode;
+- under **Détail technique**, the BM25 score tree as an expandable tree (each
+  node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
+  tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
+  get every stage. Vector hits have no explanation, only the provider's
+  similarity.
+
+The **Comparer** page (`/compare`, or `/compare/<name>`) runs one query with two
+strategies, A and B, each with its own mode, all or any terms, fusion (RRF or
+weighted, with `alpha`) and reranking. Both rankings appear side by side. The
+**Rang en face** column gives each document's rank in the other ranking, or
+`absent` if the other ranking does not return it. Without vectors and an
+embedder, both strategies are lexical, so you compare all terms with any term.
+
+Studio computes no score: every value comes from the engine.
+
+## Operations
+
+The **Opérations** page (`/operations`, header link "Opérations") runs the
+services given to `LocalBackend`. Each section appears only if its service was
+given; with none, the page says so:
+
+- **Synchronisation** (needs `sync=SyncManager`): pick a dataset and run an
+  incremental or full sync (`Incrémentale` or `Complète`). The history lists the
+  latest runs with start, end, mode, trigger, status (running, succeeded,
+  partial or failed), rows read, created, updated and deleted, and errors. The
+  error samples of the latest run appear below it.
+- **Enrichissement** (needs `enrichment=SqliteEnrichmentStore`): each queue (index
+  id and kind) with its waiting, failed and total jobs, its progress, and whether
+  it is paused or active. Pause or resume a queue, or refresh the list.
+- **Sauvegardes** (needs `backups=<directory>`, one subdirectory per index): back
+  up an index now (a `SearchApplication` backs up its state too), list its
+  backups (id, date, generation, files, signed), and verify one end to end.
+
+Studio never restores or deletes anything: use `SearchApplication.restore` or the
+backup CLI for that. Sync, backup and verify run off the UI event loop.
+
+These are write operations. As for the whole Studio, `auth` is required outside
+localhost.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.datasets import FileDatasetStore
+from whoosh_modern.enrichment import SqliteEnrichmentStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+from whoosh_ng_studio import LocalBackend
+
+backend = LocalBackend(
+    hub,
+    FileDatasetStore("datasets"),
+    sync=SyncManager(store, index, FileJobStore("jobs"), FileCheckpointStore("checkpoints")),
+    enrichment=SqliteEnrichmentStore("enrichment.sqlite"),
+    backups="backups",
+)
+```
+
+## Install and run
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Behaviour |
+|---|---|
+| `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
+| `--port N` | TCP port (default `8080`). |
+| `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--no-browser` | Do not open a browser tab. |
+
+## Security
+
+- The command binds to `127.0.0.1`.
+- `run(..., host=<non-loopback>)` raises `ValueError` unless you pass `auth`.
+- `auth` is a fast, synchronous callable `(starlette HTTPConnection) -> bool`. It runs on every HTTP request (failure answers 401) and every WebSocket request (the socket is closed with code 1008).
+- Index files use pickle: only open directories you control.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## Python API
+
+| Name | Behaviour |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
+| `LocalBackend(hub, datasets=None, *, sync=None, enrichment=None, backups=None)` | Same, from a `SearchHub` and any `DatasetStore`. Keyword-only services turn on the operations: `sync` a `SyncManager`, `enrichment` a `SqliteEnrichmentStore`, `backups` the backup directory (one subdirectory per index). |
+| `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (a `SearchExplanation`, or `None`) and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. Operations: `operations() -> Operations`, `sync_history(dataset, limit=20)` (newest first), `sync(dataset, mode="incremental")` (returns a `SyncRun`), `enrichment_status()`, `set_enrichment_paused(index_id, kind, paused)`, `backups(name)` (oldest first), `backup(name)` and `verify_backup(name, backup_id)` (both return a `BackupManifest`). |
+| `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
+| `Operations` | Frozen dataclass of booleans `sync`, `enrichment` and `backups`: true when the matching service was given to `LocalBackend`. |
+| `OperationUnavailableError` (`RuntimeError`) | Raised by an operation method whose service was not given to `LocalBackend`. |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | The query sent by the page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, sort, fusion `method` and `alpha`, `rerank`), the page of results (`hits`, `total` for lexical search only, `parsed`) and one hit (`rank`, `doc_id`, `scores`, `fields`, `ranks` (stage to 0-based rank, hybrid) and `docnum` (lexical document number)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | The explanation of one hit returned by `run_query`: a `SearchExplanation`, or `None` for a vector hit. Raises `QueryTooCostlyError` beyond the Studio limits. |
+| `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |
+
+## Testing your own pages
+
+NiceGUI's simulated user needs no browser. With pytest-asyncio
+(`asyncio_mode = "auto"`):
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Boundary
+
+The engine never imports Studio or NiceGUI. Studio uses only the public
+whoosh-NG API, and pages reach the engine through `StudioBackend`.

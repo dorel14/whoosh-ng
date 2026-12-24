@@ -1,0 +1,221 @@
+---
+title: "Search Studio"
+sidebar_position: 280
+---
+
+# Search Studio
+
+Search Studio est un atelier NiceGUI pour explorer les index whoosh-NG. C'est
+une distribution séparée, `whoosh-ng-studio`, avec ses propres versions à
+partir de 0.1.0 (qui requiert whoosh-NG 8.0.0). La page d'accueil liste chaque index
+avec son nombre de documents et ses champs ; chaque carte ouvre l'explorateur
+de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
+
+- **Schéma** : chaque champ avec son type, sa nature (texte, numérique,
+  vecteur...), et s'il est indexé, stocké, unique, triable ou pondéré, ainsi
+  que son analyseur.
+- **Statistiques** : documents vivants et supprimés, segments et, pour chaque
+  champ texte indexé, le nombre de termes distincts, le nombre total de
+  termes et la longueur moyenne. Les termes les plus fréquents d'un champ
+  sont lus à la demande avec son bouton **Calculer**, car cela parcourt le
+  dictionnaire des termes du champ ; les identifiants et les clés uniques
+  n'ont pas de bouton (chaque valeur est dans un seul document).
+- **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
+
+La section **Datasets** (`/datasets`) liste les définitions de datasets d'un
+`FileDatasetStore`, avec leur connecteur, leur champ identifiant, leur version
+et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
+source (les options ne contiennent que des références de secrets, jamais leur
+valeur), les problèmes et le mapping des champs.
+
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
+recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
+propose un lien « Interroger cet index ». Trois modes sont proposés :
+
+- **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
+  au moins un terme, et un tri par un champ triable, croissant ou décroissant.
+- **Vectorielle** et **hybride** : elles nécessitent une `SearchApplication`
+  avec un fournisseur de vecteurs et un fournisseur d'embeddings enregistrés
+  dans le `SearchHub` (`LocalBackend(hub)`). L'hybride fusionne les deux canaux
+  par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
+  index simple, ces modes sont désactivés.
+
+Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
+moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
+avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
+analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
+trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
+sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
+cellule vide, et non 0. Les requêtes saisies
+sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
+de clauses et imbrication bornés) et par 100 résultats par page ; une requête
+trop coûteuse affiche un message au lieu de s'exécuter.
+
+Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
+champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
+vient des termes trouvés par le moteur ; elle fonctionne donc même quand les
+champs ne sont pas stockés. Un résultat hybride trouvé seulement par la
+recherche vectorielle la laisse vide. Une
+note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
+alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
+le sont.
+
+Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
+ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
+moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
+valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
+et des champs différents doivent tous correspondre. Les filtres actifs
+apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
+vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
+Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
+sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
+avec le nombre de documents que chacune ajouterait.
+
+Les pages sources et évaluation sont prévues. Les valeurs des index et des
+datasets viennent de `whoosh_modern.introspection`.
+
+> **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
+
+## Détail du résultat et comparaison
+
+Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
+pour ouvrir sa fiche :
+
+- un résumé en français courant : les champs où la requête a été trouvée et la
+  part de chacun dans le score, si les termes sont rares ou courants dans leur
+  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+  lorsqu'un reranker a déplacé le résultat ;
+- un tableau des étapes : score, rang dans cette étape (à partir de 1), et
+  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
+  document en mode hybride ;
+- sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
+  (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
+  arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
+  reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
+  résultat vectoriel n'a pas d'explication, seulement la similarité donnée par
+  le fournisseur.
+
+La page **Comparer** (`/compare`, ou `/compare/<nom>`) lance une seule requête
+avec deux stratégies, A et B, chacune avec son mode, tous les termes ou au moins
+un terme, sa fusion (RRF ou pondérée, avec `alpha`) et son reranking. Les deux
+classements apparaissent côte à côte. La colonne **Rang en face** donne le rang
+de chaque document dans l'autre classement, ou `absent` si celui-ci ne le
+renvoie pas. Sans fournisseurs vectoriels ni embedder, les deux stratégies sont
+lexicales : on compare alors tous les termes et au moins un terme.
+
+Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
+
+## Opérations
+
+La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
+services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
+été fourni ; sans aucun, la page le signale :
+
+- **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
+  lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
+  `Complète`). L'historique liste les dernières exécutions : début, fin, mode,
+  déclencheur, statut (en cours, réussie, partielle ou échec), lignes lues,
+  créées, mises à jour et supprimées, et erreurs. Les exemples d'erreurs de la
+  dernière exécution s'affichent sous le tableau.
+- **Enrichissement** (nécessite `enrichment=SqliteEnrichmentStore`) : chaque file
+  (identifiant d'index et nature) avec ses tâches en attente, en échec et au
+  total, sa progression, et si elle est en pause ou active. Mettez une file en
+  pause ou reprenez-la, ou actualisez la liste.
+- **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
+  sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
+  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
+  et vérifiez-en une de bout en bout.
+
+Studio ne restaure et ne supprime jamais rien : utilisez pour cela
+`SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
+sauvegarde et la vérification s'exécutent hors de la boucle d'événements de
+l'interface.
+
+Ce sont des opérations d'écriture. Comme pour l'ensemble de Studio, `auth` est
+obligatoire hors de localhost.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.datasets import FileDatasetStore
+from whoosh_modern.enrichment import SqliteEnrichmentStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+from whoosh_ng_studio import LocalBackend
+
+backend = LocalBackend(
+    hub,
+    FileDatasetStore("datasets"),
+    sync=SyncManager(store, index, FileJobStore("jobs"), FileCheckpointStore("checkpoints")),
+    enrichment=SqliteEnrichmentStore("enrichment.sqlite"),
+    backups="backups",
+)
+```
+
+## Installation et lancement
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Comportement |
+|---|---|
+| `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
+| `--port N` | Port TCP (`8080` par défaut). |
+| `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
+| `--no-browser` | N'ouvre pas d'onglet de navigateur. |
+
+## Sécurité
+
+- La commande écoute sur `127.0.0.1`.
+- `run(..., host=<non-loopback>)` lève `ValueError` si `auth` n'est pas fourni.
+- `auth` est un appelable synchrone et rapide `(HTTPConnection starlette) -> bool`. Il est exécuté à chaque requête HTTP (en cas d'échec, réponse 401) et à chaque requête WebSocket (la connexion est fermée avec le code 1008).
+- Les fichiers d'index utilisent pickle : n'ouvrez que des répertoires de confiance.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## API Python
+
+| Nom | Comportement |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
+| `LocalBackend(hub, datasets=None, *, sync=None, enrichment=None, backups=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. Les services, passés en arguments nommés, activent les opérations : `sync` un `SyncManager`, `enrichment` un `SqliteEnrichmentStore`, `backups` le répertoire des sauvegardes (un sous-répertoire par index). |
+| `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (un `SearchExplanation`, ou `None`) et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. Opérations : `operations() -> Operations`, `sync_history(dataset, limit=20)` (plus récente d'abord), `sync(dataset, mode="incremental")` (renvoie un `SyncRun`), `enrichment_status()`, `set_enrichment_paused(index_id, kind, paused)`, `backups(name)` (plus ancienne d'abord), `backup(name)` et `verify_backup(name, backup_id)` (renvoient tous deux un `BackupManifest`). |
+| `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
+| `Operations` | Dataclass figée de booléens `sync`, `enrichment` et `backups` : vrai quand le service correspondant a été donné à `LocalBackend`. |
+| `OperationUnavailableError` (`RuntimeError`) | Levée par une méthode d'opération dont le service n'a pas été donné à `LocalBackend`. |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`, `ranks` (étape vers rang 0-based, hybride) et `docnum` (numéro de document, lexical)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | L'explication d'un résultat renvoyé par `run_query` : un `SearchExplanation`, ou `None` pour un résultat vectoriel. Lève `QueryTooCostlyError` au-delà des limites de Studio. |
+| `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |
+
+## Tester vos propres pages
+
+L'utilisateur simulé de NiceGUI se passe de navigateur. Avec pytest-asyncio
+(`asyncio_mode = "auto"`) :
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Frontière
+
+Le moteur n'importe jamais Studio ni NiceGUI. Studio n'utilise que l'API
+publique de whoosh-NG, et les pages accèdent au moteur via `StudioBackend`.

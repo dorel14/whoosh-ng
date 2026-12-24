@@ -1,7 +1,8 @@
 """Démo du thème whoosh-ng : python demo.py puis http://localhost:8080"""
 
-import whoosh_theme as wt
 from nicegui import ui
+
+from whoosh_ng_studio import theme as wt
 
 wt.apply()
 
@@ -166,7 +167,9 @@ def index():
                     "from whoosh_modern import SearchApplication, SQLSource\n"
                     "from whoosh_modern.storage import FileStorage\n\n"
                     "app = SearchApplication(\n"
-                    '    source=SQLSource(query="SELECT * FROM docs", connection=db),\n'
+                    "    source=SQLSource(\n"
+                    '        query="SELECT * FROM docs", connection=db, allow_free_query=True\n'
+                    "    ),\n"
                     '    storage=FileStorage("indexdir"),\n'
                     ")\n"
                     "app.build()\n"

@@ -28,14 +28,9 @@ def test_all_names_resolve(name):
     assert not missing, f"{name}.__all__ has unresolved names: {missing}"
 
 
-def test_whoosh_utils_shim_is_deprecated():
-    """``whoosh.utils`` still re-exports, but warns: use ``whoosh.util``."""
-    import sys
+def test_whoosh_utils_shim_is_removed():
+    """``whoosh.utils`` was removed in 8.0: use ``whoosh.util``."""
+    import importlib
 
-    sys.modules.pop("whoosh.utils", None)
-    sys.modules.pop("whoosh.utils.async_utils", None)
-    with pytest.warns(DeprecationWarning, match="whoosh.util"):
-        import whoosh.utils as shim
-    from whoosh.util.async_utils import run_sync
-
-    assert shim.run_sync is run_sync
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("whoosh.utils")

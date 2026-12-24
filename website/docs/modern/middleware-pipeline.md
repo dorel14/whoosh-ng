@@ -110,7 +110,6 @@ from whoosh.middleware.context import MiddlewareContext
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware(),
 ])
 
 # Before hooks (in order)
@@ -150,7 +149,7 @@ Located in `whoosh.middleware.wrappers`. These wrap the core writer/searcher to 
 from whoosh.middleware.wrappers import MiddlewareWriter, MiddlewareSearcher
 from whoosh.middleware.chain import MiddlewareChain
 
-chain = MiddlewareChain([MetricsMiddleware(), CacheMiddleware()])
+chain = MiddlewareChain([MetricsMiddleware()])
 
 # Wrap a writer
 with MiddlewareWriter(ix.writer(), chain) as writer:
@@ -182,7 +181,6 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | `CompressionMiddleware` | `before_index`    | Marks documents with `_compressed = True` |
 | `EncryptionMiddleware`  | `before_index`    | Marks documents with `_encrypted = True`  |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Tracks indexed docs and search count |
-| `CacheMiddleware`       | `before_search`, `after_search` | In-memory result caching |
 
 ### Observability (`whoosh.middleware.metrics`)
 
@@ -200,7 +198,7 @@ prom = PrometheusMiddleware()
 
 #### Resilience Middleware (core subclasses)
 
-`RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` are now **subclasses of the
+`RetryMiddleware` and `LoggingMiddleware` are now **subclasses of the
 core `whoosh.middleware.base.Middleware`** (the same base class re-exported as
 `whoosh_modern.middleware.Middleware`). They participate in the standard hook pipeline
 (`before_index` / `after_index` / `before_search` / `after_search` / `on_error` /
@@ -216,7 +214,6 @@ from `whoosh_modern.middleware`.
 |------------------------|------------------------------------------|
 | `RetryMiddleware`      | Retries failed operations with exponential backoff |
 | `LoggingMiddleware`    | Logs operation execution time and errors |
-| `CacheMiddleware`      | Caches operation results (LRU eviction)  |
 | `MiddlewarePipeline`   | Chains multiple middlewares via `MiddlewareChain` |
 
 ```python
@@ -267,7 +264,6 @@ rewriter = QueryRewriteMiddleware(rewriter=add_synonyms)
 | Class                  | Description                              |
 |------------------------|------------------------------------------|
 | `StemmingMiddleware`   | Applies a stemmer to document fields and query |
-| `SynonymMiddleware`    | Expands text with synonyms (placeholder) |
 
 ## Creating Custom Middleware
 
@@ -316,7 +312,7 @@ class RetryMiddleware(Middleware):
         raise exc
 ```
 
-> Note: the built-in `RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` also
+> Note: the built-in `RetryMiddleware` and `LoggingMiddleware` also
 > expose a `wrap(operation)` helper (preserved for backwards compatibility) so they can
 > decorate plain callables, but their primary mechanism is the hook pipeline above.
 
@@ -399,4 +395,4 @@ chain = manager.get_middleware_chain()
 - [API: Middleware](../api/middleware.md) — Full API reference
 - [API: Middleware Pipeline (modern)](../api/modern.md) — Modern middleware extensions
 - [Middleware](./middleware.md) — concepts and usage
-- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
+- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough

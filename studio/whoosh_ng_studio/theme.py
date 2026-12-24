@@ -2,12 +2,12 @@
 
 Usage, avant ui.run() :
 
-    import whoosh_theme
-    whoosh_theme.apply()
+    from whoosh_ng_studio import theme
+    theme.apply()
     ...
     ui.run(dark=True)
 
-Puis dans les pages : whoosh_theme.header(), whoosh_theme.primary_button(...), etc.
+Puis dans les pages : theme.header(), theme.primary_button(...), etc.
 """
 
 import builtins
@@ -172,7 +172,7 @@ def fr_count(n: int) -> str:
 
 
 def facets_panel() -> ui.element:
-    """Conteneur du panneau : with whoosh_theme.facets_panel(): ..."""
+    """Conteneur du panneau : with theme.facets_panel(): ..."""
     return ui.element("aside").classes("wng-facets").props('aria-label="Affiner les résultats"')
 
 

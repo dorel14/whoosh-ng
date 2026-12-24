@@ -309,27 +309,23 @@ source = DataSourceConfig(
         # "statement_timeout_ms": 30000,  # optionnel, ex. 30000 ; défaut : aucune limite
         "busy_timeout_ms": 5000,      # SQLite seulement
         "preview_limit": 100,
-        "allow_free_query": True,     # opt-in ; défaut None : autorisé avec un DeprecationWarning
+        "allow_free_query": True,     # requis pour une requête libre ; défaut None : refusé
     },
 ).create()
 ```
 
-### Les requêtes libres sont dépréciées
+### Les requêtes libres exigent un opt-in explicite
 
 Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la politique :
 
-- `None` (défaut en usage Python direct) : la requête s'exécute, avec un `DeprecationWarning`
-  qui annonce que les requêtes libres exigeront `allow_free_query=True`. La requête est validée
-  à la première utilisation et échoue de façon sûre : une requête dangereuse, vide ou illisible
-  lève `UnsafeQueryError`. Seule exception : sans `sqlglot`, la requête s'exécute sans
-  validation, avec l'avertissement et un message de journal, pour que les installations sans
-  l'extra `sql` continuent de fonctionner.
+- `None` (défaut) : refusée avec `DataSourceSecurityError`, comme `False`, avec un message qui
+  demande `allow_free_query=True`.
 - `True` : autorisée et validée (exige `sqlglot`).
 - `False` : refusée avec `DataSourceSecurityError` (`code = "security_violation"`). C'est le
   réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes
   libres.
 
-Après une version mineure, le défaut deviendra le refus. Le mode table ci-dessous (SQL généré
+Depuis la 8.0, le défaut est le refus. Le mode table ci-dessous (SQL généré
 à partir d'une table et de colonnes) est le chemin normal.
 
 ## Mode table SQL
@@ -528,7 +524,9 @@ manager.history("books")                    # dernières exécutions, la plus r�
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis
   le checkpoint enregistré, via `iter_changes(since)` de la source (par exemple `sql_table` avec un
   `incremental_field`) ou `iter_change_events(since)` ; une source sans l'un ni l'autre est
-  refusée avec une erreur claire, utilisez `full`.
+  refusée avec une erreur claire, utilisez `full`. De même pour une source dont
+  l'`incremental_field` est vide (un dataset CSV ou `sql_table` sans ce champ) : l'exécution est
+  enregistrée en `failed` au lieu d'un succès vide.
 - **Une absence n'est pas une suppression.** Les documents absents de la source ne sont jamais
   supprimés. Seuls les événements de suppression explicites (un `Change` source de type `delete`,
   par exemple une ligne supprimée logiquement) suppriment.

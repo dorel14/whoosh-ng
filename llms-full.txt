@@ -6003,42 +6003,6 @@ Return collected metrics.
 
 ---
 
-### CacheMiddleware
-
-```python
-class whoosh.middleware.base.CacheMiddleware
-```
-
-In-memory search cache.
-
-:::warning Deprecated
-Constructing `CacheMiddleware` emits a `DeprecationWarning`. Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead. The behaviour is unchanged until removal.
-:::
-
-#### Methods
-
-##### `before_search()`
-
-Check cache for query.
-
-##### `after_search()`
-
-Store results in cache.
-
-##### `get_cached()`
-
-```python
-cached = cache_mw.get_cached(query: str) -> Any
-```
-
-##### `set_cached()`
-
-```python
-cache_mw.set_cached(query: str, results: Any)
-```
-
----
-
 ### CompressionMiddleware
 
 ```python
@@ -6098,7 +6062,7 @@ def apply_middleware_to_searcher(
 - [Middleware](../modern/middleware.md) — concepts and usage
 - [Middleware & Plugin Pipeline](../modern/middleware-pipeline.md) — pipeline and plugin hooks
 - [Middleware Examples](../examples/middleware.md) — practical patterns
-- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
+- [Middleware Pipeline](../examples/middleware-pipeline.md) — pipeline walkthrough
 
 
 ## DOCUMENT: Modern
@@ -6166,6 +6130,7 @@ source = SQLSource(
     incremental_field="updated_at",
     id_field="id",
     pool_size=5,
+    allow_free_query=True,
 )
 schema = source.discover_schema()
 docs = list(source.iter_documents())
@@ -6204,6 +6169,7 @@ config = DataSourceConfig(
     connection=conn,
     query="SELECT * FROM articles",
     sequential_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 source = config.create()  # Returns a configured SQLSource
 ```
@@ -6289,13 +6255,11 @@ from whoosh_modern.middleware import (
     MiddlewarePipeline,
     RetryMiddleware,
     LoggingMiddleware,
-    CacheMiddleware,
 )
 
 pipeline = MiddlewarePipeline(
     RetryMiddleware(attempts=3, backoff="exponential", jitter=True),
     LoggingMiddleware(level=logging.INFO),
-    CacheMiddleware(maxsize=128),
 )
 
 def my_operation():
@@ -6306,12 +6270,10 @@ result = pipeline.execute(my_operation)
 
 ### Middleware Types
 
-- **`Middleware`**: The core base class (`whoosh.middleware.base.Middleware`, re-exported from `whoosh_modern.middleware`). Subclass it and implement the lifecycle hooks (`before_index`, `after_index`, `before_search`, `after_search`, `on_error`, `on_commit`). `RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` additionally keep a `wrap(operation)` helper for decorating callables.
+- **`Middleware`**: The core base class (`whoosh.middleware.base.Middleware`, re-exported from `whoosh_modern.middleware`). Subclass it and implement the lifecycle hooks (`before_index`, `after_index`, `before_search`, `after_search`, `on_error`, `on_commit`). `RetryMiddleware` and `LoggingMiddleware` additionally keep a `wrap(operation)` helper for decorating callables.
 - **`RetryMiddleware`**: Retries failed operations with exponential or linear
   backoff, with optional jitter.
 - **`LoggingMiddleware`**: Logs execution time and errors.
-- **`CacheMiddleware`** (deprecated, use `whoosh_modern.cache`): Caches results keyed by operation name and arguments.
-  Exposes `stats` property and `clear()` method.
 
 ## SearchView
 
@@ -6725,7 +6687,7 @@ Manages plugin registration. `load_plugins()` is a classmethod that fills the sh
 
 | Method | Description |
 |--------|-------------|
-| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group, plus the deprecated legacy `whoosh.*` groups |
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group |
 | `register(plugin)` | Register a `Plugin` instance (calls `register()` then `register_hooks()`); raises `ValueError` on a duplicate name |
 | `enable(name)` / `disable(name)` | Toggle the name in `list_enabled()` |
 | `get(name)` | Return the plugin, or raise `KeyError` |
@@ -7805,6 +7767,13 @@ Sorts/facets by the contents of a field.
 - `allow_overlap`: If `True`, allow documents to appear in multiple groups
   when they have multiple terms in the field.
 - `maptype`: `FacetMap` class for holding results.
+
+With `allow_overlap=True` on a field without vectors or a list column, the
+first search builds a docnum -> values list for each segment by reading every
+posting of the field. That list is cached per segment (up to 32 segment and
+field pairs), so later searches on the same segments skip that work. On 100,000
+documents with 30,000 distinct values, a faceted search drops from about 0.9 s
+to about 0.2 s once the list is cached.
 
 ```python
 paths = FieldFacet("path", reverse=True)
@@ -10165,7 +10134,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 - **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
 
-- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+- **cache**: Stream Redis clear/stats, type the client, pin redis&lt;9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
 
 - **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
 
@@ -10492,7 +10461,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
 - process memory fallbacks; share copy_token
 - build registry backends outside the lock; document shared values
-- stream Redis clear/stats, type the client, pin redis<9
+- stream Redis clear/stats, type the client, pin redis&lt;9
 - DFree, PositionBoostWeighting and Index.asearch
 - asearch opens, searches and registers cleanup in one worker call
 - CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
@@ -10611,7 +10580,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
   ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
 
-- **deps**: Pin opentelemetry-api<1.46 in api extra
+- **deps**: Pin opentelemetry-api&lt;1.46 in api extra
   ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
 
 - **embedding**: Flush partial batch on commit and defer indexing until embedded
@@ -10715,10 +10684,10 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- **deps**: Exiger libembedding-ng>=1.17.3,<2
+- **deps**: Exiger libembedding-ng>=1.17.3,&lt;2
   ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
 
-- **deps**: Require libembedding-ng >=2.0,<3
+- **deps**: Require libembedding-ng >=2.0,&lt;3
   ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
 
 ### Documentation
@@ -10962,7 +10931,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - reader relit le TOC si un commit concurrent a supprimé un segment
 - AsyncWriter ne perd plus les écritures pendant le commit
 - float numtype for mixed int/float samples
-- pin opentelemetry-api<1.46 in api extra
+- pin opentelemetry-api&lt;1.46 in api extra
 - drop colliding document cache in BatchAnalyzer
 - keep deferred documents' operation and flush on exit
 - use restricted unpickler in StructFile.read_pickle
@@ -11090,11 +11059,11 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- exiger libembedding-ng>=1.17.3,<2
+- exiger libembedding-ng>=1.17.3,&lt;2
 - déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
 - couverture réelle et gate fail_under=57
 - CHANGELOG.md généré uniquement par semantic-release
-- require libembedding-ng >=2.0,<3
+- require libembedding-ng >=2.0,&lt;3
 
 ### Tests
 
@@ -13379,12 +13348,11 @@ async_writer.commit()
 ## Middleware Integration
 
 ```python
-from whoosh.middleware import MiddlewareChain, MetricsMiddleware, CacheMiddleware
+from whoosh.middleware import MiddlewareChain, MetricsMiddleware
 from whoosh.middleware.integration import apply_middleware_to_writer
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 with apply_middleware_to_writer(ix.writer(), chain.middlewares) as writer:
@@ -13717,9 +13685,18 @@ explicit ledger of debt, and each sprint chips away at it.
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 8.0.
 
-> **Target release**: 7.0.0. See [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 8.0.0. See [Upgrading to 8.0](#upgrading-to-80), [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 8.0
+
+8.0 removes the APIs that 7.x deprecated. Each item below is a breaking change:
+
+- **Free SQL queries need an opt-in.** `SQLSource`, `SQLAlchemySource` and `AsyncSQLAlchemySource` raise `DataSourceSecurityError` for a free `query` unless you pass `allow_free_query=True` (or set it in the source `options` of a `DataSourceConfig` or a YAML file). The query is now validated when the source is built. Table mode (`type="sql_table"`) needs no opt-in. `warn_free_query` and the `warn` argument of `check_query` are gone.
+- **`whoosh.utils` is removed.** Import `run_sync`, `maybe_await`, `call_maybe_async`, `is_async_callable` and `run_async_from_sync` from `whoosh.util` (or `whoosh.util.async_utils`).
+- **`CacheMiddleware` and `SynonymMiddleware` are removed.** Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead of `CacheMiddleware`, and `SynonymExpansionMiddleware` (`whoosh_modern.linguistics.synonyms`) instead of `SynonymMiddleware`.
+- **Legacy plugin entry-point groups are no longer scanned.** `PluginManager` reads only `whoosh_ng.plugins`; move plugins declared under `whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language` or `whoosh.apps` to that group. `LEGACY_GROUPS` is removed and `STANDARD_GROUPS` is now `("whoosh_ng.plugins",)`.
 
 ## Upgrading from 7.0.x
 
@@ -15093,6 +15070,7 @@ With four short documents (the top hit is "the blue sky over the blue sea"), thi
 - BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
 - Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
 - A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
+- Term nodes carry `term`, the `(fieldname, text)` pair of the term, whether it matched or not; other nodes have `None`. `to_dict()` writes it as `"term"`.
 - `to_dict()` returns the tree as JSON-ready data.
 
 ## Sorting
@@ -16014,6 +15992,7 @@ conn = sqlite3.connect("mydb.db")
 source = SQLSource(
     connection=conn,
     query="SELECT * FROM products",
+    allow_free_query=True,
 )
 
 # Discover schema from result-set metadata
@@ -16041,7 +16020,8 @@ from whoosh_modern.data_sources.sql import SQLSource
 source = SQLSource(
     connection="sqlite:///mydb.db",  # URL or connection object
     query="SELECT * FROM products",
-    pool_size=10,          # Max connections in pool
+    pool_size=10,          # Max connections in pool,
+    allow_free_query=True,
 )
 ```
 
@@ -16056,6 +16036,7 @@ source = SQLSource(
         FROM products
         GROUP BY category
     """,
+    allow_free_query=True,
 )
 
 # Each aggregated row becomes a document
@@ -16078,6 +16059,7 @@ source = SQLSource(
         FROM products p
         JOIN categories c ON p.category_id = c.id
     """,
+    allow_free_query=True,
 )
 ```
 
@@ -16091,6 +16073,7 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 # Get documents changed since a timestamp
@@ -16107,7 +16090,7 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
   column names (they are quoted).
 - **Queries are checked.** The `query` must be a single read-only `SELECT` (validated with
   `sqlglot`, extra `sql`), connections opened from a configuration are read-only, and statement
-  timeouts can be set. A free `query` is deprecated: pass `allow_free_query=True` to accept it.
+  timeouts can be set. A free `query` is refused unless you pass `allow_free_query=True`.
   Never build it from user input. See [SQL safety](../modern/data-source-manager.md#sql-safety).
 - **Secrets are masked.** `repr()`, `name`, `metadata()` and log messages of the sources and of
   `DataSourceConfig` / `DataSourceConfigModel` replace passwords, tokens, API keys and URL
@@ -16131,6 +16114,7 @@ source = SQLAlchemySource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 schema = source.discover_schema()
@@ -16165,6 +16149,7 @@ async def build_index() -> None:
         incremental_field="updated_at",
         id_field="id",
         fetch_size=500,
+        allow_free_query=True,
     ) as source:
         schema = await source.adiscover_schema()
         print(await source.adocument_count(), "documents")
@@ -16199,6 +16184,7 @@ source = AsyncSQLAlchemySource(
     engine,
     "SELECT * FROM articles WHERE lang = :lang",
     params={"lang": "fr"},
+    allow_free_query=True,
 )
 ```
 
@@ -16232,6 +16218,7 @@ async def main() -> None:
     async with AsyncSQLAlchemySource(
         "sqlite+aiosqlite:///articles.db",
         "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+        allow_free_query=True,
     ) as source:
         report = await aindex(
             source,
@@ -16271,6 +16258,7 @@ with SyncSourceAdapter(
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     )
 ) as source:
     view = SearchView("articles", source, incremental_field="updated_at")
@@ -16626,6 +16614,7 @@ config = DataSourceConfig(
     query="SELECT * FROM products",
     id_field="id",
     incremental_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 
 source = config.create()
@@ -17277,6 +17266,19 @@ that is not a bucket, or an invalid aggregation answers
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. See the
 [e-commerce example](ecommerce-search.md) for a complete case.
 
+## 6c. Sorting and query limits
+
+`POST /search` accepts `sort`, a list such as `[{"field": "price", "reverse": false}]`. Only sortable fields are allowed (422 otherwise). It works with facets too.
+
+`create_app(..., query_limits=None)`: off by default. Pass `QueryLimits()` (see [SearchApplication](../modern/search-application.md)) and `/search` (plain and faceted) and `/hybrid-search` answer `400 {"error": {"code": "query_too_costly", ...}}` for a query that goes over a limit, such as a leading wildcard.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Key points
 
 - `create_app()` from `whoosh_fastapi` provides `/health`, `/search`, `/autocomplete`, and `/suggest` endpoints.
@@ -17394,21 +17396,6 @@ tracked_op = logging_mw.wrap(lambda: fetch_data())
 result = tracked_op()
 # Logs: "Operation wrapped completed in 0.123s"
 # On error: "Operation wrapped failed after 0.123s: <error>"
-```
-
-## CacheMiddleware
-
-```python
-from whoosh_modern.middleware import CacheMiddleware
-
-cache = CacheMiddleware(maxsize=128)
-
-cached_op = cache.wrap(expensive_query)
-result1 = cached_op(args)  # cache miss
-result2 = cached_op(args)  # cache hit
-
-print(cache.stats)  # {"hits": 1, "misses": 1, "size": 1}
-cache.clear()
 ```
 
 ## Custom Middleware
@@ -17765,7 +17752,7 @@ Auto-load all installed plugins:
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Scans 'whoosh_ng.plugins' and the deprecated legacy groups
+PluginManager.load_plugins()  # Scans the 'whoosh_ng.plugins' group
 print(PluginManager.default.list_plugins())
 ```
 
@@ -17894,6 +17881,7 @@ from whoosh_modern.data_sources.sql import SQLSource
 source = SQLSource(
     connection=conn,
     query="SELECT * FROM reuters_articles LIMIT 10",
+    allow_free_query=True,
 )
 
 # Get a few documents
@@ -18179,6 +18167,7 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 view = SearchView(
@@ -18230,7 +18219,8 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
-    deleted_column="deleted_at",  # non-NULL means deleted
+    deleted_column="deleted_at",  # non-NULL means deleted,
+    allow_free_query=True,
 )
 view = SearchView(
     name="articles",
@@ -18480,6 +18470,7 @@ async def main() -> None:
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     ) as source:
         view = SearchView(
             "articles",
@@ -18710,7 +18701,7 @@ from whoosh_modern.data_sources.sql import SQLSource
 import sqlite3
 
 conn = sqlite3.connect("benchmark/benchmark_data.db")
-source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles")
+source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles", allow_free_query=True)
 
 validator = ValidationFramework()
 
@@ -19029,7 +19020,7 @@ With `Histogram("price", 500)` a value of 900 falls in the bucket keyed `500`
 
 | Error | Cause |
 |---|---|
-| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval` <= 0, unknown calendar interval, non-positive `timedelta`) |
+| `ValueError` | Unknown field; field with neither a column nor `stored=True` where values are needed; `sum`/`avg` on dates; invalid spec (`op` not in `METRICS`, `interval <= 0`, unknown calendar interval, non-positive `timedelta`) |
 | `TypeError` | An aggregation that is not a `Metric`, `Terms`, `Range`, `Histogram` or `DateHistogram` (for example the string `"min"`) |
 
 ## Performance
@@ -19242,7 +19233,7 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 ### LogHub baseline (research and academic data)
 
-> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to <https://github.com/logpai/loghub> and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
+> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to [https://github.com/logpai/loghub](https://github.com/logpai/loghub) and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
 
 The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
 
@@ -20187,7 +20178,7 @@ With `cache_backend`, `EmbeddingBatchWriter` stores its vectors under the
 
 ## What is not cached here
 
-Search `Results` (`CacheMiddleware`) stay in-process: they are bound to an open
+Search `Results` stay in-process: they are bound to an open
 searcher and cannot be moved to a shared or remote backend.
 
 
@@ -21076,25 +21067,22 @@ source = DataSourceConfig(
         # "statement_timeout_ms": 30000,  # opt-in, e.g. 30000; default: no limit
         "busy_timeout_ms": 5000,      # SQLite only
         "preview_limit": 100,
-        "allow_free_query": True,     # opt in; default None: allowed with a DeprecationWarning
+        "allow_free_query": True,     # required for a free query; default None: refused
     },
 ).create()
 ```
 
-### Free queries are deprecated
+### Free queries need an explicit opt-in
 
 A free `query` is the riskiest input. `allow_free_query` sets the policy:
 
-- `None` (default for direct Python use): the query still runs, with a `DeprecationWarning`
-  saying that free queries will need `allow_free_query=True`. The query is validated on first
-  use and fails closed: an unsafe, empty or unparsable query raises `UnsafeQueryError`. The only
-  leniency is a missing `sqlglot`: the query then runs unvalidated, with the warning and a log
-  message, so installs without the `sql` extra keep working.
+- `None` (default): refused with `DataSourceSecurityError`, like `False`, with a message asking for
+  `allow_free_query=True`.
 - `True`: allowed, and validated (requires `sqlglot`).
 - `False`: refused with `DataSourceSecurityError` (`code = "security_violation"`). This is the
   setting for Studio and API paths, where only administrators may enable free queries.
 
-After one minor version the default will change to refusal. The table mode below (SQL
+Since 8.0 the default is refusal. The table mode below (SQL
 generated from a table and columns) is the normal path.
 
 ## SQL table mode
@@ -21286,7 +21274,8 @@ manager.history("books")                    # latest runs, newest first
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
   saved checkpoint, through the source's `iter_changes(since)` (for example `sql_table` with an
   `incremental_field`) or `iter_change_events(since)`; a source with neither is refused with a
-  clear error, use `full`.
+  clear error, use `full`. So is a source that has an empty `incremental_field` (a CSV or
+  `sql_table` dataset without one): the run is recorded as `failed` instead of an empty success.
 - **An absence is not a deletion.** Documents missing from the source are never removed. Only
   explicit delete events (a source `Change` of kind `delete`, such as a soft-deleted row) delete.
 - **Idempotence and delivery.** Writes go through `BatchIndexWriter.apply_changes`, so replaying
@@ -21355,6 +21344,7 @@ source = DataSourceConfig(
     incremental_field="updated_at",
     id_field="id",
     sample_size=5,
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 ).create()
 ```
 
@@ -21371,6 +21361,7 @@ source = AsyncSQLAlchemySource(
     params={"lang": "fr"},
     fetch_size=2000,
     engine_options={"pool_size": 5},
+    allow_free_query=True,
 )
 ```
 
@@ -21446,7 +21437,7 @@ async def sync(source, since, since_id=None):
 ```python
 from whoosh_modern.indexing import aindex
 
-async with AsyncSQLAlchemySource(url, query) as source:
+async with AsyncSQLAlchemySource(url, query, allow_free_query=True) as source:
     schema = await source.adiscover_schema()
     report = await aindex(
         source, ix, batch_size=1000, commit_every=10, queue_size=4
@@ -23049,6 +23040,8 @@ for r in results:
     print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+`bm25_score` and `vector_score` are `0.0` when that search did not find the document, which is not the same as a real score of zero. `r.channels` tells them apart: it maps each stage that actually scored the document to a `ChannelScore(score, rank)`. Keys: `lexical`, `vector` and `sparse` when that search found the document, `fusion` always (the fused score and rank), and `rerank` when the reranker scored it (`r.score` is then the reranker score, the fused one stays in `channels["fusion"]`). Over HTTP each hit has the same data in `"channels": {"lexical": {"score": 1.82, "rank": 0}, ...}`.
+
 | Option | Meaning |
 |---|---|
 | `limit` | Number of fused hits. |
@@ -23059,6 +23052,8 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
+`filter` and `mask` restrict the vector leg too. Vector hits outside the `filter`, or inside the `mask`, are dropped after the vector search, so the vector leg can return fewer than `vector_k` hits. The lexical leg applies both in the search itself.
+
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
 The reranker reads the query as text. When you pass `HybridSearcher.search()` a parsed `Query` object, also pass the user's original text as `rerank_query=`. Without it, the reranker gets the query's terms joined by spaces, which loses stopwords, word order and stemming.
@@ -23066,6 +23061,12 @@ The reranker reads the query as text. When you pass `HybridSearcher.search()` a 
 ### Explaining the hits
 
 `app.hybrid_search_explained(query, **options)` takes the same arguments and returns `(HybridResult, SearchExplanation)` pairs from a single search pass. Each `SearchExplanation` holds the text (BM25) score and rank, the BM25F score tree, the vector score and rank, the fusion with the share of each list, and the reranker stage when one ran. `to_dict()` gives plain JSON data. To explain one document, use `HybridSearcher.explain()` (see [Vector Search](./vector.md)).
+
+### Paging
+
+`hybrid_search(..., offset=n)` and `hybrid_search_explained(..., offset=n)` skip the first `n` fused hits. Ranks stay global: the first hit of page 2 has rank `n`. For vector search alone, see `SearchApplication.vector_search()` in [SearchApplication](./search-application.md).
+
+Each `HybridResult` also has `docnum`: the document number in the searcher that ran the search, or `None` when the document is not in the lexical index. It lets you look up the document again (stored fields, matched terms) until the index changes.
 
 ## Over HTTP
 
@@ -23094,6 +23095,7 @@ The route has the same `auth`, `max_limit`, `search_timeout` and `metrics` behav
 | `explain` | bool | false | Attach the full explanation to each hit. |
 | `rerank` | bool or null | null | Null reranks when the application has a reranker; `false` skips it; `true` needs one. |
 | `rerank_top_n` | int | config `top_n` | Greater than 0. Fused candidates sent to the reranker. |
+| `offset` | int | 0 | At least 0. Fused hits to skip; the response echoes it. |
 | `rerank_min_score` | float | config `min_score` | Drops the reranked hits scoring below it. |
 
 ```bash
@@ -23113,6 +23115,11 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
       "rank": 0,
       "bm25_score": 1.82,
       "vector_score": 1.0,
+      "channels": {
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {"score": 0.0327, "rank": 0}
+      },
       "fields": {"id": "doc1", "title": "python search"},
       "explanation": {
         "query": "python search",
@@ -23135,6 +23142,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -23152,6 +23160,7 @@ Errors use the shape `{"error": {"code": ..., "message": ...}}`, except validati
 | 400 | `rerank_unavailable` | `rerank` is true and the application has no reranker. |
 | 400 | `query_vector_required` | No `query_vector`, and the application has no embedding provider. |
 | 400 | `invalid_request` | The search rejected the request, such as a `query_vector` of the wrong size. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` is set and the query goes over a limit. |
 | 503 | `index_unavailable` | The application is not built. |
 | 504 | `search_timeout` | The search took longer than `search_timeout`. The text search stops at the deadline (it also gets checked after the query embedding), so the worker does not run on; the vector search and an embedding already started run to their end. |
 | 500 | `internal_error` | Unexpected error (logged, never returned). |
@@ -23166,6 +23175,77 @@ Whether hybrid beats BM25 depends on the data and the embedding model, so measur
 - [Reranking](./reranking.md): re-score the fused candidates
 - [Search Application](./search-application.md): the application that owns the providers
 - [FastAPI example](/examples/fastapi-search): the other routes of the HTTP app
+
+
+## DOCUMENT: Introspection
+
+# Index Introspection
+
+Describe an index as plain data: its fields, its statistics and its stored documents, page by page. It is meant for tools that show an index, such as Search Studio or an admin page. Everything is read-only and no score is computed.
+
+> **Module:** `whoosh_modern.introspection`
+
+## API
+
+| Function | Returns | Behaviour |
+|---|---|---|
+| `describe_schema(schema)` | `list[FieldInfo]` | One entry per field, in schema order, then the dynamic (glob) fields. |
+| `index_stats(index, top_terms=0)` | `IndexStats` | Document and segment counts, plus term statistics of the indexed text fields. |
+| `browse(index, offset=0, limit=20)` | `DocumentPage` | A page of stored documents, in index order. Deleted documents are skipped. |
+
+### FieldInfo
+
+| Field | Meaning |
+|---|---|
+| `name` | Field name, or the glob (`"tag_*"`) for a dynamic field. |
+| `type` | Field type class name (`TEXT`, `NUMERIC`, `VECTOR`...). |
+| `kind` | `text`, `numeric` (dates too), `boolean`, `vector`, `sparse`, `stored` (stored only) or `other`. |
+| `indexed`, `stored`, `unique` | Searchable, returned with hits, unique key. |
+| `sortable` | The field has a column (fast sort and facets). |
+| `scorable` | Field lengths are kept, so BM25 can score it. |
+| `analyzer` | Analyzer class name, or `None`. |
+| `dynamic` | `True` for a glob field. |
+| `dimension` | Dimension of a dense vector field, when declared. |
+
+`VECTOR` and `SPARSE` fields are detected by class name, so describing a schema never imports numpy.
+
+### IndexStats
+
+- `doc_count`, `deleted_count` (deleted but not merged away yet) and `segment_count`.
+- `fields`: one `FieldStats` per indexed text field, in schema order: `distinct_terms`, `total_terms` and `average_length` (only for scorable fields, otherwise `None`), and `top_terms` as `(term, frequency)` pairs when `top_terms > 0`.
+- Numeric fields are skipped: they index several terms per value, so their counts would mislead.
+- Counting reads the whole term dictionary of each text field. Cache the result on large indexes.
+
+### DocumentPage
+
+`total` (live documents), `offset`, and `documents`, a list of `(docnum, stored fields)`. `limit` must be between 1 and `MAX_PAGE` (1000) and `offset` must not be negative, otherwise `ValueError` is raised. Reaching a page walks the document numbers before it, without reading their stored fields.
+
+## Example
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.introspection import browse, describe_schema, index_stats
+
+schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="1", title="hello world")
+    w.add_document(id="2", title="hello again")
+
+for info in describe_schema(ix.schema):
+    print(info.name, info.kind, info.stored)
+
+stats = index_stats(ix, top_terms=3)
+print(stats.doc_count, stats.fields[0].top_terms)
+
+page = browse(ix, offset=0, limit=10)
+print(page.total, page.documents)
+```
+
+## Dynamic fields in the core
+
+`describe_schema` relies on the new core method `Schema.glob_items()`, which returns the `(glob, field_object)` pairs of the dynamic fields, sorted by glob.
 
 
 ## DOCUMENT: Linguistics
@@ -23820,7 +23900,6 @@ from whoosh.middleware.context import MiddlewareContext
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware(),
 ])
 
 # Before hooks (in order)
@@ -23860,7 +23939,7 @@ Located in `whoosh.middleware.wrappers`. These wrap the core writer/searcher to 
 from whoosh.middleware.wrappers import MiddlewareWriter, MiddlewareSearcher
 from whoosh.middleware.chain import MiddlewareChain
 
-chain = MiddlewareChain([MetricsMiddleware(), CacheMiddleware()])
+chain = MiddlewareChain([MetricsMiddleware()])
 
 # Wrap a writer
 with MiddlewareWriter(ix.writer(), chain) as writer:
@@ -23892,7 +23971,6 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | `CompressionMiddleware` | `before_index`    | Marks documents with `_compressed = True` |
 | `EncryptionMiddleware`  | `before_index`    | Marks documents with `_encrypted = True`  |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Tracks indexed docs and search count |
-| `CacheMiddleware`       | `before_search`, `after_search` | In-memory result caching |
 
 ### Observability (`whoosh.middleware.metrics`)
 
@@ -23910,7 +23988,7 @@ prom = PrometheusMiddleware()
 
 #### Resilience Middleware (core subclasses)
 
-`RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` are now **subclasses of the
+`RetryMiddleware` and `LoggingMiddleware` are now **subclasses of the
 core `whoosh.middleware.base.Middleware`** (the same base class re-exported as
 `whoosh_modern.middleware.Middleware`). They participate in the standard hook pipeline
 (`before_index` / `after_index` / `before_search` / `after_search` / `on_error` /
@@ -23926,7 +24004,6 @@ from `whoosh_modern.middleware`.
 |------------------------|------------------------------------------|
 | `RetryMiddleware`      | Retries failed operations with exponential backoff |
 | `LoggingMiddleware`    | Logs operation execution time and errors |
-| `CacheMiddleware`      | Caches operation results (LRU eviction)  |
 | `MiddlewarePipeline`   | Chains multiple middlewares via `MiddlewareChain` |
 
 ```python
@@ -23977,7 +24054,6 @@ rewriter = QueryRewriteMiddleware(rewriter=add_synonyms)
 | Class                  | Description                              |
 |------------------------|------------------------------------------|
 | `StemmingMiddleware`   | Applies a stemmer to document fields and query |
-| `SynonymMiddleware`    | Expands text with synonyms (placeholder) |
 
 ## Creating Custom Middleware
 
@@ -24026,7 +24102,7 @@ class RetryMiddleware(Middleware):
         raise exc
 ```
 
-> Note: the built-in `RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` also
+> Note: the built-in `RetryMiddleware` and `LoggingMiddleware` also
 > expose a `wrap(operation)` helper (preserved for backwards compatibility) so they can
 > decorate plain callables, but their primary mechanism is the hook pipeline above.
 
@@ -24109,7 +24185,7 @@ chain = manager.get_middleware_chain()
 - [API: Middleware](../api/middleware.md) — Full API reference
 - [API: Middleware Pipeline (modern)](../api/modern.md) — Modern middleware extensions
 - [Middleware](./middleware.md) — concepts and usage
-- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough with CacheMiddleware
+- [Middleware Pipeline examples](../examples/middleware-pipeline.md) — pipeline walkthrough
 
 
 ## DOCUMENT: Middleware
@@ -24157,7 +24233,7 @@ class MyMiddleware(Middleware):
 (the query object passed in) and `context.metadata["search_kwargs"]`, as the
 `before_search` hooks leave them. A hook can replace the query or add and
 remove keyword arguments. When it replaces the query, it should also set
-`context.query`, the string form that `CacheMiddleware` uses as its key.
+`context.query`, the string form of the query.
 `QueryExpansionMiddleware` works this way.
 
 ## Built-in Middlewares
@@ -24173,22 +24249,6 @@ metrics = MetricsMiddleware()
 # After operations:
 stats = metrics.get_metrics()
 # Returns: {"documents_indexed": N, "searches_executed": N}
-```
-
-### CacheMiddleware
-
-Caches search results in memory:
-
-```python
-from whoosh.middleware import CacheMiddleware
-
-cache = CacheMiddleware()
-
-# Check cache
-cached = cache.get_cached("user query string")
-
-# Store manually
-cache.set_cached("user query string", results)
 ```
 
 ### CompressionMiddleware
@@ -24258,7 +24318,6 @@ from whoosh.middleware import MiddlewareChain
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 # Execute before hook
@@ -25372,18 +25431,7 @@ A dataclass describing plugin metadata:
 
 ## Entry Point Groups
 
-The `PluginManager` discovers plugins from the canonical group `whoosh_ng.plugins`, and still scans the legacy groups below. A legacy group that contains entries emits a `DeprecationWarning`: declare your plugins under `whoosh_ng.plugins`.
-
-| Group                | Purpose                              |
-|----------------------|--------------------------------------|
-| `whoosh_ng.plugins`  | Canonical group (all plugin types)   |
-| `whoosh.plugins` (legacy) | General plugins                 |
-| `whoosh.datasources` | Data source providers                |
-| `whoosh.vector.providers` | Vector similarity providers     |
-| `whoosh.middlewares` | Middleware classes                    |
-| `whoosh.embeddings`  | Embedding model providers            |
-| `whoosh.language`    | Language-specific analyzers          |
-| `whoosh.apps`        | App factories (FastAPI, admin, etc.) |
+The `PluginManager` discovers plugins from the single group `whoosh_ng.plugins`, whatever their type. Since 8.0 the legacy `whoosh.*` groups (`whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language`, `whoosh.apps`) are no longer scanned: declare your plugins under `whoosh_ng.plugins`.
 
 ## Creating and Deploying a Plugin
 
@@ -25501,7 +25549,7 @@ if manager.detect_conflicts("plugin_a", "plugin_b"):
 
 ### `PluginManager.load_plugins(group=None)`
 
-Load all plugins from entry-point groups. If `group` is `None`, loads from all standard groups (`STANDARD_GROUPS`).
+Load all plugins from entry-point groups. If `group` is `None`, loads from the standard group (`STANDARD_GROUPS`, i.e. `whoosh_ng.plugins`).
 
 ### `PluginManager.register(plugin)`
 
@@ -25542,10 +25590,10 @@ Builds and returns a `MiddlewareChain` from all plugins that declare `middleware
 | Plugin            | Module                  | Entry-point Group       |
 |-------------------|-------------------------|-------------------------|
 | `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
-| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
-| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
+| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh_ng.plugins` |
+| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh_ng.plugins` |
 | `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
-| `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
+| `whoosh_admin`    | `whoosh_admin`                   | `whoosh_ng.plugins` |
 
 ## Best Practices
 
@@ -25811,7 +25859,7 @@ from sqlalchemy import create_engine
 
 # 1. Data source
 engine = create_engine("sqlite:///products.db")
-source = SQLSource(query="SELECT id, name, description FROM products", connection=engine)
+source = SQLSource(query="SELECT id, name, description FROM products", connection=engine, allow_free_query=True)
 
 # 2. Storage
 remote = S3Storage(bucket="my-index-bucket", prefix="segments")
@@ -26132,7 +26180,6 @@ with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
 - `kwarg="qe"` renames the keyword.
 - Only query objects are expanded. `find()` query strings and
   `search_with_collector()` pass through unchanged.
-- Put it before `CacheMiddleware`, so the cache keys on the expanded query.
 
 ## Expansion in hybrid search
 
@@ -26656,7 +26703,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -26745,6 +26792,24 @@ Returns `self` for chaining.
 
 Raises `ValueError` if no data source was provided.
 
+### `open()`
+
+```python
+def open(self) -> SearchApplication
+```
+
+Open the index already built in `storage`, without a data source: search an index built earlier, by this application or another process (a worker, a previous run). Search, facets, explain, hybrid search and reranking work as after `build()`, and the vector provider is filled from the stored vectors.
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.storage import FileStorage
+
+app = SearchApplication(storage=FileStorage("indexdir")).open()
+results = app.search("python")
+```
+
+Returns `self` for chaining. Raises `ValueError` if `storage` is not a `FileStorageProvider`, and `FileNotFoundError` if it holds no index. Index files use pickle: open only directories you control.
+
 ### `search()`
 
 ```python
@@ -26765,6 +26830,25 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Pure vector search, without BM25. Pass `query_vector`, or `query` when an embedding provider is set. Each `VectorResult` (`whoosh_modern.searching.hybrid`) has `doc_id`, `score`, `rank` and `fields`. The provider ranking is kept as is; documents the provider returns but the index no longer holds are skipped, so a page can be shorter than `limit`. `rank` stays global (the first hit of page 2 has rank `offset`).
+
+Raises `RuntimeError` without an index or a vector provider, and `ValueError` without `query_vector` nor embedder, or with a bad `limit` or `offset`.
+
+### Limits on typed queries
+
+`whoosh_modern.searching.parsing` guards queries typed by people (a public search box, Search Studio). A pattern such as `*ing` reads every term of a field, so a query can be cheap to write and costly to run.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)`: the allowed size, nesting depth, and whether a wildcard may start a term.
+- `check_query(query, limits)`: raises `QueryTooCostlyError` (a `ValueError`) when the query goes over a limit.
+- `parse_query(..., limits=None)`: with `limits`, the parsed query goes through `check_query()`.
+
 ### `explain()`
 
 ```python
@@ -26778,7 +26862,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. Pass it the search's `filter=` too (a query or a set of docnums), so that `rank` is the rank the filtered search gives. For hybrid search, see `HybridSearcher.explain()` below.
 
 ### With Searcher Config
 
@@ -26827,7 +26911,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -26844,7 +26928,7 @@ remote = S3Storage(bucket="my-index-bucket", prefix="segments")
 storage = HybridStorage(local_cache="./cache", remote=remote)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=storage,
 )
 app.build()
@@ -28164,6 +28248,206 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 - [Middleware Guide](middleware-pipeline.md) — Pipeline hooks and provider adapters
 
 
+## DOCUMENT: Studio
+
+# Search Studio
+
+Search Studio is a NiceGUI workbench to explore whoosh-NG indexes. It is an
+separate distribution, `whoosh-ng-studio`, versioned on its own from 0.1.0
+(which requires whoosh-NG 8.0.0). The home page lists every index with its
+document count and fields; each card opens the index explorer at
+`/index/<name>`, with three tabs:
+
+- **Schema**: every field with its type, kind (text, numeric, vector...),
+  and whether it is indexed, stored, unique, sortable or scored, and its
+  analyzer.
+- **Statistics**: live and deleted documents, segments, and for each indexed
+  text field its distinct terms, total terms and average length. The most
+  frequent terms of a field are read on demand with its **Calculer** button,
+  since that scans the field's term dictionary; identifiers and unique keys
+  have no button (each value is in one document).
+- **Documents**: the stored documents, 20 per page, in index order.
+
+The **Datasets** section (`/datasets`) lists the dataset definitions of a
+`FileDatasetStore` with their connector, id field, version and the problems
+found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
+secret references only, never values), the problems and the field mapping.
+
+The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
+searches. Its header link is "Requête", and each index page has an "Interroger
+cet index" link. Three modes are offered:
+
+- **Lexical** (BM25): options for the fields searched, all terms or any term,
+  and a sort by a sortable field, ascending or descending.
+- **Vector** and **hybrid**: they need a `SearchApplication` with a vector
+  provider and an embedding provider registered in the `SearchHub` (`LocalBackend(hub)`).
+  Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
+  optional reranking. On a plain index these modes are disabled.
+
+Each page shows 10 hits: rank, id, the scores the engine returned (fused,
+lexical, vector, sparse, rerank) and the stored fields, with previous and next
+buttons. For lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
+fused score, and the lexical, vector, sparse and rerank scores when present.
+A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
+leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
+costly query shows a message instead of running.
+
+Lexical and hybrid results have a **Trouvé dans** column: for each field, the
+query terms found in it (`title : python`). It comes from the engine's matched
+terms, so it works even when the fields are not stored. A hybrid hit found only
+by the vector search leaves it empty.
+A note says when the index stores no field: stored fields then cannot be shown,
+but the id, the scores and the matched terms still are.
+
+The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
+and `BOOLEAN` fields, with the number of matching documents counted by the
+engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
+whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
+top 5, without a new search. A click on a value
+filters the results. Values of one field are alternatives, and different fields
+must all match. Active filters appear as removable chips above the results.
+Facets apply to lexical and hybrid search only (vector search takes none), and
+the counts follow the active filters. A field's counts apply the filters of
+the other fields but not its own, so after picking one value of a field its
+other values stay listed, with the number of documents each would add.
+
+Sources and evaluation pages are planned. The index and dataset values come
+from `whoosh_modern.introspection`.
+
+> **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
+
+## Hit detail and comparison
+
+Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+
+- a plain-French summary: the fields where the query matched and each field's
+  share of the score, whether the terms are rare or common in their field, the
+  stages of a hybrid search, and the rerank move when a reranker moved the hit;
+- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
+  for a lexical or vector stage that did not find the document in hybrid mode;
+- under **Détail technique**, the BM25 score tree as an expandable tree (each
+  node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
+  tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
+  get every stage. Vector hits have no explanation, only the provider's
+  similarity.
+
+The **Comparer** page (`/compare`, or `/compare/<name>`) runs one query with two
+strategies, A and B, each with its own mode, all or any terms, fusion (RRF or
+weighted, with `alpha`) and reranking. Both rankings appear side by side. The
+**Rang en face** column gives each document's rank in the other ranking, or
+`absent` if the other ranking does not return it. Without vectors and an
+embedder, both strategies are lexical, so you compare all terms with any term.
+
+Studio computes no score: every value comes from the engine.
+
+## Operations
+
+The **Opérations** page (`/operations`, header link "Opérations") runs the
+services given to `LocalBackend`. Each section appears only if its service was
+given; with none, the page says so:
+
+- **Synchronisation** (needs `sync=SyncManager`): pick a dataset and run an
+  incremental or full sync (`Incrémentale` or `Complète`). The history lists the
+  latest runs with start, end, mode, trigger, status (running, succeeded,
+  partial or failed), rows read, created, updated and deleted, and errors. The
+  error samples of the latest run appear below it.
+- **Enrichissement** (needs `enrichment=SqliteEnrichmentStore`): each queue (index
+  id and kind) with its waiting, failed and total jobs, its progress, and whether
+  it is paused or active. Pause or resume a queue, or refresh the list.
+- **Sauvegardes** (needs `backups=<directory>`, one subdirectory per index): back
+  up an index now (a `SearchApplication` backs up its state too), list its
+  backups (id, date, generation, files, signed), and verify one end to end.
+
+Studio never restores or deletes anything: use `SearchApplication.restore` or the
+backup CLI for that. Sync, backup and verify run off the UI event loop.
+
+These are write operations. As for the whole Studio, `auth` is required outside
+localhost.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.datasets import FileDatasetStore
+from whoosh_modern.enrichment import SqliteEnrichmentStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+from whoosh_ng_studio import LocalBackend
+
+backend = LocalBackend(
+    hub,
+    FileDatasetStore("datasets"),
+    sync=SyncManager(store, index, FileJobStore("jobs"), FileCheckpointStore("checkpoints")),
+    enrichment=SqliteEnrichmentStore("enrichment.sqlite"),
+    backups="backups",
+)
+```
+
+## Install and run
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Behaviour |
+|---|---|
+| `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
+| `--port N` | TCP port (default `8080`). |
+| `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--no-browser` | Do not open a browser tab. |
+
+## Security
+
+- The command binds to `127.0.0.1`.
+- `run(..., host=<non-loopback>)` raises `ValueError` unless you pass `auth`.
+- `auth` is a fast, synchronous callable `(starlette HTTPConnection) -> bool`. It runs on every HTTP request (failure answers 401) and every WebSocket request (the socket is closed with code 1008).
+- Index files use pickle: only open directories you control.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## Python API
+
+| Name | Behaviour |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Opens the indexes found at `paths` (rules above) and, with `datasets`, the `FileDatasetStore` in that directory. Raises `NotADirectoryError` if a path is not a directory. |
+| `LocalBackend(hub, datasets=None, *, sync=None, enrichment=None, backups=None)` | Same, from a `SearchHub` and any `DatasetStore`. Keyword-only services turn on the operations: `sync` a `SyncManager`, `enrichment` a `SqliteEnrichmentStore`, `backups` the backup directory (one subdirectory per index). |
+| `LocalBackend(hub)` | In-process backend over a `whoosh_modern.searching.hub.SearchHub`; its targets may be an `Index` or a `SearchApplication`. |
+| `StudioBackend` | Protocol used by the pages: `indexes() -> list[IndexSummary]` (registration order), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (a `SearchExplanation`, or `None`) and `close()`. Per-index methods raise `UnknownIndexError` and per-dataset methods `UnknownDatasetError` for an unknown name. Operations: `operations() -> Operations`, `sync_history(dataset, limit=20)` (newest first), `sync(dataset, mode="incremental")` (returns a `SyncRun`), `enrichment_status()`, `set_enrichment_paused(index_id, kind, paused)`, `backups(name)` (oldest first), `backup(name)` and `verify_backup(name, backup_id)` (both return a `BackupManifest`). |
+| `IndexSummary` | Frozen dataclass: `name`, `doc_count`, `fields` (schema order). |
+| `Operations` | Frozen dataclass of booleans `sync`, `enrichment` and `backups`: true when the matching service was given to `LocalBackend`. |
+| `OperationUnavailableError` (`RuntimeError`) | Raised by an operation method whose service was not given to `LocalBackend`. |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | The query sent by the page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, sort, fusion `method` and `alpha`, `rerank`), the page of results (`hits`, `total` for lexical search only, `parsed`) and one hit (`rank`, `doc_id`, `scores`, `fields`, `ranks` (stage to 0-based rank, hybrid) and `docnum` (lexical document number)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | The explanation of one hit returned by `run_query`: a `SearchExplanation`, or `None` for a vector hit. Raises `QueryTooCostlyError` beyond the Studio limits. |
+| `build_root(backend)` | Returns the root function for `ui.run` or `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Starts the server and blocks. The backend is closed on shutdown. |
+
+## Testing your own pages
+
+NiceGUI's simulated user needs no browser. With pytest-asyncio
+(`asyncio_mode = "auto"`):
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Boundary
+
+The engine never imports Studio or NiceGUI. Studio uses only the public
+whoosh-NG API, and pages reach the engine through `StudioBackend`.
+
+
 ## DOCUMENT: Synonyms
 
 # Synonyms
@@ -28511,6 +28795,8 @@ for hit in hits:
     print(hit.doc_id, hit.score)
 ```
 
+`add()` with an id already present replaces its vector (it used to add a duplicate row, so a search returned the document twice). `remove()` accepts any iterable of ids, including a generator.
+
 **Optimizations v4.0:**
 - Vectorized cosine similarity via `matrix @ query`
 - Lazy matrix consolidation (built only at search time)
@@ -28707,7 +28993,7 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Reporting a vulnerability
 
-Use GitHub private vulnerability reporting: <https://github.com/dorel14/whoosh-ng/security/advisories/new>. Do not open a public issue. See also `SECURITY.md` in the repository root.
+Use GitHub private vulnerability reporting: [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). Do not open a public issue. See also `SECURITY.md` in the repository root.
 
 
 ## DOCUMENT: Stability
@@ -28742,7 +29028,7 @@ No guarantee, even in patch releases.
 
 - Any name starting with `_`.
 - `whoosh.backends` (not wired into `whoosh.index`).
-- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- `whoosh.util`, `whoosh.support`.
 - Codec internals (`whoosh.codec`), including the on-disk format details.
 
 ## Deprecation policy
@@ -28754,7 +29040,7 @@ No guarantee, even in patch releases.
 
 ### Example
 
-`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) warns on construction: "SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead". Plugin entry-point groups other than `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, and others, see `LEGACY_GROUPS` in `whoosh.plugins.manager`) are still scanned but emit a `DeprecationWarning`.
+In 7.x, `SynonymMiddleware` warned on construction ("use SynonymExpansionMiddleware instead"). It stayed available for the 7.x series and was removed in 8.0, the next major release, as were the legacy plugin entry-point groups (`whoosh.plugins`, `whoosh.datasources`, and others), which were scanned with a `DeprecationWarning` in 7.x. See [Upgrading to 8.0](core/migration.md).
 
 See the [Migration Guide](core/migration.md) for upgrade notes.
 
@@ -34256,11 +34542,6 @@ class whoosh.middleware.base.Skip(metadata)
 
 Exception pour sauter une opération tout en la commitant.
 
-### CacheMiddleware (déprécié)
-
-:::warning Déprécié
-Construire `CacheMiddleware` émet un `DeprecationWarning`. Utilisez plutôt les backends de cache de `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`). Le comportement reste inchangé jusqu'à la suppression.
-:::
 
 ## Intégration
 
@@ -34299,7 +34580,7 @@ class SkipOperation(Skip)
 - [Middleware](../modern/middleware.md) — concepts et utilisation
 - [Middleware & Pipeline de Plugins](../modern/middleware-pipeline.md) — pipeline et hooks des plugins
 - [Exemples Middleware](../examples/middleware.md) — patterns pratiques
-- [Pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware
+- [Pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline
 
 
 ## DOCUMENT (FR): Modern
@@ -34532,7 +34813,7 @@ distant = S3Storage(bucket="mon-bucket", prefix="segments")
 stockage = HybridStorage(local_cache="./cache", remote=distant)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM produits", connection=engine),
+    source=SQLSource(query="SELECT * FROM produits", connection=engine, allow_free_query=True),
     storage=stockage,
 )
 app.build()
@@ -34696,7 +34977,7 @@ class whoosh.plugins.manager.PluginManager
 
 | Méthode | Description |
 |---------|-------------|
-| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins`, plus les anciens groupes `whoosh.*` (dépréciés) |
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins` |
 | `register(plugin)` | Enregistre une instance de `Plugin` (appelle `register()` puis `register_hooks()`) ; `ValueError` si le nom existe déjà |
 | `enable(name)` / `disable(name)` | Bascule le nom dans `list_enabled()` |
 | `get(name)` | Retourne le plugin, ou lève `KeyError` |
@@ -35457,6 +35738,14 @@ Sorts/facets by the contents of a field.
 - `allow_overlap`: If `True`, allow documents to appear in multiple groups
   when they have multiple terms in the field.
 - `maptype`: `FacetMap` class for holding results.
+
+Avec `allow_overlap=True` sur un champ sans vecteurs ni colonne de listes, la
+première recherche construit pour chaque segment une liste docnum -> valeurs en
+lisant toutes les postings du champ. Cette liste est mise en cache par segment
+(jusqu'à 32 couples segment et champ) : les recherches suivantes sur les mêmes
+segments sautent ce travail. Sur 100 000 documents et 30 000 valeurs
+distinctes, une recherche à facettes passe d'environ 0,9 s à environ 0,2 s une
+fois la liste en cache.
 
 ```python
 paths = FieldFacet("path", reverse=True)
@@ -37569,7 +37858,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 - **cache**: Build registry backends outside the lock; document shared values ([`ce03359`](https://github.com/dorel14/whoosh-ng/commit/ce03359f0b87c80c18c3f79ebead6d45748f138d))
 
-- **cache**: Stream Redis clear/stats, type the client, pin redis<9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
+- **cache**: Stream Redis clear/stats, type the client, pin redis&lt;9 ([`f0c50f1`](https://github.com/dorel14/whoosh-ng/commit/f0c50f198c0f0e3585be123e35f299f2cb61b924))
 
 - **codec**: Drop unreachable int branch in W2 OLD_NUMERIC ([`f331cc4`](https://github.com/dorel14/whoosh-ng/commit/f331cc4255db59ca48c2b719446178f1c5c3bd8e))
 
@@ -37896,7 +38185,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - DisjunctionMax and AndMaybe scoring, BitSet and stored column edge cases
 - process memory fallbacks; share copy_token
 - build registry backends outside the lock; document shared values
-- stream Redis clear/stats, type the client, pin redis<9
+- stream Redis clear/stats, type the client, pin redis&lt;9
 - DFree, PositionBoostWeighting and Index.asearch
 - asearch opens, searches and registers cleanup in one worker call
 - CompressedBlockColumn reads, missing docs, iteration; ClampedNumericColumn
@@ -38015,7 +38304,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - **data-sources**: Sample astream_batches-only sources and cancel writer on failed commit
   ([`1813434`](https://github.com/dorel14/whoosh-ng/commit/181343460c094a7e52b1f8fbfc8691c3d04aef2f))
 
-- **deps**: Pin opentelemetry-api<1.46 in api extra
+- **deps**: Pin opentelemetry-api&lt;1.46 in api extra
   ([`43b4ecd`](https://github.com/dorel14/whoosh-ng/commit/43b4ecd1fe010ca3c237f285e128be5fa905e586))
 
 - **embedding**: Flush partial batch on commit and defer indexing until embedded
@@ -38119,10 +38408,10 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- **deps**: Exiger libembedding-ng>=1.17.3,<2
+- **deps**: Exiger libembedding-ng>=1.17.3,&lt;2
   ([`d4980ab`](https://github.com/dorel14/whoosh-ng/commit/d4980ab2fb1480696e82d289fea1b127be60030a))
 
-- **deps**: Require libembedding-ng >=2.0,<3
+- **deps**: Require libembedding-ng >=2.0,&lt;3
   ([`2501c93`](https://github.com/dorel14/whoosh-ng/commit/2501c93a398def2209e51aab2664496134d1794a))
 
 ### Documentation
@@ -38366,7 +38655,7 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 - reader relit le TOC si un commit concurrent a supprimé un segment
 - AsyncWriter ne perd plus les écritures pendant le commit
 - float numtype for mixed int/float samples
-- pin opentelemetry-api<1.46 in api extra
+- pin opentelemetry-api&lt;1.46 in api extra
 - drop colliding document cache in BatchAnalyzer
 - keep deferred documents' operation and flush on exit
 - use restricted unpickler in StructFile.read_pickle
@@ -38494,11 +38783,11 @@ _This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License
 
 ### Build System
 
-- exiger libembedding-ng>=1.17.3,<2
+- exiger libembedding-ng>=1.17.3,&lt;2
 - déclarer MIT AND BSD-2-Clause et inclure la notice Whoosh
 - couverture réelle et gate fail_under=57
 - CHANGELOG.md généré uniquement par semantic-release
-- require libembedding-ng >=2.0,<3
+- require libembedding-ng >=2.0,&lt;3
 
 ### Tests
 
@@ -41097,9 +41386,18 @@ registre explicite de la dette, et chaque sprint la réduit.
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 7.0.
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 8.0.
 
-> **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+> **Version cible** : 8.0.0. Voir [Passer à la 8.0](#passer-à-la-80), [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 8.0
+
+La 8.0 retire les API que la 7.x avait dépréciées. Chaque point ci-dessous est un changement cassant :
+
+- **Les requêtes SQL libres exigent un opt-in.** `SQLSource`, `SQLAlchemySource` et `AsyncSQLAlchemySource` lèvent `DataSourceSecurityError` pour une `query` libre, sauf si vous passez `allow_free_query=True` (ou si vous le fixez dans les `options` d'un `DataSourceConfig` ou d'un fichier YAML). La requête est maintenant validée à la construction de la source. Le mode table (`type="sql_table"`) n'a pas besoin d'opt-in. `warn_free_query` et l'argument `warn` de `check_query` disparaissent.
+- **`whoosh.utils` est supprimé.** Importez `run_sync`, `maybe_await`, `call_maybe_async`, `is_async_callable` et `run_async_from_sync` depuis `whoosh.util` (ou `whoosh.util.async_utils`).
+- **`CacheMiddleware` et `SynonymMiddleware` sont supprimés.** Utilisez les backends de cache de `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) à la place de `CacheMiddleware`, et `SynonymExpansionMiddleware` (`whoosh_modern.linguistics.synonyms`) à la place de `SynonymMiddleware`.
+- **Les anciens groupes d'entry points de plugins ne sont plus lus.** `PluginManager` ne lit que `whoosh_ng.plugins` ; déplacez vers ce groupe les plugins déclarés sous `whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language` ou `whoosh.apps`. `LEGACY_GROUPS` est supprimé et `STANDARD_GROUPS` vaut maintenant `("whoosh_ng.plugins",)`.
 
 ## Mise à jour depuis la 7.0.x
 
@@ -42375,6 +42673,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
+- Les nœuds de terme portent `term`, le couple `(fieldname, text)` du terme, qu'il ait été trouvé ou non ; les autres nœuds ont `None`. `to_dict()` l'écrit sous la clé `"term"`.
 - `to_dict()` renvoie l'arbre sous forme de données prêtes pour JSON.
 
 ## Tri
@@ -43258,6 +43557,7 @@ conn = sqlite3.connect("mydb.db")
 source = SQLSource(
     connection=conn,
     query="SELECT * FROM products",
+    allow_free_query=True,
 )
 
 schema = source.discover_schema()
@@ -43277,6 +43577,7 @@ source = SQLSource(
     query="SELECT * FROM products",
     pool_size=10,
     pool_recycle=3600,
+    allow_free_query=True,
 )
 ```
 
@@ -43290,6 +43591,7 @@ source = SQLSource(
                AVG(price) as avg_price
         FROM products GROUP BY category
     """,
+    allow_free_query=True,
 )
 ```
 
@@ -43304,6 +43606,7 @@ source = SQLSource(
         FROM products p
         JOIN categories c ON p.category_id = c.id
     """,
+    allow_free_query=True,
 )
 ```
 
@@ -43317,6 +43620,7 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 for doc in source.iter_changes(since=datetime(2025, 1, 1)):
@@ -43333,7 +43637,7 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
 - **Les requêtes sont vérifiées.** La `query` doit être un seul `SELECT` en lecture seule
   (validé avec `sqlglot`, extra `sql`), les connexions ouvertes depuis une configuration sont en
   lecture seule, et des délais d'instruction peuvent être fixés. Une `query` libre est
-  dépréciée : passez `allow_free_query=True` pour l'accepter. Ne la construisez jamais à partir
+  refusée sauf si vous passez `allow_free_query=True`. Ne la construisez jamais à partir
   d'une saisie utilisateur. Voir [Sécurité SQL](../modern/data-source-manager.md#sécurité-sql).
 - **Les secrets sont masqués.** `repr()`, `name`, `metadata()` et les messages de log des
   sources, de `DataSourceConfig` et de `DataSourceConfigModel` remplacent mots de passe,
@@ -43355,6 +43659,7 @@ source = SQLAlchemySource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 ```
 
@@ -43388,6 +43693,7 @@ async def build_index() -> None:
         incremental_field="updated_at",
         id_field="id",
         fetch_size=500,
+        allow_free_query=True,
     ) as source:
         schema = await source.adiscover_schema()
         print(await source.adocument_count(), "documents")
@@ -43423,6 +43729,7 @@ source = AsyncSQLAlchemySource(
     engine,
     "SELECT * FROM articles WHERE lang = :lang",
     params={"lang": "fr"},
+    allow_free_query=True,
 )
 ```
 
@@ -43457,6 +43764,7 @@ async def main() -> None:
     async with AsyncSQLAlchemySource(
         "sqlite+aiosqlite:///articles.db",
         "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+        allow_free_query=True,
     ) as source:
         report = await aindex(
             source,
@@ -43497,6 +43805,7 @@ with SyncSourceAdapter(
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     )
 ) as source:
     view = SearchView("articles", source, incremental_field="updated_at")
@@ -43771,16 +44080,15 @@ Pour une configuration programmatique :
 from whoosh_modern.data_sources.config import DataSourceConfig
 
 config = DataSourceConfig(
-    source_type="sql",
+    type="sql",
     connection="sqlite:///mydb.db",
     query="SELECT * FROM products",
     id_field="id",
     incremental_field="updated_at",
-    mapping={"db_title": "title"},
-    exclude=["description_long"],
+    options={"allow_free_query": True},  # requête SQL libre : opt-in depuis la 8.0
 )
 
-source = config.create_source()
+source = config.create()
 ```
 
 ### Sources de données disponibles
@@ -44352,6 +44660,19 @@ un filtre qui n'est pas une tranche, ou une agrégation invalide répond
 `400 {"error": {"code": "invalid_facets", "message": ...}}`. Voir
 l'[exemple e-commerce](ecommerce-search.md) pour un cas complet.
 
+## 6c. Tri et limites de requête
+
+`POST /search` accepte `sort`, une liste comme `[{"field": "price", "reverse": false}]`. Seuls les champs triables sont permis (422 sinon). Cela marche aussi avec les facettes.
+
+`create_app(..., query_limits=None)` : désactivé par défaut. Passez `QueryLimits()` (voir [SearchApplication](../modern/search-application.md)) et `/search` (simple et à facettes) ainsi que `/hybrid-search` répondent `400 {"error": {"code": "query_too_costly", ...}}` pour une requête qui dépasse une limite, comme un joker en début de terme.
+
+```python
+from whoosh_fastapi import create_app
+from whoosh_modern.searching.parsing import QueryLimits
+
+api = create_app(ix, query_limits=QueryLimits())
+```
+
 ## Points clés
 
 - `create_app()` de `whoosh_fastapi` fournit les endpoints `/health`, `/search` et `/autocomplete`.
@@ -44730,7 +45051,7 @@ Charger tous les plugins installés :
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Analyse 'whoosh_ng.plugins' et les anciens groupes dépréciés
+PluginManager.load_plugins()  # Analyse le groupe 'whoosh_ng.plugins'
 print(PluginManager.default.list_plugins())
 ```
 
@@ -44853,7 +45174,7 @@ schema = SchemaDiscovery.from_result_set(columns)
 ```python
 from whoosh_modern.data_sources.sql import SQLSource
 
-source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles LIMIT 10")
+source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles LIMIT 10", allow_free_query=True)
 docs = list(source.iter_documents())[:10]
 schema = SchemaDiscovery.from_sample(docs)
 ```
@@ -45085,6 +45406,7 @@ source = SQLSource(
     query="SELECT * FROM reuters_articles",
     incremental_field="article_date",
     id_field="id",
+    allow_free_query=True,
 )
 
 view = SearchView(
@@ -45139,7 +45461,8 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
-    deleted_column="deleted_at",  # non NULL = supprimé
+    deleted_column="deleted_at",  # non NULL = supprimé,
+    allow_free_query=True,
 )
 view = SearchView(
     name="articles",
@@ -45328,6 +45651,7 @@ async def main() -> None:
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     ) as source:
         view = SearchView(
             "articles",
@@ -45549,7 +45873,7 @@ from whoosh_modern.data_sources.sql import SQLSource
 import sqlite3
 
 conn = sqlite3.connect("benchmark/benchmark_data.db")
-source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles")
+source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles", allow_free_query=True)
 
 validator = ValidationFramework()
 results: list[ValidationResult] = validator.validate(source)
@@ -45838,7 +46162,7 @@ Avec `Histogram("price", 500)`, la valeur 900 tombe dans le bucket de clé `500`
 
 | Erreur | Cause |
 |---|---|
-| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval` <= 0, intervalle calendaire inconnu, `timedelta` non positif) |
+| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval <= 0`, intervalle calendaire inconnu, `timedelta` non positif) |
 | `TypeError` | Une agrégation qui n'est ni `Metric`, `Terms`, `Range`, `Histogram` ni `DateHistogram` (par exemple la chaîne `"min"`) |
 
 ## Performances
@@ -46052,7 +46376,7 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 ### Référence LogHub (données de recherche et d'enseignement)
 
-> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à <https://github.com/logpai/loghub> et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
+> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à [https://github.com/logpai/loghub](https://github.com/logpai/loghub) et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
 
 Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
 
@@ -46881,7 +47205,7 @@ préfixe `embw:` et ignore `cache_size`. Sans lui, le comportement est inchangé
 
 ## Ce qui n'est pas mis en cache ici
 
-Les `Results` de recherche (`CacheMiddleware`) restent dans le processus : ils
+Les `Results` de recherche restent dans le processus : ils
 sont liés à un searcher ouvert et ne peuvent pas passer par un backend partagé
 ou distant.
 
@@ -47806,27 +48130,23 @@ source = DataSourceConfig(
         # "statement_timeout_ms": 30000,  # optionnel, ex. 30000 ; défaut : aucune limite
         "busy_timeout_ms": 5000,      # SQLite seulement
         "preview_limit": 100,
-        "allow_free_query": True,     # opt-in ; défaut None : autorisé avec un DeprecationWarning
+        "allow_free_query": True,     # requis pour une requête libre ; défaut None : refusé
     },
 ).create()
 ```
 
-### Les requêtes libres sont dépréciées
+### Les requêtes libres exigent un opt-in explicite
 
 Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la politique :
 
-- `None` (défaut en usage Python direct) : la requête s'exécute, avec un `DeprecationWarning`
-  qui annonce que les requêtes libres exigeront `allow_free_query=True`. La requête est validée
-  à la première utilisation et échoue de façon sûre : une requête dangereuse, vide ou illisible
-  lève `UnsafeQueryError`. Seule exception : sans `sqlglot`, la requête s'exécute sans
-  validation, avec l'avertissement et un message de journal, pour que les installations sans
-  l'extra `sql` continuent de fonctionner.
+- `None` (défaut) : refusée avec `DataSourceSecurityError`, comme `False`, avec un message qui
+  demande `allow_free_query=True`.
 - `True` : autorisée et validée (exige `sqlglot`).
 - `False` : refusée avec `DataSourceSecurityError` (`code = "security_violation"`). C'est le
   réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes
   libres.
 
-Après une version mineure, le défaut deviendra le refus. Le mode table ci-dessous (SQL généré
+Depuis la 8.0, le défaut est le refus. Le mode table ci-dessous (SQL généré
 à partir d'une table et de colonnes) est le chemin normal.
 
 ## Mode table SQL
@@ -48025,7 +48345,9 @@ manager.history("books")                    # dernières exécutions, la plus r�
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis
   le checkpoint enregistré, via `iter_changes(since)` de la source (par exemple `sql_table` avec un
   `incremental_field`) ou `iter_change_events(since)` ; une source sans l'un ni l'autre est
-  refusée avec une erreur claire, utilisez `full`.
+  refusée avec une erreur claire, utilisez `full`. De même pour une source dont
+  l'`incremental_field` est vide (un dataset CSV ou `sql_table` sans ce champ) : l'exécution est
+  enregistrée en `failed` au lieu d'un succès vide.
 - **Une absence n'est pas une suppression.** Les documents absents de la source ne sont jamais
   supprimés. Seuls les événements de suppression explicites (un `Change` source de type `delete`,
   par exemple une ligne supprimée logiquement) suppriment.
@@ -48098,6 +48420,7 @@ source = DataSourceConfig(
     incremental_field="updated_at",
     id_field="id",
     sample_size=5,
+    options={"allow_free_query": True},  # requête SQL libre : opt-in depuis la 8.0
 ).create()
 ```
 
@@ -48114,6 +48437,7 @@ source = AsyncSQLAlchemySource(
     params={"lang": "fr"},
     fetch_size=2000,
     engine_options={"pool_size": 5},
+    allow_free_query=True,
 )
 ```
 
@@ -48194,7 +48518,7 @@ async def sync(source, since, since_id=None):
 ```python
 from whoosh_modern.indexing import aindex
 
-async with AsyncSQLAlchemySource(url, query) as source:
+async with AsyncSQLAlchemySource(url, query, allow_free_query=True) as source:
     schema = await source.adiscover_schema()
     report = await aindex(
         source, ix, batch_size=1000, commit_every=10, queue_size=4
@@ -49799,6 +50123,8 @@ for r in results:
     print(r.rank, r.doc_id, r.score, r.bm25_score, r.vector_score)
 ```
 
+`bm25_score` et `vector_score` valent `0.0` quand cette recherche n'a pas trouvé le document, ce qui n'est pas un vrai score nul. `r.channels` fait la différence : il associe à chaque étape qui a réellement noté le document un `ChannelScore(score, rank)`. Clés : `lexical`, `vector` et `sparse` quand cette recherche a trouvé le document, `fusion` toujours (score et rang fusionnés), et `rerank` quand le reranker l'a noté (`r.score` est alors le score du reranker ; le score fusionné reste dans `channels["fusion"]`). En HTTP, chaque résultat porte les mêmes données dans `"channels": {"lexical": {"score": 1.82, "rank": 0}, ...}`.
+
 | Option | Rôle |
 |---|---|
 | `limit` | Nombre de résultats fusionnés. |
@@ -49809,6 +50135,8 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
+`filter` et `mask` restreignent aussi la voie vectorielle. Les résultats vectoriels hors du `filter`, ou dans le `mask`, sont retirés après la recherche vectorielle : la voie vectorielle peut donc renvoyer moins de `vector_k` résultats. La voie lexicale applique les deux dans la recherche elle-même.
+
 Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
 Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearcher.search()` un objet `Query` déjà analysé, passez aussi le texte d'origine de l'utilisateur avec `rerank_query=`. Sinon, le reranker reçoit les termes de la requête séparés par des espaces, sans les mots vides, l'ordre des mots ni les formes non racinisées.
@@ -49816,6 +50144,12 @@ Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearch
 ### Expliquer les résultats
 
 `app.hybrid_search_explained(query, **options)` prend les mêmes arguments et renvoie des paires `(HybridResult, SearchExplanation)` en une seule passe de recherche. Chaque `SearchExplanation` contient le score et le rang texte (BM25), l'arbre de score BM25F, le score et le rang vectoriel, la fusion avec la part de chaque liste, et l'étape du reranker s'il y en a eu un. `to_dict()` donne des données JSON simples. Pour expliquer un seul document, utilisez `HybridSearcher.explain()` (voir [Recherche vectorielle](./vector.md)).
+
+### Pagination
+
+`hybrid_search(..., offset=n)` et `hybrid_search_explained(..., offset=n)` sautent les `n` premiers résultats fusionnés. Les rangs restent globaux : le premier résultat de la page 2 a le rang `n`. Pour la recherche vectorielle seule, voir `SearchApplication.vector_search()` dans [SearchApplication](./search-application.md).
+
+Chaque `HybridResult` a aussi `docnum` : le numéro du document dans le searcher qui a fait la recherche, ou `None` quand le document n'est pas dans l'index lexical. Il permet de retrouver le document (champs stockés, termes trouvés) tant que l'index ne change pas.
 
 ## Via HTTP
 
@@ -49844,6 +50178,7 @@ La route se comporte comme `/search` pour `auth`, `max_limit`, `search_timeout` 
 | `explain` | booléen | false | Joint l'explication complète à chaque résultat. |
 | `rerank` | booléen ou null | null | Null rerank si l'application a un reranker ; `false` l'ignore ; `true` en exige un. |
 | `rerank_top_n` | entier | `top_n` de la config | Supérieur à 0. Candidats fusionnés envoyés au reranker. |
+| `offset` | entier | 0 | Au moins 0. Résultats fusionnés à sauter ; la réponse le renvoie. |
 | `rerank_min_score` | flottant | `min_score` de la config | Écarte les résultats reranqués dont le score est inférieur. |
 
 ```bash
@@ -49863,6 +50198,11 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
       "rank": 0,
       "bm25_score": 1.82,
       "vector_score": 1.0,
+      "channels": {
+        "lexical": {"score": 1.82, "rank": 0},
+        "vector": {"score": 1.0, "rank": 0},
+        "fusion": {"score": 0.0327, "rank": 0}
+      },
       "fields": {"id": "doc1", "title": "python search"},
       "explanation": {
         "query": "python search",
@@ -49885,6 +50225,7 @@ curl -X POST http://localhost:8000/api/v1/hybrid-search \
   ],
   "total": 1,
   "limit": 2,
+  "offset": 0,
   "method": "rrf"
 }
 ```
@@ -49902,6 +50243,7 @@ Les erreurs ont la forme `{"error": {"code": ..., "message": ...}}`, sauf les er
 | 400 | `rerank_unavailable` | `rerank` vaut true et l'application n'a pas de reranker. |
 | 400 | `query_vector_required` | Pas de `query_vector`, et l'application n'a pas de fournisseur d'embedding. |
 | 400 | `invalid_request` | La recherche a refusé la requête, par exemple un `query_vector` de mauvaise taille. |
+| 400 | `query_too_costly` | `create_app(..., query_limits=QueryLimits())` est défini et la requête dépasse une limite. |
 | 503 | `index_unavailable` | L'application n'est pas construite. |
 | 504 | `search_timeout` | La recherche a dépassé `search_timeout`. La recherche texte s'arrête à l'échéance (vérifiée aussi après l'embedding de la requête) : le thread ne continue pas inutilement ; la recherche vectorielle et un embedding déjà lancés vont à leur terme. |
 | 500 | `internal_error` | Erreur inattendue (journalisée, jamais renvoyée). |
@@ -49916,6 +50258,77 @@ L'avantage de l'hybride dépend des données et du modèle d'embedding : mesurez
 - [Reranking](./reranking.md) : re-scorer les candidats fusionnés
 - [Search Application](./search-application.md) : l'application qui porte les fournisseurs
 - [Exemple FastAPI](/examples/fastapi-search) : les autres routes de l'application HTTP
+
+
+## DOCUMENT (FR): Introspection
+
+# Introspection d'index
+
+Décrit un index sous forme de données simples : ses champs, ses statistiques et ses documents stockés, page par page. Le module est destiné aux outils qui affichent un index, comme Search Studio ou une page d'administration. Tout est en lecture seule et aucun score n'est calculé.
+
+> **Module :** `whoosh_modern.introspection`
+
+## API
+
+| Fonction | Retourne | Comportement |
+|---|---|---|
+| `describe_schema(schema)` | `list[FieldInfo]` | Une entrée par champ, dans l'ordre du schéma, puis les champs dynamiques (glob). |
+| `index_stats(index, top_terms=0)` | `IndexStats` | Nombres de documents et de segments, plus les statistiques de termes des champs texte indexés. |
+| `browse(index, offset=0, limit=20)` | `DocumentPage` | Une page de documents stockés, dans l'ordre de l'index. Les documents supprimés sont ignorés. |
+
+### FieldInfo
+
+| Champ | Signification |
+|---|---|
+| `name` | Nom du champ, ou le glob (`"tag_*"`) pour un champ dynamique. |
+| `type` | Nom de la classe du type de champ (`TEXT`, `NUMERIC`, `VECTOR`...). |
+| `kind` | `text`, `numeric` (dates comprises), `boolean`, `vector`, `sparse`, `stored` (stocké seulement) ou `other`. |
+| `indexed`, `stored`, `unique` | Interrogeable, renvoyé avec les résultats, clé unique. |
+| `sortable` | Le champ a une colonne (tri et facettes rapides). |
+| `scorable` | Les longueurs de champ sont conservées, donc BM25 peut le scorer. |
+| `analyzer` | Nom de la classe de l'analyseur, ou `None`. |
+| `dynamic` | `True` pour un champ glob. |
+| `dimension` | Dimension d'un champ vectoriel dense, si elle est déclarée. |
+
+Les champs `VECTOR` et `SPARSE` sont détectés par le nom de leur classe : décrire un schéma n'importe donc jamais numpy.
+
+### IndexStats
+
+- `doc_count`, `deleted_count` (supprimés mais pas encore fusionnés) et `segment_count`.
+- `fields` : un `FieldStats` par champ texte indexé, dans l'ordre du schéma : `distinct_terms`, `total_terms` et `average_length` (seulement pour les champs scorables, sinon `None`), et `top_terms` sous forme de paires `(terme, fréquence)` quand `top_terms > 0`.
+- Les champs numériques sont ignorés : ils indexent plusieurs termes par valeur, leurs comptes seraient trompeurs.
+- Le comptage lit tout le dictionnaire de termes de chaque champ texte. Mettez le résultat en cache sur les gros index.
+
+### DocumentPage
+
+`total` (documents vivants), `offset`, et `documents`, une liste de `(docnum, champs stockés)`. `limit` doit être compris entre 1 et `MAX_PAGE` (1000) et `offset` ne doit pas être négatif, sinon une `ValueError` est levée. Atteindre une page parcourt les numéros de documents qui la précèdent, sans lire leurs champs stockés.
+
+## Exemple
+
+```python
+from whoosh.fields import ID, TEXT, Schema
+from whoosh.filedb.filestore import RamStorage
+from whoosh_modern.introspection import browse, describe_schema, index_stats
+
+schema = Schema(id=ID(stored=True, unique=True), title=TEXT(stored=True))
+ix = RamStorage().create_index(schema)
+with ix.writer() as w:
+    w.add_document(id="1", title="hello world")
+    w.add_document(id="2", title="hello again")
+
+for info in describe_schema(ix.schema):
+    print(info.name, info.kind, info.stored)
+
+stats = index_stats(ix, top_terms=3)
+print(stats.doc_count, stats.fields[0].top_terms)
+
+page = browse(ix, offset=0, limit=10)
+print(page.total, page.documents)
+```
+
+## Champs dynamiques dans le cœur
+
+`describe_schema` s'appuie sur la nouvelle méthode `Schema.glob_items()` du cœur, qui retourne les paires `(glob, objet champ)` des champs dynamiques, triées par glob.
 
 
 ## DOCUMENT (FR): Linguistics
@@ -50585,7 +50998,6 @@ from whoosh.middleware.context import MiddlewareContext
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware(),
 ])
 
 # Hooks before (dans l'ordre)
@@ -50625,7 +51037,7 @@ Localisés dans `whoosh.middleware.wrappers`. Ces wrappers enveloppent le writer
 from whoosh.middleware.wrappers import MiddlewareWriter, MiddlewareSearcher
 from whoosh.middleware.chain import MiddlewareChain
 
-chain = MiddlewareChain([MetricsMiddleware(), CacheMiddleware()])
+chain = MiddlewareChain([MetricsMiddleware()])
 
 # Envelopper un writer
 with MiddlewareWriter(ix.writer(), chain) as writer:
@@ -50657,7 +51069,6 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | `CompressionMiddleware` | `before_index`    | Marque les documents avec `_compressed = True` |
 | `EncryptionMiddleware`  | `before_index`    | Marque les documents avec `_encrypted = True`  |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Compte les documents indexés et les recherches |
-| `CacheMiddleware`       | `before_search`, `after_search` | Mise en cache en mémoire des résultats |
 
 ### Observabilité (`whoosh.middleware.metrics`)
 
@@ -50675,7 +51086,7 @@ prom = PrometheusMiddleware()
 
 #### Middleware de Résilience (sous-classes du core)
 
-`RetryMiddleware`, `LoggingMiddleware` et `CacheMiddleware` sont désormais des **sous-classes
+`RetryMiddleware` et `LoggingMiddleware` sont désormais des **sous-classes
 du core `whoosh.middleware.base.Middleware`** (la même classe de base ré-exportée sous
 `whoosh_modern.middleware.Middleware`). Ils participent au pipeline de hooks standard
 (`before_index` / `after_index` / `before_search` / `after_search` / `on_error` /
@@ -50691,7 +51102,6 @@ depuis `whoosh_modern.middleware`.
 |------------------------|------------------------------------------|
 | `RetryMiddleware`      | Réessaie les opérations échouées avec backoff exponentiel |
 | `LoggingMiddleware`    | Journalise le temps d'exécution et les erreurs |
-| `CacheMiddleware`      | Met en cache les résultats d'opérations (éviction LRU) |
 | `MiddlewarePipeline`   | Enchaîne plusieurs middleware via `MiddlewareChain` |
 
 ```python
@@ -50742,7 +51152,6 @@ rewriter = QueryRewriteMiddleware(rewriter=add_synonyms)
 | Classe                  | Description                              |
 |------------------------|------------------------------------------|
 | `StemmingMiddleware`   | Applique un stemmer aux champs de document et à la requête |
-| `SynonymMiddleware`    | Étend le texte avec des synonymes (placeholder) |
 
 ## Créer un Middleware Personnalisé
 
@@ -50790,7 +51199,7 @@ class RetryMiddleware(Middleware):
         raise exc
 ```
 
-> Note : les `RetryMiddleware`, `LoggingMiddleware` et `CacheMiddleware` intégrés exposent
+> Note : les `RetryMiddleware` et `LoggingMiddleware` intégrés exposent
 > aussi un helper `wrap(operation)` (préservé pour compatibilité ascendante) leur permettant
 > de décorer de simples callables, mais leur mécanisme principal reste le pipeline de hooks
 > ci-dessus.
@@ -50874,7 +51283,7 @@ chain = manager.get_middleware_chain()
 - [API: Middleware](../api/middleware.md) — Référence complète de l'API
 - [API: Middleware Pipeline (moderne)](../api/modern.md) — Extensions middleware modernes
 - [Middleware](./middleware.md) — concepts et utilisation
-- [Exemples du pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware
+- [Exemples du pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline
 
 
 ## DOCUMENT (FR): Middleware
@@ -50922,7 +51331,7 @@ class MonMiddleware(Middleware):
 (l'objet requête reçu) et `context.metadata["search_kwargs"]`, tels que les
 hooks `before_search` les laissent. Un hook peut remplacer la requête, ou
 ajouter et retirer des arguments. S'il remplace la requête, il met aussi à jour
-`context.query`, la forme texte qui sert de clé à `CacheMiddleware`.
+`context.query`, la forme texte de la requête.
 `QueryExpansionMiddleware` fonctionne ainsi.
 
 ## Classes intégrées
@@ -50936,16 +51345,6 @@ metrics = MetricsMiddleware()
 # Après opérations:
 stats = metrics.get_metrics()
 # Retourne: {"documents_indexed": N, "searches_executed": N}
-```
-
-### CacheMiddleware
-
-```python
-from whoosh.middleware import CacheMiddleware
-
-cache = CacheMiddleware()
-cached = cache.get_cached("requête utilisateur")
-cache.set_cached("requête utilisateur", results)
 ```
 
 ### EmbeddingMiddleware
@@ -51010,7 +51409,6 @@ from whoosh.middleware import MiddlewareChain
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware()
 ])
 
 # Exécuter un hook before
@@ -52128,18 +52526,7 @@ Une dataclass décrivant les métadonnées du plugin :
 
 ## Groupes de points d'entrée
 
-Le `PluginManager` découvre les plugins depuis le groupe canonique `whoosh_ng.plugins` et analyse encore les anciens groupes ci-dessous. Un ancien groupe qui contient des entrées émet un `DeprecationWarning` : déclarez vos plugins sous `whoosh_ng.plugins`.
-
-| Groupe                | Rôle                                 |
-|----------------------|--------------------------------------|
-| `whoosh_ng.plugins`  | Groupe canonique (tous types de plugins) |
-| `whoosh.plugins` (ancien) | Plugins généraux                |
-| `whoosh.datasources` | Providers de source de données       |
-| `whoosh.vector.providers` | Providers de similarité vectorielle |
-| `whoosh.middlewares` | Classes de middleware                 |
-| `whoosh.embeddings`  | Providers de modèles d'embeddings     |
-| `whoosh.language`    | Analyseurs spécifiques à une langue  |
-| `whoosh.apps`        | Usines d'applications (FastAPI, admin, etc.) |
+Le `PluginManager` découvre les plugins depuis le seul groupe `whoosh_ng.plugins`, quel que soit leur type. Depuis la 8.0, les anciens groupes `whoosh.*` (`whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language`, `whoosh.apps`) ne sont plus analysés : déclarez vos plugins sous `whoosh_ng.plugins`.
 
 ## Créer et déployer un plugin
 
@@ -52258,7 +52645,7 @@ if manager.detect_conflicts("plugin_a", "plugin_b"):
 ### `PluginManager.load_plugins(group=None)`
 
 Charge tous les plugins depuis les groupes de points d'entrée. Si `group` est
-`None`, charge depuis tous les groupes standards (`STANDARD_GROUPS`).
+`None`, charge depuis le groupe standard (`STANDARD_GROUPS`, soit `whoosh_ng.plugins`).
 
 ### `PluginManager.register(plugin)`
 
@@ -52302,10 +52689,10 @@ instanciées par chemin pointé.
 | Plugin            | Module                  | Groupe de point d'entrée |
 |-------------------|-------------------------|--------------------------|
 | `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
-| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
-| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
+| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh_ng.plugins` |
+| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh_ng.plugins` |
 | `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
-| `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
+| `whoosh_admin`    | `whoosh_admin`                   | `whoosh_ng.plugins` |
 
 ## Bonnes pratiques
 
@@ -52570,7 +52957,7 @@ from sqlalchemy import create_engine
 
 # 1. Source de données
 engine = create_engine("sqlite:///products.db")
-source = SQLSource(query="SELECT id, name, description FROM products", connection=engine)
+source = SQLSource(query="SELECT id, name, description FROM products", connection=engine, allow_free_query=True)
 
 # 2. Stockage
 remote = S3Storage(bucket="my-index-bucket", prefix="segments")
@@ -52892,7 +53279,6 @@ with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
 - `kwarg="qe"` renomme l'argument.
 - Seuls les objets requête sont étendus. Les chaînes de `find()` et
   `search_with_collector()` passent sans changement.
-- Placez-le avant `CacheMiddleware`, pour que le cache utilise la requête étendue.
 
 ## Expansion dans la recherche hybride
 
@@ -53421,7 +53807,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -53510,6 +53896,24 @@ Retourne `self` pour permettre le chaînage.
 
 Lève `ValueError` si aucune source de données n'a été fournie.
 
+### `open()`
+
+```python
+def open(self) -> SearchApplication
+```
+
+Ouvre l'index déjà construit dans `storage`, sans source de données : on interroge ainsi un index construit plus tôt, par cette application ou par un autre processus (un worker, une exécution précédente). Recherche, facettes, explication, recherche hybride et reranking fonctionnent comme après `build()`, et le fournisseur de vecteurs est rempli à partir des vecteurs stockés.
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.storage import FileStorage
+
+app = SearchApplication(storage=FileStorage("indexdir")).open()
+results = app.search("python")
+```
+
+Renvoie `self` pour chaîner les appels. Lève `ValueError` si `storage` n'est pas un `FileStorageProvider`, et `FileNotFoundError` s'il ne contient aucun index. Les fichiers d'index utilisent pickle : n'ouvrez que des dossiers que vous maîtrisez.
+
 ### `search()`
 
 ```python
@@ -53530,6 +53934,25 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Recherche vectorielle pure, sans BM25. Passez `query_vector`, ou `query` quand un fournisseur d'embeddings est configuré. Chaque `VectorResult` (`whoosh_modern.searching.hybrid`) contient `doc_id`, `score`, `rank` et `fields`. Le classement du fournisseur est conservé tel quel ; les documents renvoyés par le fournisseur mais absents de l'index sont ignorés, donc une page peut être plus courte que `limit`. `rank` reste global (le premier résultat de la page 2 a le rang `offset`).
+
+Lève `RuntimeError` sans index ni fournisseur vectoriel, et `ValueError` sans `query_vector` ni embedder, ou avec un `limit` ou un `offset` invalide.
+
+### Limites sur les requêtes saisies
+
+`whoosh_modern.searching.parsing` protège les requêtes tapées par des humains (barre de recherche publique, Search Studio). Un motif comme `*ing` lit tous les termes d'un champ : une requête peut être simple à écrire et coûteuse à exécuter.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)` : taille et profondeur maximales, et droit d'un joker en début de terme.
+- `check_query(query, limits)` : lève `QueryTooCostlyError` (une `ValueError`) si la requête dépasse une limite.
+- `parse_query(..., limits=None)` : avec `limits`, la requête analysée passe par `check_query()`.
+
 ### `explain()`
 
 ```python
@@ -53543,7 +53966,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Passez-lui aussi le `filter=` de la recherche (une requête ou un ensemble de docnums), pour que `rank` soit le rang que donne la recherche filtrée. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
 
 ### Avec configuration du searcher
 
@@ -53592,7 +54015,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -53609,7 +54032,7 @@ remote = S3Storage(bucket="my-index-bucket", prefix="segments")
 storage = HybridStorage(local_cache="./cache", remote=remote)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=storage,
 )
 app.build()
@@ -54913,6 +55336,226 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 - [Guide Middleware](middleware-pipeline.md) — Pipeline hooks et adaptateurs de providers
 
 
+## DOCUMENT (FR): Studio
+
+# Search Studio
+
+Search Studio est un atelier NiceGUI pour explorer les index whoosh-NG. C'est
+une distribution séparée, `whoosh-ng-studio`, avec ses propres versions à
+partir de 0.1.0 (qui requiert whoosh-NG 8.0.0). La page d'accueil liste chaque index
+avec son nombre de documents et ses champs ; chaque carte ouvre l'explorateur
+de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
+
+- **Schéma** : chaque champ avec son type, sa nature (texte, numérique,
+  vecteur...), et s'il est indexé, stocké, unique, triable ou pondéré, ainsi
+  que son analyseur.
+- **Statistiques** : documents vivants et supprimés, segments et, pour chaque
+  champ texte indexé, le nombre de termes distincts, le nombre total de
+  termes et la longueur moyenne. Les termes les plus fréquents d'un champ
+  sont lus à la demande avec son bouton **Calculer**, car cela parcourt le
+  dictionnaire des termes du champ ; les identifiants et les clés uniques
+  n'ont pas de bouton (chaque valeur est dans un seul document).
+- **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
+
+La section **Datasets** (`/datasets`) liste les définitions de datasets d'un
+`FileDatasetStore`, avec leur connecteur, leur champ identifiant, leur version
+et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
+source (les options ne contiennent que des références de secrets, jamais leur
+valeur), les problèmes et le mapping des champs.
+
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
+recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
+propose un lien « Interroger cet index ». Trois modes sont proposés :
+
+- **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
+  au moins un terme, et un tri par un champ triable, croissant ou décroissant.
+- **Vectorielle** et **hybride** : elles nécessitent une `SearchApplication`
+  avec un fournisseur de vecteurs et un fournisseur d'embeddings enregistrés
+  dans le `SearchHub` (`LocalBackend(hub)`). L'hybride fusionne les deux canaux
+  par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
+  index simple, ces modes sont désactivés.
+
+Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
+moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
+avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
+analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
+trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
+sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
+cellule vide, et non 0. Les requêtes saisies
+sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
+de clauses et imbrication bornés) et par 100 résultats par page ; une requête
+trop coûteuse affiche un message au lieu de s'exécuter.
+
+Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
+champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
+vient des termes trouvés par le moteur ; elle fonctionne donc même quand les
+champs ne sont pas stockés. Un résultat hybride trouvé seulement par la
+recherche vectorielle la laisse vide. Une
+note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
+alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
+le sont.
+
+Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
+ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
+moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
+valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
+et des champs différents doivent tous correspondre. Les filtres actifs
+apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
+vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
+Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
+sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
+avec le nombre de documents que chacune ajouterait.
+
+Les pages sources et évaluation sont prévues. Les valeurs des index et des
+datasets viennent de `whoosh_modern.introspection`.
+
+> **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
+
+## Détail du résultat et comparaison
+
+Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
+pour ouvrir sa fiche :
+
+- un résumé en français courant : les champs où la requête a été trouvée et la
+  part de chacun dans le score, si les termes sont rares ou courants dans leur
+  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+  lorsqu'un reranker a déplacé le résultat ;
+- un tableau des étapes : score, rang dans cette étape (à partir de 1), et
+  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
+  document en mode hybride ;
+- sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
+  (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
+  arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
+  reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
+  résultat vectoriel n'a pas d'explication, seulement la similarité donnée par
+  le fournisseur.
+
+La page **Comparer** (`/compare`, ou `/compare/<nom>`) lance une seule requête
+avec deux stratégies, A et B, chacune avec son mode, tous les termes ou au moins
+un terme, sa fusion (RRF ou pondérée, avec `alpha`) et son reranking. Les deux
+classements apparaissent côte à côte. La colonne **Rang en face** donne le rang
+de chaque document dans l'autre classement, ou `absent` si celui-ci ne le
+renvoie pas. Sans fournisseurs vectoriels ni embedder, les deux stratégies sont
+lexicales : on compare alors tous les termes et au moins un terme.
+
+Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
+
+## Opérations
+
+La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
+services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
+été fourni ; sans aucun, la page le signale :
+
+- **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
+  lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
+  `Complète`). L'historique liste les dernières exécutions : début, fin, mode,
+  déclencheur, statut (en cours, réussie, partielle ou échec), lignes lues,
+  créées, mises à jour et supprimées, et erreurs. Les exemples d'erreurs de la
+  dernière exécution s'affichent sous le tableau.
+- **Enrichissement** (nécessite `enrichment=SqliteEnrichmentStore`) : chaque file
+  (identifiant d'index et nature) avec ses tâches en attente, en échec et au
+  total, sa progression, et si elle est en pause ou active. Mettez une file en
+  pause ou reprenez-la, ou actualisez la liste.
+- **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
+  sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
+  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
+  et vérifiez-en une de bout en bout.
+
+Studio ne restaure et ne supprime jamais rien : utilisez pour cela
+`SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
+sauvegarde et la vérification s'exécutent hors de la boucle d'événements de
+l'interface.
+
+Ce sont des opérations d'écriture. Comme pour l'ensemble de Studio, `auth` est
+obligatoire hors de localhost.
+
+```python
+from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
+from whoosh_modern.datasets import FileDatasetStore
+from whoosh_modern.enrichment import SqliteEnrichmentStore
+from whoosh_modern.sync import FileJobStore, SyncManager
+from whoosh_ng_studio import LocalBackend
+
+backend = LocalBackend(
+    hub,
+    FileDatasetStore("datasets"),
+    sync=SyncManager(store, index, FileJobStore("jobs"), FileCheckpointStore("checkpoints")),
+    enrichment=SqliteEnrichmentStore("enrichment.sqlite"),
+    backups="backups",
+)
+```
+
+## Installation et lancement
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+```
+
+| Option | Comportement |
+|---|---|
+| `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
+| `--port N` | Port TCP (`8080` par défaut). |
+| `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
+| `--no-browser` | N'ouvre pas d'onglet de navigateur. |
+
+## Sécurité
+
+- La commande écoute sur `127.0.0.1`.
+- `run(..., host=<non-loopback>)` lève `ValueError` si `auth` n'est pas fourni.
+- `auth` est un appelable synchrone et rapide `(HTTPConnection starlette) -> bool`. Il est exécuté à chaque requête HTTP (en cas d'échec, réponse 401) et à chaque requête WebSocket (la connexion est fermée avec le code 1008).
+- Les fichiers d'index utilisent pickle : n'ouvrez que des répertoires de confiance.
+
+```python
+from whoosh_ng_studio import LocalBackend, run
+
+run(
+    LocalBackend.from_paths(["indexes/"]),
+    host="0.0.0.0",
+    auth=lambda conn: conn.headers.get("authorization") == "Bearer <token>",
+)
+```
+
+## API Python
+
+| Nom | Comportement |
+|---|---|
+| `LocalBackend.from_paths(paths, datasets=None)` | Ouvre les index trouvés dans `paths` (règles ci-dessus) et, avec `datasets`, le `FileDatasetStore` de ce dossier. Lève `NotADirectoryError` si un chemin n'est pas un répertoire. |
+| `LocalBackend(hub, datasets=None, *, sync=None, enrichment=None, backups=None)` | Idem, à partir d'un `SearchHub` et de n'importe quel `DatasetStore`. Les services, passés en arguments nommés, activent les opérations : `sync` un `SyncManager`, `enrichment` un `SqliteEnrichmentStore`, `backups` le répertoire des sauvegardes (un sous-répertoire par index). |
+| `LocalBackend(hub)` | Backend en processus au-dessus d'un `whoosh_modern.searching.hub.SearchHub` ; ses cibles peuvent être un `Index` ou une `SearchApplication`. |
+| `StudioBackend` | Protocole utilisé par les pages : `indexes() -> list[IndexSummary]` (ordre d'enregistrement), `schema(name)`, `stats(name, top_terms=10)`, `browse(name, offset=0, limit=20)`, `datasets()`, `dataset(name)`, `dataset_issues(name)`, `capabilities(name)`, `query(name, request)`, `explain(name, request, hit)` (un `SearchExplanation`, ou `None`) et `close()`. Les méthodes par index lèvent `UnknownIndexError`, et celles par dataset `UnknownDatasetError`, pour un nom inconnu. Opérations : `operations() -> Operations`, `sync_history(dataset, limit=20)` (plus récente d'abord), `sync(dataset, mode="incremental")` (renvoie un `SyncRun`), `enrichment_status()`, `set_enrichment_paused(index_id, kind, paused)`, `backups(name)` (plus ancienne d'abord), `backup(name)` et `verify_backup(name, backup_id)` (renvoient tous deux un `BackupManifest`). |
+| `IndexSummary` | Dataclass figée : `name`, `doc_count`, `fields` (ordre du schéma). |
+| `Operations` | Dataclass figée de booléens `sync`, `enrichment` et `backups` : vrai quand le service correspondant a été donné à `LocalBackend`. |
+| `OperationUnavailableError` (`RuntimeError`) | Levée par une méthode d'opération dont le service n'a pas été donné à `LocalBackend`. |
+| `QueryRequest`, `QueryResults`, `QueryHit` (module `whoosh_ng_studio.query`) | La requête envoyée par la page (`text`, `mode`, `fields`, `group`, `limit`, `offset`, tri, `method` et `alpha` de la fusion, `rerank`), la page de résultats (`hits`, `total` pour la recherche lexicale seulement, `parsed`) et un résultat (`rank`, `doc_id`, `scores`, `fields`, `ranks` (étape vers rang 0-based, hybride) et `docnum` (numéro de document, lexical)). |
+| `explain_hit(target, request, hit)` (module `whoosh_ng_studio.query`) | L'explication d'un résultat renvoyé par `run_query` : un `SearchExplanation`, ou `None` pour un résultat vectoriel. Lève `QueryTooCostlyError` au-delà des limites de Studio. |
+| `build_root(backend)` | Renvoie la fonction racine pour `ui.run` ou `user_simulation`. |
+| `run(backend, *, host="127.0.0.1", port=8080, auth=None, show=True)` | Démarre le serveur et bloque. Le backend est fermé à l'arrêt. |
+
+## Tester vos propres pages
+
+L'utilisateur simulé de NiceGUI se passe de navigateur. Avec pytest-asyncio
+(`asyncio_mode = "auto"`) :
+
+```python
+from nicegui.testing import user_simulation
+from whoosh_ng_studio import build_root
+
+async def test_home(backend):
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/")
+        await user.should_see(marker="index-books")
+```
+
+## Frontière
+
+Le moteur n'importe jamais Studio ni NiceGUI. Studio n'utilise que l'API
+publique de whoosh-NG, et les pages accèdent au moteur via `StudioBackend`.
+
+
 ## DOCUMENT (FR): Synonyms
 
 # Synonymes
@@ -55260,6 +55903,8 @@ for hit in hits:
     print(hit.doc_id, hit.score)
 ```
 
+`add()` avec un identifiant déjà présent remplace son vecteur (avant, il ajoutait une ligne en double et une recherche renvoyait le document deux fois). `remove()` accepte tout itérable d'identifiants, y compris un générateur.
+
 **Optimisations v4.0 :**
 - Similarité cosinus vectorisée via `matrix @ query`
 - Consolidation paresseuse de la matrice (construite seulement au moment de la recherche)
@@ -55456,7 +56101,7 @@ app = create_admin_app(ix, auth=require_admin, allow_write=False)
 
 ## Signaler une vulnérabilité
 
-Utilisez le signalement privé de vulnérabilités de GitHub : <https://github.com/dorel14/whoosh-ng/security/advisories/new>. N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
+Utilisez le signalement privé de vulnérabilités de GitHub : [https://github.com/dorel14/whoosh-ng/security/advisories/new](https://github.com/dorel14/whoosh-ng/security/advisories/new). N'ouvrez pas d'issue publique. Voir aussi `SECURITY.md` à la racine du dépôt.
 
 
 ## DOCUMENT (FR): Stability
@@ -55491,7 +56136,7 @@ Aucune garantie, même en version corrective.
 
 - Tout nom commençant par `_`.
 - `whoosh.backends` (non branché sur `whoosh.index`).
-- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- `whoosh.util`, `whoosh.support`.
 - Détails internes des codecs (`whoosh.codec`), y compris le format disque.
 
 ## Politique de dépréciation
@@ -55503,7 +56148,7 @@ Aucune garantie, même en version corrective.
 
 ### Exemple
 
-`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) avertit à la construction : « SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead ». Les groupes d'entry points de plugins autres que `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, etc., voir `LEGACY_GROUPS` dans `whoosh.plugins.manager`) sont encore lus mais émettent un `DeprecationWarning`.
+En 7.x, `SynonymMiddleware` avertissait à la construction (« use SynonymExpansionMiddleware instead »). Elle est restée disponible pendant toute la série 7.x et a été supprimée en 8.0, la version majeure suivante, comme les anciens groupes d'entry points de plugins (`whoosh.plugins`, `whoosh.datasources`, etc.), lus avec un `DeprecationWarning` en 7.x. Voir [Passer à la 8.0](core/migration.md).
 
 Voir le [guide de migration](core/migration.md) pour les notes de mise à jour.
 

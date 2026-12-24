@@ -39,6 +39,7 @@ def _source(conn: sqlite3.Connection, **kwargs: Any) -> SQLSource:
         incremental_field="updated_at",
         id_field="id",
         **kwargs,
+        allow_free_query=True,
     )
 
 
@@ -74,7 +75,12 @@ class TestChange:
 class TestSQLSourceSoftDelete:
     def test_requires_id_field(self) -> None:
         with pytest.raises(DataSourceError, match="id_field"):
-            SQLSource(connection=_db(), query="SELECT * FROM docs", deleted_column="deleted")
+            SQLSource(
+                connection=_db(),
+                query="SELECT * FROM docs",
+                deleted_column="deleted",
+                allow_free_query=True,
+            )
 
     def test_rejects_bad_identifier(self) -> None:
         with pytest.raises(DataSourceError):
@@ -209,6 +215,7 @@ class TestSQLAlchemySourceSoftDelete:
             incremental_field="updated_at",
             id_field="id",
             deleted_column="deleted",
+            allow_free_query=True,
         )
 
     def test_requires_id_field(self) -> None:
@@ -216,7 +223,9 @@ class TestSQLAlchemySourceSoftDelete:
         from whoosh_modern.data_sources.sqlalchemy_ds import SQLAlchemySource
 
         with pytest.raises(DataSourceError, match="id_field"):
-            SQLAlchemySource(engine=None, query="SELECT 1", deleted_column="deleted")
+            SQLAlchemySource(
+                engine=None, query="SELECT 1", deleted_column="deleted", allow_free_query=True
+            )
 
     def test_scans_skip_deleted_rows(self) -> None:
         source = self._source()

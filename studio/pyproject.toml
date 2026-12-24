@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whoosh-ng-studio"
+version = "0.1.0"
+description = "Search Studio: a NiceGUI workbench to explore, query and administer whoosh-ng indexes."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{ name = "David Orel", email = "d.orel@free.fr" }]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: FastAPI",
+  "Programming Language :: Python :: 3 :: Only",
+  "Topic :: Text Processing :: Indexing",
+]
+dependencies = [
+  # shortcut: whoosh-ng 8.0.0 is not released yet; raise to >=8 for the studio-v0.1.0 release.
+  "whoosh-ng>=7.3",
+  "nicegui>=4.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=1"]
+
+[project.scripts]
+whoosh-ng-studio = "whoosh_ng_studio.__main__:main"
+
+[project.urls]
+Documentation = "https://dorel14.github.io/whoosh-ng/"
+Source = "https://github.com/dorel14/whoosh-ng"
+
+[tool.setuptools.packages.find]
+include = ["whoosh_ng_studio*"]
+
+[tool.setuptools.package-data]
+whoosh_ng_studio = ["design/whoosh-ng-design-system/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

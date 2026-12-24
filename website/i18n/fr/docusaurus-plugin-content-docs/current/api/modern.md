@@ -231,7 +231,7 @@ distant = S3Storage(bucket="mon-bucket", prefix="segments")
 stockage = HybridStorage(local_cache="./cache", remote=distant)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM produits", connection=engine),
+    source=SQLSource(query="SELECT * FROM produits", connection=engine, allow_free_query=True),
     storage=stockage,
 )
 app.build()

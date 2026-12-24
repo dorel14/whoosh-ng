@@ -173,7 +173,7 @@ Avec `Histogram("price", 500)`, la valeur 900 tombe dans le bucket de clé `500`
 
 | Erreur | Cause |
 |---|---|
-| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval` <= 0, intervalle calendaire inconnu, `timedelta` non positif) |
+| `ValueError` | Champ inconnu ; champ sans colonne ni `stored=True` alors que des valeurs sont nécessaires ; `sum`/`avg` sur des dates ; spécification invalide (`op` hors de `METRICS`, `interval <= 0`, intervalle calendaire inconnu, `timedelta` non positif) |
 | `TypeError` | Une agrégation qui n'est ni `Metric`, `Terms`, `Range`, `Histogram` ni `DateHistogram` (par exemple la chaîne `"min"`) |
 
 ## Performances

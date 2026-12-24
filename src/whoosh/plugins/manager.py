@@ -1,7 +1,7 @@
 """Plugin base classes and the entry-point driven :class:`PluginManager`.
 
-Plugins are discovered from the ``whoosh_ng.plugins`` entry-point group.
-The historical ``whoosh.*`` groups are still scanned but deprecated. A plugin
+Plugins are discovered from the ``whoosh_ng.plugins`` entry-point group only:
+the historical ``whoosh.*`` groups are no longer scanned since 8.0. A plugin
 that fails to import or instantiate is logged and skipped unless ``strict``
 loading is requested.
 
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import warnings
 from abc import ABC
 from collections.abc import Coroutine
 from dataclasses import dataclass, field
@@ -30,19 +29,8 @@ logger = logging.getLogger(__name__)
 #: Canonical entry-point group for every Whoosh-NG plugin.
 CANONICAL_GROUP = "whoosh_ng.plugins"
 
-#: Legacy groups, still scanned but deprecated in favour of ``CANONICAL_GROUP``.
-LEGACY_GROUPS: tuple[str, ...] = (
-    "whoosh.plugins",
-    "whoosh.datasources",
-    "whoosh.vector.providers",
-    "whoosh.middlewares",
-    "whoosh.embeddings",
-    "whoosh.language",
-    "whoosh.apps",
-)
-
 #: Entry-point groups discovered by :meth:`PluginManager.load_plugins`.
-STANDARD_GROUPS: tuple[str, ...] = (CANONICAL_GROUP, *LEGACY_GROUPS)
+STANDARD_GROUPS: tuple[str, ...] = (CANONICAL_GROUP,)
 
 
 @dataclass
@@ -126,7 +114,7 @@ class PluginManager:
 
         Args:
             group: A single entry-point group to scan. ``None`` scans the
-                canonical group and every legacy group.
+                canonical group (``whoosh_ng.plugins``).
             strict: Re-raise the first plugin failure instead of logging and
                 skipping it.
 
@@ -149,13 +137,6 @@ class PluginManager:
             group_eps = list(eps.select(group=group))
         else:
             group_eps = [ep for ep in eps if getattr(ep, "group", None) == group]
-        if group_eps and group in LEGACY_GROUPS:
-            warnings.warn(
-                f"Entry-point group '{group}' is deprecated; "
-                f"declare plugins under '{CANONICAL_GROUP}' instead.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
         for ep in group_eps:
             try:
                 plugin_cls = ep.load()

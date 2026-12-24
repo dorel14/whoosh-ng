@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from whoosh.query import Query
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorProvider
 from whoosh_modern.reranking.base import BaseReranker
@@ -32,23 +33,66 @@ if TYPE_CHECKING:
 from whoosh_modern.searching.vector_searcher import VectorSearcher
 
 
+@dataclass(frozen=True)
+class ChannelScore:
+    """Score and rank of a document in one stage of a hybrid search.
+
+    Attributes:
+        score: The stage's score (raw for lexical, vector and sparse).
+        rank: The document's rank in that stage, 0-based.
+    """
+
+    score: float
+    rank: int
+
+
 @dataclass
 class HybridResult:
     """A single result from a hybrid search.
 
     Attributes:
         doc_id: Unique document identifier.
-        score: Final fused score.
-        bm25_score: Raw BM25 score from the text search.
-        vector_score: Raw vector similarity score.
-        rank: Rank in the fused results (0-based).
+        score: Final score: the fused score, or the reranker score when the
+            result was reranked.
+        bm25_score: Raw BM25 score from the text search (``0.0`` when the
+            text search did not find the document; see ``channels``).
+        vector_score: Raw vector similarity score (``0.0`` when the vector
+            search did not find the document; see ``channels``).
+        rank: Rank in the final results (0-based).
         fields: Stored fields of the matching document.
+        channels: Stage name -> :class:`ChannelScore`, only for the stages
+            that actually scored the document: ``lexical``, ``vector`` and
+            ``sparse`` when that search found it, ``fusion`` always, and
+            ``rerank`` when the reranker scored it. A missing key means
+            "not found by that stage", never a zero score.
+        docnum: Document number in the searcher that produced the result,
+            or ``None`` when the document is not in the lexical index. Only
+            valid until the index changes.
     """
 
     doc_id: str
     score: float
     bm25_score: float
     vector_score: float
+    rank: int
+    fields: dict[str, object] = field(default_factory=dict)
+    channels: dict[str, ChannelScore] = field(default_factory=dict)
+    docnum: int | None = None
+
+
+@dataclass
+class VectorResult:
+    """A single result of a vector-only search.
+
+    Attributes:
+        doc_id: Unique document identifier.
+        score: Vector similarity score, as the vector provider returned it.
+        rank: Rank in the results (0-based, offset included).
+        fields: Stored fields of the document.
+    """
+
+    doc_id: str
+    score: float
     rank: int
     fields: dict[str, object] = field(default_factory=dict)
 
@@ -554,6 +598,8 @@ class HybridSearcher:
             for rank, hit in enumerate(self._vector_provider.search(query_vector, k=vector_k)):
                 vector[hit.doc_id] = (hit.score, rank)
 
+        vector = self._restrict(vector, by_docnum, kwargs)
+
         sparse: dict[Any, tuple[float, int]] = {}
         sparse_ran = options.sparse_vector is not None
         if sparse_ran:
@@ -597,6 +643,55 @@ class HybridSearcher:
                 options.rerank_min_score,
             )
         return trace
+
+    def _restrict(
+        self, hits: dict[Any, tuple[float, int]], by_docnum: bool, kwargs: dict[str, Any]
+    ) -> dict[Any, tuple[float, int]]:
+        """Drop the vector hits the search's ``filter`` or ``mask`` excludes.
+
+        The lexical leg applies them in ``Searcher.search``; the vector index
+        does not know them, so its hits are filtered afterwards (the vector
+        leg may then return fewer than ``vector_k`` hits). Ranks are
+        renumbered over the kept hits.
+        """
+        allowed = self._docnums(kwargs.get("filter"))
+        excluded = self._docnums(kwargs.get("mask"))
+        if allowed is None and excluded is None:
+            return hits
+
+        def keep(docnum: int | None) -> bool:
+            if docnum is None:
+                return False
+            if allowed is not None and docnum not in allowed:
+                return False
+            return excluded is None or docnum not in excluded
+
+        if by_docnum:
+            kept = [key for key in hits if keep(key)]
+        else:
+            kept = [key for key in hits if keep(self._id_to_docnum.get(key))]
+        kept.sort(key=lambda key: hits[key][1])
+        return {key: (hits[key][0], rank) for rank, key in enumerate(kept)}
+
+    def _docnums(self, restriction: Any) -> set[int] | None:
+        """Docnums of a ``filter``/``mask`` value, as ``Searcher.search`` takes it.
+
+        A query, a ``Results`` (or page of one), or any collection of docnums
+        (``set``, ``DocIdSet``, list...).
+        """
+        if restriction is None:
+            return None
+        if isinstance(restriction, Query):
+            return set(self._searcher.docs_for_query(restriction))
+        results = getattr(restriction, "results", restriction)  # ResultsPage -> Results
+        if hasattr(results, "docs"):
+            return set(results.docs())
+        if not isinstance(restriction, Iterable) or isinstance(restriction, str | bytes):
+            raise TypeError(
+                f"filter/mask must be a Query, Results or docnum collection, "
+                f"not {type(restriction).__name__}"
+            )
+        return set(restriction)
 
     def _sparse_scores(
         self, options: _Options, by_docnum: bool, kwargs: dict[str, Any]
@@ -642,9 +737,10 @@ class HybridSearcher:
         reordered: list[HybridResult] = []
         if with_text:
             texts = [str(r.fields[self._rerank_field]) for r in with_text]
-            for index, score in self._reranker.rerank(query_text, texts):
+            for position, (index, score) in enumerate(self._reranker.rerank(query_text, texts)):
                 item = with_text[index]
                 item.score = float(score)
+                item.channels["rerank"] = ChannelScore(item.score, position)
                 if reranked_ids is not None:
                     reranked_ids.add(item.doc_id)
                 if min_score is not None and item.score < min_score:
@@ -715,24 +811,31 @@ class HybridSearcher:
         options: _Options,
     ) -> list[HybridResult]:
         """Fuse score maps keyed by docnum (native column) or by doc_id."""
-        scored: list[tuple[float, Any, float, float]] = []
+        scored: list[tuple[float, Any, float, float, dict[str, ChannelScore]]] = []
         for key in set(bm25) | set(vector) | set(sparse):
             bm25_entry = bm25.get(key, _ABSENT)
             vector_entry = vector.get(key, _ABSENT)
             sparse_entry = sparse.get(key, _ABSENT)
             score, _ = self._fusion_parts(bm25_entry, vector_entry, sparse_entry, norms, options)
-            scored.append((score, key, bm25_entry[0], vector_entry[0]))
+            channels = {
+                name: ChannelScore(*found[key])
+                for name, found in (("lexical", bm25), ("vector", vector), ("sparse", sparse))
+                if key in found
+            }
+            scored.append((score, key, bm25_entry[0], vector_entry[0], channels))
 
         # Ties are broken by key so the order does not depend on set order;
         # stored fields are only loaded for the results actually returned.
         scored.sort(key=lambda item: (-item[0], item[1]))
         results: list[HybridResult] = []
-        for rank, (score, key, bm25_score, vector_score) in enumerate(scored[:limit]):
+        for rank, (score, key, bm25_score, vector_score, channels) in enumerate(scored[:limit]):
             if by_docnum:
+                docnum = key
                 stored = self._searcher.stored_fields(key)
                 doc_id = self._doc_id_for(key) or str(key)
                 fields: dict[str, object] = dict(stored) if stored else {}
             else:
+                docnum = self._id_to_docnum.get(key)
                 doc_id, fields = key, self._fields_for(key)
             results.append(
                 HybridResult(
@@ -742,6 +845,8 @@ class HybridSearcher:
                     vector_score=vector_score,
                     rank=rank,
                     fields=fields,
+                    channels={**channels, "fusion": ChannelScore(score, rank)},
+                    docnum=docnum,
                 )
             )
         return results
@@ -769,4 +874,4 @@ class HybridSearcher:
         return {}
 
 
-__all__ = ["HybridSearcher", "HybridResult"]
+__all__ = ["ChannelScore", "HybridResult", "HybridSearcher", "VectorResult"]

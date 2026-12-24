@@ -101,5 +101,5 @@ With `cache_backend`, `EmbeddingBatchWriter` stores its vectors under the
 
 ## What is not cached here
 
-Search `Results` (`CacheMiddleware`) stay in-process: they are bound to an open
+Search `Results` stay in-process: they are bound to an open
 searcher and cannot be moved to a shared or remote backend.

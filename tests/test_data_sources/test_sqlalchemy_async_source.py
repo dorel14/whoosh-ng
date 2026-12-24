@@ -40,41 +40,56 @@ def db_url(tmp_path: Path) -> str:
 def _source(url: str, **kwargs: Any) -> AsyncSQLAlchemySource:
     kwargs.setdefault("incremental_field", "updated_at")
     kwargs.setdefault("id_field", "id")
-    return AsyncSQLAlchemySource(url, "SELECT * FROM docs ORDER BY id", **kwargs)
+    return AsyncSQLAlchemySource(
+        url, "SELECT * FROM docs ORDER BY id", **kwargs, allow_free_query=True
+    )
 
 
 class TestConstruction:
     def test_rejects_empty_query(self) -> None:
         with pytest.raises(DataSourceError, match="query"):
-            AsyncSQLAlchemySource("sqlite+aiosqlite://", "  ")
+            AsyncSQLAlchemySource("sqlite+aiosqlite://", "  ", allow_free_query=True)
 
     def test_rejects_bad_identifier(self) -> None:
         with pytest.raises(DataSourceError):
-            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", id_field="id; DROP")
+            AsyncSQLAlchemySource(
+                "sqlite+aiosqlite://", "SELECT 1", id_field="id; DROP", allow_free_query=True
+            )
 
     def test_rejects_bad_fetch_size(self) -> None:
         with pytest.raises(ValueError, match="fetch_size"):
-            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", fetch_size=0)
+            AsyncSQLAlchemySource(
+                "sqlite+aiosqlite://", "SELECT 1", fetch_size=0, allow_free_query=True
+            )
 
     @pytest.mark.parametrize("size", [0, -1])
     def test_rejects_bad_sample_size(self, size: int) -> None:
         with pytest.raises(ValueError, match="sample_size"):
-            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", sample_size=size)
+            AsyncSQLAlchemySource(
+                "sqlite+aiosqlite://", "SELECT 1", sample_size=size, allow_free_query=True
+            )
 
     @pytest.mark.parametrize("column", ["a/**/b", "a)--", "t.col", "1col"])
     def test_rejects_non_plain_column(self, column: str) -> None:
         with pytest.raises(DataSourceError):
-            AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", incremental_field=column)
+            AsyncSQLAlchemySource(
+                "sqlite+aiosqlite://", "SELECT 1", incremental_field=column, allow_free_query=True
+            )
 
     def test_metadata_and_name(self) -> None:
-        source = AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1;", fetch_size=7)
+        source = AsyncSQLAlchemySource(
+            "sqlite+aiosqlite://", "SELECT 1;", fetch_size=7, allow_free_query=True
+        )
         assert source.name == "sqlalchemy_async:SELECT 1"
         assert source.metadata()["fetch_size"] == 7
         assert source.owns_engine is True
 
     def test_config_factory(self) -> None:
         source = DataSourceConfig(
-            type="sqlalchemy_async", connection="sqlite+aiosqlite://", query="SELECT 1"
+            type="sqlalchemy_async",
+            connection="sqlite+aiosqlite://",
+            query="SELECT 1",
+            options={"allow_free_query": True},
         ).create()
         assert isinstance(source, AsyncSQLAlchemySource)
         with pytest.raises(ValueError, match="connection"):
@@ -98,7 +113,10 @@ class TestReading:
 
     async def test_params(self, db_url: str) -> None:
         source = AsyncSQLAlchemySource(
-            db_url, "SELECT * FROM docs WHERE score >= :min", params={"min": 40}
+            db_url,
+            "SELECT * FROM docs WHERE score >= :min",
+            params={"min": 40},
+            allow_free_query=True,
         )
         try:
             assert [d["id"] async for d in source.aiter_documents()] == [4, 5]
@@ -113,7 +131,7 @@ class TestReading:
 
     async def test_health_check_failure(self, tmp_path: Path) -> None:
         bad = f"sqlite+aiosqlite:///{(tmp_path / 'missing' / 'x.db').as_posix()}"
-        async with AsyncSQLAlchemySource(bad, "SELECT 1") as source:
+        async with AsyncSQLAlchemySource(bad, "SELECT 1", allow_free_query=True) as source:
             assert await source.ahealth_check() is False
 
     async def test_discover_schema(self, db_url: str) -> None:
@@ -127,14 +145,18 @@ class TestReading:
         assert type(schema["title"]).__name__ == "KEYWORD"
 
     async def test_discover_schema_empty_result(self, db_url: str) -> None:
-        async with AsyncSQLAlchemySource(db_url, "SELECT * FROM docs WHERE id < 0") as source:
+        async with AsyncSQLAlchemySource(
+            db_url, "SELECT * FROM docs WHERE id < 0", allow_free_query=True
+        ) as source:
             schema = await source.adiscover_schema()
         assert sorted(schema.names()) == ["id", "score", "title", "updated_at"]
         assert all(isinstance(schema[n], TEXT) for n in schema.names())
 
     async def test_discover_schema_keeps_all_null_columns(self, db_url: str) -> None:
         query = "SELECT id, NULL AS note FROM docs"
-        async with AsyncSQLAlchemySource(db_url, query, sample_size=2) as source:
+        async with AsyncSQLAlchemySource(
+            db_url, query, sample_size=2, allow_free_query=True
+        ) as source:
             schema = await source.adiscover_schema()
         assert "note" in schema.names()
 
@@ -142,10 +164,14 @@ class TestReading:
 @pytest.mark.asyncio
 class TestChanges:
     async def test_requires_incremental_field(self, db_url: str) -> None:
-        async with AsyncSQLAlchemySource(db_url, "SELECT * FROM docs") as source:
+        async with AsyncSQLAlchemySource(
+            db_url, "SELECT * FROM docs", allow_free_query=True
+        ) as source:
             with pytest.raises(DataSourceError, match="incremental_field"):
                 [d async for d in source.aiter_changes("2024-01-01")]
-        source = AsyncSQLAlchemySource(db_url, "SELECT * FROM docs", incremental_field="updated_at")
+        source = AsyncSQLAlchemySource(
+            db_url, "SELECT * FROM docs", incremental_field="updated_at", allow_free_query=True
+        )
         with pytest.raises(DataSourceError, match="id_field"):
             [d async for d in source.aiter_changes("2024-01-01", since_id=1)]
 
@@ -182,11 +208,15 @@ async def test_caller_engine_is_not_disposed(db_url: str) -> None:
 
     engine = create_async_engine(db_url)
     try:
-        async with AsyncSQLAlchemySource(engine, "SELECT * FROM docs") as source:
+        async with AsyncSQLAlchemySource(
+            engine, "SELECT * FROM docs", allow_free_query=True
+        ) as source:
             assert source.owns_engine is False
             assert await source.adocument_count() == 5
         # still usable after the source closed
-        async with AsyncSQLAlchemySource(engine, "SELECT * FROM docs") as again:
+        async with AsyncSQLAlchemySource(
+            engine, "SELECT * FROM docs", allow_free_query=True
+        ) as again:
             assert await again.adocument_count() == 5
     finally:
         await engine.dispose()

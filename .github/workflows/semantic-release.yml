@@ -28,6 +28,9 @@ jobs:
        github.event.workflow_run.event == 'push')
     name: Release
     runs-on: ubuntu-latest
+    # PyPI trusted publishing: the publisher of whoosh-ng names this workflow
+    # and this environment.
+    environment: pypi
     permissions:
       contents: write
       id-token: write
@@ -170,8 +173,6 @@ jobs:
 
       - name: Publish to PyPI
         if: steps.should_release.outputs.should_release == 'true'
-        env:
-          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
         run: |
           set -e
           uv build
@@ -183,7 +184,7 @@ jobs:
             exit 0
           fi
           echo "Publishing version $VERSION to PyPI..."
-          uv publish --token "$PYPI_TOKEN"
+          uv publish --trusted-publishing always
 
       - name: Sync version strings
         if: steps.should_release.outputs.should_release == 'true'

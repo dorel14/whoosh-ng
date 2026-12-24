@@ -35,7 +35,9 @@ def engine(tmp_path):
 
 
 def _src(engine, **kw):
-    return SQLAlchemySource(engine=engine, query="SELECT * FROM articles", **kw)
+    return SQLAlchemySource(
+        engine=engine, query="SELECT * FROM articles", **kw, allow_free_query=True
+    )
 
 
 def test_name_and_metadata(engine):
@@ -49,7 +51,10 @@ def test_name_and_metadata(engine):
 def test_health_check_failure():
     bad = MagicMock()
     bad.connect.side_effect = RuntimeError("down")
-    assert SQLAlchemySource(engine=bad, query="SELECT 1").health_check() is False
+    assert (
+        SQLAlchemySource(engine=bad, query="SELECT 1", allow_free_query=True).health_check()
+        is False
+    )
 
 
 def test_deleted_column_requires_id_field(engine):
@@ -59,14 +64,17 @@ def test_deleted_column_requires_id_field(engine):
 
 def test_discover_schema_prebuilt(engine):
     schema = Schema(x=TEXT)
-    assert SQLAlchemySource(engine, "SELECT 1", schema=schema).discover_schema() is schema
+    assert (
+        SQLAlchemySource(engine, "SELECT 1", schema=schema, allow_free_query=True).discover_schema()
+        is schema
+    )
 
 
 def test_discover_schema_requires_query_and_engine(engine):
     with pytest.raises(DataSourceError):
-        SQLAlchemySource(engine, "").discover_schema()
+        SQLAlchemySource(engine, "", allow_free_query=True).discover_schema()
     with pytest.raises(DataSourceError):
-        SQLAlchemySource(None, "SELECT 1").discover_schema()
+        SQLAlchemySource(None, "SELECT 1", allow_free_query=True).discover_schema()
 
 
 def test_discover_schema_result_set(engine):
@@ -95,7 +103,7 @@ def test_discover_schema_fallback_text_when_inspector_fails(engine, monkeypatch)
 
 
 def test_discover_schema_no_columns_result(engine, monkeypatch):
-    s = SQLAlchemySource(engine, "SELECT * FROM articles WHERE 0")
+    s = SQLAlchemySource(engine, "SELECT * FROM articles WHERE 0", allow_free_query=True)
     assert "id" in s.discover_schema().names()
 
 
@@ -114,13 +122,15 @@ def test_discover_schema_with_cursor_description(engine, monkeypatch):
 
 def test_get_table_name(engine):
     assert _src(engine)._get_table_name() == "ARTICLES"
-    assert SQLAlchemySource(engine, "VALUES (1)")._get_table_name() == "unknown"
+    assert (
+        SQLAlchemySource(engine, "VALUES (1)", allow_free_query=True)._get_table_name() == "unknown"
+    )
 
 
 def test_build_type_map(engine):
     from sqlalchemy import inspect
 
-    s = SQLAlchemySource(engine, "SELECT * FROM articles")
+    s = SQLAlchemySource(engine, "SELECT * FROM articles", allow_free_query=True)
     # _get_table_name upper-cases; sqlite inspector is case-insensitive.
     tm = s._build_type_map(inspect(engine), engine.dialect, ["id", "title", "nope"])
     assert set(tm) == {"id", "title", "nope"}
@@ -153,14 +163,14 @@ def test_iter_documents_skips_deleted(engine):
 
 
 def test_missing_engine_errors(engine):
-    s = SQLAlchemySource(None, "SELECT 1")
+    s = SQLAlchemySource(None, "SELECT 1", allow_free_query=True)
     with pytest.raises(DataSourceError):
         list(s.iter_documents())
     with pytest.raises(DataSourceError):
         list(s.stream_batches())
     with pytest.raises(DataSourceError):
         s.document_count()
-    s2 = SQLAlchemySource(None, "SELECT 1", incremental_field="x")
+    s2 = SQLAlchemySource(None, "SELECT 1", incremental_field="x", allow_free_query=True)
     with pytest.raises(DataSourceError):
         list(s2.iter_changes(0))
 
@@ -177,6 +187,7 @@ def test_stream_batches_all_deleted_batch_skipped(engine):
         "SELECT * FROM articles WHERE deleted = 1",
         id_field="id",
         deleted_column="deleted",
+        allow_free_query=True,
     )
     assert list(s.stream_batches(10)) == []
 
@@ -186,10 +197,15 @@ def test_iter_changes_no_incremental(engine):
 
 
 def test_iter_changes_where_variants(engine):
-    s = SQLAlchemySource(engine, "SELECT * FROM articles", incremental_field="updated")
+    s = SQLAlchemySource(
+        engine, "SELECT * FROM articles", incremental_field="updated", allow_free_query=True
+    )
     assert [d["id"] for d in s.iter_changes(30)] == [4, 5]
     s2 = SQLAlchemySource(
-        engine, "SELECT * FROM articles WHERE id > 0", incremental_field="updated"
+        engine,
+        "SELECT * FROM articles WHERE id > 0",
+        incremental_field="updated",
+        allow_free_query=True,
     )
     assert [d["id"] for d in s2.iter_changes(30)] == [4, 5]
 
@@ -197,7 +213,10 @@ def test_iter_changes_where_variants(engine):
 def test_iter_changes_order_by_query(engine):
     # Regression: the filter was appended after ORDER BY, giving invalid SQL.
     s = SQLAlchemySource(
-        engine, "SELECT * FROM articles ORDER BY id DESC", incremental_field="updated"
+        engine,
+        "SELECT * FROM articles ORDER BY id DESC",
+        incremental_field="updated",
+        allow_free_query=True,
     )
     assert [d["id"] for d in s.iter_changes(30)] == [5, 4]
 
@@ -209,6 +228,7 @@ def test_iter_changes_skips_deleted_and_events(engine):
         incremental_field="updated",
         id_field="id",
         deleted_column="deleted",
+        allow_free_query=True,
     )
     assert [d["id"] for d in s.iter_changes(0)] == [1, 2, 3, 4]
     events = list(s.iter_change_events(30))
@@ -218,16 +238,24 @@ def test_iter_changes_skips_deleted_and_events(engine):
 
 def test_iter_change_events_without_deleted(engine):
     s = SQLAlchemySource(
-        engine, "SELECT * FROM articles", incremental_field="updated", id_field="id"
+        engine,
+        "SELECT * FROM articles",
+        incremental_field="updated",
+        id_field="id",
+        allow_free_query=True,
     )
     assert len(list(s.iter_change_events(30))) == 2
-    s2 = SQLAlchemySource(engine, "SELECT * FROM articles", incremental_field="updated")
+    s2 = SQLAlchemySource(
+        engine, "SELECT * FROM articles", incremental_field="updated", allow_free_query=True
+    )
     assert len(list(s2.iter_change_events(30))) == 2
 
 
 def test_invalid_incremental_field(engine):
     with pytest.raises(DataSourceError):
-        SQLAlchemySource(engine, "SELECT * FROM articles", incremental_field="a b")
+        SQLAlchemySource(
+            engine, "SELECT * FROM articles", incremental_field="a b", allow_free_query=True
+        )
 
 
 def test_document_count(engine):
@@ -254,7 +282,8 @@ def test_health_check_ok(engine):
 
 
 def test_discover_schema_non_select_yields_empty_schema(engine):
-    s = SQLAlchemySource(engine, "CREATE TABLE z (x INTEGER)")
+    s = SQLAlchemySource(engine, "SELECT 1", allow_free_query=True)
+    s.query = "CREATE TABLE z (x INTEGER)"
     assert s.discover_schema().names() == []
 
 
@@ -270,7 +299,7 @@ def _fake_engine(columns, cursor):
 
 
 def test_discover_schema_empty_columns():
-    s = SQLAlchemySource(_fake_engine([], lambda: None), "SELECT 1")
+    s = SQLAlchemySource(_fake_engine([], lambda: None), "SELECT 1", allow_free_query=True)
     assert s.discover_schema().names() == []
 
 
@@ -278,14 +307,14 @@ def test_discover_schema_cursor_description_unavailable():
     def boom():
         raise RuntimeError("no cursor")
 
-    s = SQLAlchemySource(_fake_engine(["a", "b"], boom), "SELECT 1")
+    s = SQLAlchemySource(_fake_engine(["a", "b"], boom), "SELECT 1", allow_free_query=True)
     assert set(s.discover_schema().names()) == {"a", "b"}
 
 
 def test_discover_schema_with_string_type_codes():
     cur = MagicMock()
     cur.description = [("a", "INTEGER"), ("b", "TEXT")]
-    s = SQLAlchemySource(_fake_engine(["a", "b"], lambda: cur), "SELECT 1")
+    s = SQLAlchemySource(_fake_engine(["a", "b"], lambda: cur), "SELECT 1", allow_free_query=True)
     assert set(s.discover_schema().names()) == {"a", "b"}
 
 

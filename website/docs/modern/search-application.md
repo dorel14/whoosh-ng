@@ -51,7 +51,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -140,6 +140,24 @@ Returns `self` for chaining.
 
 Raises `ValueError` if no data source was provided.
 
+### `open()`
+
+```python
+def open(self) -> SearchApplication
+```
+
+Open the index already built in `storage`, without a data source: search an index built earlier, by this application or another process (a worker, a previous run). Search, facets, explain, hybrid search and reranking work as after `build()`, and the vector provider is filled from the stored vectors.
+
+```python
+from whoosh_modern import SearchApplication
+from whoosh_modern.storage import FileStorage
+
+app = SearchApplication(storage=FileStorage("indexdir")).open()
+results = app.search("python")
+```
+
+Returns `self` for chaining. Raises `ValueError` if `storage` is not a `FileStorageProvider`, and `FileNotFoundError` if it holds no index. Index files use pickle: open only directories you control.
+
 ### `search()`
 
 ```python
@@ -160,6 +178,25 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### `vector_search()`
+
+```python
+def vector_search(self, query: str | None = None, *, query_vector=None,
+                  limit: int = 10, offset: int = 0) -> list[VectorResult]
+```
+
+Pure vector search, without BM25. Pass `query_vector`, or `query` when an embedding provider is set. Each `VectorResult` (`whoosh_modern.searching.hybrid`) has `doc_id`, `score`, `rank` and `fields`. The provider ranking is kept as is; documents the provider returns but the index no longer holds are skipped, so a page can be shorter than `limit`. `rank` stays global (the first hit of page 2 has rank `offset`).
+
+Raises `RuntimeError` without an index or a vector provider, and `ValueError` without `query_vector` nor embedder, or with a bad `limit` or `offset`.
+
+### Limits on typed queries
+
+`whoosh_modern.searching.parsing` guards queries typed by people (a public search box, Search Studio). A pattern such as `*ing` reads every term of a field, so a query can be cheap to write and costly to run.
+
+- `QueryLimits(max_clauses=64, max_depth=8, leading_wildcard=False)`: the allowed size, nesting depth, and whether a wildcard may start a term.
+- `check_query(query, limits)`: raises `QueryTooCostlyError` (a `ValueError`) when the query goes over a limit.
+- `parse_query(..., limits=None)`: with `limits`, the parsed query goes through `check_query()`.
+
 ### `explain()`
 
 ```python
@@ -173,7 +210,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. Pass it the search's `filter=` too (a query or a set of docnums), so that `rank` is the rank the filtered search gives. For hybrid search, see `HybridSearcher.explain()` below.
 
 ### With Searcher Config
 
@@ -222,7 +259,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -239,7 +276,7 @@ remote = S3Storage(bucket="my-index-bucket", prefix="segments")
 storage = HybridStorage(local_cache="./cache", remote=remote)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=storage,
 )
 app.build()

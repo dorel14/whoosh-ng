@@ -29,6 +29,7 @@ class CustomersModern(WhooshLikeSpec):
                 query="SELECT * FROM customers",
                 incremental_field=None,
                 id_field="customer_id",
+                allow_free_query=True,
             )
             self._view = SearchView(
                 name="customers",
