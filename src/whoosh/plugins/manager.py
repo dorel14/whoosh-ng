@@ -1,7 +1,7 @@
 """Plugin base classes and the entry-point driven :class:`PluginManager`.
 
-Plugins are discovered from the ``whoosh_ng.plugins`` entry-point group.
-The historical ``whoosh.*`` groups are still scanned but deprecated. A plugin
+Plugins are discovered from the ``whoosh_ng.plugins`` entry-point group only:
+the historical ``whoosh.*`` groups are no longer scanned since 8.0. A plugin
 that fails to import or instantiate is logged and skipped unless ``strict``
 loading is requested.
 
