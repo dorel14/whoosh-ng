@@ -67,6 +67,8 @@ The reranker reads the query as text. When you pass `HybridSearcher.search()` a 
 
 `hybrid_search(..., offset=n)` and `hybrid_search_explained(..., offset=n)` skip the first `n` fused hits. Ranks stay global: the first hit of page 2 has rank `n`. For vector search alone, see `SearchApplication.vector_search()` in [SearchApplication](./search-application.md).
 
+Each `HybridResult` also has `docnum`: the document number in the searcher that ran the search, or `None` when the document is not in the lexical index. It lets you look up the document again (stored fields, matched terms) until the index changes.
+
 ## Over HTTP
 
 Pass the built application to `create_app()` and the route `POST {prefix}/hybrid-search` appears. Without `application=`, the route does not exist (404) and nothing else changes.

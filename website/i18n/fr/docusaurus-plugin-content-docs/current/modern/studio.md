@@ -15,7 +15,10 @@ de l'index, à l'adresse `/index/<nom>`, organisé en trois onglets :
   que son analyseur.
 - **Statistiques** : documents vivants et supprimés, segments et, pour chaque
   champ texte indexé, le nombre de termes distincts, le nombre total de
-  termes, la longueur moyenne et les termes les plus fréquents.
+  termes et la longueur moyenne. Les termes les plus fréquents d'un champ
+  sont lus à la demande avec son bouton **Calculer**, car cela parcourt le
+  dictionnaire des termes du champ ; les identifiants et les clés uniques
+  n'ont pas de bouton (chaque valeur est dans un seul document).
 - **Documents** : les documents stockés, 20 par page, dans l'ordre de l'index.
 
 La section **Datasets** (`/datasets`) liste les définitions de datasets d'un
@@ -47,10 +50,11 @@ sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nomb
 de clauses et imbrication bornés) et par 100 résultats par page ; une requête
 trop coûteuse affiche un message au lieu de s'exécuter.
 
-Les résultats lexicaux ont une colonne **Trouvé dans** : pour chaque champ, les
-termes de la requête trouvés dans ce champ (`title : python`). Elle vient des
-termes trouvés par le moteur ; elle fonctionne donc même quand les champs ne
-sont pas stockés. Les résultats hybrides n'ont pas encore cette colonne. Une
+Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
+champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
+vient des termes trouvés par le moteur ; elle fonctionne donc même quand les
+champs ne sont pas stockés. Un résultat hybride trouvé seulement par la
+recherche vectorielle la laisse vide. Une
 note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
 alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
 le sont.

@@ -14,8 +14,10 @@ document count and fields; each card opens the index explorer at
   and whether it is indexed, stored, unique, sortable or scored, and its
   analyzer.
 - **Statistics**: live and deleted documents, segments, and for each indexed
-  text field its distinct terms, total terms, average length and most
-  frequent terms.
+  text field its distinct terms, total terms and average length. The most
+  frequent terms of a field are read on demand with its **Calculer** button,
+  since that scans the field's term dictionary; identifiers and unique keys
+  have no button (each value is in one document).
 - **Documents**: the stored documents, 20 per page, in index order.
 
 The **Datasets** section (`/datasets`) lists the dataset definitions of a
@@ -42,9 +44,10 @@ A stage that did not find the document shows an empty cell, not 0. Typed queries
 leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
 costly query shows a message instead of running.
 
-Lexical results have a **Trouvé dans** column: for each field, the query terms
-found in it (`title : python`). It comes from the engine's matched terms, so it
-works even when the fields are not stored. Hybrid hits have no such column yet.
+Lexical and hybrid results have a **Trouvé dans** column: for each field, the
+query terms found in it (`title : python`). It comes from the engine's matched
+terms, so it works even when the fields are not stored. A hybrid hit found only
+by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 

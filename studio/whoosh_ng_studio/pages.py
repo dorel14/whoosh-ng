@@ -122,7 +122,9 @@ def _schema_tab(backend: StudioBackend, name: str) -> None:
 
 
 def _stats_tab(backend: StudioBackend, name: str) -> None:
-    stats = _load("Impossible de lire les statistiques", lambda: backend.stats(name))
+    # Frequent terms are read on demand (see _top_terms): they scan the term
+    # dictionary of each field.
+    stats = _load("Impossible de lire les statistiques", lambda: backend.stats(name, top_terms=0))
     if stats is None:
         return
     with ui.row().classes("gap-6"):
@@ -144,7 +146,6 @@ def _stats_tab(backend: StudioBackend, name: str) -> None:
             ("distinct", "Termes distincts"),
             ("total", "Termes au total"),
             ("average", "Longueur moyenne"),
-            ("top", "Termes les plus fréquents"),
         ]
     ]
     rows = [
@@ -155,13 +156,44 @@ def _stats_tab(backend: StudioBackend, name: str) -> None:
             "average": ""
             if f.average_length is None
             else f"{f.average_length:.1f}".replace(".", ","),
-            "top": ", ".join(f"{term} ({weight:g})" for term, weight in f.top_terms),
         }
         for f in stats.fields
     ]
     ui.table(columns=columns, rows=rows, row_key="name").props("flat dense").classes("w-full").mark(
         "stats"
     )
+    _top_terms(backend, name, [f.name for f in stats.fields])
+
+
+def _top_terms(backend: StudioBackend, name: str, fields: list[str]) -> None:
+    """One "Calculer" button per field whose frequent terms mean something.
+
+    Identifiers and unique keys are left out: each value is in one document.
+    """
+    infos = _load("Impossible de lire le schéma", lambda: backend.schema(name)) or []
+    keys = {f.name for f in infos if f.type == "ID" or f.unique}
+    fields = [f for f in fields if f not in keys]
+    if not fields:
+        return
+    theme.eyebrow("Termes les plus fréquents")
+    for field in fields:
+        with ui.row().classes("items-center gap-3 w-full"):
+            ui.label(field).classes("body w-40")
+            holder = ui.row().classes("items-center").mark(f"top-{field}")
+            with holder:
+                ui.button(
+                    "Calculer",
+                    on_click=lambda _, f=field, h=holder: _show_top_terms(backend, name, f, h),
+                ).props("flat dense no-caps").mark(f"top-button-{field}")
+
+
+def _show_top_terms(backend: StudioBackend, name: str, field: str, holder: ui.row) -> None:
+    holder.clear()
+    with holder:
+        terms = _load("Impossible de lire les termes", lambda: backend.top_terms(name, field))
+        if terms is not None:
+            text = ", ".join(f"{term} ({weight:g})" for term, weight in terms)
+            ui.label(text or "Aucun terme.").classes("body")
 
 
 def _cell(value: Any) -> str:
@@ -505,7 +537,7 @@ def query_page(backend: StudioBackend, name: str | None = None) -> None:
                 {"name": k, "label": _SCORE_LABELS[k], "field": k, "align": "right"}
                 for k in score_keys
             ]
-            if request.mode == "lexical":
+            if request.mode != "vector":
                 columns.append(
                     {"name": "matched", "label": "Trouvé dans", "field": "matched", "align": "left"}
                 )
