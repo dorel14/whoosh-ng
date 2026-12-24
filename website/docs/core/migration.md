@@ -5,9 +5,18 @@ sidebar_position: 70
 
 # Migration Guide
 
-This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 7.0.
+This guide helps you migrate from Whoosh legacy or Whoosh-Reloaded 3.x to Whoosh-NG 8.0.
 
-> **Target release**: 7.0.0. See [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+> **Target release**: 8.0.0. See [Upgrading to 8.0](#upgrading-to-80), [Upgrading from 7.0.x](#upgrading-from-70x), [Upgrading to 7.0](#upgrading-to-70), [Upgrading to 6.0](#upgrading-to-60) and the [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md) for details.
+
+## Upgrading to 8.0
+
+8.0 removes the APIs that 7.x deprecated. Each item below is a breaking change:
+
+- **Free SQL queries need an opt-in.** `SQLSource`, `SQLAlchemySource` and `AsyncSQLAlchemySource` raise `DataSourceSecurityError` for a free `query` unless you pass `allow_free_query=True` (or set it in the source `options` of a `DataSourceConfig` or a YAML file). The query is now validated when the source is built. Table mode (`type="sql_table"`) needs no opt-in. `warn_free_query` and the `warn` argument of `check_query` are gone.
+- **`whoosh.utils` is removed.** Import `run_sync`, `maybe_await`, `call_maybe_async`, `is_async_callable` and `run_async_from_sync` from `whoosh.util` (or `whoosh.util.async_utils`).
+- **`CacheMiddleware` and `SynonymMiddleware` are removed.** Use the cache backends of `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) instead of `CacheMiddleware`, and `SynonymExpansionMiddleware` (`whoosh_modern.linguistics.synonyms`) instead of `SynonymMiddleware`.
+- **Legacy plugin entry-point groups are no longer scanned.** `PluginManager` reads only `whoosh_ng.plugins`; move plugins declared under `whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language` or `whoosh.apps` to that group. `LEGACY_GROUPS` is removed and `STANDARD_GROUPS` is now `("whoosh_ng.plugins",)`.
 
 ## Upgrading from 7.0.x
 
