@@ -7806,6 +7806,13 @@ Sorts/facets by the contents of a field.
   when they have multiple terms in the field.
 - `maptype`: `FacetMap` class for holding results.
 
+With `allow_overlap=True` on a field without vectors or a list column, the
+first search builds a docnum -> values list for each segment by reading every
+posting of the field. That list is cached per segment (up to 32 segment and
+field pairs), so later searches on the same segments skip that work. On 100,000
+documents with 30,000 distinct values, a faceted search drops from about 0.9 s
+to about 0.2 s once the list is cached.
+
 ```python
 paths = FieldFacet("path", reverse=True)
 tags = FieldFacet("tag")
@@ -15093,6 +15100,7 @@ With four short documents (the top hit is "the blue sky over the blue sea"), thi
 - BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
 - Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
 - A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
+- Term nodes carry `term`, the `(fieldname, text)` pair of the term, whether it matched or not; other nodes have `None`. `to_dict()` writes it as `"term"`.
 - `to_dict()` returns the tree as JSON-ready data.
 
 ## Sorting
@@ -23075,6 +23083,8 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
+`filter` and `mask` restrict the vector leg too. Vector hits outside the `filter`, or inside the `mask`, are dropped after the vector search, so the vector leg can return fewer than `vector_k` hits. The lexical leg applies both in the search itself.
+
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
 The reranker reads the query as text. When you pass `HybridSearcher.search()` a parsed `Query` object, also pass the user's original text as `rerank_query=`. Without it, the reranker gets the query's terms joined by spaces, which loses stopwords, word order and stemming.
@@ -26914,7 +26924,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. Pass it the search's `filter=` too (a query or a set of docnums), so that `rank` is the rank the filtered search gives. For hybrid search, see `HybridSearcher.explain()` below.
 
 ### With Searcher Config
 
@@ -28341,6 +28351,24 @@ A stage that did not find the document shows an empty cell, not 0. Typed queries
 leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
 costly query shows a message instead of running.
 
+Lexical results have a **Trouvé dans** column: for each field, the query terms
+found in it (`title : python`). It comes from the engine's matched terms, so it
+works even when the fields are not stored. Hybrid hits have no such column yet.
+A note says when the index stores no field: stored fields then cannot be shown,
+but the id, the scores and the matched terms still are.
+
+The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
+and `BOOLEAN` fields, with the number of matching documents counted by the
+engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
+whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
+top 5, without a new search. A click on a value
+filters the results. Values of one field are alternatives, and different fields
+must all match. Active filters appear as removable chips above the results.
+Facets apply to lexical and hybrid search only (vector search takes none), and
+the counts follow the active filters. A field's counts apply the filters of
+the other fields but not its own, so after picking one value of a field its
+other values stay listed, with the number of documents each would add.
+
 Sources and evaluation pages are planned. The index and dataset values come
 from `whoosh_modern.introspection`.
 
@@ -28350,9 +28378,13 @@ from `whoosh_modern.introspection`.
 
 Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
 
+- a plain-French summary: the fields where the query matched and each field's
+  share of the score, whether the terms are rare or common in their field, the
+  stages of a hybrid search, and the rerank move when a reranker moved the hit;
 - a table of the stages: score, rank in that stage (1-based), and `non trouvé`
   for a lexical or vector stage that did not find the document in hybrid mode;
-- the engine's explanation (`SearchExplanation`: parsed query, terms, BM25 score
+- under **Détail technique**, the BM25 score tree as an expandable tree (each
+  node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
   get every stage. Vector hits have no explanation, only the provider's
   similarity.
@@ -35770,6 +35802,14 @@ Sorts/facets by the contents of a field.
   when they have multiple terms in the field.
 - `maptype`: `FacetMap` class for holding results.
 
+Avec `allow_overlap=True` sur un champ sans vecteurs ni colonne de listes, la
+première recherche construit pour chaque segment une liste docnum -> valeurs en
+lisant toutes les postings du champ. Cette liste est mise en cache par segment
+(jusqu'à 32 couples segment et champ) : les recherches suivantes sur les mêmes
+segments sautent ce travail. Sur 100 000 documents et 30 000 valeurs
+distinctes, une recherche à facettes passe d'environ 0,9 s à environ 0,2 s une
+fois la liste en cache.
+
 ```python
 paths = FieldFacet("path", reverse=True)
 tags = FieldFacet("tag")
@@ -42687,6 +42727,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
+- Les nœuds de terme portent `term`, le couple `(fieldname, text)` du terme, qu'il ait été trouvé ou non ; les autres nœuds ont `None`. `to_dict()` l'écrit sous la clé `"term"`.
 - `to_dict()` renvoie l'arbre sous forme de données prêtes pour JSON.
 
 ## Tri
@@ -50138,6 +50179,8 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
+`filter` et `mask` restreignent aussi la voie vectorielle. Les résultats vectoriels hors du `filter`, ou dans le `mask`, sont retirés après la recherche vectorielle : la voie vectorielle peut donc renvoyer moins de `vector_k` résultats. La voie lexicale applique les deux dans la recherche elle-même.
+
 Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
 Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearcher.search()` un objet `Query` déjà analysé, passez aussi le texte d'origine de l'utilisateur avec `rerank_query=`. Sinon, le reranker reçoit les termes de la requête séparés par des espaces, sans les mots vides, l'ordre des mots ni les formes non racinisées.
@@ -53992,7 +54035,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
+Pour le même rapport sans application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` fonctionne sur tout searcher ouvert. Passez-lui aussi le `filter=` de la recherche (une requête ou un ensemble de docnums), pour que `rank` soit le rang que donne la recherche filtrée. Pour la recherche hybride, voir `HybridSearcher.explain()` ci-dessous.
 
 ### Avec configuration du searcher
 
@@ -55408,6 +55451,28 @@ sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nomb
 de clauses et imbrication bornés) et par 100 résultats par page ; une requête
 trop coûteuse affiche un message au lieu de s'exécuter.
 
+Les résultats lexicaux ont une colonne **Trouvé dans** : pour chaque champ, les
+termes de la requête trouvés dans ce champ (`title : python`). Elle vient des
+termes trouvés par le moteur ; elle fonctionne donc même quand les champs ne
+sont pas stockés. Les résultats hybrides n'ont pas encore cette colonne. Une
+note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
+alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
+le sont.
+
+Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
+ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
+moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
+valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
+et des champs différents doivent tous correspondre. Les filtres actifs
+apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
+vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
+Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
+sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
+avec le nombre de documents que chacune ajouterait.
+
 Les pages sources et évaluation sont prévues. Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
@@ -55418,10 +55483,15 @@ datasets viennent de `whoosh_modern.introspection`.
 Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
 pour ouvrir sa fiche :
 
+- un résumé en français courant : les champs où la requête a été trouvée et la
+  part de chacun dans le score, si les termes sont rares ou courants dans leur
+  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+  lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
   document en mode hybride ;
-- l'explication du moteur (`SearchExplanation` : requête analysée, termes,
+- sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
+  (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
   reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
   résultat vectoriel n'a pas d'explication, seulement la similarité donnée par
