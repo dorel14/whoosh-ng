@@ -333,3 +333,20 @@ def test_cli_passes_eval_roots_and_data_dir(
     cli.main(["--eval-root", "a", "--eval-root", "b", "--data-dir", str(tmp_path), "--no-browser"])
     assert seen["eval_roots"] == ["a", "b"]
     assert seen["data_dir"] == str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("raw", "alpha"),
+    [
+        ('{"alpha": "abc"}', 0.5),
+        ('{"alpha": 7}', 1.0),
+        ('{"alpha": -1}', 0.0),
+        ('{"alpha": NaN}', 0.5),
+    ],
+)
+def test_compare_preset_alpha_is_sanitized(raw: str, alpha: float) -> None:
+    from whoosh_ng_studio.pages import _preset
+
+    assert _preset(raw)["alpha"] == alpha
+    assert _preset("[1]") == {}
+    assert _preset("{bad") == {}

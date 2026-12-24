@@ -741,7 +741,14 @@ def _preset(raw: str | None) -> dict[str, Any]:
         data = json.loads(raw) if raw else {}
     except ValueError:
         return {}
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    try:
+        alpha = float(data.get("alpha", 0.5))
+    except (TypeError, ValueError):
+        alpha = 0.5
+    data["alpha"] = min(max(alpha, 0.0), 1.0) if alpha == alpha else 0.5  # NaN -> default
+    return data
 
 
 def _strategy(
@@ -773,7 +780,7 @@ def _strategy(
                 value=preset["method"] if preset.get("method") in ("rrf", "weighted") else "rrf",
             )
             widgets["alpha"] = ui.slider(
-                min=0, max=1, step=0.05, value=float(preset.get("alpha", 0.5))
+                min=0, max=1, step=0.05, value=preset.get("alpha", 0.5)
             ).props("label")
             widgets["rerank"] = ui.checkbox("Reranking", value=bool(preset.get("rerank", False)))
             if not caps.rerank:
