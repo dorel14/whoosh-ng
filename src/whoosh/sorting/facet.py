@@ -27,8 +27,18 @@
 # policies, either expressed or implied, of Matt Chaput.
 """Facets and facet maps for grouping search results."""
 
+import threading
 from array import array
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
+
+# Per-segment docnum -> values lists of OverlappingCategorizer, keyed by
+# (segment id, doc count, field name). Segments are immutable, so a list built
+# once stays right; deletions only hide documents, they never renumber them.
+# shortcut: fixed LRU of 32 lists (one per segment and field); make it
+# configurable if indexes with many segments and facet fields thrash it.
+_LISTS_CACHE: "OrderedDict[tuple, list]" = OrderedDict()
+_LISTS_CACHE_SIZE = 32
+_LISTS_LOCK = threading.Lock()
 
 
 class FacetType:
@@ -284,17 +294,35 @@ class OverlappingCategorizer(Categorizer):
             self._creader = reader.column_reader(fieldname, translate=False)
         else:
             # Otherwise, cache the values in each document in a huge list
-            # of lists
+            # of lists, kept across searches for the same segment
+            segment = reader.segment()
+            segid = segment.segment_id() if segment is not None else None
             dc = segment_searcher.doc_count_all()
+            # doc count in the key: a writer's buffered segment grows under one id
+            key = (segid, dc, fieldname)
+            if segid is not None:
+                with _LISTS_LOCK:
+                    lists = _LISTS_CACHE.get(key)
+                    if lists is not None:
+                        _LISTS_CACHE.move_to_end(key)
+                        self._lists = lists
+                        return
+
             field = segment_searcher.schema[fieldname]
             from_bytes = field.from_bytes
 
-            self._lists = [[] for _ in range(dc)]
+            lists = [[] for _ in range(dc)]
             for btext in field.sortable_terms(reader, fieldname):
                 text = from_bytes(btext)
                 postings = reader.postings(fieldname, btext)
                 for docid in postings.all_ids():
-                    self._lists[docid].append(text)
+                    lists[docid].append(text)
+            self._lists = lists
+            if segid is not None:
+                with _LISTS_LOCK:
+                    _LISTS_CACHE[key] = lists
+                    while len(_LISTS_CACHE) > _LISTS_CACHE_SIZE:
+                        _LISTS_CACHE.popitem(last=False)
 
     def keys_for(self, matcher, docid):
         if self._use_vectors:
