@@ -81,6 +81,28 @@ pip install "whoosh-ng[dev]"
 
 The original Whoosh has had no release since 2016. We checked every open issue of Whoosh and whoosh-reloaded against whoosh-NG: **39 long-standing bugs are fixed**, among them infinite loops in matchers, query-correction crashes, AsyncWriter and BufferedWriter thread-safety problems, temporary-file races and wrong result counts. See the [full list with links to each original issue](https://dorel14.github.io/whoosh-ng/upstream-fixes).
 
+## What's New in 8.0.0
+
+- **Search Studio** (`pip install whoosh-ng-studio`, version 0.1.0): a NiceGUI
+  workbench, shipped as a separate distribution, to explore indexes (schema,
+  statistics, documents), run lexical, vector and hybrid queries with facets
+  and score explanations, and trigger sync, enrichment and backups.
+- **Faster overlapping facets**: the docnum -> values lists of a facet field
+  are cached per segment (about 0.9 s -> 0.2 s on 100,000 documents).
+- `HybridResult.docnum` gives the document number of each fused hit.
+
+### Breaking Changes
+
+- A free SQL query needs `allow_free_query=True` (or
+  `options={"allow_free_query": True}`); without it the source raises
+  `DataSourceSecurityError`. Table mode is unchanged.
+- Removed: the `whoosh.utils` shim (use `whoosh.util`), `CacheMiddleware`
+  (use `whoosh_modern.cache`) and `SynonymMiddleware` (use
+  `SynonymExpansionMiddleware`).
+- Plugins are discovered only in the `whoosh_ng.plugins` entry-point group.
+
+See the [Migration Guide](https://dorel14.github.io/whoosh-ng/core/migration).
+
 ## Recent Changes in 7.3.0
 
 ### Performance Highlights
