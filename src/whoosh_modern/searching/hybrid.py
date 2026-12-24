@@ -65,6 +65,9 @@ class HybridResult:
             ``sparse`` when that search found it, ``fusion`` always, and
             ``rerank`` when the reranker scored it. A missing key means
             "not found by that stage", never a zero score.
+        docnum: Document number in the searcher that produced the result,
+            or ``None`` when the document is not in the lexical index. Only
+            valid until the index changes.
     """
 
     doc_id: str
@@ -74,6 +77,7 @@ class HybridResult:
     rank: int
     fields: dict[str, object] = field(default_factory=dict)
     channels: dict[str, ChannelScore] = field(default_factory=dict)
+    docnum: int | None = None
 
 
 @dataclass
@@ -826,10 +830,12 @@ class HybridSearcher:
         results: list[HybridResult] = []
         for rank, (score, key, bm25_score, vector_score, channels) in enumerate(scored[:limit]):
             if by_docnum:
+                docnum = key
                 stored = self._searcher.stored_fields(key)
                 doc_id = self._doc_id_for(key) or str(key)
                 fields: dict[str, object] = dict(stored) if stored else {}
             else:
+                docnum = self._id_to_docnum.get(key)
                 doc_id, fields = key, self._fields_for(key)
             results.append(
                 HybridResult(
@@ -840,6 +846,7 @@ class HybridSearcher:
                     rank=rank,
                     fields=fields,
                     channels={**channels, "fusion": ChannelScore(score, rank)},
+                    docnum=docnum,
                 )
             )
         return results

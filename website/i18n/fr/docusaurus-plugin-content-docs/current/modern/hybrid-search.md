@@ -67,6 +67,8 @@ Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearch
 
 `hybrid_search(..., offset=n)` et `hybrid_search_explained(..., offset=n)` sautent les `n` premiers résultats fusionnés. Les rangs restent globaux : le premier résultat de la page 2 a le rang `n`. Pour la recherche vectorielle seule, voir `SearchApplication.vector_search()` dans [SearchApplication](./search-application.md).
 
+Chaque `HybridResult` a aussi `docnum` : le numéro du document dans le searcher qui a fait la recherche, ou `None` quand le document n'est pas dans l'index lexical. Il permet de retrouver le document (champs stockés, termes trouvés) tant que l'index ne change pas.
+
 ## Via HTTP
 
 Passez l'application construite à `create_app()` : la route `POST {prefix}/hybrid-search` apparaît. Sans `application=`, la route n'existe pas (404) et rien d'autre ne change.

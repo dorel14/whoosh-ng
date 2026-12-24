@@ -254,11 +254,29 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
         fields = hit.fields()
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
         doc_id = str(fields.get("id", hit.docnum))
-        matched: dict[str, list[str]] = {}
-        for name, term in hit.matched_terms() if results.has_matched_terms() else ():
-            matched.setdefault(name, []).append(_text(term))
+        matched = _matched(results, hit)
         hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum, matched=matched))
     return hits
+
+
+def _matched(results: Any, hit: Any) -> dict[str, list[str]]:
+    matched: dict[str, list[str]] = {}
+    for name, term in hit.matched_terms() if results.has_matched_terms() else ():
+        matched.setdefault(name, []).append(_text(term))
+    return matched
+
+
+def _matched_by_docnum(target: Any, parsed: Any, docnums: set[int]) -> dict[int, Any]:
+    """Return the query terms each of ``docnums`` matched, by docnum."""
+    if not docnums:
+        return {}
+    kwargs = {"limit": len(docnums), "terms": True, "filter": docnums}
+    if isinstance(target, Index):
+        with target.searcher() as searcher:
+            results = searcher.search(parsed, **kwargs)
+            return {hit.docnum: _matched(results, hit) for hit in results}
+    results = target.search(parsed, **kwargs)
+    return {hit.docnum: _matched(results, hit) for hit in results}
 
 
 def _fields(index: Index, request: QueryRequest) -> list[str]:
@@ -338,9 +356,9 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         request.text, **_hybrid_options(index, request, capabilities(target).rerank)
     )
     # Facet counts come from the lexical matches of the same query and filters.
-    # shortcut: hybrid hits get no "matched" terms (no docnum in HybridResult);
-    # add them once the engine returns docnums with hybrid hits.
     facets = _lexical(target, parsed, request, limit=1).facets if facet_fields(index) else {}
+    # "Trouvé dans": the terms of the lexical query each fused hit matched.
+    matched = _matched_by_docnum(target, parsed, {r.docnum for r in fused if r.docnum is not None})
     hits = [
         QueryHit(
             r.rank,
@@ -348,6 +366,8 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
             {name: c.score for name, c in r.channels.items()},
             r.fields,
             ranks={name: c.rank for name, c in r.channels.items()},
+            docnum=r.docnum,
+            matched=matched.get(r.docnum, {}),
         )
         for r in fused
     ]

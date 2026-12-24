@@ -223,3 +223,7 @@ def test_hybrid_applies_the_filter_and_counts_facets(application: SearchApplicat
     assert results.facets["color"] == [("red", 3), ("blue", 1)]
     assert results.facets["shape"] == [("round", 2), ("square", 1)]
     assert results.total is None
+    # "Trouvé dans" for fused hits: the lexical terms each hit matched.
+    for hit in results.hits:
+        assert hit.docnum is not None
+        assert hit.matched == {"title": ["python"]}
