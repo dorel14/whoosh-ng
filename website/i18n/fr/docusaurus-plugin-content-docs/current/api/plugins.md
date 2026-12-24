@@ -44,7 +44,7 @@ class whoosh.plugins.manager.PluginManager
 
 | Méthode | Description |
 |---------|-------------|
-| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins`, plus les anciens groupes `whoosh.*` (dépréciés) |
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Découvre les plugins du groupe `whoosh_ng.plugins` |
 | `register(plugin)` | Enregistre une instance de `Plugin` (appelle `register()` puis `register_hooks()`) ; `ValueError` si le nom existe déjà |
 | `enable(name)` / `disable(name)` | Bascule le nom dans `list_enabled()` |
 | `get(name)` | Retourne le plugin, ou lève `KeyError` |

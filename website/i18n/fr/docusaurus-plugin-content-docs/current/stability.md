@@ -45,6 +45,6 @@ Aucune garantie, même en version corrective.
 
 ### Exemple
 
-En 7.x, `SynonymMiddleware` avertissait à la construction (« use SynonymExpansionMiddleware instead »). Elle est restée disponible pendant toute la série 7.x et a été supprimée en 8.0, la version majeure suivante. Voir [Passer à la 8.0](core/migration.md).
+En 7.x, `SynonymMiddleware` avertissait à la construction (« use SynonymExpansionMiddleware instead »). Elle est restée disponible pendant toute la série 7.x et a été supprimée en 8.0, la version majeure suivante, comme les anciens groupes d'entry points de plugins (`whoosh.plugins`, `whoosh.datasources`, etc.), lus avec un `DeprecationWarning` en 7.x. Voir [Passer à la 8.0](core/migration.md).
 
 Voir le [guide de migration](core/migration.md) pour les notes de mise à jour.

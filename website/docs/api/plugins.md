@@ -47,7 +47,7 @@ Manages plugin registration. `load_plugins()` is a classmethod that fills the sh
 
 | Method | Description |
 |--------|-------------|
-| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group, plus the deprecated legacy `whoosh.*` groups |
+| `PluginManager.load_plugins(group=None, *, strict=False)` | Discover plugins from the `whoosh_ng.plugins` entry-point group |
 | `register(plugin)` | Register a `Plugin` instance (calls `register()` then `register_hooks()`); raises `ValueError` on a duplicate name |
 | `enable(name)` / `disable(name)` | Toggle the name in `list_enabled()` |
 | `get(name)` | Return the plugin, or raise `KeyError` |

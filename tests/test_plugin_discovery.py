@@ -6,7 +6,7 @@ from collections.abc import Generator
 
 import pytest
 
-from whoosh.plugins.manager import STANDARD_GROUPS, Plugin, PluginManager
+from whoosh.plugins.manager import CANONICAL_GROUP, STANDARD_GROUPS, Plugin, PluginManager
 
 
 class _FakeEP:
@@ -60,15 +60,7 @@ class EmbeddingPlugin(Plugin):
 
 @pytest.fixture
 def discovered_manager(monkeypatch: pytest.MonkeyPatch) -> Generator[PluginManager, None, None]:
-    plugins = {
-        "whoosh.plugins": [],
-        "whoosh.datasources": [DatasourcePlugin],
-        "whoosh.vector.providers": [VectorPlugin],
-        "whoosh.middlewares": [MiddlewarePlugin],
-        "whoosh.embeddings": [EmbeddingPlugin],
-        "whoosh.language": [],
-        "whoosh.apps": [],
-    }
+    plugins = {CANONICAL_GROUP: [DatasourcePlugin, VectorPlugin, MiddlewarePlugin, EmbeddingPlugin]}
     monkeypatch.setattr("importlib.metadata.entry_points", lambda: _make_eps(plugins))
     manager = PluginManager()
     for group in STANDARD_GROUPS:

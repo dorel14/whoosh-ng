@@ -63,7 +63,7 @@ Charger tous les plugins installés :
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Analyse 'whoosh_ng.plugins' et les anciens groupes dépréciés
+PluginManager.load_plugins()  # Analyse le groupe 'whoosh_ng.plugins'
 print(PluginManager.default.list_plugins())
 ```
 

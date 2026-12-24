@@ -100,18 +100,7 @@ Une dataclass décrivant les métadonnées du plugin :
 
 ## Groupes de points d'entrée
 
-Le `PluginManager` découvre les plugins depuis le groupe canonique `whoosh_ng.plugins` et analyse encore les anciens groupes ci-dessous. Un ancien groupe qui contient des entrées émet un `DeprecationWarning` : déclarez vos plugins sous `whoosh_ng.plugins`.
-
-| Groupe                | Rôle                                 |
-|----------------------|--------------------------------------|
-| `whoosh_ng.plugins`  | Groupe canonique (tous types de plugins) |
-| `whoosh.plugins` (ancien) | Plugins généraux                |
-| `whoosh.datasources` | Providers de source de données       |
-| `whoosh.vector.providers` | Providers de similarité vectorielle |
-| `whoosh.middlewares` | Classes de middleware                 |
-| `whoosh.embeddings`  | Providers de modèles d'embeddings     |
-| `whoosh.language`    | Analyseurs spécifiques à une langue  |
-| `whoosh.apps`        | Usines d'applications (FastAPI, admin, etc.) |
+Le `PluginManager` découvre les plugins depuis le seul groupe `whoosh_ng.plugins`, quel que soit leur type. Depuis la 8.0, les anciens groupes `whoosh.*` (`whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language`, `whoosh.apps`) ne sont plus analysés : déclarez vos plugins sous `whoosh_ng.plugins`.
 
 ## Créer et déployer un plugin
 
@@ -230,7 +219,7 @@ if manager.detect_conflicts("plugin_a", "plugin_b"):
 ### `PluginManager.load_plugins(group=None)`
 
 Charge tous les plugins depuis les groupes de points d'entrée. Si `group` est
-`None`, charge depuis tous les groupes standards (`STANDARD_GROUPS`).
+`None`, charge depuis le groupe standard (`STANDARD_GROUPS`, soit `whoosh_ng.plugins`).
 
 ### `PluginManager.register(plugin)`
 
@@ -274,10 +263,10 @@ instanciées par chemin pointé.
 | Plugin            | Module                  | Groupe de point d'entrée |
 |-------------------|-------------------------|--------------------------|
 | `whoosh_autocomplete` | `whoosh_modern.autocomplete.plugin` | `whoosh_ng.plugins` |
-| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh.plugins` |
-| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh.apps` |
+| `whoosh_vector`   | `whoosh_modern.vector.plugin`      | `whoosh_ng.plugins` |
+| `whoosh_fastapi`  | `whoosh_fastapi`                  | `whoosh_ng.plugins` |
 | `whoosh_observability` | `whoosh.middleware.metrics`  | `whoosh_ng.plugins` |
-| `whoosh_admin`    | `whoosh_admin`                   | `whoosh.apps` |
+| `whoosh_admin`    | `whoosh_admin`                   | `whoosh_ng.plugins` |
 
 ## Bonnes pratiques
 

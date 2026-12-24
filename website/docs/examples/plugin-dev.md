@@ -63,7 +63,7 @@ Auto-load all installed plugins:
 ```python
 from whoosh.plugins.manager import PluginManager
 
-PluginManager.load_plugins()  # Scans 'whoosh_ng.plugins' and the deprecated legacy groups
+PluginManager.load_plugins()  # Scans the 'whoosh_ng.plugins' group
 print(PluginManager.default.list_plugins())
 ```
 
