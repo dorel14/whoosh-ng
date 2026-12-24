@@ -686,7 +686,7 @@ class HybridSearcher:
         results = getattr(restriction, "results", restriction)  # ResultsPage -> Results
         if hasattr(results, "docs"):
             return set(results.docs())
-        if not isinstance(restriction, Iterable):
+        if not isinstance(restriction, Iterable) or isinstance(restriction, str | bytes):
             raise TypeError(
                 f"filter/mask must be a Query, Results or docnum collection, "
                 f"not {type(restriction).__name__}"

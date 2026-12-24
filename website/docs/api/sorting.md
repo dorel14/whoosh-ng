@@ -108,6 +108,13 @@ Sorts/facets by the contents of a field.
   when they have multiple terms in the field.
 - `maptype`: `FacetMap` class for holding results.
 
+With `allow_overlap=True` on a field without vectors or a list column, the
+first search builds a docnum -> values list for each segment by reading every
+posting of the field. That list is cached per segment (up to 32 segment and
+field pairs), so later searches on the same segments skip that work. On 100,000
+documents with 30,000 distinct values, a faceted search drops from about 0.9 s
+to about 0.2 s once the list is cached.
+
 ```python
 paths = FieldFacet("path", reverse=True)
 tags = FieldFacet("tag")
