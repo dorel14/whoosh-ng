@@ -61,6 +61,21 @@ pip install "whoosh-ng[fast-stemming]"
 pip install "whoosh-ng[vector,async,api,metrics,fuzzy,phonetic,profiling,fast-stemming]"
 ```
 
+### Search Studio
+
+Search Studio is a NiceGUI workbench to explore, query and administer indexes:
+schema, statistics and documents, lexical, vector and hybrid search with facets
+and score explanations, sync, enrichment and backups. It ships as a separate
+distribution, so the core never depends on NiceGUI:
+
+```bash
+pip install whoosh-ng-studio
+whoosh-ng-studio path/to/indexes        # binds to 127.0.0.1
+```
+
+See [Search Studio](https://dorel14.github.io/whoosh-ng/modern/studio) for
+serving it on a network (an `auth` check is required outside localhost).
+
 ### Development Installation
 
 ```bash
