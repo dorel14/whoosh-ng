@@ -735,24 +735,47 @@ def _swap(name: str, top: Any, everything: Any, button: Any, expanded: set[str])
     _show(name in expanded, top, everything, button)
 
 
-def _strategy(caps: Any, title: str, mode: str, marker: str) -> dict[str, Any]:
-    """Controls of one strategy of the comparison page."""
+def _preset(raw: str | None) -> dict[str, Any]:
+    """Read strategy settings given as JSON in a page URL (``{}`` when absent or invalid)."""
+    try:
+        data = json.loads(raw) if raw else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _strategy(
+    caps: Any, title: str, mode: str, marker: str, preset: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Controls of one strategy (comparison and evaluation pages).
+
+    ``preset`` holds starting values (``mode``, ``group``, ``method``, ``alpha``, ``rerank``).
+    """
+    preset = preset or {}
+    if preset.get("mode") in _MODES and (caps.semantic or preset["mode"] == "lexical"):
+        mode = preset["mode"]
     with ui.card().classes("gap-2").mark(marker):
         ui.label(title).classes("h3")
         widgets: dict[str, Any] = {"mode": ui.toggle(_MODES, value=mode).mark(f"{marker}-mode")}
         if not caps.semantic:
             widgets["mode"].props("disable")
         widgets["group"] = ui.toggle(
-            {"and": "Tous les termes", "or": "Au moins un terme"}, value="and"
+            {"and": "Tous les termes", "or": "Au moins un terme"},
+            value="or" if preset.get("group") == "or" else "and",
         ).mark(f"{marker}-group")
         with (
             ui.row()
             .classes("items-end gap-2")
             .bind_visibility_from(widgets["mode"], "value", value="hybrid")
         ):
-            widgets["method"] = ui.toggle({"rrf": "RRF", "weighted": "Pondérée"}, value="rrf")
-            widgets["alpha"] = ui.slider(min=0, max=1, step=0.05, value=0.5).props("label")
-            widgets["rerank"] = ui.checkbox("Reranking", value=False)
+            widgets["method"] = ui.toggle(
+                {"rrf": "RRF", "weighted": "Pondérée"},
+                value=preset["method"] if preset.get("method") in ("rrf", "weighted") else "rrf",
+            )
+            widgets["alpha"] = ui.slider(
+                min=0, max=1, step=0.05, value=float(preset.get("alpha", 0.5))
+            ).props("label")
+            widgets["rerank"] = ui.checkbox("Reranking", value=bool(preset.get("rerank", False)))
             if not caps.rerank:
                 widgets["rerank"].props("disable")
     return widgets
@@ -798,8 +821,18 @@ def _side(page: QueryResults, other: QueryResults, marker: str) -> None:
     )
 
 
-def compare_page(backend: StudioBackend, name: str | None = None) -> None:
-    """Run one query with two strategies and show both rankings side by side."""
+def compare_page(
+    backend: StudioBackend,
+    name: str | None = None,
+    q: str | None = None,
+    a: str | None = None,
+    b: str | None = None,
+) -> None:
+    """Run one query with two strategies and show both rankings side by side.
+
+    ``q`` is a query to run at once and ``a`` / ``b`` the JSON settings of the
+    two strategies (the evaluation page links here with them).
+    """
     with ui.column().classes("w-full p-6 gap-4"):
         ui.label("Comparer deux stratégies").classes("h2")
         summaries = _load("Impossible de lire les index", backend.indexes)
@@ -822,11 +855,17 @@ def compare_page(backend: StudioBackend, name: str | None = None) -> None:
             label="Index",
             on_change=lambda e: ui.navigate.to(f"/compare/{quote(e.value, safe='')}"),
         ).mark("index-select")
-        box = theme.search_field("Votre requête").classes("w-full").mark("query-input")
+        box = (
+            theme.search_field("Votre requête", value=q or "").classes("w-full").mark("query-input")
+        )
         with ui.row().classes("gap-4 w-full"):
-            left = _strategy(caps, "Stratégie A", "lexical", "left")
+            left = _strategy(caps, "Stratégie A", "lexical", "left", _preset(a))
             right = _strategy(
-                caps, "Stratégie B", "hybrid" if caps.semantic else "lexical", "right"
+                caps,
+                "Stratégie B",
+                "hybrid" if caps.semantic else "lexical",
+                "right",
+                _preset(b),
             )
 
         @ui.refreshable
@@ -862,7 +901,7 @@ def compare_page(backend: StudioBackend, name: str | None = None) -> None:
 
         box.on("keydown.enter", run)
         theme.primary_button("Comparer", on_click=run).mark("run")
-        results()
+        results(q)
 
 
 _RUN_STATUS = {

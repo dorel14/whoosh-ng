@@ -27,11 +27,28 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--datasets", metavar="DIR", help="directory of dataset definitions (FileDatasetStore)"
     )
+    parser.add_argument(
+        "--eval-root",
+        metavar="DIR",
+        action="append",
+        default=[],
+        help="directory evaluation query files may be read from (repeatable)",
+    )
+    parser.add_argument(
+        "--data-dir",
+        metavar="DIR",
+        default=".whoosh-ng-studio",
+        help="where Studio keeps its data, such as evaluation runs (default ./.whoosh-ng-studio)",
+    )
     parser.add_argument("--port", type=int, default=8080, help="TCP port (default 8080)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     args = parser.parse_args(argv)
     run(
-        LocalBackend.from_paths(args.paths, args.datasets), port=args.port, show=not args.no_browser
+        LocalBackend.from_paths(args.paths, args.datasets),
+        port=args.port,
+        show=not args.no_browser,
+        eval_roots=args.eval_root,
+        data_dir=args.data_dir,
     )
 
 

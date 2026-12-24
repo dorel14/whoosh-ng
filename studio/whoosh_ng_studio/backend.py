@@ -12,8 +12,8 @@ deletes anything.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -33,6 +33,8 @@ from whoosh_modern.datasets import (
     FileDatasetStore,
 )
 from whoosh_modern.enrichment import QueueStatus, SqliteEnrichmentStore
+from whoosh_modern.evaluation import EvaluationReport
+from whoosh_modern.evaluation import evaluate as evaluate_search
 from whoosh_modern.introspection import (
     DocumentPage,
     FieldInfo,
@@ -45,6 +47,7 @@ from whoosh_modern.searching.explanation import SearchExplanation
 from whoosh_modern.searching.hub import SearchHub
 from whoosh_modern.sync import SyncManager, SyncRun
 from whoosh_ng_studio.query import (
+    MAX_LIMIT,
     Capabilities,
     QueryHit,
     QueryRequest,
@@ -125,6 +128,22 @@ class StudioBackend(Protocol):
 
     def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
         """Explain why ``hit`` of ``request`` ranks where it does on index ``name``."""
+        ...
+
+    def evaluate(
+        self,
+        name: str,
+        strategies: Mapping[str, QueryRequest],
+        queries: Mapping[str, str],
+        qrels: Mapping[str, Mapping[str, float]],
+        k: int = 10,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> dict[str, EvaluationReport]:
+        """Measure each strategy on ``queries`` against ``qrels``; one report per strategy."""
+        ...
+
+    def missing_doc_ids(self, name: str, ids: Iterable[str]) -> list[str] | None:
+        """Return the ids of ``ids`` no document of index ``name`` has (``None``: cannot tell)."""
         ...
 
     def datasets(self) -> list[Dataset]:
@@ -299,6 +318,73 @@ class LocalBackend:
             QueryTooCostlyError: If the query goes beyond the Studio limits.
         """
         return explain_hit(self._target(name), request, hit)
+
+    def evaluate(
+        self,
+        name: str,
+        strategies: Mapping[str, QueryRequest],
+        queries: Mapping[str, str],
+        qrels: Mapping[str, Mapping[str, float]],
+        k: int = 10,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> dict[str, EvaluationReport]:
+        """Measure each strategy on ``queries`` against ``qrels``.
+
+        Each strategy is its request with the text replaced by the query, at
+        offset 0 and ``max(k, limit)`` hits; document ids are ``QueryHit.doc_id``.
+
+        Args:
+            name: Index name.
+            strategies: Strategy name -> request (its text is ignored).
+            queries: Query id -> query text.
+            qrels: Query id -> doc id -> grade.
+            k: Cutoff of every metric, at most :data:`MAX_LIMIT`.
+            progress: Called as ``progress(done, total)`` over all strategies.
+
+        Returns:
+            Strategy name -> report, in ``strategies`` order.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If a query goes beyond the Studio limits.
+            ValueError: If ``k`` is outside ``1..MAX_LIMIT`` or a mode is not available.
+        """
+        if not 1 <= k <= MAX_LIMIT:
+            raise ValueError(f"k must be between 1 and {MAX_LIMIT}")
+        self._target(name)
+        total = len(queries) * len(strategies)
+        reports: dict[str, EvaluationReport] = {}
+        for position, (label, request) in enumerate(strategies.items()):
+            base = position * len(queries)
+            sized = replace(request, offset=0, limit=min(max(k, request.limit), MAX_LIMIT))
+
+            def search(text: str, sized: QueryRequest = sized) -> list[str]:
+                page = self.query(name, replace(sized, text=text))
+                return [hit.doc_id for hit in page.hits]
+
+            def step(done: int, _total: int, base: int = base) -> None:
+                if progress is not None:
+                    progress(base + done, total)
+
+            reports[label] = evaluate_search(search, queries, qrels, k=k, progress=step)
+        return reports
+
+    def missing_doc_ids(self, name: str, ids: Iterable[str]) -> list[str] | None:
+        """Return the ids of ``ids`` that no document of index ``name`` has.
+
+        Looks each id up in the ``id`` field, the one hits are named after.
+
+        Returns:
+            The missing ids, or ``None`` when the index has no indexed ``id`` field.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        index = self._index(name)
+        if "id" not in index.schema.names() or not index.schema["id"].indexed:
+            return None
+        with index.searcher() as searcher:
+            return [i for i in ids if searcher.document_number(id=i) is None]
 
     def schema(self, name: str) -> list[FieldInfo]:
         """Describe the fields of index ``name``.
