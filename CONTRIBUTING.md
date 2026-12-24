@@ -38,6 +38,20 @@ pre-commit install
 - Use **conventional commits** for all messages:
   `feat(scope):`, `fix(scope):`, `refactor(scope):`, `docs(scope):`, etc.
 
+## Releases
+
+Maintainers only. Two distributions are released from this repository:
+
+- **`whoosh-ng`** (the core, `src/`): python-semantic-release computes the
+  version from the conventional commits when `dev` is merged into `master`
+  (`.github/workflows/semantic-release.yml`), writes `CHANGELOG.md` and
+  publishes to PyPI. A `BREAKING CHANGE:` footer gives a major release.
+- **`whoosh-ng-studio`** (`studio/`): released by pushing a `studio-v<version>`
+  tag (`.github/workflows/studio-release.yml`). The tag must match the version
+  in `studio/pyproject.toml`, and the `whoosh-ng` version Studio requires must
+  already be on PyPI. Publishing uses PyPI trusted publishing (GitHub
+  environment `pypi`), no token.
+
 ## Quality Gates
 
 All contributions must pass the following checks:
