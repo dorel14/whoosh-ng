@@ -47,6 +47,25 @@ sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nomb
 de clauses et imbrication bornés) et par 100 résultats par page ; une requête
 trop coûteuse affiche un message au lieu de s'exécuter.
 
+Les résultats lexicaux ont une colonne **Trouvé dans** : pour chaque champ, les
+termes de la requête trouvés dans ce champ (`title : python`). Elle vient des
+termes trouvés par le moteur ; elle fonctionne donc même quand les champs ne
+sont pas stockés. Les résultats hybrides n'ont pas encore cette colonne. Une
+note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
+alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
+le sont.
+
+Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
+ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
+moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
+valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
+et des champs différents doivent tous correspondre. Les filtres actifs
+apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
+vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
+
 Les pages sources et évaluation sont prévues. Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
@@ -57,10 +76,15 @@ datasets viennent de `whoosh_modern.introspection`.
 Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
 pour ouvrir sa fiche :
 
+- un résumé en français courant : les champs où la requête a été trouvée et la
+  part de chacun dans le score, si les termes sont rares ou courants dans leur
+  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+  lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
   document en mode hybride ;
-- l'explication du moteur (`SearchExplanation` : requête analysée, termes,
+- sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
+  (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
   reçoit l'arbre BM25 ; un résultat hybride reçoit toutes les étapes. Un
   résultat vectoriel n'a pas d'explication, seulement la similarité donnée par

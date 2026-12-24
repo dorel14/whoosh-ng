@@ -14,8 +14,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from whoosh import query as wq
 from whoosh.index import Index
-from whoosh.sorting import FieldFacet
+from whoosh.sorting import Count, FieldFacet
 from whoosh_modern.introspection import describe_schema
 from whoosh_modern.searching.explanation import SearchExplanation, explain_lexical
 from whoosh_modern.searching.parsing import QueryLimits, parse_query
@@ -29,6 +30,7 @@ __all__ = [
     "QueryResults",
     "capabilities",
     "explain_hit",
+    "facet_fields",
     "run_query",
 ]
 
@@ -38,6 +40,10 @@ QueryMode = Literal["lexical", "vector", "hybrid"]
 STUDIO_LIMITS = QueryLimits()
 #: Most hits per page.
 MAX_LIMIT = 100
+#: Most values returned per facet, most frequent first.
+FACET_VALUES = 20
+#: Field types offered as facets: their terms are whole values.
+_FACET_TYPES = frozenset({"KEYWORD", "BOOLEAN"})
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,9 @@ class QueryRequest:
         method: Hybrid fusion, ``rrf`` or ``weighted``.
         alpha: Lexical weight of ``weighted`` fusion, in ``[0, 1]``.
         rerank: Rerank hybrid hits with the application's reranker.
+        filters: ``(field, value)`` pairs that hits must have (facets):
+            values of one field are alternatives, fields are all required.
+            Lexical and hybrid search only.
     """
 
     text: str
@@ -70,6 +79,7 @@ class QueryRequest:
     method: Literal["rrf", "weighted"] = "rrf"
     alpha: float = 0.5
     rerank: bool = False
+    filters: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         """Check the ranges.
@@ -85,6 +95,8 @@ class QueryRequest:
             raise ValueError("offset must not be negative")
         if not 0.0 <= self.alpha <= 1.0:
             raise ValueError("alpha must be between 0 and 1")
+        if self.filters and self.mode == "vector":
+            raise ValueError("vector search does not take facet filters")
 
 
 @dataclass(frozen=True)
@@ -122,6 +134,7 @@ class QueryHit:
         fields: Stored fields.
         ranks: Stage name -> 0-based rank in that stage (hybrid search).
         docnum: Index document number (lexical search).
+        matched: Field -> query terms found in that field (lexical search).
     """
 
     rank: int
@@ -130,6 +143,7 @@ class QueryHit:
     fields: dict[str, Any] = field(default_factory=dict)
     ranks: dict[str, int] = field(default_factory=dict)
     docnum: int | None = None
+    matched: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -140,11 +154,15 @@ class QueryResults:
         hits: The hits of the page, best first.
         total: Matching documents, when the engine counts them (lexical only).
         parsed: The query as the engine parsed it.
+        facets: Facet field -> ``(value, count)`` over every lexical match
+            of the query (filters applied), most frequent first, at most
+            :data:`FACET_VALUES`. Empty for vector search.
     """
 
     hits: list[QueryHit]
     total: int | None
     parsed: str
+    facets: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
 
 
 def capabilities(target: Any) -> Capabilities:
@@ -174,6 +192,55 @@ def _sort(index: Index, request: QueryRequest) -> dict[str, Any]:
     return {"sortedby": FieldFacet(request.sort_field, reverse=request.sort_reverse)}
 
 
+def facet_fields(index: Index) -> list[str]:
+    """Return the fields of ``index`` offered as facets.
+
+    Indexed ``KEYWORD`` and ``BOOLEAN`` fields, whose terms are whole
+    values; unique keys are left out (one document per value).
+    """
+    return [
+        f.name
+        for f in describe_schema(index.schema)
+        if f.type in _FACET_TYPES and f.indexed and not f.unique and not f.dynamic
+    ]
+
+
+def _filter(index: Index, request: QueryRequest) -> Any:
+    if not request.filters:
+        return None
+    allowed = set(facet_fields(index))
+    by_field: dict[str, list[str]] = {}
+    for name, value in request.filters:
+        if name not in allowed:
+            raise ValueError(f"cannot filter on {name!r}: not a facet field")
+        by_field.setdefault(name, []).append(value)
+    return wq.And(
+        [wq.Or([wq.Term(name, value) for value in values]) for name, values in by_field.items()]
+    )
+
+
+def _facet_options(index: Index) -> dict[str, Any]:
+    names = facet_fields(index)
+    if not names:
+        return {}
+    return {
+        "groupedby": {name: FieldFacet(name, allow_overlap=True) for name in names},
+        "maptype": Count,
+    }
+
+
+def _facets(results: Any) -> dict[str, list[tuple[str, int]]]:
+    facets = {}
+    for name in results.facet_names():
+        counts = sorted(results.groups(name).items(), key=lambda kv: (-kv[1], str(kv[0])))
+        facets[name] = [(_text(value), count) for value, count in counts[:FACET_VALUES]]
+    return facets
+
+
+def _text(value: Any) -> str:
+    return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
+
+
 def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
     hits = []
     for rank, hit in enumerate(results):
@@ -182,7 +249,10 @@ def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
         fields = hit.fields()
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
         doc_id = str(fields.get("id", hit.docnum))
-        hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum))
+        matched: dict[str, list[str]] = {}
+        for name, term in hit.matched_terms() if results.has_matched_terms() else ():
+            matched.setdefault(name, []).append(_text(term))
+        hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum, matched=matched))
     return hits
 
 
@@ -207,6 +277,9 @@ def _hybrid_options(index: Index, request: QueryRequest, rerank: bool) -> dict[s
         options["rerank"] = request.rerank
     elif request.rerank:
         raise ValueError("reranking needs an application with a reranker")
+    restriction = _filter(index, request)
+    if restriction is not None:
+        options["filter"] = restriction
     return options
 
 
@@ -232,21 +305,20 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
 
     Raises:
         QueryTooCostlyError: If the query goes beyond :data:`STUDIO_LIMITS`.
-        ValueError: If the mode needs vectors the target does not have, or
-            the sort field is not sortable.
+        ValueError: If the mode needs vectors the target does not have, the
+            sort field is not sortable, or a filter is not on a facet field.
     """
     index = target if isinstance(target, Index) else target.index
     parsed = _parse(index, request)
     if request.mode == "lexical":
-        kwargs: dict[str, Any] = {"limit": request.offset + request.limit, **_sort(index, request)}
-        if isinstance(target, Index):
-            with index.searcher() as searcher:
-                results = searcher.search(parsed, **kwargs)
-                return QueryResults(
-                    _lexical_hits(results, request.offset), len(results), str(parsed)
-                )
-        results = target.search(parsed, **kwargs)
-        return QueryResults(_lexical_hits(results, request.offset), len(results), str(parsed))
+        return _lexical(
+            target,
+            parsed,
+            request,
+            limit=request.offset + request.limit,
+            terms=True,
+            **_sort(index, request),
+        )
     if not capabilities(target).semantic:
         raise ValueError(
             f"{request.mode} search needs a SearchApplication with a vector provider "
@@ -260,6 +332,10 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
     fused = app.hybrid_search(
         request.text, **_hybrid_options(index, request, capabilities(target).rerank)
     )
+    # Facet counts come from the lexical matches of the same query and filters.
+    # shortcut: hybrid hits get no "matched" terms (no docnum in HybridResult);
+    # add them once the engine returns docnums with hybrid hits.
+    facets = _lexical(target, parsed, request, limit=1).facets if facet_fields(index) else {}
     hits = [
         QueryHit(
             r.rank,
@@ -270,7 +346,26 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         )
         for r in fused
     ]
-    return QueryResults(hits, None, str(parsed))
+    return QueryResults(hits, None, str(parsed), facets)
+
+
+def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> QueryResults:
+    """Run one lexical search with the request's filters, counting facets."""
+    index = target if isinstance(target, Index) else target.index
+    kwargs.update(_facet_options(index))
+    restriction = _filter(index, request)
+    if restriction is not None:
+        kwargs["filter"] = restriction
+    if isinstance(target, Index):
+        with index.searcher() as searcher:
+            return _page(searcher.search(parsed, **kwargs), request, parsed)
+    return _page(target.search(parsed, **kwargs), request, parsed)
+
+
+def _page(results: Any, request: QueryRequest, parsed: Any) -> QueryResults:
+    return QueryResults(
+        _lexical_hits(results, request.offset), len(results), str(parsed), _facets(results)
+    )
 
 
 def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
@@ -299,7 +394,14 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
         parsed = _parse(index, request)
         limit = request.offset + request.limit
         with index.searcher() as searcher:
-            return explain_lexical(searcher, parsed, hit.docnum, doc_id=hit.doc_id, limit=limit)
+            return explain_lexical(
+                searcher,
+                parsed,
+                hit.docnum,
+                doc_id=hit.doc_id,
+                limit=limit,
+                filter=_filter(index, request),
+            )
     if request.mode == "vector":
         return None
     _parse(index, request)  # same limits as run_query

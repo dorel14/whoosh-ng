@@ -272,7 +272,13 @@ def query_terms(query: Any) -> dict[str, list[str]]:
 
 
 def explain_lexical(
-    searcher: Any, query: Any, docnum: int, *, doc_id: str | None = None, limit: int | None = 10
+    searcher: Any,
+    query: Any,
+    docnum: int,
+    *,
+    doc_id: str | None = None,
+    limit: int | None = 10,
+    filter: Any = None,
 ) -> SearchExplanation:
     """Explain a document of a plain (lexical) search.
 
@@ -283,6 +289,8 @@ def explain_lexical(
         doc_id: Identifier to report; defaults to ``str(docnum)``.
         limit: Number of results the search returns, used to find the
             document's rank. None ranks over all matches.
+        filter: Filter of the search (query or docnums), so the rank is the
+            one the filtered search gives.
 
     Returns:
         A :class:`SearchExplanation` with the lexical stage only.
@@ -291,7 +299,7 @@ def explain_lexical(
         ValueError: If ``docnum`` is not in the index.
     """
     tree = searcher.explain(query, docnum)
-    results = searcher.search(query, limit=limit)
+    results = searcher.search(query, limit=limit, filter=filter)
     rank: int | None = None
     for position, hit in enumerate(results):
         if hit.docnum == docnum:

@@ -190,6 +190,7 @@ With four short documents (the top hit is "the blue sky over the blue sea"), thi
 - BM25F leaves carry the formula inputs (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` gives back their score. Other weighting models report `tf` and the score.
 - Inner nodes name how they combine their children: `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, and so on. Children that do not match the document have `matched=False`.
 - A document that does not match gives a root with `matched=False` and a score of 0. An unknown `docnum` raises `ValueError`.
+- Term nodes carry `term`, the `(fieldname, text)` pair of the term, whether it matched or not; other nodes have `None`. `to_dict()` writes it as `"term"`.
 - `to_dict()` returns the tree as JSON-ready data.
 
 ## Sorting

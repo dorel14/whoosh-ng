@@ -205,6 +205,19 @@ def test_explain_lexical(tmp_path: Any) -> None:
             explain_lexical(searcher, q, 42)
 
 
+def test_explain_lexical_ranks_within_the_filter() -> None:
+    """With a filter, the rank is the one of the filtered search."""
+    schema = Schema(title=TEXT(stored=True))
+    ix = RamStorage().create_index(schema)
+    with ix.writer() as writer:
+        for title in ("blue blue blue", "blue sky"):
+            writer.add_document(title=title)
+    with ix.searcher() as searcher:
+        q = parse_query("blue", schema)
+        assert explain_lexical(searcher, q, 1).rank == 1
+        assert explain_lexical(searcher, q, 1, filter={1}).rank == 0
+
+
 class _Source:
     name = "fake"
 

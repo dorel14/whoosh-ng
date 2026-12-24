@@ -53,6 +53,8 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
+`filter` et `mask` restreignent aussi la voie vectorielle. Les résultats vectoriels hors du `filter`, ou dans le `mask`, sont retirés après la recherche vectorielle : la voie vectorielle peut donc renvoyer moins de `vector_k` résultats. La voie lexicale applique les deux dans la recherche elle-même.
+
 Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
 Le reranker lit la requête sous forme de texte. Si vous passez à `HybridSearcher.search()` un objet `Query` déjà analysé, passez aussi le texte d'origine de l'utilisateur avec `rerank_query=`. Sinon, le reranker reçoit les termes de la requête séparés par des espaces, sans les mots vides, l'ordre des mots ni les formes non racinisées.

@@ -210,7 +210,7 @@ hit = app.search("python")[0]
 print(app.explain("python", hit.docnum))
 ```
 
-For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. For hybrid search, see `HybridSearcher.explain()` below.
+For the same report without an application, `whoosh_modern.searching.explanation.explain_lexical(searcher, query, docnum)` works on any open searcher. Pass it the search's `filter=` too (a query or a set of docnums), so that `rank` is the rank the filtered search gives. For hybrid search, see `HybridSearcher.explain()` below.
 
 ### With Searcher Config
 

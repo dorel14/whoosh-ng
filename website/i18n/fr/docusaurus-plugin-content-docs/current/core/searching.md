@@ -159,6 +159,7 @@ Avec quatre documents courts (le premier hit est « the blue sky over the blue s
 - Les feuilles BM25F portent les entrées de la formule (`tf`, `field_length`, `idf`, `avg_field_length`, `B`, `K1`). `whoosh.scoring.bm25(idf, tf, field_length, avg_field_length, B, K1)` redonne leur score. Les autres modèles de pondération indiquent `tf` et le score.
 - Les nœuds internes nomment leur façon de combiner leurs enfants : `sum of (all required)` (AND), `sum of (any)` (OR), `max of` (DisjunctionMax), `boost x2.0`, etc. Les enfants qui ne correspondent pas au document ont `matched=False`.
 - Un document qui ne correspond pas donne une racine avec `matched=False` et un score de 0. Un `docnum` inconnu lève `ValueError`.
+- Les nœuds de terme portent `term`, le couple `(fieldname, text)` du terme, qu'il ait été trouvé ou non ; les autres nœuds ont `None`. `to_dict()` l'écrit sous la clé `"term"`.
 - `to_dict()` renvoie l'arbre sous forme de données prêtes pour JSON.
 
 ## Tri

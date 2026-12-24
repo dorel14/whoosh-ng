@@ -42,6 +42,22 @@ A stage that did not find the document shows an empty cell, not 0. Typed queries
 leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
 costly query shows a message instead of running.
 
+Lexical results have a **Trouvé dans** column: for each field, the query terms
+found in it (`title : python`). It comes from the engine's matched terms, so it
+works even when the fields are not stored. Hybrid hits have no such column yet.
+A note says when the index stores no field: stored fields then cannot be shown,
+but the id, the scores and the matched terms still are.
+
+The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
+and `BOOLEAN` fields, with the number of matching documents counted by the
+engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
+whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
+top 5, without a new search. A click on a value
+filters the results. Values of one field are alternatives, and different fields
+must all match. Active filters appear as removable chips above the results.
+Facets apply to lexical and hybrid search only (vector search takes none), and
+the counts follow the active filters.
+
 Sources and evaluation pages are planned. The index and dataset values come
 from `whoosh_modern.introspection`.
 
@@ -51,9 +67,13 @@ from `whoosh_modern.introspection`.
 
 Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
 
+- a plain-French summary: the fields where the query matched and each field's
+  share of the score, whether the terms are rare or common in their field, the
+  stages of a hybrid search, and the rerank move when a reranker moved the hit;
 - a table of the stages: score, rank in that stage (1-based), and `non trouvé`
   for a lexical or vector stage that did not find the document in hybrid mode;
-- the engine's explanation (`SearchExplanation`: parsed query, terms, BM25 score
+- under **Détail technique**, the BM25 score tree as an expandable tree (each
+  node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
   get every stage. Vector hits have no explanation, only the provider's
   similarity.
