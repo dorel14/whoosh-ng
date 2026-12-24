@@ -105,6 +105,7 @@ config = DataSourceConfig(
     connection=conn,
     query="SELECT * FROM articles",
     sequential_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 source = config.create()  # Returns a configured SQLSource
 ```

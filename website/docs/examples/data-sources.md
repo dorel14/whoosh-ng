@@ -674,6 +674,7 @@ config = DataSourceConfig(
     query="SELECT * FROM products",
     id_field="id",
     incremental_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 
 source = config.create()

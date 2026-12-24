@@ -38,7 +38,7 @@ Do not regress any of these. Fix the warnings you touch.
 
 ## Known traps
 
-- Plugin entry points: canonical group `whoosh_ng.plugins` (targets in `whoosh_modern/api_plugins.py`); `PluginManager` still reads the legacy `whoosh.*` groups.
+- Plugin entry points: canonical group `whoosh_ng.plugins` (targets in `whoosh_modern/api_plugins.py`); since 8.0 `PluginManager` reads only that group (legacy `whoosh.*` groups removed).
 - Look before adding code: helpers go in `whoosh/util` (`whoosh/support` holds legacy stdlib-style helpers). `whoosh/async_writer.py` (asyncio, awaitable commit) and `whoosh/writing/async_writer.py` (Whoosh 2.7 thread wrapper) are two different `AsyncWriter`s. Storage ABCs live in `plugins/storage_base.py`, implementations in `whoosh_modern/storage/` and `whoosh_modern/middleware/storage.py`.
 - Import cycles through the `__init__` of `whoosh/query` and `whoosh/qparser` are the normal package pattern and work: do not "fix" them by reordering imports.
 - Index files use `pickle` (schema in TOC, codecs). An index directory is trusted input. Never load indexes from untrusted sources in tests or examples.

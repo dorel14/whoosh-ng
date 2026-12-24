@@ -575,16 +575,15 @@ Pour une configuration programmatique :
 from whoosh_modern.data_sources.config import DataSourceConfig
 
 config = DataSourceConfig(
-    source_type="sql",
+    type="sql",
     connection="sqlite:///mydb.db",
     query="SELECT * FROM products",
     id_field="id",
     incremental_field="updated_at",
-    mapping={"db_title": "title"},
-    exclude=["description_long"],
+    options={"allow_free_query": True},  # requête SQL libre : opt-in depuis la 8.0
 )
 
-source = config.create_source()
+source = config.create()
 ```
 
 ### Sources de données disponibles

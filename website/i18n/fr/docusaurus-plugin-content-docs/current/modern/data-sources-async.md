@@ -46,6 +46,7 @@ source = DataSourceConfig(
     incremental_field="updated_at",
     id_field="id",
     sample_size=5,
+    options={"allow_free_query": True},  # requête SQL libre : opt-in depuis la 8.0
 ).create()
 ```
 
