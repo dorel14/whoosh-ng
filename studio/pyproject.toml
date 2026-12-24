@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whoosh-ng-studio"
-version = "8.0.0.dev0"
+version = "0.1.0"
 description = "Search Studio: a NiceGUI workbench to explore, query and administer whoosh-ng indexes."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -17,7 +17,7 @@ classifiers = [
   "Topic :: Text Processing :: Indexing",
 ]
 dependencies = [
-  # shortcut: whoosh-ng 8.0.0 is not released yet; raise to >=8 for the studio-v8.0.0 release.
+  # shortcut: whoosh-ng 8.0.0 is not released yet; raise to >=8 for the studio-v0.1.0 release.
   "whoosh-ng>=7.3",
   "nicegui>=4.2",
 ]

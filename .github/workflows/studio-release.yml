@@ -1,6 +1,6 @@
 ---
 # Publishes whoosh-ng-studio (folder studio/) to PyPI when a studio-v* tag is
-# pushed, for example studio-v8.0.0. The core (whoosh-ng) is released by
+# pushed, for example studio-v0.1.0. The core (whoosh-ng) is released by
 # semantic-release.yml; tag the Studio only once the whoosh-ng version it
 # requires is on PyPI.
 name: Studio Release

@@ -25,6 +25,11 @@ concurrency:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    # PyPI trusted publishing: a publisher of whoosh-ng names this workflow.
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Validate tag name
         env:
@@ -59,8 +64,6 @@ jobs:
         run: uv build
 
       - name: Publish
-        env:
-          PYPI_TOKEN: ${{ secrets.PYPI_TOKEN }}
         run: |
           set -e
           EXISTS=$(curl -s -o /dev/null -w "%{http_code}" "https://pypi.org/pypi/whoosh-ng/$VERSION/json")
@@ -68,4 +71,4 @@ jobs:
             echo "Version $VERSION already exists on PyPI: skipping upload"
             exit 0
           fi
-          uv publish --token "$PYPI_TOKEN"
+          uv publish --trusted-publishing always
