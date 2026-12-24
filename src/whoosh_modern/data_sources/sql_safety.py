@@ -45,7 +45,6 @@ __all__ = [
     "install_engine_safety",
     "normalize_dialect",
     "validate_select_only",
-    "warn_free_query",
 ]
 
 DEFAULT_PREVIEW_LIMIT = 100
@@ -335,10 +334,8 @@ class SQLSafety:
             milliseconds; ``None`` means no limit.
         busy_timeout_ms: SQLite only: how long to wait for a locked database.
         preview_limit: Row cap of ``preview()``.
-        allow_free_query: Policy for free SQL text. ``None`` (the legacy
-            default of direct Python use) allows it with a
-            ``DeprecationWarning``; ``True`` allows it explicitly; ``False``
-            refuses it (the setting for Studio and API paths).
+        allow_free_query: Policy for free SQL text. ``True`` allows it
+            explicitly; ``False`` or ``None`` (the default) refuses it.
     """
 
     read_only: bool = True
@@ -388,44 +385,24 @@ class SQLSafety:
         return cls(**kwargs)
 
 
-def warn_free_query(stacklevel: int = 3) -> None:
-    """Warn that a free SQL query will need ``allow_free_query=True``.
-
-    Args:
-        stacklevel: Frames to skip so the warning points at the caller's code.
-    """
-    warnings.warn(
-        "Passing a free SQL query will require allow_free_query=True in a "
-        "future minor version; table mode is the recommended path.",
-        DeprecationWarning,
-        stacklevel=stacklevel,
-    )
-
-
 def check_query(
     query: str,
     dialect: Any = None,
     *,
     allow_free_query: bool | None = None,
     source: str | None = None,
-    warn: bool = True,
 ) -> None:
     """Apply the free-query policy and validate the query.
 
     * ``allow_free_query=False``: refuse (the table mode is the normal path).
     * ``True``: validate; a missing sqlglot raises ``ImportError``.
-    * ``None`` (legacy direct use): warn with ``DeprecationWarning`` (unless
-      ``warn`` is false) that free queries will need ``allow_free_query=True``.
-      The query is validated and fails closed: anything unsafe, empty or that
-      cannot be parsed raises. The one leniency is a missing sqlglot, which
-      only logs, so existing installs without the ``sql`` extra keep working.
+    * ``None`` (not set): refuse, like ``False``, asking for the opt-in.
 
     Args:
         query: The SQL text.
         dialect: Dialect name or SQLAlchemy dialect.
         allow_free_query: The policy.
         source: Source name for the messages.
-        warn: Emit the deprecation warning in legacy mode.
 
     Raises:
         DataSourceSecurityError: If free queries are refused.
@@ -438,14 +415,11 @@ def check_query(
             source=source,
         )
     if allow_free_query is None:
-        if warn:
-            warn_free_query(stacklevel=3)
-        try:
-            validate_select_only(query, dialect)
-        except ImportError:
-            # The only legacy leniency: without sqlglot nothing can be checked.
-            logger.warning("%s; the query was not validated", _SQLGLOT_HINT)
-        return
+        raise DataSourceSecurityError(
+            "Free SQL queries need an explicit opt-in: pass allow_free_query=True "
+            "(or set it in the source options), or use table mode",
+            source=source,
+        )
     validate_select_only(query, dialect)
 
 

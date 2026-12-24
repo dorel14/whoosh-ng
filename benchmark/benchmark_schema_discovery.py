@@ -30,6 +30,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles LIMIT 1",
+            allow_free_query=True,
         )
         docs = list(source.iter_documents())
         columns = [(k, type(v).__name__) for k, v in docs[0].items()] if docs else []
@@ -46,6 +47,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM dictionary_entries LIMIT 1",
+            allow_free_query=True,
         )
         docs = list(source.iter_documents())
         columns = [(k, type(v).__name__) for k, v in docs[0].items()] if docs else []
@@ -62,6 +64,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles LIMIT 10",
+            allow_free_query=True,
         )
 
         def _discover():
@@ -77,6 +80,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM dictionary_entries LIMIT 10",
+            allow_free_query=True,
         )
 
         def _discover():
@@ -92,6 +96,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles",
+            allow_free_query=True,
         )
         schema = source.discover_schema()
 
@@ -106,6 +111,7 @@ class BenchmarkSchemaDiscovery:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles LIMIT 1",
+            allow_free_query=True,
         )
         docs = list(source.iter_documents())
         columns = [(k, type(v).__name__) for k, v in docs[0].items()] if docs else []

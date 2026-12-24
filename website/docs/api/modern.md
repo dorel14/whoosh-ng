@@ -66,6 +66,7 @@ source = SQLSource(
     incremental_field="updated_at",
     id_field="id",
     pool_size=5,
+    allow_free_query=True,
 )
 schema = source.discover_schema()
 docs = list(source.iter_documents())

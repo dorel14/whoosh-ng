@@ -42,7 +42,6 @@ from whoosh_modern.data_sources.sql_safety import (
     SQLSafety,
     check_query,
     install_engine_safety,
-    warn_free_query,
 )
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -147,9 +146,8 @@ class AsyncSQLAlchemySource:
             ``None``); an ``AsyncEngine`` passed in is only changed when
             ``safety`` is given. SQLite statement time limits are not
             enforced on async engines (``busy_timeout`` is).
-        allow_free_query: ``None`` (default) warns with ``DeprecationWarning``
-            that free queries will need ``True``; ``False`` refuses them;
-            ``True`` allows them.
+        allow_free_query: Must be ``True`` to allow free queries
+            (``None`` and ``False`` refuse them).
 
     Attributes:
         watermark: ``(incremental value, id value)`` of the last row
@@ -197,15 +195,7 @@ class AsyncSQLAlchemySource:
         hint = (
             engine.split(":", 1)[0] if isinstance(engine, str) else getattr(engine, "dialect", None)
         )
-        self._policy = policy
-        self._dialect_for_check = hint
-        self._safe_checked = False
-        if policy is None:
-            # Legacy use: the text is checked on first use, as in SQLSource.
-            warn_free_query(stacklevel=3)
-        else:
-            check_query(self.query, hint, allow_free_query=policy, source="sqlalchemy_async")
-            self._safe_checked = True
+        check_query(self.query, hint, allow_free_query=policy, source="sqlalchemy_async")
         self.safety = safety
         self.incremental_field = incremental_field
         self.id_field = id_field
@@ -269,35 +259,12 @@ class AsyncSQLAlchemySource:
         """
         return self._url is not None
 
-    def _ensure_safe(self) -> None:
-        """Check a legacy (policy ``None``) query once, before it first runs.
-
-        Raises:
-            UnsafeQueryError: If the query is not a safe single SELECT.
-        """
-        if self._safe_checked:
-            return
-        check_query(
-            self.query,
-            self._dialect_for_check,
-            allow_free_query=None,
-            source="sqlalchemy_async",
-            warn=False,
-        )
-        self._safe_checked = True
-
-    def _get_engine(self, *, check: bool = True) -> Any:
+    def _get_engine(self) -> Any:
         """Return the engine, creating it from the URL on first use.
-
-        Args:
-            check: Validate a legacy (policy ``None``) query first; the health
-                check passes ``False`` because it only runs ``SELECT 1``.
 
         Returns:
             The ``AsyncEngine``.
         """
-        if check:
-            self._ensure_safe()
         if self._engine is None:
             self._engine = _sqlalchemy().create_async_engine(self._url, **self._engine_options)
             install_engine_safety(self._engine, self.safety or SQLSafety())
@@ -537,7 +504,7 @@ class AsyncSQLAlchemySource:
         clause = _sql_text("SELECT 1")
 
         async def ping() -> None:
-            async with self._get_engine(check=False).connect() as conn:
+            async with self._get_engine().connect() as conn:
                 await conn.execute(clause)
 
         try:

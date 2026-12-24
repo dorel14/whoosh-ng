@@ -42,7 +42,9 @@ class TestAsyncSQLSource:
     @pytest.fixture
     def sql_source(self):
         rows = [(1, "alpha"), (2, "beta")]
-        return SQLSource(connection=FakeConnection(rows), query="SELECT * FROM items")
+        return SQLSource(
+            connection=FakeConnection(rows), query="SELECT * FROM items", allow_free_query=True
+        )
 
     async def test_aiter_documents(self, sql_source) -> None:
         docs = []

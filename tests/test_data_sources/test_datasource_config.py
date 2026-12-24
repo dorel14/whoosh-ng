@@ -34,6 +34,7 @@ class TestDataSourceConfig:
             type="sql",
             connection=conn,
             query="SELECT * FROM articles",
+            options={"allow_free_query": True},
         )
         source = config.create()
         assert isinstance(source, SQLSource)

@@ -51,7 +51,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -259,7 +259,7 @@ import sqlite3
 
 engine = sqlite3.connect("products.db")
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()
@@ -276,7 +276,7 @@ remote = S3Storage(bucket="my-index-bucket", prefix="segments")
 storage = HybridStorage(local_cache="./cache", remote=remote)
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM products", connection=engine),
+    source=SQLSource(query="SELECT * FROM products", connection=engine, allow_free_query=True),
     storage=storage,
 )
 app.build()

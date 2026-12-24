@@ -60,7 +60,7 @@ def _sql(tmp: Path) -> Any:
     conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT)")
     conn.executemany("INSERT INTO t VALUES (?, ?)", [(r["id"], r["title"]) for r in ROWS])
     conn.commit()
-    return SQLSource(conn, "SELECT * FROM t", id_field="id")
+    return SQLSource(conn, "SELECT * FROM t", id_field="id", allow_free_query=True)
 
 
 def _rest(tmp: Path) -> Any:
@@ -130,7 +130,9 @@ def _sqlalchemy(tmp: Path) -> Any:
     sa = pytest.importorskip("sqlalchemy")
     from whoosh_modern.data_sources.sqlalchemy_ds import SQLAlchemySource
 
-    return SQLAlchemySource(sa.create_engine("sqlite://"), "SELECT 1 AS id", id_field="id")
+    return SQLAlchemySource(
+        sa.create_engine("sqlite://"), "SELECT 1 AS id", id_field="id", allow_free_query=True
+    )
 
 
 def _sqlalchemy_async(tmp: Path) -> Any:
@@ -138,7 +140,9 @@ def _sqlalchemy_async(tmp: Path) -> Any:
     pytest.importorskip("aiosqlite")
     from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
 
-    return AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1 AS id", id_field="id")
+    return AsyncSQLAlchemySource(
+        "sqlite+aiosqlite://", "SELECT 1 AS id", id_field="id", allow_free_query=True
+    )
 
 
 BUILDERS = {
@@ -300,8 +304,10 @@ def test_sql_get_requires_id_field_and_hides_soft_deleted() -> None:
     conn.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, title TEXT, deleted INTEGER)")
     conn.execute("INSERT INTO t VALUES (1, 'a', 0), (2, 'b', 1)")
     with pytest.raises(DataSourceError, match="id_field"):
-        SQLSource(conn, "SELECT * FROM t").get(1)
-    source = SQLSource(conn, "SELECT * FROM t", id_field="id", deleted_column="deleted")
+        SQLSource(conn, "SELECT * FROM t", allow_free_query=True).get(1)
+    source = SQLSource(
+        conn, "SELECT * FROM t", id_field="id", deleted_column="deleted", allow_free_query=True
+    )
     assert source.get(1) == {"id": 1, "title": "a", "deleted": 0}
     assert source.get(2) is None
 
@@ -356,7 +362,9 @@ def test_sql_source_from_config_string_owns_its_connection(tmp_path: Path) -> No
     conn.execute("INSERT INTO t VALUES (1, 'a')")
     conn.commit()
     conn.close()
-    src = DataSourceConfig(type="sql", connection=str(db), query="SELECT * FROM t").create()
+    src = DataSourceConfig(
+        type="sql", connection=str(db), query="SELECT * FROM t", options={"allow_free_query": True}
+    ).create()
     assert src.owns_connection
     src.close()
     with pytest.raises(sqlite3.ProgrammingError):
@@ -440,14 +448,26 @@ def test_sql_validate_failures() -> None:
     from whoosh_modern.data_sources.sql import SQLSource
 
     src = _sql(Path("."))
-    assert names(SQLSource(src.connection, "   ").validate()) == {"query_set"}
-    assert names(SQLSource(None, "SELECT 1").validate()) == {"connection"}
-    assert names(SQLSource(src.connection, "DELETE FROM t").validate()) == {"query_select"}
-    assert names(SQLSource(src.connection, "SELECT * FROM nope").validate()) == {"query_runs"}
-    bad = SQLSource(src.connection, "SELECT * FROM t", id_field="zz", deleted_column="id")
+    empty = SQLSource(src.connection, "SELECT 1", allow_free_query=True)
+    empty.query = "   "
+    assert names(empty.validate()) == {"query_set"}
+    assert names(SQLSource(None, "SELECT 1", allow_free_query=True).validate()) == {"connection"}
+    unsafe = SQLSource(src.connection, "SELECT 1", allow_free_query=True)
+    unsafe.query = "DELETE FROM t"
+    assert names(unsafe.validate()) == {"query_select"}
+    assert names(
+        SQLSource(src.connection, "SELECT * FROM nope", allow_free_query=True).validate()
+    ) == {"query_runs"}
+    bad = SQLSource(
+        src.connection, "SELECT * FROM t", id_field="zz", deleted_column="id", allow_free_query=True
+    )
     assert names(bad.validate()) == {"id_field_present"}
     # validate() reads no row.
-    assert SQLSource(src.connection, "SELECT * FROM t", id_field="id").validate().ok
+    assert (
+        SQLSource(src.connection, "SELECT * FROM t", id_field="id", allow_free_query=True)
+        .validate()
+        .ok
+    )
 
 
 def test_rest_validate_failures() -> None:

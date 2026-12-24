@@ -113,7 +113,7 @@ def run_sync(sync_url: str, directory: Path, batch_size: int) -> int:
 
     engine = create_engine(sync_url)
     try:
-        source = SQLAlchemySource(engine, QUERY)
+        source = SQLAlchemySource(engine, QUERY, allow_free_query=True)
         total = 0
         with BatchIndexWriter(_new_index(directory), batch_size=batch_size) as writer:
             for batch in source.stream_batches(batch_size):
@@ -128,7 +128,9 @@ async def run_async(url: str, directory: Path, batch_size: int) -> int:
     from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
     from whoosh_modern.indexing.async_writer import aindex
 
-    async with AsyncSQLAlchemySource(url, QUERY, fetch_size=batch_size) as source:
+    async with AsyncSQLAlchemySource(
+        url, QUERY, fetch_size=batch_size, allow_free_query=True
+    ) as source:
         report = await aindex(source, _new_index(directory), batch_size=batch_size)
     return report.documents
 

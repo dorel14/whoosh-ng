@@ -29,6 +29,7 @@ class ReutersModern(WhooshLikeSpec):
                 query="SELECT * FROM reuters_articles",
                 incremental_field="article_date",
                 id_field="id",
+                allow_free_query=True,
             )
             self._view = SearchView(
                 name="reuters",

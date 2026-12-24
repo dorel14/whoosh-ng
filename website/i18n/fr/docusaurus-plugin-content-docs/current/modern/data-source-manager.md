@@ -309,27 +309,23 @@ source = DataSourceConfig(
         # "statement_timeout_ms": 30000,  # optionnel, ex. 30000 ; défaut : aucune limite
         "busy_timeout_ms": 5000,      # SQLite seulement
         "preview_limit": 100,
-        "allow_free_query": True,     # opt-in ; défaut None : autorisé avec un DeprecationWarning
+        "allow_free_query": True,     # requis pour une requête libre ; défaut None : refusé
     },
 ).create()
 ```
 
-### Les requêtes libres sont dépréciées
+### Les requêtes libres exigent un opt-in explicite
 
 Une `query` libre est l'entrée la plus risquée. `allow_free_query` fixe la politique :
 
-- `None` (défaut en usage Python direct) : la requête s'exécute, avec un `DeprecationWarning`
-  qui annonce que les requêtes libres exigeront `allow_free_query=True`. La requête est validée
-  à la première utilisation et échoue de façon sûre : une requête dangereuse, vide ou illisible
-  lève `UnsafeQueryError`. Seule exception : sans `sqlglot`, la requête s'exécute sans
-  validation, avec l'avertissement et un message de journal, pour que les installations sans
-  l'extra `sql` continuent de fonctionner.
+- `None` (défaut) : refusée avec `DataSourceSecurityError`, comme `False`, avec un message qui
+  demande `allow_free_query=True`.
 - `True` : autorisée et validée (exige `sqlglot`).
 - `False` : refusée avec `DataSourceSecurityError` (`code = "security_violation"`). C'est le
   réglage des chemins Studio et API, où seuls les administrateurs peuvent activer les requêtes
   libres.
 
-Après une version mineure, le défaut deviendra le refus. Le mode table ci-dessous (SQL généré
+Depuis la 8.0, le défaut est le refus. Le mode table ci-dessous (SQL généré
 à partir d'une table et de colonnes) est le chemin normal.
 
 ## Mode table SQL

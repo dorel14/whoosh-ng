@@ -29,6 +29,7 @@ class BenchmarkSQLSource:
             query="SELECT * FROM reuters_articles",
             incremental_field="article_date",
             id_field="id",
+            allow_free_query=True,
         )
 
     def teardown_method(self):
@@ -92,6 +93,7 @@ class BenchmarkSQLSource:
                 GROUP BY article_date
                 ORDER BY article_date DESC
             """,
+            allow_free_query=True,
         )
 
         def _aggregate():
@@ -107,6 +109,7 @@ class BenchmarkSQLSource:
         source = SQLSource(
             connection=conn,
             query="SELECT * FROM dictionary_entries",
+            allow_free_query=True,
         )
 
         def _iterate():
@@ -160,6 +163,7 @@ class BenchmarkSQLSource:
         source = SQLSource(
             connection=conn,
             query="SELECT * FROM dictionary_entries",
+            allow_free_query=True,
         )
         idx_dir = os.path.join(INDEX_DIR, "sql_dict_index")
         if os.path.exists(idx_dir):
@@ -199,6 +203,7 @@ class BenchmarkSQLSourceEdgeCases:
         self.source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM dictionary_entries WHERE id <= 1000",
+            allow_free_query=True,
         )
 
     def teardown_method(self):

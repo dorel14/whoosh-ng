@@ -38,12 +38,16 @@ def _setup_db():
 class TestSQLAlchemySource:
     def test_health_check(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         assert source.health_check() is True
 
     def test_discover_schema(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         schema = source.discover_schema()
         assert "id" in schema
         assert "title" in schema
@@ -51,24 +55,32 @@ class TestSQLAlchemySource:
 
     def test_iter_documents(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         docs = list(source.iter_documents())
         assert len(docs) == 2
         assert docs[0]["title"] == "Hello"
 
     def test_document_count(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         assert source.document_count() == 2
 
     def test_metadata(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         meta = source.metadata()
         assert meta["type"] == "sqlalchemy"
         assert meta["dialect"] == "sqlite"
 
     def test_name_property(self):
         engine = _setup_db()
-        source = SQLAlchemySource(engine=engine, query="SELECT * FROM articles")
+        source = SQLAlchemySource(
+            engine=engine, query="SELECT * FROM articles", allow_free_query=True
+        )
         assert source.name == "sqlalchemy:SELECT * FROM articles"

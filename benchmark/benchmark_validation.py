@@ -48,7 +48,7 @@ def _create_test_source() -> SQLSource:
     conn.close()
 
     conn2 = sqlite3.connect(path)
-    return SQLSource(connection=conn2, query="SELECT * FROM test")
+    return SQLSource(connection=conn2, query="SELECT * FROM test", allow_free_query=True)
 
 
 class BenchmarkValidationFramework:
@@ -134,7 +134,9 @@ class BenchmarkValidationFramework:
         conn.close()
 
         large_conn = sqlite3.connect(path)
-        large_source = SQLSource(connection=large_conn, query="SELECT * FROM large")
+        large_source = SQLSource(
+            connection=large_conn, query="SELECT * FROM large", allow_free_query=True
+        )
 
         def _validate():
             return self.validator.validate(large_source)
@@ -172,7 +174,9 @@ class BenchmarkValidationEdgeCases:
         conn.close()
 
         empty_conn = sqlite3.connect(path)
-        empty_source = SQLSource(connection=empty_conn, query="SELECT * FROM empty")
+        empty_source = SQLSource(
+            connection=empty_conn, query="SELECT * FROM empty", allow_free_query=True
+        )
 
         def _validate():
             return self.validator.validate(empty_source)
