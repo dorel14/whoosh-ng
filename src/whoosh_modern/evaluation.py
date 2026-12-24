@@ -39,7 +39,9 @@ relevant document are skipped, since no metric is defined for them.
 
 from __future__ import annotations
 
+import json
 import math
+import random
 import statistics
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -50,13 +52,16 @@ from typing import Any
 __all__ = [
     "METRICS",
     "EvaluationReport",
+    "PairedComparison",
     "QueryResult",
     "average_precision",
     "compare",
     "evaluate",
     "format_comparison",
     "load_qrels",
+    "load_queries",
     "ndcg_at_k",
+    "paired_comparison",
     "precision_at_k",
     "recall_at_k",
     "reciprocal_rank",
@@ -294,6 +299,33 @@ class EvaluationReport:
             ],
         }
 
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> EvaluationReport:
+        """Rebuild a report from :meth:`to_dict` output (``means``/``latency`` are derived).
+
+        Args:
+            data: A dict as returned by :meth:`to_dict`, for example read from JSON.
+
+        Returns:
+            The equivalent report.
+
+        Raises:
+            KeyError: If ``k`` or a query field is missing.
+        """
+        return cls(
+            k=int(data["k"]),
+            queries=[
+                QueryResult(
+                    str(q["query_id"]),
+                    [str(doc) for doc in q["ranked"]],
+                    {name: float(value) for name, value in q["metrics"].items()},
+                    float(q["latency_ms"]),
+                )
+                for q in data.get("queries", [])
+            ],
+            skipped=[str(q) for q in data.get("skipped", [])],
+        )
+
     def __str__(self) -> str:
         """Render the mean metrics and latency on one line each."""
         means = ", ".join(f"{name}@{self.k}={value:.3f}" for name, value in self.means.items())
@@ -318,6 +350,7 @@ def evaluate(
     judgments: Mapping[str, Judgment],
     *,
     k: int = 10,
+    progress: Callable[[int, int], None] | None = None,
 ) -> EvaluationReport:
     """Run ``search`` on every judged query and measure its relevance.
 
@@ -327,6 +360,8 @@ def evaluate(
         queries: Query id -> query text.
         judgments: Query id -> relevant ids, or id -> grade.
         k: Cutoff for every metric.
+        progress: Called as ``progress(done, total)`` after each query,
+            skipped ones included; ``total`` is ``len(queries)``.
 
     Returns:
         An :class:`EvaluationReport`. Queries without judgments or without
@@ -337,19 +372,34 @@ def evaluate(
     """
     _check_k(k)
     report = EvaluationReport(k=k)
-    for query_id, text in queries.items():
-        raw = judgments.get(query_id)
-        # Normalized once: a judgment given as an iterator is read only once.
-        judgment = _grades(raw) if raw is not None else {}
-        if not _relevant(judgment):
-            report.skipped.append(query_id)
-            continue
-        start = time.perf_counter()
-        ranked = [str(doc) for doc in search(text)]
-        latency_ms = (time.perf_counter() - start) * 1000.0
-        metrics = {name: _METRIC_FUNCS[name](ranked, judgment, k) for name in METRICS}
-        report.queries.append(QueryResult(query_id, ranked, metrics, latency_ms))
+    total = len(queries)
+    for done, (query_id, text) in enumerate(queries.items(), start=1):
+        _evaluate_one(search, query_id, text, judgments, k, report)
+        if progress is not None:
+            progress(done, total)
     return report
+
+
+def _evaluate_one(
+    search: Callable[[str], Iterable[Any]],
+    query_id: str,
+    text: str,
+    judgments: Mapping[str, Judgment],
+    k: int,
+    report: EvaluationReport,
+) -> None:
+    """Run one query and add its result (or its id in ``skipped``) to ``report``."""
+    raw = judgments.get(query_id)
+    # Normalized once: a judgment given as an iterator is read only once.
+    judgment = _grades(raw) if raw is not None else {}
+    if not _relevant(judgment):
+        report.skipped.append(query_id)
+        return
+    start = time.perf_counter()
+    ranked = [str(doc) for doc in search(text)]
+    latency_ms = (time.perf_counter() - start) * 1000.0
+    metrics = {name: _METRIC_FUNCS[name](ranked, judgment, k) for name in METRICS}
+    report.queries.append(QueryResult(query_id, ranked, metrics, latency_ms))
 
 
 def compare(
@@ -390,6 +440,40 @@ def format_comparison(reports: Mapping[str, EvaluationReport]) -> str:
         values = [*report.means.values(), report.latency["mean"], report.latency["p95"]]
         lines.append(f"{name:<{width}} " + " ".join(f"{v:>12.3f}" for v in values))
     return "\n".join(lines)
+
+
+def load_queries(path: str | Path) -> dict[str, str]:
+    """Read queries from a BEIR ``.jsonl`` file or a TSV file.
+
+    A ``.jsonl`` file has one JSON object per line with ``_id`` and ``text``;
+    any other file has ``id<TAB>text`` per line. Blank lines are skipped.
+
+    Args:
+        path: The queries file.
+
+    Returns:
+        Query id -> query text.
+
+    Raises:
+        ValueError: If a line is malformed (the message gives the line number).
+    """
+    queries: dict[str, str] = {}
+    jsonl = Path(path).suffix.lower() == ".jsonl"
+    with open(path, encoding="utf-8") as handle:
+        for number, line in enumerate(handle, start=1):
+            text = line.strip()
+            if not text:
+                continue
+            try:
+                if jsonl:
+                    row = json.loads(text)
+                    queries[str(row["_id"])] = str(row["text"])
+                else:
+                    query_id, query = line.rstrip("\r\n").split("\t", 1)
+                    queries[query_id.strip()] = query.strip()
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(f"{path}:{number}: malformed query line") from None
+    return queries
 
 
 #: Last-column names of a BEIR qrels header line (``query-id corpus-id score``).
@@ -440,3 +524,120 @@ def load_qrels(path: str | Path) -> dict[str, dict[str, float]]:
             except ValueError:
                 raise ValueError(f"{path}:{number}: grade {grade!r} is not a number") from None
     return judgments
+
+
+@dataclass(frozen=True)
+class PairedComparison:
+    """Paired comparison of two reports on one metric (``b`` against ``a``).
+
+    Attributes:
+        metric: The metric compared.
+        queries: Number of queries evaluated in both reports.
+        mean_delta: Mean of ``b - a`` over those queries.
+        ci_low: Lower bound of the bootstrap confidence interval of the mean.
+        ci_high: Upper bound of the bootstrap confidence interval of the mean.
+        p_value: Two-sided p-value of the paired randomization test.
+        wins: Queries where ``b`` is better.
+        ties: Queries with equal values.
+        losses: Queries where ``b`` is worse.
+        deltas: Query id -> ``b - a``.
+    """
+
+    metric: str
+    queries: int
+    mean_delta: float
+    ci_low: float
+    ci_high: float
+    p_value: float
+    wins: int
+    ties: int
+    losses: int
+    deltas: dict[str, float]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the comparison as plain data (for JSON)."""
+        return {
+            "metric": self.metric,
+            "queries": self.queries,
+            "mean_delta": self.mean_delta,
+            "ci_low": self.ci_low,
+            "ci_high": self.ci_high,
+            "p_value": self.p_value,
+            "wins": self.wins,
+            "ties": self.ties,
+            "losses": self.losses,
+            "deltas": dict(self.deltas),
+        }
+
+
+def paired_comparison(
+    a: EvaluationReport,
+    b: EvaluationReport,
+    metric: str = "ndcg",
+    *,
+    samples: int = 1000,
+    seed: int = 0,
+    confidence: float = 0.95,
+) -> PairedComparison:
+    """Compare two reports query by query on one metric.
+
+    The bootstrap resamples the per-query deltas to get a percentile interval
+    of the mean delta; the randomization test flips the sign of each delta at
+    random and gives ``p = (permuted means at least as extreme + 1) / (samples + 1)``.
+
+    Args:
+        a: The baseline report.
+        b: The report compared to the baseline.
+        metric: One of :data:`METRICS`.
+        samples: Number of bootstrap resamples and sign flips.
+        seed: Seed of the random generator (the result is reproducible).
+        confidence: Confidence level of the interval, in ``(0, 1)``.
+
+    Returns:
+        A :class:`PairedComparison` over the queries present in both reports.
+
+    Raises:
+        ValueError: If ``metric`` is unknown, ``a`` and ``b`` use different
+            ``k``, they share no query, ``samples`` is below 1 or
+            ``confidence`` is not in ``(0, 1)``.
+    """
+    if metric not in METRICS:
+        raise ValueError(f"unknown metric {metric!r}, expected one of {METRICS}")
+    if a.k != b.k:
+        raise ValueError(f"reports use different k: {a.k} and {b.k}")
+    if samples < 1:
+        raise ValueError(f"samples must be at least 1, got {samples}")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError(f"confidence must be in (0, 1), got {confidence}")
+    by_id = {q.query_id: q.metrics[metric] for q in a.queries}
+    deltas = {
+        q.query_id: q.metrics[metric] - by_id[q.query_id] for q in b.queries if q.query_id in by_id
+    }
+    if not deltas:
+        raise ValueError("the reports have no query in common")
+    values = list(deltas.values())
+    n = len(values)
+    observed = statistics.fmean(values)
+    rng = random.Random(seed)
+    means = sorted(statistics.fmean(rng.choices(values, k=n)) for _ in range(samples))
+    tail = (1.0 - confidence) / 2.0
+    ci_low = means[min(int(tail * samples), samples - 1)]
+    ci_high = means[min(int((1.0 - tail) * samples), samples - 1)]
+    extreme = sum(
+        1
+        for _ in range(samples)
+        if abs(statistics.fmean(v if rng.random() < 0.5 else -v for v in values))
+        >= abs(observed) - 1e-12
+    )
+    return PairedComparison(
+        metric=metric,
+        queries=n,
+        mean_delta=observed,
+        ci_low=ci_low,
+        ci_high=ci_high,
+        p_value=(extreme + 1) / (samples + 1),
+        wins=sum(1 for v in values if v > 0),
+        ties=sum(1 for v in values if v == 0),
+        losses=sum(1 for v in values if v < 0),
+        deltas=deltas,
+    )

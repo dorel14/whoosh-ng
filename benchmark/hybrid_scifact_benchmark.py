@@ -47,7 +47,6 @@ from benchmark.sparse_scifact_benchmark import (
     DEFAULT_DATASET,
     DEPTH,
     load_corpus,
-    load_queries,
 )
 from whoosh.fields import ID, TEXT, Schema
 from whoosh.index import create_in
@@ -58,6 +57,7 @@ from whoosh_modern.evaluation import (
     compare,
     format_comparison,
     load_qrels,
+    load_queries,
     ndcg_at_k,
     recall_at_k,
     reciprocal_rank,
