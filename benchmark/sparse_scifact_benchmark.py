@@ -44,6 +44,7 @@ from whoosh_modern.evaluation import (
     compare,
     format_comparison,
     load_qrels,
+    load_queries,
     ndcg_at_k,
     recall_at_k,
     reciprocal_rank,
@@ -78,20 +79,6 @@ def load_corpus(path: Path, limit: int | None = None) -> dict[str, str]:
             if limit is not None and len(docs) >= limit:
                 break
     return docs
-
-
-def load_queries(path: Path) -> dict[str, str]:
-    """Read a BEIR ``queries.jsonl`` as ``query id -> text``.
-
-    Args:
-        path: The queries file.
-
-    Returns:
-        Query id -> query text.
-    """
-    with open(path, encoding="utf-8") as handle:
-        rows = [json.loads(line) for line in handle]
-    return {str(row["_id"]): row["text"] for row in rows}
 
 
 def encode_documents(
