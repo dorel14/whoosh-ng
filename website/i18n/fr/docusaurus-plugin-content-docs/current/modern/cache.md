@@ -104,6 +104,6 @@ préfixe `embw:` et ignore `cache_size`. Sans lui, le comportement est inchangé
 
 ## Ce qui n'est pas mis en cache ici
 
-Les `Results` de recherche (`CacheMiddleware`) restent dans le processus : ils
+Les `Results` de recherche restent dans le processus : ils
 sont liés à un searcher ouvert et ne peuvent pas passer par un backend partagé
 ou distant.

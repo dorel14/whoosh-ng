@@ -34,7 +34,9 @@ def _create_test_source():
     conn.commit()
     conn.close()
     conn2 = sqlite3.connect(path)
-    source = SQLSource(connection=conn2, query="SELECT * FROM test", id_field="id")
+    source = SQLSource(
+        connection=conn2, query="SELECT * FROM test", id_field="id", allow_free_query=True
+    )
     return source, path
 
 

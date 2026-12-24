@@ -35,6 +35,7 @@ def _view(conn: sqlite3.Connection, **kwargs: Any) -> SearchView:
         query="SELECT * FROM albums ORDER BY id",
         id_field="id",
         incremental_field="updated_at",
+        allow_free_query=True,
     )
     kwargs.setdefault("fields", {"id": ID(stored=True, unique=True)})
     return SearchView("albums", source, incremental_field="updated_at", **kwargs)
@@ -231,6 +232,7 @@ def test_arefresh_async_source_applies_policy(tmp_path: Path) -> None:
         "SELECT * FROM albums ORDER BY id",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     )
     view = SearchView(
         "albums",

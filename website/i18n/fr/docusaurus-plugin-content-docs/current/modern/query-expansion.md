@@ -97,7 +97,6 @@ with apply_middleware_to_searcher(ix.searcher(), [middleware]) as searcher:
 - `kwarg="qe"` renomme l'argument.
 - Seuls les objets requête sont étendus. Les chaînes de `find()` et
   `search_with_collector()` passent sans changement.
-- Placez-le avant `CacheMiddleware`, pour que le cache utilise la requête étendue.
 
 ## Expansion dans la recherche hybride
 

@@ -4,7 +4,7 @@ Re-exports the core hook-based base class
 (:class:`whoosh.middleware.base.Middleware`) so that
 ``from whoosh_modern.middleware import Middleware`` always resolves to the core
 class, plus the resilience middleware built on top of it
-(:class:`RetryMiddleware`, :class:`LoggingMiddleware`, :class:`CacheMiddleware`,
+(:class:`RetryMiddleware`, :class:`LoggingMiddleware`,
 :class:`MiddlewarePipeline`) and the business middleware
 (:class:`StorageMiddleware`, :class:`SearchMiddleware`,
 :class:`AnalyzerMiddleware` and friends).
@@ -19,11 +19,9 @@ from whoosh.middleware.base import Middleware
 from whoosh_modern.middleware.analyzer import (
     AnalyzerMiddleware,
     StemmingMiddleware,
-    SynonymMiddleware,
 )
 from whoosh_modern.middleware.embedding import EmbeddingMiddleware
 from whoosh_modern.middleware.resilience import (
-    CacheMiddleware,
     LoggingMiddleware,
     MiddlewarePipeline,
     RetryMiddleware,
@@ -46,7 +44,6 @@ __all__ = [
     # resilience middleware
     "RetryMiddleware",
     "LoggingMiddleware",
-    "CacheMiddleware",
     "MiddlewarePipeline",
     # storage middleware
     "StorageMiddleware",
@@ -60,7 +57,6 @@ __all__ = [
     # analyzer middleware
     "AnalyzerMiddleware",
     "StemmingMiddleware",
-    "SynonymMiddleware",
     # embedding middleware
     "EmbeddingMiddleware",
 ]

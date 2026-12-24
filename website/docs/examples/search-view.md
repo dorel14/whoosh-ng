@@ -22,6 +22,7 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 view = SearchView(
@@ -73,7 +74,8 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
-    deleted_column="deleted_at",  # non-NULL means deleted
+    deleted_column="deleted_at",  # non-NULL means deleted,
+    allow_free_query=True,
 )
 view = SearchView(
     name="articles",
@@ -323,6 +325,7 @@ async def main() -> None:
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     ) as source:
         view = SearchView(
             "articles",

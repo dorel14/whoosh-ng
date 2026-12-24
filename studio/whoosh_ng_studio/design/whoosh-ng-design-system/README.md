@@ -14,7 +14,7 @@ from whoosh_modern import SearchApplication, SQLSource
 from whoosh_modern.storage import FileStorage
 
 app = SearchApplication(
-    source=SQLSource(query="SELECT * FROM docs", connection=db),
+    source=SQLSource(query="SELECT * FROM docs", connection=db, allow_free_query=True),
     storage=FileStorage("indexdir"),
 )
 app.build()

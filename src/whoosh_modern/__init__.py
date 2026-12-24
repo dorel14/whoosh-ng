@@ -95,7 +95,6 @@ if TYPE_CHECKING:
     from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
     from whoosh_modern.middleware import (
         AnalyzerMiddleware,
-        CacheMiddleware,
         FileStorageProvider,
         LoggingMiddleware,
         MiddlewarePipeline,
@@ -107,7 +106,6 @@ if TYPE_CHECKING:
         SQLiteStorageProvider,
         StemmingMiddleware,
         StorageMiddleware,
-        SynonymMiddleware,
     )
     from whoosh_modern.profiling import (
         AnalyzerCache,
@@ -212,7 +210,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "get_default_registry": "whoosh_modern.linguistics.registry",
     "WiktionaryIndexer": "whoosh_modern.linguistics.wiktionary_indexer",
     "AnalyzerMiddleware": "whoosh_modern.middleware",
-    "CacheMiddleware": "whoosh_modern.middleware",
     "FileStorageProvider": "whoosh_modern.storage",
     "LoggingMiddleware": "whoosh_modern.middleware",
     "MiddlewarePipeline": "whoosh_modern.middleware",
@@ -224,7 +221,6 @@ _LAZY_EXPORTS: dict[str, str] = {
     "SQLiteStorageProvider": "whoosh_modern.middleware",
     "StemmingMiddleware": "whoosh_modern.middleware",
     "StorageMiddleware": "whoosh_modern.middleware",
-    "SynonymMiddleware": "whoosh_modern.middleware",
     "AnalyzerCache": "whoosh_modern.profiling",
     "AnalyzerStepProfiler": "whoosh_modern.profiling",
     "AutoCacheAdvisor": "whoosh_modern.profiling",
@@ -318,7 +314,6 @@ __all__ = [
     "MiddlewarePipeline",
     "RetryMiddleware",
     "LoggingMiddleware",
-    "CacheMiddleware",
     "StorageMiddleware",
     "FileStorageProvider",
     "SQLiteStorageProvider",
@@ -328,7 +323,6 @@ __all__ = [
     "RankingMiddleware",
     "AnalyzerMiddleware",
     "StemmingMiddleware",
-    "SynonymMiddleware",
     "SynonymProvider",
     "StaticSynonymProvider",
     "YAMLSynonymProvider",

@@ -110,7 +110,6 @@ from whoosh.middleware.context import MiddlewareContext
 
 chain = MiddlewareChain([
     MetricsMiddleware(),
-    CacheMiddleware(),
 ])
 
 # Hooks before (dans l'ordre)
@@ -150,7 +149,7 @@ Localisés dans `whoosh.middleware.wrappers`. Ces wrappers enveloppent le writer
 from whoosh.middleware.wrappers import MiddlewareWriter, MiddlewareSearcher
 from whoosh.middleware.chain import MiddlewareChain
 
-chain = MiddlewareChain([MetricsMiddleware(), CacheMiddleware()])
+chain = MiddlewareChain([MetricsMiddleware()])
 
 # Envelopper un writer
 with MiddlewareWriter(ix.writer(), chain) as writer:
@@ -182,7 +181,6 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | `CompressionMiddleware` | `before_index`    | Marque les documents avec `_compressed = True` |
 | `EncryptionMiddleware`  | `before_index`    | Marque les documents avec `_encrypted = True`  |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Compte les documents indexés et les recherches |
-| `CacheMiddleware`       | `before_search`, `after_search` | Mise en cache en mémoire des résultats |
 
 ### Observabilité (`whoosh.middleware.metrics`)
 
@@ -200,7 +198,7 @@ prom = PrometheusMiddleware()
 
 #### Middleware de Résilience (sous-classes du core)
 
-`RetryMiddleware`, `LoggingMiddleware` et `CacheMiddleware` sont désormais des **sous-classes
+`RetryMiddleware` et `LoggingMiddleware` sont désormais des **sous-classes
 du core `whoosh.middleware.base.Middleware`** (la même classe de base ré-exportée sous
 `whoosh_modern.middleware.Middleware`). Ils participent au pipeline de hooks standard
 (`before_index` / `after_index` / `before_search` / `after_search` / `on_error` /
@@ -216,7 +214,6 @@ depuis `whoosh_modern.middleware`.
 |------------------------|------------------------------------------|
 | `RetryMiddleware`      | Réessaie les opérations échouées avec backoff exponentiel |
 | `LoggingMiddleware`    | Journalise le temps d'exécution et les erreurs |
-| `CacheMiddleware`      | Met en cache les résultats d'opérations (éviction LRU) |
 | `MiddlewarePipeline`   | Enchaîne plusieurs middleware via `MiddlewareChain` |
 
 ```python
@@ -267,7 +264,6 @@ rewriter = QueryRewriteMiddleware(rewriter=add_synonyms)
 | Classe                  | Description                              |
 |------------------------|------------------------------------------|
 | `StemmingMiddleware`   | Applique un stemmer aux champs de document et à la requête |
-| `SynonymMiddleware`    | Étend le texte avec des synonymes (placeholder) |
 
 ## Créer un Middleware Personnalisé
 
@@ -315,7 +311,7 @@ class RetryMiddleware(Middleware):
         raise exc
 ```
 
-> Note : les `RetryMiddleware`, `LoggingMiddleware` et `CacheMiddleware` intégrés exposent
+> Note : les `RetryMiddleware` et `LoggingMiddleware` intégrés exposent
 > aussi un helper `wrap(operation)` (préservé pour compatibilité ascendante) leur permettant
 > de décorer de simples callables, mais leur mécanisme principal reste le pipeline de hooks
 > ci-dessus.
@@ -399,4 +395,4 @@ chain = manager.get_middleware_chain()
 - [API: Middleware](../api/middleware.md) — Référence complète de l'API
 - [API: Middleware Pipeline (moderne)](../api/modern.md) — Extensions middleware modernes
 - [Middleware](./middleware.md) — concepts et utilisation
-- [Exemples du pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline avec CacheMiddleware
+- [Exemples du pipeline de middleware](../examples/middleware-pipeline.md) — parcours du pipeline

@@ -125,7 +125,7 @@ from sqlalchemy import create_engine
 
 # 1. Source de données
 engine = create_engine("sqlite:///products.db")
-source = SQLSource(query="SELECT id, name, description FROM products", connection=engine)
+source = SQLSource(query="SELECT id, name, description FROM products", connection=engine, allow_free_query=True)
 
 # 2. Stockage
 remote = S3Storage(bucket="my-index-bucket", prefix="segments")

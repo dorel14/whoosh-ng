@@ -26,7 +26,7 @@ schema = SchemaDiscovery.from_result_set(columns)
 ```python
 from whoosh_modern.data_sources.sql import SQLSource
 
-source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles LIMIT 10")
+source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles LIMIT 10", allow_free_query=True)
 docs = list(source.iter_documents())[:10]
 schema = SchemaDiscovery.from_sample(docs)
 ```

@@ -42,7 +42,7 @@ def _create_test_db():
 class TestSQLSource:
     def test_discover_schema(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         schema = source.discover_schema()
         assert "id" in schema
         assert "title" in schema
@@ -55,7 +55,7 @@ class TestSQLSource:
 
     def test_iter_documents(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         docs = list(source.iter_documents())
         assert len(docs) == 3
         assert docs[0]["id"] == 1
@@ -64,7 +64,11 @@ class TestSQLSource:
 
     def test_iter_documents_with_where(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles WHERE category = 'tech'")
+        source = SQLSource(
+            connection=conn,
+            query="SELECT * FROM articles WHERE category = 'tech'",
+            allow_free_query=True,
+        )
         docs = list(source.iter_documents())
         assert len(docs) == 2
         conn.close()
@@ -82,6 +86,7 @@ class TestSQLSource:
             FROM articles a
             JOIN categories c ON a.category = c.name
             """,
+            allow_free_query=True,
         )
         docs = list(source.iter_documents())
         assert len(docs) == 2
@@ -89,7 +94,7 @@ class TestSQLSource:
 
     def test_document_count(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         count = source.document_count()
         assert count == 3
         conn.close()
@@ -101,6 +106,7 @@ class TestSQLSource:
             query="SELECT * FROM articles",
             incremental_field="created_at",
             id_field="id",
+            allow_free_query=True,
         )
         meta = source.metadata()
         assert meta["type"] == "sql"
@@ -114,6 +120,7 @@ class TestSQLSource:
             connection=conn,
             query="SELECT * FROM articles",
             incremental_field="nonexistent_field",
+            allow_free_query=True,
         )
         with pytest.raises(DataSourceError):
             source.discover_schema()
@@ -125,6 +132,7 @@ class TestSQLSource:
             connection=conn,
             query="SELECT * FROM articles",
             incremental_field="created_at",
+            allow_free_query=True,
         )
         docs = list(source.iter_changes(datetime(2024, 1, 1)))
         assert len(docs) >= 0
@@ -132,7 +140,7 @@ class TestSQLSource:
 
     def test_iter_changes_no_incremental_field(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         docs = list(source.iter_changes(datetime(2024, 1, 1)))
         assert docs == []
         conn.close()
@@ -145,7 +153,7 @@ class TestSQLSource:
             (4, None, None, None, None, None, None),
         )
         conn.commit()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         docs = list(source.iter_documents())
         null_doc = [d for d in docs if d["id"] == 4][0]
         assert null_doc["title"] is None
@@ -153,16 +161,15 @@ class TestSQLSource:
 
     def test_name_property(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         assert source.name.startswith("sql:")
         conn.close()
 
     def test_invalid_query_raises(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="INVALID SQL STATEMENT")
-        # Legacy queries fail closed: an unparsable text is refused before the driver sees it.
+        # An unparsable text is refused before the driver sees it.
         with pytest.raises(UnsafeQueryError, match="cannot be parsed"):
-            source.discover_schema()
+            SQLSource(connection=conn, query="INVALID SQL STATEMENT", allow_free_query=True)
         conn.close()
 
     def test_group_by_query(self):
@@ -175,6 +182,7 @@ class TestSQLSource:
             FROM articles
             GROUP BY category
             """,
+            allow_free_query=True,
         )
         schema = source.discover_schema()
         assert "category" in schema
@@ -189,6 +197,7 @@ class TestSQLSource:
         source = SQLSource(
             connection=conn,
             query="SELECT id, id FROM articles",
+            allow_free_query=True,
         )
         with pytest.raises(SchemaDiscoveryError):
             source.discover_schema()
@@ -196,9 +205,8 @@ class TestSQLSource:
 
     def test_document_count_non_select_raises(self):
         conn = _create_test_db()
-        source = SQLSource(connection=conn, query="DROP TABLE articles")
         with pytest.raises(DataSourceError):
-            source.document_count()
+            SQLSource(connection=conn, query="DROP TABLE articles", allow_free_query=True)
         conn.close()
 
     def test_id_field_metadata(self):
@@ -207,6 +215,7 @@ class TestSQLSource:
             connection=conn,
             query="SELECT * FROM articles",
             id_field="id",
+            allow_free_query=True,
         )
         assert source.id_field == "id"
         conn.close()

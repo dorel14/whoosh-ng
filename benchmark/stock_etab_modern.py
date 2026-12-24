@@ -29,6 +29,7 @@ class StockEtabModern(WhooshLikeSpec):
                 query="SELECT * FROM stock_etablissements",
                 incremental_field=None,
                 id_field="siret",
+                allow_free_query=True,
             )
             self._view = SearchView(
                 name="stock_etab",

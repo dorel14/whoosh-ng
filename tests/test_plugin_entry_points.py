@@ -8,7 +8,7 @@ from importlib.metadata import entry_points
 
 import pytest
 
-from whoosh.plugins.manager import CANONICAL_GROUP, LEGACY_GROUPS, Plugin, PluginManager
+from whoosh.plugins.manager import CANONICAL_GROUP, Plugin, PluginManager
 
 EXPECTED = {
     "whoosh_autocomplete",
@@ -87,21 +87,21 @@ def test_load_real_entry_points_strict() -> None:
     assert "whoosh_autocomplete" in manager.list_plugins()
 
 
-def test_legacy_group_emits_deprecation(monkeypatch: pytest.MonkeyPatch) -> None:
-    _patch(monkeypatch, {LEGACY_GROUPS[0]: [_EP("good", _Good)]})
-    manager = PluginManager()
-    with pytest.warns(DeprecationWarning, match="whoosh.plugins"):
-        manager._load(LEGACY_GROUPS[0])
-    assert manager.list_plugins() == ["good"]
+def test_legacy_groups_are_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    legacy = ("whoosh.plugins", "whoosh.datasources", "whoosh.middlewares")
+    _patch(monkeypatch, {**{g: [_EP("old", _Good)] for g in legacy}, CANONICAL_GROUP: []})
+    monkeypatch.setattr(PluginManager, "default", None)
+    PluginManager.load_plugins()
+    assert PluginManager.default is not None
+    assert PluginManager.default.list_plugins() == []
 
 
-def test_no_warning_when_legacy_group_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_warning_on_canonical_group(monkeypatch: pytest.MonkeyPatch) -> None:
     _patch(monkeypatch, {CANONICAL_GROUP: [_EP("good", _Good)]})
     manager = PluginManager()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        for group in (CANONICAL_GROUP, *LEGACY_GROUPS):
-            manager._load(group)
+        manager._load(CANONICAL_GROUP)
     assert manager.list_plugins() == ["good"]
 
 

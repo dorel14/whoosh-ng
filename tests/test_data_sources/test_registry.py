@@ -205,6 +205,8 @@ def _config_for(cid: str, tmp_path: Path) -> DataSourceConfig:
         kw.update(connection=src._engine, query="SELECT 1 AS id")
     elif cid == "sqlalchemy_async":
         kw.update(connection="sqlite+aiosqlite://", query="SELECT 1 AS id")
+    if cid in ("sql", "sqlalchemy", "sqlalchemy_async"):
+        kw["options"] = {"allow_free_query": True}
     return DataSourceConfig(**kw)
 
 
@@ -425,7 +427,10 @@ def test_engine_builds_types_it_used_to_reject(tmp_path: Path) -> None:
     graphql = engine_for(type="graphql", url="https://example.invalid/g", query="{ a }").build()
     assert type(graphql).__name__ == "GraphQLSource"
     async_sql = engine_for(
-        type="sqlalchemy_async", connection="sqlite+aiosqlite://", query="SELECT 1 AS id"
+        type="sqlalchemy_async",
+        connection="sqlite+aiosqlite://",
+        query="SELECT 1 AS id",
+        options={"allow_free_query": True},
     ).build()
     assert type(async_sql).__name__ == "AsyncSQLAlchemySource"
     path = tmp_path / "a.parquet"

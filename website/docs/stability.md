@@ -33,7 +33,7 @@ No guarantee, even in patch releases.
 
 - Any name starting with `_`.
 - `whoosh.backends` (not wired into `whoosh.index`).
-- `whoosh.util`, `whoosh.utils`, `whoosh.support`.
+- `whoosh.util`, `whoosh.support`.
 - Codec internals (`whoosh.codec`), including the on-disk format details.
 
 ## Deprecation policy
@@ -45,6 +45,6 @@ No guarantee, even in patch releases.
 
 ### Example
 
-`SynonymMiddleware` (`whoosh_modern.middleware.analyzer`) warns on construction: "SynonymMiddleware is deprecated, use SynonymExpansionMiddleware instead". Plugin entry-point groups other than `whoosh_ng.plugins` (`whoosh.plugins`, `whoosh.datasources`, and others, see `LEGACY_GROUPS` in `whoosh.plugins.manager`) are still scanned but emit a `DeprecationWarning`.
+In 7.x, `SynonymMiddleware` warned on construction ("use SynonymExpansionMiddleware instead"). It stayed available for the 7.x series and was removed in 8.0, the next major release, as were the legacy plugin entry-point groups (`whoosh.plugins`, `whoosh.datasources`, and others), which were scanned with a `DeprecationWarning` in 7.x. See [Upgrading to 8.0](core/migration.md).
 
 See the [Migration Guide](core/migration.md) for upgrade notes.

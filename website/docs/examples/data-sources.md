@@ -52,6 +52,7 @@ conn = sqlite3.connect("mydb.db")
 source = SQLSource(
     connection=conn,
     query="SELECT * FROM products",
+    allow_free_query=True,
 )
 
 # Discover schema from result-set metadata
@@ -79,7 +80,8 @@ from whoosh_modern.data_sources.sql import SQLSource
 source = SQLSource(
     connection="sqlite:///mydb.db",  # URL or connection object
     query="SELECT * FROM products",
-    pool_size=10,          # Max connections in pool
+    pool_size=10,          # Max connections in pool,
+    allow_free_query=True,
 )
 ```
 
@@ -94,6 +96,7 @@ source = SQLSource(
         FROM products
         GROUP BY category
     """,
+    allow_free_query=True,
 )
 
 # Each aggregated row becomes a document
@@ -116,6 +119,7 @@ source = SQLSource(
         FROM products p
         JOIN categories c ON p.category_id = c.id
     """,
+    allow_free_query=True,
 )
 ```
 
@@ -129,6 +133,7 @@ source = SQLSource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 # Get documents changed since a timestamp
@@ -145,7 +150,7 @@ for doc in source.iter_changes(since=datetime(2025, 1, 1)):
   column names (they are quoted).
 - **Queries are checked.** The `query` must be a single read-only `SELECT` (validated with
   `sqlglot`, extra `sql`), connections opened from a configuration are read-only, and statement
-  timeouts can be set. A free `query` is deprecated: pass `allow_free_query=True` to accept it.
+  timeouts can be set. A free `query` is refused unless you pass `allow_free_query=True`.
   Never build it from user input. See [SQL safety](../modern/data-source-manager.md#sql-safety).
 - **Secrets are masked.** `repr()`, `name`, `metadata()` and log messages of the sources and of
   `DataSourceConfig` / `DataSourceConfigModel` replace passwords, tokens, API keys and URL
@@ -169,6 +174,7 @@ source = SQLAlchemySource(
     query="SELECT * FROM articles",
     incremental_field="updated_at",
     id_field="id",
+    allow_free_query=True,
 )
 
 schema = source.discover_schema()
@@ -203,6 +209,7 @@ async def build_index() -> None:
         incremental_field="updated_at",
         id_field="id",
         fetch_size=500,
+        allow_free_query=True,
     ) as source:
         schema = await source.adiscover_schema()
         print(await source.adocument_count(), "documents")
@@ -237,6 +244,7 @@ source = AsyncSQLAlchemySource(
     engine,
     "SELECT * FROM articles WHERE lang = :lang",
     params={"lang": "fr"},
+    allow_free_query=True,
 )
 ```
 
@@ -270,6 +278,7 @@ async def main() -> None:
     async with AsyncSQLAlchemySource(
         "sqlite+aiosqlite:///articles.db",
         "SELECT CAST(id AS TEXT) AS id, title, body FROM articles",
+        allow_free_query=True,
     ) as source:
         report = await aindex(
             source,
@@ -309,6 +318,7 @@ with SyncSourceAdapter(
         "SELECT * FROM articles",
         incremental_field="updated_at",
         id_field="id",
+        allow_free_query=True,
     )
 ) as source:
     view = SearchView("articles", source, incremental_field="updated_at")
@@ -664,6 +674,7 @@ config = DataSourceConfig(
     query="SELECT * FROM products",
     id_field="id",
     incremental_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 
 source = config.create()

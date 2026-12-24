@@ -49,6 +49,7 @@ class TestSQLSourcePooling:
             connection=conn,
             query="SELECT * FROM articles",
             pool_size=3,
+            allow_free_query=True,
         )
         assert source.pool_size == 3
 
@@ -59,14 +60,14 @@ class TestSQLSourcePooling:
         cursor.execute("INSERT INTO articles VALUES (1, 'Hello')")
         conn.commit()
 
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         assert source.health_check() is True
         conn.close()
 
     def test_health_check_closed_connection(self):
         conn = sqlite3.connect(":memory:")
         conn.close()
-        source = SQLSource(connection=conn, query="SELECT * FROM articles")
+        source = SQLSource(connection=conn, query="SELECT * FROM articles", allow_free_query=True)
         assert source.health_check() is False
 
     def test_metadata_includes_pool_size(self):
@@ -75,6 +76,7 @@ class TestSQLSourcePooling:
             connection=conn,
             query="SELECT * FROM articles",
             pool_size=10,
+            allow_free_query=True,
         )
         meta = source.metadata()
         assert meta["pool_size"] == 10

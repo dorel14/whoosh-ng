@@ -35,7 +35,11 @@ def _db(rows: list[tuple[Any, ...]] = ROWS) -> sqlite3.Connection:
 
 def _source(conn: sqlite3.Connection, **kwargs: Any) -> SQLSource:
     return SQLSource(
-        connection=conn, query="SELECT * FROM albums ORDER BY id", id_field="id", **kwargs
+        connection=conn,
+        query="SELECT * FROM albums ORDER BY id",
+        id_field="id",
+        **kwargs,
+        allow_free_query=True,
     )
 
 

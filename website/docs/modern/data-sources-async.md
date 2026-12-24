@@ -45,6 +45,7 @@ source = DataSourceConfig(
     incremental_field="updated_at",
     id_field="id",
     sample_size=5,
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 ).create()
 ```
 
@@ -61,6 +62,7 @@ source = AsyncSQLAlchemySource(
     params={"lang": "fr"},
     fetch_size=2000,
     engine_options={"pool_size": 5},
+    allow_free_query=True,
 )
 ```
 
@@ -136,7 +138,7 @@ async def sync(source, since, since_id=None):
 ```python
 from whoosh_modern.indexing import aindex
 
-async with AsyncSQLAlchemySource(url, query) as source:
+async with AsyncSQLAlchemySource(url, query, allow_free_query=True) as source:
     schema = await source.adiscover_schema()
     report = await aindex(
         source, ix, batch_size=1000, commit_every=10, queue_size=4

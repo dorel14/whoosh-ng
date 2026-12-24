@@ -7,15 +7,12 @@ from whoosh.middleware import (
     MiddlewareWriter,
 )
 from whoosh.middleware.base import (
-    CacheMiddleware,
     CompressionMiddleware,
     EncryptionMiddleware,
     MetricsMiddleware,
     Middleware,
 )
 from whoosh.middleware.exceptions import StopOperation
-
-pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
 
 
 class MockWriter:
@@ -166,21 +163,6 @@ class TestMetricsMiddleware:
         assert middleware.get_metrics()["searches_executed"] == 2
 
 
-class TestCacheMiddleware:
-    def test_caches_search_results(self):
-        middleware = CacheMiddleware()
-        ctx = MiddlewareContext("search")
-        ctx.query = "test"
-        ctx.results = [{"id": 1}]
-        middleware.after_search(ctx)
-        assert middleware.get_cached("test") == [{"id": 1}]
-
-    def test_sets_cache_explicitly(self):
-        middleware = CacheMiddleware()
-        middleware.set_cached("foo", [{"id": 2}])
-        assert middleware.get_cached("foo") == [{"id": 2}]
-
-
 class TestMiddlewareChain:
     def test_empty_chain_passes_context_through(self):
         chain = MiddlewareChain()
@@ -216,91 +198,6 @@ class TestMiddlewareChain:
         ctx = MiddlewareContext("index")
         with pytest.raises(StopOperation):
             chain.run_before("before_index", ctx)
-
-
-def _cached_ix():
-    from whoosh.fields import ID, TEXT, Schema
-    from whoosh.filedb.filestore import RamStorage
-
-    ix = RamStorage().create_index(Schema(id=ID(stored=True), body=TEXT))
-    with ix.writer() as w:
-        for i in range(3):
-            w.add_document(id=str(i), body="hello")
-    return ix
-
-
-class _CountingSearcher:
-    """Delegate to a real searcher and count search calls."""
-
-    def __init__(self, searcher):
-        self._s = searcher
-        self.calls = 0
-
-    def search(self, *args, **kwargs):
-        self.calls += 1
-        return self._s.search(*args, **kwargs)
-
-    def search_page(self, *args, **kwargs):
-        self.calls += 1
-        return self._s.search_page(*args, **kwargs)
-
-    def close(self):
-        self._s.close()
-
-
-class TestCacheThroughSearcher:
-    def test_hit_skips_the_search(self):
-        from whoosh.query import Term
-
-        cache = CacheMiddleware()
-        inner = _CountingSearcher(_cached_ix().searcher())
-        ms = MiddlewareSearcher(inner, MiddlewareChain([cache]))
-        first = ms.search(Term("body", "hello"))
-        second = ms.search(Term("body", "hello"))
-        assert inner.calls == 1
-        assert second is first
-        assert cache.stats == {"hits": 1, "misses": 1, "size": 1}
-
-    def test_key_includes_kwargs_and_page(self):
-        from whoosh.query import Term
-
-        inner = _CountingSearcher(_cached_ix().searcher())
-        ms = MiddlewareSearcher(inner, MiddlewareChain([CacheMiddleware()]))
-        q = Term("body", "hello")
-        assert ms.search(q, limit=1).scored_length() == 1
-        assert ms.search(q, limit=None).scored_length() == 3
-        assert ms.search_page(q, 1, pagelen=1).pagenum == 1
-        assert ms.search_page(q, 2, pagelen=1).pagenum == 2
-        assert inner.calls == 4
-
-    def test_entries_are_scoped_to_the_searcher(self):
-        from whoosh.query import Term
-
-        ix = _cached_ix()
-        cache = CacheMiddleware()
-        chain = MiddlewareChain([cache])
-        first = _CountingSearcher(ix.searcher())
-        ms1 = MiddlewareSearcher(first, chain)
-        ms1.search(Term("body", "hello"))
-        ms1.close()
-        assert cache.stats["size"] == 0
-        second = _CountingSearcher(ix.searcher())
-        MiddlewareSearcher(second, chain).search(Term("body", "hello"))
-        assert second.calls == 1
-
-    def test_collector_searches_are_not_cached(self):
-        cache = CacheMiddleware()
-        ctx = MiddlewareContext("search_with_collector")
-        ctx.query = "q"
-        ctx.collector = object()
-        ctx.results = [1]
-        cache.after_search(ctx)
-        assert cache.stats["size"] == 0
-
-    def test_modern_cache_is_the_core_class(self):
-        from whoosh_modern.middleware import CacheMiddleware as ModernCache
-
-        assert ModernCache is CacheMiddleware
 
 
 class _Boom(Middleware):
@@ -343,7 +240,7 @@ class TestChainErrors:
             def search(self, *args, **kwargs):
                 raise KeyError("real cause")
 
-        ms = MiddlewareSearcher(_Failing(), MiddlewareChain([CacheMiddleware(), Middleware()]))
+        ms = MiddlewareSearcher(_Failing(), MiddlewareChain([Middleware()]))
         with pytest.raises(KeyError, match="real cause"):
             ms.search("q")
 
@@ -361,86 +258,3 @@ class TestContextDataclass:
         a, b = MiddlewareContext("x"), MiddlewareContext("x")
         assert a != b
         assert len({a, b}) == 2
-
-
-class TestCacheReviewFixes:
-    def test_maxsize_must_be_positive(self):
-        with pytest.raises(ValueError, match="positive"):
-            CacheMiddleware(maxsize=0)
-
-    def test_unweakrefable_searcher_does_not_evict(self):
-        cache = CacheMiddleware(maxsize=1)
-        cache.set_cached("kept", [1])
-        ctx = MiddlewareContext("search", query="q", searcher=object())
-        ctx.results = [2]
-        cache.after_search(ctx)  # object() has no weakref: not cached
-        assert cache.get_cached("kept") == [1]
-        assert cache.stats["size"] == 1
-
-    def test_find_key_keeps_field_and_query_apart(self):
-        cache = CacheMiddleware()
-        searcher = type("S", (), {})()
-
-        def ctx(field, text):
-            c = MiddlewareContext("find", query=text, searcher=searcher)
-            c.metadata["defaultfield"] = field
-            return c
-
-        stored = ctx("a b", "c")
-        stored.results = ["first"]
-        cache.after_search(stored)
-        probe = cache.before_search(ctx("a", "b c"))
-        assert not probe.metadata.get("_cached")
-        hit = cache.before_search(ctx("a b", "c"))
-        assert hit.results == ["first"]
-
-    def test_equal_query_objects_share_a_key(self):
-        from whoosh.query import Term
-
-        cache = CacheMiddleware()
-        searcher = type("S", (), {})()
-        first = MiddlewareContext("search", query="q", searcher=searcher)
-        first.metadata["search_kwargs"] = {"filter": Term("f", "x")}
-        first.results = ["r"]
-        cache.after_search(first)
-        again = MiddlewareContext("search", query="q", searcher=searcher)
-        again.metadata["search_kwargs"] = {"filter": Term("f", "x")}
-        assert cache.before_search(again).results == ["r"]
-
-    def test_unhashable_kwargs_still_cached(self):
-        cache = CacheMiddleware()
-        wrapped = cache.wrap(lambda items: len(items))
-        assert wrapped([1, 2]) == 2
-        assert wrapped([1, 2]) == 2
-        assert cache.stats == {"hits": 1, "misses": 1, "size": 1}
-
-    def test_concurrent_use_is_safe(self):
-        import threading
-
-        cache = CacheMiddleware(maxsize=16)
-        wrapped = cache.wrap(lambda x: x * 2)
-        errors = []
-
-        def worker(offset):
-            try:
-                for i in range(2000):
-                    assert wrapped((i + offset) % 40) == ((i + offset) % 40) * 2
-            except Exception as exc:  # pragma: no cover - reported below
-                errors.append(exc)
-
-        threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
-        assert errors == []
-        stats = cache.stats
-        assert stats["size"] <= 16
-        assert stats["hits"] + stats["misses"] == 8 * 2000
-
-
-class TestCacheMiddlewareDeprecation:
-    def test_construction_warns_and_still_works(self):
-        with pytest.deprecated_call(match=r"whoosh_modern\.cache"):
-            cache = CacheMiddleware(maxsize=4)
-        assert cache.wrap(lambda x: x + 1)(1) == 2

@@ -26,7 +26,6 @@ from whoosh_modern.data_sources.sql_safety import (
     dbapi_dialect,
     install_engine_safety,
     validate_select_only,
-    warn_free_query,
 )
 from whoosh_modern.exceptions import DataSourceError, SchemaDiscoveryError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -287,11 +286,9 @@ class SQLSource:
             applied to ``connection`` (read-only mode, timeouts). Not applied
             by default to a connection passed in; connections opened from a
             configuration string always get it.
-        allow_free_query: Policy for the free ``query`` text. ``None``
-            (default) warns with ``DeprecationWarning`` that it will need
-            ``True``; ``False`` refuses it; ``True`` allows it. The query must
-            be a single read-only ``SELECT`` (checked with sqlglot, extra
-            ``sql``) except when the policy is ``None`` and sqlglot is absent.
+        allow_free_query: Policy for the free ``query`` text. Must be
+            ``True`` (``None`` and ``False`` refuse it). The query must be a
+            single read-only ``SELECT`` (checked with sqlglot, extra ``sql``).
     """
 
     def __init__(
@@ -323,15 +320,7 @@ class SQLSource:
         policy = allow_free_query
         if policy is None and safety is not None:
             policy = safety.allow_free_query
-        self._policy = policy
-        self._safe_checked = False
-        if policy is None:
-            # Legacy use: the text is checked on first use, so that validate()
-            # can still report a bad query instead of the constructor raising.
-            warn_free_query(stacklevel=3)
-        else:
-            check_query(query, dbapi_dialect(connection), allow_free_query=policy, source="sql")
-            self._safe_checked = True
+        check_query(query, dbapi_dialect(connection), allow_free_query=policy, source="sql")
         if safety is not None and not owns_connection:
             configure_connection(connection, dbapi_dialect(connection), safety)
         self.safety = safety
@@ -430,7 +419,6 @@ class SQLSource:
         """
         if not self.id_field:
             raise DataSourceError("get() requires id_field to be set", source=self.name)
-        self._ensure_safe()
         base = self.query.strip().rstrip(";")
         column = quote_identifier(self.id_field, _dbapi_dialect_name(self.connection))
         cursor = self.connection.cursor()
@@ -462,23 +450,6 @@ class SQLSource:
             except Exception:
                 logger.debug("SQLSource.close: connection already closed", exc_info=True)
 
-    def _ensure_safe(self) -> None:
-        """Check a legacy (policy ``None``) query once, before it first runs.
-
-        Raises:
-            UnsafeQueryError: If the query is not a safe single SELECT.
-        """
-        if self._safe_checked:
-            return
-        check_query(
-            self.query,
-            dbapi_dialect(self.connection),
-            allow_free_query=None,
-            source="sql",
-            warn=False,
-        )
-        self._safe_checked = True
-
     def _get_connection(self) -> Any:
         """Get a connection, using the pool if available.
 
@@ -502,7 +473,6 @@ class SQLSource:
         if self._columns is not None:
             return self._columns
 
-        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         self._columns = [desc[0] for desc in cursor.description] if cursor.description else []
@@ -565,7 +535,6 @@ class SQLSource:
             SchemaDiscoveryError: If duplicate column names are
                 detected.
         """
-        self._ensure_safe()
         schema_query = self.query.rstrip(";")
         if not schema_query.upper().endswith("LIMIT"):
             schema_query = self._append_limit_zero(schema_query)
@@ -617,7 +586,6 @@ class SQLSource:
         Yields:
             Document dictionaries, one per row in the result set.
         """
-        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         columns = self._cursor_columns(cursor)
@@ -650,7 +618,6 @@ class SQLSource:
             Lists of document dictionaries, each list containing at
             most ``batch_size`` items.
         """
-        self._ensure_safe()
         cursor = self.connection.cursor()
         cursor.execute(self.query)
         columns = self._cursor_columns(cursor)
@@ -741,7 +708,6 @@ class SQLSource:
             )
         _validate_identifier(self.incremental_field)
 
-        self._ensure_safe()
         cursor = self.connection.cursor()
         style = _paramstyle(self.connection)
         base = self.query.strip().rstrip(";")
@@ -768,7 +734,6 @@ class SQLSource:
         Returns:
             The number of rows returned by the base query.
         """
-        self._ensure_safe()
         cursor = self.connection.cursor()
         base = self.query.strip().rstrip(";")
         cursor.execute(f"SELECT COUNT(*) FROM ({base}) AS _whoosh_count")
@@ -789,7 +754,6 @@ class SQLSource:
             ValueError: If ``limit`` is lower than 1.
         """
         cap = self.safety.preview_limit if self.safety else DEFAULT_PREVIEW_LIMIT
-        self._ensure_safe()
         count = cap if limit is None else min(limit, cap)
         if count < 1:
             raise ValueError("preview limit must be >= 1")

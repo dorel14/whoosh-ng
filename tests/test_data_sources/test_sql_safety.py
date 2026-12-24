@@ -168,13 +168,11 @@ def test_missing_sqlglot_gives_clear_import_error(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(builtins, "__import__", fake_import)
     with pytest.raises(ImportError, match=r"whoosh-ng\[sql\]"):
         validate_select_only("SELECT 1")
-    # Explicit opt-in requires sqlglot; legacy mode only warns.
+    # The explicit opt-in requires sqlglot; without it the query is refused.
     with pytest.raises(ImportError):
         check_query("SELECT 1", allow_free_query=True)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
+    with pytest.raises(DataSourceSecurityError):
         check_query("SELECT 1")
-    assert any(issubclass(w.category, DeprecationWarning) for w in caught)
 
 
 def test_core_does_not_import_sqlglot_at_module_level() -> None:
@@ -192,10 +190,11 @@ def test_core_does_not_import_sqlglot_at_module_level() -> None:
 # --------------------------------------------------------------------------
 
 
-def test_legacy_free_query_warns_but_works() -> None:
+def test_free_query_requires_opt_in() -> None:
     conn = sqlite3.connect(":memory:")
-    with pytest.warns(DeprecationWarning, match="allow_free_query=True"):
-        src = SQLSource(conn, "SELECT 1 AS a")
+    with pytest.raises(DataSourceSecurityError, match="allow_free_query=True"):
+        SQLSource(conn, "SELECT 1 AS a")
+    src = SQLSource(conn, "SELECT 1 AS a", allow_free_query=True)
     assert list(src.iter_documents()) == [{"a": 1}]
 
 
@@ -217,31 +216,27 @@ def test_unsafe_query_refused_at_construction() -> None:
     conn = sqlite3.connect(":memory:")
     with pytest.raises(UnsafeQueryError):
         SQLSource(conn, "SELECT 1; DROP TABLE t", allow_free_query=True)
-    # Legacy mode (no policy) checks on first use, so validate() can still report.
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        legacy = SQLSource(conn, "DELETE FROM t")
     with pytest.raises(UnsafeQueryError):
-        list(legacy.iter_documents())
-    with pytest.raises(UnsafeQueryError):
-        legacy.document_count()
+        SQLSource(conn, "DELETE FROM t", allow_free_query=True)
 
 
-def test_unparsable_legacy_query_fails_closed() -> None:
+def test_unparsable_query_fails_closed() -> None:
     conn = sqlite3.connect(":memory:")
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        src = SQLSource(conn, "SELECT FROM WHERE")
     with pytest.raises(UnsafeQueryError):
-        list(src.iter_documents())
-    # Checked once per source: a second call fails the same way, not silently.
-    with pytest.raises(UnsafeQueryError):
-        src.document_count()
+        SQLSource(conn, "SELECT FROM WHERE", allow_free_query=True)
 
 
-def test_config_default_is_legacy_and_options_can_refuse(tmp_path: Any) -> None:
+def test_config_requires_opt_in_and_options_can_refuse(tmp_path: Any) -> None:
     db = tmp_path / "a.db"
     sqlite3.connect(db).close()
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        DataSourceConfig(type="sql", connection=str(db), query="SELECT 1 AS a").create().close()
+    with pytest.raises(DataSourceSecurityError, match="allow_free_query=True"):
+        DataSourceConfig(type="sql", connection=str(db), query="SELECT 1 AS a").create()
+    DataSourceConfig(
+        type="sql",
+        connection=str(db),
+        query="SELECT 1 AS a",
+        options={"allow_free_query": True},
+    ).create().close()
     with pytest.raises(DataSourceSecurityError):
         DataSourceConfig(
             type="sql",
@@ -253,8 +248,7 @@ def test_config_default_is_legacy_and_options_can_refuse(tmp_path: Any) -> None:
 
 def test_validate_report_flags_unsafe_query() -> None:
     conn = sqlite3.connect(":memory:")
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        src = SQLSource(conn, "SELECT 1 AS a")
+    src = SQLSource(conn, "SELECT 1 AS a", allow_free_query=True)
     src.query = "DELETE FROM t"
     report = src.validate()
     assert not report.ok
@@ -522,7 +516,7 @@ def test_sqlalchemy_source_free_query_policy() -> None:
     from whoosh_modern.data_sources.sqlalchemy_ds import SQLAlchemySource
 
     engine = sa.create_engine("sqlite://")
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
+    with pytest.raises(DataSourceSecurityError, match="allow_free_query=True"):
         SQLAlchemySource(engine, "SELECT 1")
     with pytest.raises(DataSourceSecurityError):
         SQLAlchemySource(engine, "SELECT 1", allow_free_query=False)
@@ -550,19 +544,6 @@ async def test_async_source_is_read_only_and_previews(db_file: str) -> None:
         async with src._get_engine().connect() as c:  # pyright: ignore[reportPrivateUsage]
             with pytest.raises(sa.exc.OperationalError, match="readonly"):
                 await c.execute(sa.text("DELETE FROM t"))
-
-
-@pytest.mark.asyncio
-async def test_async_legacy_query_is_checked_on_first_use() -> None:
-    pytest.importorskip("aiosqlite")
-    from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
-
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
-        src = AsyncSQLAlchemySource("sqlite+aiosqlite://", "DELETE FROM t")
-    assert await src.ahealth_check() is True
-    with pytest.raises(UnsafeQueryError):
-        [d async for d in src.aiter_documents()]
-    await src.aclose()
 
 
 @pytest.mark.asyncio
@@ -594,7 +575,7 @@ def test_async_source_free_query_policy() -> None:
         AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", allow_free_query=False)
     with pytest.raises(UnsafeQueryError):
         AsyncSQLAlchemySource("sqlite+aiosqlite://", "DROP TABLE t", allow_free_query=True)
-    with pytest.warns(DeprecationWarning, match="allow_free_query"):
+    with pytest.raises(DataSourceSecurityError, match="allow_free_query=True"):
         AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1")
 
 

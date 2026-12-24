@@ -22,7 +22,6 @@ from whoosh_modern.data_sources.sql_safety import (
     SQLSafety,
     check_query,
     install_engine_safety,
-    warn_free_query,
 )
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -69,9 +68,8 @@ class SQLAlchemySource:
             When given, connections the engine opens from now on are
             read-only and limited (a ``connect`` event is installed on the
             engine). Install it before the first use of the engine.
-        allow_free_query: ``None`` (default) warns with ``DeprecationWarning``
-            that free queries will need ``True``; ``False`` refuses them;
-            ``True`` allows them. The query must be one read-only ``SELECT``.
+        allow_free_query: Must be ``True`` to allow free queries
+            (``None`` and ``False`` refuse them). The query must be one read-only ``SELECT``.
     """
 
     def __init__(
@@ -109,14 +107,7 @@ class SQLAlchemySource:
 
             engine = create_engine(resolve_secrets(engine))
         dialect = getattr(engine, "dialect", None)
-        self._policy = policy
-        self._safe_checked = False
-        if policy is None:
-            # Legacy use: the text is checked on first execution.
-            warn_free_query(stacklevel=3)
-        else:
-            check_query(query, dialect, allow_free_query=policy, source="sqlalchemy")
-            self._safe_checked = True
+        check_query(query, dialect, allow_free_query=policy, source="sqlalchemy")
         if safety is not None and engine is not None:
             install_engine_safety(engine, safety)
         self.safety = safety
@@ -348,7 +339,6 @@ class SQLAlchemySource:
                 source="sqlalchemy",
             )
 
-        self._ensure_safe()
         with self._engine.connect() as conn:
             stmt = text(self.query)
             result = conn.execution_options(stream_results=True).execute(stmt)
@@ -395,7 +385,6 @@ class SQLAlchemySource:
                 source="sqlalchemy",
             )
 
-        self._ensure_safe()
         with self._engine.connect() as conn:
             stmt = text(self.query)
             result = conn.execution_options(stream_results=True).execute(stmt)
@@ -489,7 +478,6 @@ class SQLAlchemySource:
         column = quote_identifier(self.incremental_field, getattr(self._engine, "dialect", None))
         query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > :since"
 
-        self._ensure_safe()
         with self._engine.connect() as conn:
             stmt = text(query)
             result = conn.execute(stmt, {"since": since})
@@ -518,30 +506,12 @@ class SQLAlchemySource:
                 source="sqlalchemy",
             )
 
-        self._ensure_safe()
         count_query = f"SELECT COUNT(*) FROM ({self.query}) AS count_query"
         with self._engine.connect() as conn:
             stmt = text(count_query)
             result = conn.execute(stmt)
             row = result.fetchone()
             return row[0] if row else 0
-
-    def _ensure_safe(self) -> None:
-        """Check a legacy (policy ``None``) query once, before it first runs.
-
-        Raises:
-            UnsafeQueryError: If the query is not a safe single SELECT.
-        """
-        if self._safe_checked:
-            return
-        check_query(
-            self.query,
-            getattr(self._engine, "dialect", None),
-            allow_free_query=None,
-            source="sqlalchemy",
-            warn=False,
-        )
-        self._safe_checked = True
 
     def preview(self, limit: int | None = None) -> list[dict[str, Any]]:
         """Return the first rows of the query, never more than ``preview_limit``.
@@ -558,7 +528,6 @@ class SQLAlchemySource:
         """
         from sqlalchemy import text
 
-        self._ensure_safe()
         cap = self.safety.preview_limit if self.safety else DEFAULT_PREVIEW_LIMIT
         count = cap if limit is None else min(limit, cap)
         if count < 1:

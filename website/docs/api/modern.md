@@ -66,6 +66,7 @@ source = SQLSource(
     incremental_field="updated_at",
     id_field="id",
     pool_size=5,
+    allow_free_query=True,
 )
 schema = source.discover_schema()
 docs = list(source.iter_documents())
@@ -104,6 +105,7 @@ config = DataSourceConfig(
     connection=conn,
     query="SELECT * FROM articles",
     sequential_field="updated_at",
+    options={"allow_free_query": True},  # a free SQL query is opt-in since 8.0
 )
 source = config.create()  # Returns a configured SQLSource
 ```
@@ -189,13 +191,11 @@ from whoosh_modern.middleware import (
     MiddlewarePipeline,
     RetryMiddleware,
     LoggingMiddleware,
-    CacheMiddleware,
 )
 
 pipeline = MiddlewarePipeline(
     RetryMiddleware(attempts=3, backoff="exponential", jitter=True),
     LoggingMiddleware(level=logging.INFO),
-    CacheMiddleware(maxsize=128),
 )
 
 def my_operation():
@@ -206,12 +206,10 @@ result = pipeline.execute(my_operation)
 
 ### Middleware Types
 
-- **`Middleware`**: The core base class (`whoosh.middleware.base.Middleware`, re-exported from `whoosh_modern.middleware`). Subclass it and implement the lifecycle hooks (`before_index`, `after_index`, `before_search`, `after_search`, `on_error`, `on_commit`). `RetryMiddleware`, `LoggingMiddleware`, and `CacheMiddleware` additionally keep a `wrap(operation)` helper for decorating callables.
+- **`Middleware`**: The core base class (`whoosh.middleware.base.Middleware`, re-exported from `whoosh_modern.middleware`). Subclass it and implement the lifecycle hooks (`before_index`, `after_index`, `before_search`, `after_search`, `on_error`, `on_commit`). `RetryMiddleware` and `LoggingMiddleware` additionally keep a `wrap(operation)` helper for decorating callables.
 - **`RetryMiddleware`**: Retries failed operations with exponential or linear
   backoff, with optional jitter.
 - **`LoggingMiddleware`**: Logs execution time and errors.
-- **`CacheMiddleware`** (deprecated, use `whoosh_modern.cache`): Caches results keyed by operation name and arguments.
-  Exposes `stats` property and `clear()` method.
 
 ## SearchView
 

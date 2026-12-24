@@ -5,9 +5,18 @@ sidebar_position: 70
 
 # Guide de migration
 
-Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 7.0.
+Ce guide vous aide à migrer depuis Whoosh legacy ou Whoosh-Reloaded 3.x vers Whoosh-NG 8.0.
 
-> **Version cible** : 7.0.0. Voir [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+> **Version cible** : 8.0.0. Voir [Passer à la 8.0](#passer-à-la-80), [Passer à la 7.0](#passer-à-la-70), [Passer à la 6.0](#passer-à-la-60) et le [CHANGELOG](https://github.com/dorel14/whoosh-ng/blob/master/CHANGELOG.md).
+
+## Passer à la 8.0
+
+La 8.0 retire les API que la 7.x avait dépréciées. Chaque point ci-dessous est un changement cassant :
+
+- **Les requêtes SQL libres exigent un opt-in.** `SQLSource`, `SQLAlchemySource` et `AsyncSQLAlchemySource` lèvent `DataSourceSecurityError` pour une `query` libre, sauf si vous passez `allow_free_query=True` (ou si vous le fixez dans les `options` d'un `DataSourceConfig` ou d'un fichier YAML). La requête est maintenant validée à la construction de la source. Le mode table (`type="sql_table"`) n'a pas besoin d'opt-in. `warn_free_query` et l'argument `warn` de `check_query` disparaissent.
+- **`whoosh.utils` est supprimé.** Importez `run_sync`, `maybe_await`, `call_maybe_async`, `is_async_callable` et `run_async_from_sync` depuis `whoosh.util` (ou `whoosh.util.async_utils`).
+- **`CacheMiddleware` et `SynonymMiddleware` sont supprimés.** Utilisez les backends de cache de `whoosh_modern.cache` (`CacheBackend`, `MemoryCacheBackend`) à la place de `CacheMiddleware`, et `SynonymExpansionMiddleware` (`whoosh_modern.linguistics.synonyms`) à la place de `SynonymMiddleware`.
+- **Les anciens groupes d'entry points de plugins ne sont plus lus.** `PluginManager` ne lit que `whoosh_ng.plugins` ; déplacez vers ce groupe les plugins déclarés sous `whoosh.plugins`, `whoosh.datasources`, `whoosh.vector.providers`, `whoosh.middlewares`, `whoosh.embeddings`, `whoosh.language` ou `whoosh.apps`. `LEGACY_GROUPS` est supprimé et `STANDARD_GROUPS` vaut maintenant `("whoosh_ng.plugins",)`.
 
 ## Mise à jour depuis la 7.0.x
 

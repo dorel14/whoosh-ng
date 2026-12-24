@@ -47,7 +47,7 @@ def db_url(tmp_path: Path) -> str:
 def _source(url: str, **kw: Any) -> AsyncSQLAlchemySource:
     kw.setdefault("incremental_field", "updated_at")
     kw.setdefault("id_field", "id")
-    return AsyncSQLAlchemySource(url, "SELECT * FROM docs ORDER BY id", **kw)
+    return AsyncSQLAlchemySource(url, "SELECT * FROM docs ORDER BY id", **kw, allow_free_query=True)
 
 
 def _index(tmp_path: Path, name: str = "ix", numeric: bool = False) -> Any:

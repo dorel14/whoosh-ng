@@ -32,6 +32,7 @@ from whoosh_modern.data_sources.sql import SQLSource
 source = SQLSource(
     connection=conn,
     query="SELECT * FROM reuters_articles LIMIT 10",
+    allow_free_query=True,
 )
 
 # Get a few documents

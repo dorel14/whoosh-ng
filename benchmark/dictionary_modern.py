@@ -29,6 +29,7 @@ class DictionaryModern(WhooshLikeSpec):
                 query="SELECT * FROM dictionary_entries",
                 incremental_field=None,
                 id_field="id",
+                allow_free_query=True,
             )
             self._view = SearchView(
                 name="dictionary",

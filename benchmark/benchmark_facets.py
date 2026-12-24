@@ -32,6 +32,7 @@ class BenchmarkFacetManager:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles",
+            allow_free_query=True,
         )
         self.schema = _discover_schema_from_source(source)
         self.facet_manager = FacetManager(self.schema)
@@ -109,6 +110,7 @@ class BenchmarkFacetManager:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM reuters_articles",
+            allow_free_query=True,
         )
         schema = _discover_schema_from_source(source)
 
@@ -127,6 +129,7 @@ class BenchmarkFacetManagerEdgeCases:
         source = SQLSource(
             connection=self.conn,
             query="SELECT * FROM dictionary_entries",
+            allow_free_query=True,
         )
         self.schema = _discover_schema_from_source(source)
         self.facet_manager = FacetManager(self.schema)

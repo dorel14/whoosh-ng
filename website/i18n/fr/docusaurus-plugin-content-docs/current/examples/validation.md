@@ -24,7 +24,7 @@ from whoosh_modern.data_sources.sql import SQLSource
 import sqlite3
 
 conn = sqlite3.connect("benchmark/benchmark_data.db")
-source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles")
+source = SQLSource(connection=conn, query="SELECT * FROM reuters_articles", allow_free_query=True)
 
 validator = ValidationFramework()
 results: list[ValidationResult] = validator.validate(source)

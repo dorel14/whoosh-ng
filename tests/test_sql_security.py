@@ -93,7 +93,7 @@ def test_quote_identifier_uses_dialect() -> None:
 def test_sqlsource_constructor_fails_fast(field: str, bad: str) -> None:
     kwargs: dict[str, Any] = {"id_field": "id", field: bad}
     with pytest.raises(DataSourceError):
-        SQLSource(sqlite3.connect(":memory:"), "SELECT 1", **kwargs)
+        SQLSource(sqlite3.connect(":memory:"), "SELECT 1", **kwargs, allow_free_query=True)
 
 
 def test_sqlalchemy_source_constructor_fails_fast() -> None:
@@ -103,9 +103,11 @@ def test_sqlalchemy_source_constructor_fails_fast() -> None:
     engine = sa.create_engine("sqlite://")
     for kwargs in ({"incremental_field": "id)--"}, {"id_field": "a;b"}):
         with pytest.raises(DataSourceError):
-            SQLAlchemySource(engine, "SELECT 1", **kwargs)
+            SQLAlchemySource(engine, "SELECT 1", **kwargs, allow_free_query=True)
     with pytest.raises(DataSourceError):
-        SQLAlchemySource(engine, "SELECT 1", id_field="id", deleted_column="x y")
+        SQLAlchemySource(
+            engine, "SELECT 1", id_field="id", deleted_column="x y", allow_free_query=True
+        )
 
 
 def test_async_source_constructor_fails_fast() -> None:
@@ -113,16 +115,22 @@ def test_async_source_constructor_fails_fast() -> None:
     from whoosh_modern.data_sources.sqlalchemy_async_ds import AsyncSQLAlchemySource
 
     with pytest.raises(DataSourceError):
-        AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", incremental_field="x/**/y")
+        AsyncSQLAlchemySource(
+            "sqlite+aiosqlite://", "SELECT 1", incremental_field="x/**/y", allow_free_query=True
+        )
     with pytest.raises(DataSourceError):
-        AsyncSQLAlchemySource("sqlite+aiosqlite://", "SELECT 1", id_field="a b")
+        AsyncSQLAlchemySource(
+            "sqlite+aiosqlite://", "SELECT 1", id_field="a b", allow_free_query=True
+        )
 
 
 def test_generated_sql_is_quoted_and_works_on_sqlite() -> None:
     conn = sqlite3.connect(":memory:")
     conn.execute('CREATE TABLE t (id INTEGER, "select" INTEGER)')
     conn.executemany("INSERT INTO t VALUES (?, ?)", [(1, 10), (2, 20)])
-    source = SQLSource(conn, 'SELECT id, "select" FROM t', incremental_field="select")
+    source = SQLSource(
+        conn, 'SELECT id, "select" FROM t', incremental_field="select", allow_free_query=True
+    )
     assert [d["id"] for d in source.iter_changes(15)] == [2]
 
 
@@ -189,7 +197,7 @@ def test_rest_log_does_not_leak(caplog: pytest.LogCaptureFixture, monkeypatch: A
 
 def test_sql_source_name_metadata_repr() -> None:
     query = f"SELECT * FROM t WHERE password={PASSWORD}"
-    source = SQLSource(sqlite3.connect(":memory:"), query)
+    source = SQLSource(sqlite3.connect(":memory:"), query, allow_free_query=True)
     assert PASSWORD not in " ".join([source.name, repr(source), str(source.metadata())])
 
 
@@ -276,7 +284,10 @@ def test_data_source_config_create_opens_string(tmp_path: Path) -> None:
     db = tmp_path / "a.db"
     _make_db(db)
     source = DataSourceConfig(
-        type="sql", connection=f"sqlite:///{db.as_posix()}", query="SELECT * FROM articles"
+        type="sql",
+        connection=f"sqlite:///{db.as_posix()}",
+        query="SELECT * FROM articles",
+        options={"allow_free_query": True},
     ).create()
     assert [d["id"] for d in source.iter_documents()] == ["1", "2"]
 
@@ -293,6 +304,7 @@ def test_search_application_from_dict_config_with_sqlite(tmp_path: Path) -> None
                 "type": "sql",
                 "connection": f"sqlite:///{db.as_posix()}",
                 "query": "SELECT id, title, body FROM articles",
+                "options": {"allow_free_query": True},
                 "id_field": "id",
             },
             "storage": {"type": "file", "path": str(index_dir)},

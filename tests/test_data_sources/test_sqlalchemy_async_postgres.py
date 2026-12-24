@@ -87,7 +87,9 @@ def _source(table: str, **kwargs: Any) -> AsyncSQLAlchemySource:
     assert PG_URL is not None
     kwargs.setdefault("incremental_field", "updated")
     kwargs.setdefault("id_field", "id")
-    return AsyncSQLAlchemySource(PG_URL, f"SELECT * FROM {table} ORDER BY id", **kwargs)
+    return AsyncSQLAlchemySource(
+        PG_URL, f"SELECT * FROM {table} ORDER BY id", **kwargs, allow_free_query=True
+    )
 
 
 @pytest.mark.asyncio
@@ -163,6 +165,7 @@ class TestSchemaAndReading:
             PG_URL,
             f"SELECT * FROM {table} WHERE id >= :low AND active = :flag",
             params={"low": 10, "flag": True},
+            allow_free_query=True,
         )
         async with source:
             assert await source.adocument_count() == 8  # even ids 10..24
@@ -175,11 +178,13 @@ class TestSchemaAndReading:
 
     async def test_health_check_times_out(self) -> None:
         assert PG_URL is not None
-        async with AsyncSQLAlchemySource(PG_URL, "SELECT 1") as source:
+        async with AsyncSQLAlchemySource(PG_URL, "SELECT 1", allow_free_query=True) as source:
             ok = await source.ahealth_check(timeout=0.2)
         assert ok is True  # SELECT 1 is fast: the timeout only trips on a slow server
         async with AsyncSQLAlchemySource(
-            "postgresql+asyncpg://postgres:x@10.255.255.1:5432/none", "SELECT 1"
+            "postgresql+asyncpg://postgres:x@10.255.255.1:5432/none",
+            "SELECT 1",
+            allow_free_query=True,
         ) as unreachable:
             assert await unreachable.ahealth_check(timeout=0.3) is False
 
@@ -189,6 +194,7 @@ class TestSchemaAndReading:
             PG_URL,
             "SELECT count(*) FROM generate_series(1, 2000000000)",
             engine_options={"connect_args": {"server_settings": {"statement_timeout": "200"}}},
+            allow_free_query=True,
         )
         async with source:
             with pytest.raises(Exception, match="statement timeout|canceling"):
@@ -234,6 +240,7 @@ class TestEndToEnd:
             PG_URL or "",
             f"SELECT {columns}, meta::text AS meta FROM {table} ORDER BY id",
             fetch_size=6,
+            allow_free_query=True,
         ) as source:
             schema = await source.adiscover_schema()
             ix = create_in(str(_mkdir(tmp_path / "ix")), schema)

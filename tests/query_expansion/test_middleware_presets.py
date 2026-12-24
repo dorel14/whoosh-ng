@@ -7,7 +7,7 @@ import pytest
 from whoosh import classify
 from whoosh.fields import ID, TEXT, Schema
 from whoosh.filedb.filestore import RamStorage
-from whoosh.middleware.base import CacheMiddleware, Middleware
+from whoosh.middleware.base import Middleware
 from whoosh.middleware.integration import apply_middleware_to_searcher
 from whoosh.query import Term
 from whoosh_modern.query_expansion import (
@@ -40,9 +40,6 @@ def ix():
 
 def _expander() -> QueryExpander:
     return QueryExpander(DictionaryExpander({"car": ["automobile"]}), "body")
-
-
-pytestmark = pytest.mark.filterwarnings("ignore:CacheMiddleware is deprecated:DeprecationWarning")
 
 
 class _Recorder(Middleware):
@@ -110,15 +107,6 @@ class TestMiddleware:
             results = s.search(Term("body", "car"), expand=True)
             assert len(results) == 2
             assert results.expansion.added == []
-
-    def test_cache_keys_on_expanded_query(self, ix) -> None:
-        cache = CacheMiddleware()
-        with apply_middleware_to_searcher(
-            ix.searcher(), [QueryExpansionMiddleware(_expander()), cache]
-        ) as s:
-            assert len(s.search(Term("body", "car"))) == 2
-            assert len(s.search(Term("body", "car"), expand=True)) == 3
-            assert len(s.search(Term("body", "car"), expand=True)) == 3
 
 
 class TestPresets:
