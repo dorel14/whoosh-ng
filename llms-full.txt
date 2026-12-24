@@ -9066,6 +9066,286 @@ otherwise the number of segments will tend to increase forever!
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.0.0 (2026-12-24)
+**Tag**: `v8.0.0`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- Address review of the query page PR ([`a0d0791`](https://github.com/dorel14/whoosh-ng/commit/a0d079137ed1904d7c9fc5656913f985c2f6fcab))
+
+- **application**: Open() keeps the current index when reopening fails ([`1973045`](https://github.com/dorel14/whoosh-ng/commit/19730455d5a63307a434b3bad3dd67dc15f51a1f))
+
+- **docs**: Make the site build pass MDX compilation ([`75c82ed`](https://github.com/dorel14/whoosh-ng/commit/75c82edb51854f137e80d131d447dca060df518d))
+
+- **hybrid**: Apply filter and mask to the vector leg ([`31836f2`](https://github.com/dorel14/whoosh-ng/commit/31836f2d96118bf4d56c492791f874afd24cd9cd))
+
+- **hybrid**: Clear TypeError for unsupported filter/mask values ([`ed5e5cb`](https://github.com/dorel14/whoosh-ng/commit/ed5e5cb9bd1da630739bf3095899fca152cfdacc))
+
+- **hybrid**: Reject str and bytes as filter/mask docnum collections ([`dc6c707`](https://github.com/dorel14/whoosh-ng/commit/dc6c707ac8f11509d4ab369cadd9b305dd1359e9))
+
+- **indexing**: Import numpy lazily so indexing and enrichment load without the vector extra ([`cb8d215`](https://github.com/dorel14/whoosh-ng/commit/cb8d215335599517542fc24595a2044c4314572e))
+
+- **studio**: Expand the score tree with expand() instead of an unsupported prop ([`51d1bc7`](https://github.com/dorel14/whoosh-ng/commit/51d1bc79e0f042bedbe90c3aa0e738818c800cb0))
+
+- **studio**: Review fixes for operations and query pages ([`8e1ce5c`](https://github.com/dorel14/whoosh-ng/commit/8e1ce5cab3e109c9abe252aa4ef5ace07e734d39))
+
+- **studio**: Search every indexed text field when none is picked ([`6a4fe43`](https://github.com/dorel14/whoosh-ng/commit/6a4fe43d12ed7aac1d3d4be9d97e71220c815c64))
+
+- **studio**: Use Hit.fields(), cap hybrid offset, reject vector sort ([`b631e25`](https://github.com/dorel14/whoosh-ng/commit/b631e2573c53cdd9aa1c5e790234b7697e5d2797))
+
+- **sync**: Fail an incremental run when the source has no incremental_field ([`6f27101`](https://github.com/dorel14/whoosh-ng/commit/6f27101788ae9ab428fdc80bbd9a8f1f42436453))
+
+- **sync**: Fail incremental check when incremental_field is missing ([`d2b2dca`](https://github.com/dorel14/whoosh-ng/commit/d2b2dca91c87071cf6a48b6e9a3be3c8856107b1))
+
+- **vector**: NumpyProvider.add replaces a known id; remove accepts a generator ([`d3d77b3`](https://github.com/dorel14/whoosh-ng/commit/d3d77b313379b8debd54a2d8062a9ded5286346b))
+
+### Documentation
+
+- Add the 8.0 upgrade notes to the migration guide (EN, FR) ([`a4474c4`](https://github.com/dorel14/whoosh-ng/commit/a4474c432cd87330d760b9e924838b120b038de1))
+
+- Auto-update llms context files [skip ci] ([`9af7162`](https://github.com/dorel14/whoosh-ng/commit/9af71625fa23e222b7cdbf0a9ca018edab388795))
+
+- Auto-update llms context files [skip ci] ([`f9dc25a`](https://github.com/dorel14/whoosh-ng/commit/f9dc25aa2558136420587cd9fa81616077e083e4))
+
+- Auto-update llms context files [skip ci] ([`c17a3b1`](https://github.com/dorel14/whoosh-ng/commit/c17a3b1b23b5cb4ec66b1f7592ecd08541e48c30))
+
+- Auto-update llms context files [skip ci] ([`082ee4e`](https://github.com/dorel14/whoosh-ng/commit/082ee4e5cf396b5def768593bec803b750c2ed45))
+
+- Auto-update llms context files [skip ci] ([`a7b0336`](https://github.com/dorel14/whoosh-ng/commit/a7b03363d2729a9556f6736c2c53dfb5f9666c9b))
+
+- Auto-update llms context files [skip ci] ([`a595218`](https://github.com/dorel14/whoosh-ng/commit/a5952183782481c283dc591602c5248c1327b1d2))
+
+- Auto-update llms context files [skip ci] ([`be25475`](https://github.com/dorel14/whoosh-ng/commit/be254753ffa9a08d4bcf3ddd929862baff675ca1))
+
+- Auto-update llms context files [skip ci] ([`b0a9006`](https://github.com/dorel14/whoosh-ng/commit/b0a900669cb46358d256c89bdf49ff8817cda557))
+
+- Auto-update llms context files [skip ci] ([`fc8d98e`](https://github.com/dorel14/whoosh-ng/commit/fc8d98e85697ebd46aa5faa7dd28e82913f81e79))
+
+- Auto-update llms context files [skip ci] ([`fe267b5`](https://github.com/dorel14/whoosh-ng/commit/fe267b53a1a3e4914dc563ad3ab55535198b9c4a))
+
+- Auto-update llms context files [skip ci] ([`36b95e2`](https://github.com/dorel14/whoosh-ng/commit/36b95e2c564a2b7c8543db5fba4b9472101cd09f))
+
+- Auto-update llms context files [skip ci] ([`cecc5af`](https://github.com/dorel14/whoosh-ng/commit/cecc5af5cce708b27a5af0961a26450554786065))
+
+- Auto-update llms context files [skip ci] ([`6b49870`](https://github.com/dorel14/whoosh-ng/commit/6b498707a55f291a32cc6057fb570abd4a4954d7))
+
+- Auto-update llms context files [skip ci] ([`bda35bc`](https://github.com/dorel14/whoosh-ng/commit/bda35bc6948b6aae343f79e6f2b56a292a857ebb))
+
+- Document Studio query facets, matched fields and vector-leg filters ([`4c2391d`](https://github.com/dorel14/whoosh-ng/commit/4c2391dcfbd74ff27e5fb7736431619b6a1027c0))
+
+- Introduce Search Studio in the README ([`2cba232`](https://github.com/dorel14/whoosh-ng/commit/2cba232935646a30500b5ca02ac3cd3f184824f1))
+
+- Opt in to free SQL queries in the config samples ([`ea34de2`](https://github.com/dorel14/whoosh-ng/commit/ea34de2810820430902f8788c3dc536735f5f9ea))
+
+- Update changelog and API docs [skip ci] ([`acbc73d`](https://github.com/dorel14/whoosh-ng/commit/acbc73dce4203dce61abee2613de8a375e125eb0))
+
+- What's new in 8.0.0 in the README ([`5cdb376`](https://github.com/dorel14/whoosh-ng/commit/5cdb376c39eb5015df3ce8a497af094153d96f29))
+
+- **plugins**: Module docstring says only whoosh_ng.plugins is scanned ([`adf769e`](https://github.com/dorel14/whoosh-ng/commit/adf769eeaee58780ab6c0316eb1684ca420fdebb))
+
+- **studio**: Hit detail and strategy comparison (STD-4) ([`bc791ea`](https://github.com/dorel14/whoosh-ng/commit/bc791ea916db46a03892f0bf8ddfbb65097951f3))
+
+- **studio**: Keep table rows on one line ([`2bc5b70`](https://github.com/dorel14/whoosh-ng/commit/2bc5b7077e34018865ca0cae42f6f9a177351344))
+
+- **studio**: Operations page (STD-5) ([`4b0727d`](https://github.com/dorel14/whoosh-ng/commit/4b0727de141a909c6d0fd79c40ec557912bc0041))
+
+### Features
+
+- **application**: SearchApplication.open() for an index built earlier ([`2417938`](https://github.com/dorel14/whoosh-ng/commit/2417938eb219f430a802a7b96f48bc7c7c9b6a77))
+
+- **data-sources**: Require allow_free_query=True for free SQL queries ([`d0c03b8`](https://github.com/dorel14/whoosh-ng/commit/d0c03b87efdef65962c41a324b9e90074577acb5))
+
+- **hybrid**: Per-stage channel scores in HybridResult (STD-4) ([`dd0f99b`](https://github.com/dorel14/whoosh-ng/commit/dd0f99b6549698289d20381cc93a05c0fff89844))
+
+- **introspection**: Describe schema, index statistics and paged browsing ([`66c91ca`](https://github.com/dorel14/whoosh-ng/commit/66c91cae110e615938d960a6e8a4645f4a422da0))
+
+- **search**: Query limits, vector-only search, hybrid paging, HTTP sort (STD-3) ([`e57ba7c`](https://github.com/dorel14/whoosh-ng/commit/e57ba7cabde993bfe835a964cd89bf76379595a4))
+
+- **studio**: Compute frequent terms on demand on the index page ([`eaf5c9e`](https://github.com/dorel14/whoosh-ng/commit/eaf5c9ea60f7ca4e36c2218c4574b1fa3298b3bb))
+
+- **studio**: Datasets section and header navigation (STD-2) ([`4611e15`](https://github.com/dorel14/whoosh-ng/commit/4611e15eca2dab5eeb11fde6f46594d75542f7aa))
+
+- **studio**: Disjunctive facet counts ([`53dc063`](https://github.com/dorel14/whoosh-ng/commit/53dc0638e8446cd43c4d85b6ddc38f1324d45a3e))
+
+- **studio**: Hit detail, explanation and strategy comparison (STD-4) ([`b438a04`](https://github.com/dorel14/whoosh-ng/commit/b438a04331bff4ae0f53ad292d6e67702cbd759b))
+
+- **studio**: Index explorer with schema, statistics and documents tabs (STD-2) ([`73d370d`](https://github.com/dorel14/whoosh-ng/commit/73d370d804e4fbd9cf6ac28f2daff4a1b76b6184))
+
+- **studio**: Matched fields, facet filters and plain-French explanations on the query page ([`d393c02`](https://github.com/dorel14/whoosh-ng/commit/d393c02c9576b8cc2bd944bf5b1f0a4ebf4e4b84))
+
+- **studio**: Operations page for sync, enrichment queues and backups (STD-5) ([`e3cbbd0`](https://github.com/dorel14/whoosh-ng/commit/e3cbbd0d183dec9beb429f9d5d78e1b074d24634))
+
+- **studio**: Query Studio page, lexical, vector and hybrid (STD-3) ([`22a62fd`](https://github.com/dorel14/whoosh-ng/commit/22a62fd97b93638f2d9c45ff328543e4055550af))
+
+- **studio**: Scrolling facet lists and an expandable score tree ([`44b7408`](https://github.com/dorel14/whoosh-ng/commit/44b74088b147cbf65d6567bbec110e1224cf027a))
+
+- **studio**: Search Studio foundation package (STD-1) ([`7e234c1`](https://github.com/dorel14/whoosh-ng/commit/7e234c1bd991f2ed49d5d5ab98b54fe1b10c5dde))
+
+- **studio**: Show matched terms for hybrid hits ([`4f2c3ec`](https://github.com/dorel14/whoosh-ng/commit/4f2c3ec335d0ca1a2561e71ec3434b654880685a))
+
+### Performance Improvements
+
+- **sorting**: Cache overlapping facet value lists per segment ([`8e014ba`](https://github.com/dorel14/whoosh-ng/commit/8e014baaada5c880bb48a153e0de0e01eccee655))
+
+### Refactoring
+
+- Remove CacheMiddleware and SynonymMiddleware ([`c7a9a4b`](https://github.com/dorel14/whoosh-ng/commit/c7a9a4b154d78855ae96c4ab462d9f4e2d1f4de9))
+
+- Remove the deprecated whoosh.utils shim package ([`8588542`](https://github.com/dorel14/whoosh-ng/commit/85885428bf362d67f407f49f247f88a1c3bc25d3))
+
+- Scan only the whoosh_ng.plugins entry-point group ([`e7914f3`](https://github.com/dorel14/whoosh-ng/commit/e7914f3230caff59a13fee1834b338cfb8cdde1f))
+
+### Breaking Changes
+
+- The legacy plugin entry-point groups (whoosh.plugins, whoosh.datasources, whoosh.vector.providers, whoosh.middlewares, whoosh.embeddings, whoosh.language, whoosh.apps) are no longer scanned and LEGACY_GROUPS was removed; declare plugins under the whoosh_ng.plugins group instead.
+
+- **data-sources**: A free SQL query without allow_free_query=True now raises DataSourceSecurityError; pass allow_free_query=True (or set it in the source options) or use table mode.
+
+---
+
+**Detailed Changes**: [v7.3.0...v8.0.0](https://github.com/dorel14/whoosh-ng/compare/v7.3.0...v8.0.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- v8.0.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- hit detail and strategy comparison (STD-4)
+- keep table rows on one line
+- operations page (STD-5)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- document Studio query facets, matched fields and vector-leg filters
+- auto-update llms context files [skip ci]
+- introduce Search Studio in the README
+- auto-update llms context files [skip ci]
+- add the 8.0 upgrade notes to the migration guide (EN, FR)
+- opt in to free SQL queries in the config samples
+- what's new in 8.0.0 in the README
+- module docstring says only whoosh_ng.plugins is scanned
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- make the site build pass MDX compilation
+- NumpyProvider.add replaces a known id; remove accepts a generator
+- open() keeps the current index when reopening fails
+- search every indexed text field when none is picked
+- fail an incremental run when the source has no incremental_field
+- import numpy lazily so indexing and enrichment load without the vector extra
+- use Hit.fields(), cap hybrid offset, reject vector sort
+- fail incremental check when incremental_field is missing
+- review fixes for operations and query pages
+- apply filter and mask to the vector leg
+- address review of the query page PR
+- clear TypeError for unsupported filter/mask values
+- expand the score tree with expand() instead of an unsupported prop
+- reject str and bytes as filter/mask docnum collections
+
+### Features
+
+- Search Studio foundation package (STD-1)
+- describe schema, index statistics and paged browsing
+- index explorer with schema, statistics and documents tabs (STD-2)
+- SearchApplication.open() for an index built earlier
+- datasets section and header navigation (STD-2)
+- query limits, vector-only search, hybrid paging, HTTP sort (STD-3)
+- Query Studio page, lexical, vector and hybrid (STD-3)
+- per-stage channel scores in HybridResult (STD-4)
+- hit detail, explanation and strategy comparison (STD-4)
+- operations page for sync, enrichment queues and backups (STD-5)
+- matched fields, facet filters and plain-French explanations on the query page
+- scrolling facet lists and an expandable score tree
+- disjunctive facet counts
+- show matched terms for hybrid hits
+- compute frequent terms on demand on the index page
+
+### Other
+
+- Merge pull request #631 from dorel14/fix/docs-mdx-build
+- Merge remote-tracking branch 'origin/feat/std2-introspection' into feat/std2-studio-pages
+- Merge remote-tracking branch 'origin/feat/app-open' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/feat/std3-query-api' into feat/std3-query-page
+- Merge pull request #635 from dorel14/feat/app-open
+- Merge branch 'feat/std4-channel-scores' into feat/std4-results-explorer
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge 1c6b6c7c311c05725634d669a78260be28e14ea3 into 6b498707a55f291a32cc6057fb570abd4a4954d7
+- Merge remote-tracking branch 'origin/dev' into feat/std5-operations
+- Merge pull request #632 from dorel14/feat/std1-studio-foundation
+- Merge remote-tracking branch 'origin/dev' into feat/std2-introspection
+- Merge pull request #633 from dorel14/feat/std2-introspection
+- Merge remote-tracking branch 'origin/dev' into feat/std2-studio-pages
+- Merge pull request #634 from dorel14/feat/std2-studio-pages
+- Merge pull request #636 from dorel14/feat/std2-datasets-page
+- Merge pull request #637 from dorel14/feat/std3-query-api
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/feat/std3-query-page' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge pull request #638 from dorel14/feat/std3-query-page
+- Merge remote-tracking branch 'origin/dev' into feat/std4-channel-scores
+- Merge pull request #639 from dorel14/feat/std4-channel-scores
+- Merge pull request #640 from dorel14/feat/std4-results-explorer
+- Merge pull request #642 from dorel14/feat/std5-operations
+- Merge pull request #641 from dorel14/fix/sync-incremental-field
+- Merge remote-tracking branch 'origin/dev' into feat/studio-query-results
+- Merge pull request #646 from dorel14/feat/studio-query-results
+- Merge pull request #647 from dorel14/perf/facet-segment-cache
+- Merge pull request #648 from dorel14/feat/studio-disjunctive-facets
+- Merge origin/dev
+- Merge remote-tracking branch 'origin/feat/studio-hybrid-matched' into feat/studio-top-terms-on-demand
+- Merge pull request #649 from dorel14/feat/studio-hybrid-matched
+- Merge pull request #650 from dorel14/feat/studio-top-terms-on-demand
+- Merge origin/dev
+- feat(data-sources)!: require allow_free_query=True for free SQL queries
+- refactor!: remove the deprecated whoosh.utils shim package
+- refactor!: remove CacheMiddleware and SynonymMiddleware
+- refactor!: scan only the whoosh_ng.plugins entry-point group
+- Merge origin/dev
+- Merge pull request #651 from dorel14/ci/studio-release
+- Merge pull request #652 from dorel14/chore/remove-8-0-deprecations
+- Merge pull request #653 from dorel14/dev
+
+### Tests
+
+- hit detail, explanation and comparison page (STD-4)
+- operations page and backend (STD-5)
+- build the sync backend from the saved dataset store
+- cover facets, filters, matched terms and summaries of the query page
+
+### Code Refactoring
+
+- check Iterable instead of catching TypeError in _docnums
+
+### Performance Improvements
+
+- cache overlapping facet value lists per segment
+
+### CI/CD
+
+- publish whoosh-ng-studio to PyPI on studio-v* tags
+- publish with PyPI trusted publishing; Studio starts at 0.1.0
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.0)
+
 ## v7.3.0 (2026-12-23)
 **Tag**: `v7.3.0`
 
@@ -12343,46 +12623,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.1...v1.2.2](https://github.com/dorel14/whoosh-ng/compare/v1.2.1...v1.2.2)
 
-### Commits
-
-### Code Refactoring
-
-- supprimer la navigation statique codée en dur
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Bug Fixes
-
-- align _config.yml with taskiq-flow pattern
-
-### Chores
-
-- v1.2.2
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.2)
-
-## v1.2.1 (2026-07-26)
-**Tag**: `v1.2.1`
-
-_This release is published under the BSD-2-Clause License._
-
-### Bug Fixes
-
-- **docs**: Restore front matter and add explicit nav config ([`74dc151`](https://github.com/dorel14/whoosh-ng/commit/74dc151104a7a89ffd1459a60e0e28488bf110ff))
-
-### Documentation
-
-- Fix Jekyll links with relative_url and clean deploy workflow ([`2f9afc2`](https://github.com/dorel14/whoosh-ng/commit/2f9afc20f5e41022117a636b0d223f92c660df3d))
-
----
-
-**Detailed Changes**: [v1.2.0...v1.2.1](https://github.com/dorel14/whoosh-ng/compare/v1.2.0...v1.2.1)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.1)
 
 
 ## DOCUMENT: Core Concepts
@@ -36790,6 +37032,286 @@ otherwise the number of segments will tend to increase forever!
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
 
+## v8.0.0 (2026-12-24)
+**Tag**: `v8.0.0`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- Address review of the query page PR ([`a0d0791`](https://github.com/dorel14/whoosh-ng/commit/a0d079137ed1904d7c9fc5656913f985c2f6fcab))
+
+- **application**: Open() keeps the current index when reopening fails ([`1973045`](https://github.com/dorel14/whoosh-ng/commit/19730455d5a63307a434b3bad3dd67dc15f51a1f))
+
+- **docs**: Make the site build pass MDX compilation ([`75c82ed`](https://github.com/dorel14/whoosh-ng/commit/75c82edb51854f137e80d131d447dca060df518d))
+
+- **hybrid**: Apply filter and mask to the vector leg ([`31836f2`](https://github.com/dorel14/whoosh-ng/commit/31836f2d96118bf4d56c492791f874afd24cd9cd))
+
+- **hybrid**: Clear TypeError for unsupported filter/mask values ([`ed5e5cb`](https://github.com/dorel14/whoosh-ng/commit/ed5e5cb9bd1da630739bf3095899fca152cfdacc))
+
+- **hybrid**: Reject str and bytes as filter/mask docnum collections ([`dc6c707`](https://github.com/dorel14/whoosh-ng/commit/dc6c707ac8f11509d4ab369cadd9b305dd1359e9))
+
+- **indexing**: Import numpy lazily so indexing and enrichment load without the vector extra ([`cb8d215`](https://github.com/dorel14/whoosh-ng/commit/cb8d215335599517542fc24595a2044c4314572e))
+
+- **studio**: Expand the score tree with expand() instead of an unsupported prop ([`51d1bc7`](https://github.com/dorel14/whoosh-ng/commit/51d1bc79e0f042bedbe90c3aa0e738818c800cb0))
+
+- **studio**: Review fixes for operations and query pages ([`8e1ce5c`](https://github.com/dorel14/whoosh-ng/commit/8e1ce5cab3e109c9abe252aa4ef5ace07e734d39))
+
+- **studio**: Search every indexed text field when none is picked ([`6a4fe43`](https://github.com/dorel14/whoosh-ng/commit/6a4fe43d12ed7aac1d3d4be9d97e71220c815c64))
+
+- **studio**: Use Hit.fields(), cap hybrid offset, reject vector sort ([`b631e25`](https://github.com/dorel14/whoosh-ng/commit/b631e2573c53cdd9aa1c5e790234b7697e5d2797))
+
+- **sync**: Fail an incremental run when the source has no incremental_field ([`6f27101`](https://github.com/dorel14/whoosh-ng/commit/6f27101788ae9ab428fdc80bbd9a8f1f42436453))
+
+- **sync**: Fail incremental check when incremental_field is missing ([`d2b2dca`](https://github.com/dorel14/whoosh-ng/commit/d2b2dca91c87071cf6a48b6e9a3be3c8856107b1))
+
+- **vector**: NumpyProvider.add replaces a known id; remove accepts a generator ([`d3d77b3`](https://github.com/dorel14/whoosh-ng/commit/d3d77b313379b8debd54a2d8062a9ded5286346b))
+
+### Documentation
+
+- Add the 8.0 upgrade notes to the migration guide (EN, FR) ([`a4474c4`](https://github.com/dorel14/whoosh-ng/commit/a4474c432cd87330d760b9e924838b120b038de1))
+
+- Auto-update llms context files [skip ci] ([`9af7162`](https://github.com/dorel14/whoosh-ng/commit/9af71625fa23e222b7cdbf0a9ca018edab388795))
+
+- Auto-update llms context files [skip ci] ([`f9dc25a`](https://github.com/dorel14/whoosh-ng/commit/f9dc25aa2558136420587cd9fa81616077e083e4))
+
+- Auto-update llms context files [skip ci] ([`c17a3b1`](https://github.com/dorel14/whoosh-ng/commit/c17a3b1b23b5cb4ec66b1f7592ecd08541e48c30))
+
+- Auto-update llms context files [skip ci] ([`082ee4e`](https://github.com/dorel14/whoosh-ng/commit/082ee4e5cf396b5def768593bec803b750c2ed45))
+
+- Auto-update llms context files [skip ci] ([`a7b0336`](https://github.com/dorel14/whoosh-ng/commit/a7b03363d2729a9556f6736c2c53dfb5f9666c9b))
+
+- Auto-update llms context files [skip ci] ([`a595218`](https://github.com/dorel14/whoosh-ng/commit/a5952183782481c283dc591602c5248c1327b1d2))
+
+- Auto-update llms context files [skip ci] ([`be25475`](https://github.com/dorel14/whoosh-ng/commit/be254753ffa9a08d4bcf3ddd929862baff675ca1))
+
+- Auto-update llms context files [skip ci] ([`b0a9006`](https://github.com/dorel14/whoosh-ng/commit/b0a900669cb46358d256c89bdf49ff8817cda557))
+
+- Auto-update llms context files [skip ci] ([`fc8d98e`](https://github.com/dorel14/whoosh-ng/commit/fc8d98e85697ebd46aa5faa7dd28e82913f81e79))
+
+- Auto-update llms context files [skip ci] ([`fe267b5`](https://github.com/dorel14/whoosh-ng/commit/fe267b53a1a3e4914dc563ad3ab55535198b9c4a))
+
+- Auto-update llms context files [skip ci] ([`36b95e2`](https://github.com/dorel14/whoosh-ng/commit/36b95e2c564a2b7c8543db5fba4b9472101cd09f))
+
+- Auto-update llms context files [skip ci] ([`cecc5af`](https://github.com/dorel14/whoosh-ng/commit/cecc5af5cce708b27a5af0961a26450554786065))
+
+- Auto-update llms context files [skip ci] ([`6b49870`](https://github.com/dorel14/whoosh-ng/commit/6b498707a55f291a32cc6057fb570abd4a4954d7))
+
+- Auto-update llms context files [skip ci] ([`bda35bc`](https://github.com/dorel14/whoosh-ng/commit/bda35bc6948b6aae343f79e6f2b56a292a857ebb))
+
+- Document Studio query facets, matched fields and vector-leg filters ([`4c2391d`](https://github.com/dorel14/whoosh-ng/commit/4c2391dcfbd74ff27e5fb7736431619b6a1027c0))
+
+- Introduce Search Studio in the README ([`2cba232`](https://github.com/dorel14/whoosh-ng/commit/2cba232935646a30500b5ca02ac3cd3f184824f1))
+
+- Opt in to free SQL queries in the config samples ([`ea34de2`](https://github.com/dorel14/whoosh-ng/commit/ea34de2810820430902f8788c3dc536735f5f9ea))
+
+- Update changelog and API docs [skip ci] ([`acbc73d`](https://github.com/dorel14/whoosh-ng/commit/acbc73dce4203dce61abee2613de8a375e125eb0))
+
+- What's new in 8.0.0 in the README ([`5cdb376`](https://github.com/dorel14/whoosh-ng/commit/5cdb376c39eb5015df3ce8a497af094153d96f29))
+
+- **plugins**: Module docstring says only whoosh_ng.plugins is scanned ([`adf769e`](https://github.com/dorel14/whoosh-ng/commit/adf769eeaee58780ab6c0316eb1684ca420fdebb))
+
+- **studio**: Hit detail and strategy comparison (STD-4) ([`bc791ea`](https://github.com/dorel14/whoosh-ng/commit/bc791ea916db46a03892f0bf8ddfbb65097951f3))
+
+- **studio**: Keep table rows on one line ([`2bc5b70`](https://github.com/dorel14/whoosh-ng/commit/2bc5b7077e34018865ca0cae42f6f9a177351344))
+
+- **studio**: Operations page (STD-5) ([`4b0727d`](https://github.com/dorel14/whoosh-ng/commit/4b0727de141a909c6d0fd79c40ec557912bc0041))
+
+### Features
+
+- **application**: SearchApplication.open() for an index built earlier ([`2417938`](https://github.com/dorel14/whoosh-ng/commit/2417938eb219f430a802a7b96f48bc7c7c9b6a77))
+
+- **data-sources**: Require allow_free_query=True for free SQL queries ([`d0c03b8`](https://github.com/dorel14/whoosh-ng/commit/d0c03b87efdef65962c41a324b9e90074577acb5))
+
+- **hybrid**: Per-stage channel scores in HybridResult (STD-4) ([`dd0f99b`](https://github.com/dorel14/whoosh-ng/commit/dd0f99b6549698289d20381cc93a05c0fff89844))
+
+- **introspection**: Describe schema, index statistics and paged browsing ([`66c91ca`](https://github.com/dorel14/whoosh-ng/commit/66c91cae110e615938d960a6e8a4645f4a422da0))
+
+- **search**: Query limits, vector-only search, hybrid paging, HTTP sort (STD-3) ([`e57ba7c`](https://github.com/dorel14/whoosh-ng/commit/e57ba7cabde993bfe835a964cd89bf76379595a4))
+
+- **studio**: Compute frequent terms on demand on the index page ([`eaf5c9e`](https://github.com/dorel14/whoosh-ng/commit/eaf5c9ea60f7ca4e36c2218c4574b1fa3298b3bb))
+
+- **studio**: Datasets section and header navigation (STD-2) ([`4611e15`](https://github.com/dorel14/whoosh-ng/commit/4611e15eca2dab5eeb11fde6f46594d75542f7aa))
+
+- **studio**: Disjunctive facet counts ([`53dc063`](https://github.com/dorel14/whoosh-ng/commit/53dc0638e8446cd43c4d85b6ddc38f1324d45a3e))
+
+- **studio**: Hit detail, explanation and strategy comparison (STD-4) ([`b438a04`](https://github.com/dorel14/whoosh-ng/commit/b438a04331bff4ae0f53ad292d6e67702cbd759b))
+
+- **studio**: Index explorer with schema, statistics and documents tabs (STD-2) ([`73d370d`](https://github.com/dorel14/whoosh-ng/commit/73d370d804e4fbd9cf6ac28f2daff4a1b76b6184))
+
+- **studio**: Matched fields, facet filters and plain-French explanations on the query page ([`d393c02`](https://github.com/dorel14/whoosh-ng/commit/d393c02c9576b8cc2bd944bf5b1f0a4ebf4e4b84))
+
+- **studio**: Operations page for sync, enrichment queues and backups (STD-5) ([`e3cbbd0`](https://github.com/dorel14/whoosh-ng/commit/e3cbbd0d183dec9beb429f9d5d78e1b074d24634))
+
+- **studio**: Query Studio page, lexical, vector and hybrid (STD-3) ([`22a62fd`](https://github.com/dorel14/whoosh-ng/commit/22a62fd97b93638f2d9c45ff328543e4055550af))
+
+- **studio**: Scrolling facet lists and an expandable score tree ([`44b7408`](https://github.com/dorel14/whoosh-ng/commit/44b74088b147cbf65d6567bbec110e1224cf027a))
+
+- **studio**: Search Studio foundation package (STD-1) ([`7e234c1`](https://github.com/dorel14/whoosh-ng/commit/7e234c1bd991f2ed49d5d5ab98b54fe1b10c5dde))
+
+- **studio**: Show matched terms for hybrid hits ([`4f2c3ec`](https://github.com/dorel14/whoosh-ng/commit/4f2c3ec335d0ca1a2561e71ec3434b654880685a))
+
+### Performance Improvements
+
+- **sorting**: Cache overlapping facet value lists per segment ([`8e014ba`](https://github.com/dorel14/whoosh-ng/commit/8e014baaada5c880bb48a153e0de0e01eccee655))
+
+### Refactoring
+
+- Remove CacheMiddleware and SynonymMiddleware ([`c7a9a4b`](https://github.com/dorel14/whoosh-ng/commit/c7a9a4b154d78855ae96c4ab462d9f4e2d1f4de9))
+
+- Remove the deprecated whoosh.utils shim package ([`8588542`](https://github.com/dorel14/whoosh-ng/commit/85885428bf362d67f407f49f247f88a1c3bc25d3))
+
+- Scan only the whoosh_ng.plugins entry-point group ([`e7914f3`](https://github.com/dorel14/whoosh-ng/commit/e7914f3230caff59a13fee1834b338cfb8cdde1f))
+
+### Breaking Changes
+
+- The legacy plugin entry-point groups (whoosh.plugins, whoosh.datasources, whoosh.vector.providers, whoosh.middlewares, whoosh.embeddings, whoosh.language, whoosh.apps) are no longer scanned and LEGACY_GROUPS was removed; declare plugins under the whoosh_ng.plugins group instead.
+
+- **data-sources**: A free SQL query without allow_free_query=True now raises DataSourceSecurityError; pass allow_free_query=True (or set it in the source options) or use table mode.
+
+---
+
+**Detailed Changes**: [v7.3.0...v8.0.0](https://github.com/dorel14/whoosh-ng/compare/v7.3.0...v8.0.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- apply pre-commit fixes
+- v8.0.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- hit detail and strategy comparison (STD-4)
+- keep table rows on one line
+- operations page (STD-5)
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+- document Studio query facets, matched fields and vector-leg filters
+- auto-update llms context files [skip ci]
+- introduce Search Studio in the README
+- auto-update llms context files [skip ci]
+- add the 8.0 upgrade notes to the migration guide (EN, FR)
+- opt in to free SQL queries in the config samples
+- what's new in 8.0.0 in the README
+- module docstring says only whoosh_ng.plugins is scanned
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- make the site build pass MDX compilation
+- NumpyProvider.add replaces a known id; remove accepts a generator
+- open() keeps the current index when reopening fails
+- search every indexed text field when none is picked
+- fail an incremental run when the source has no incremental_field
+- import numpy lazily so indexing and enrichment load without the vector extra
+- use Hit.fields(), cap hybrid offset, reject vector sort
+- fail incremental check when incremental_field is missing
+- review fixes for operations and query pages
+- apply filter and mask to the vector leg
+- address review of the query page PR
+- clear TypeError for unsupported filter/mask values
+- expand the score tree with expand() instead of an unsupported prop
+- reject str and bytes as filter/mask docnum collections
+
+### Features
+
+- Search Studio foundation package (STD-1)
+- describe schema, index statistics and paged browsing
+- index explorer with schema, statistics and documents tabs (STD-2)
+- SearchApplication.open() for an index built earlier
+- datasets section and header navigation (STD-2)
+- query limits, vector-only search, hybrid paging, HTTP sort (STD-3)
+- Query Studio page, lexical, vector and hybrid (STD-3)
+- per-stage channel scores in HybridResult (STD-4)
+- hit detail, explanation and strategy comparison (STD-4)
+- operations page for sync, enrichment queues and backups (STD-5)
+- matched fields, facet filters and plain-French explanations on the query page
+- scrolling facet lists and an expandable score tree
+- disjunctive facet counts
+- show matched terms for hybrid hits
+- compute frequent terms on demand on the index page
+
+### Other
+
+- Merge pull request #631 from dorel14/fix/docs-mdx-build
+- Merge remote-tracking branch 'origin/feat/std2-introspection' into feat/std2-studio-pages
+- Merge remote-tracking branch 'origin/feat/app-open' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/feat/std3-query-api' into feat/std3-query-page
+- Merge pull request #635 from dorel14/feat/app-open
+- Merge branch 'feat/std4-channel-scores' into feat/std4-results-explorer
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge 1c6b6c7c311c05725634d669a78260be28e14ea3 into 6b498707a55f291a32cc6057fb570abd4a4954d7
+- Merge remote-tracking branch 'origin/dev' into feat/std5-operations
+- Merge pull request #632 from dorel14/feat/std1-studio-foundation
+- Merge remote-tracking branch 'origin/dev' into feat/std2-introspection
+- Merge pull request #633 from dorel14/feat/std2-introspection
+- Merge remote-tracking branch 'origin/dev' into feat/std2-studio-pages
+- Merge pull request #634 from dorel14/feat/std2-studio-pages
+- Merge pull request #636 from dorel14/feat/std2-datasets-page
+- Merge pull request #637 from dorel14/feat/std3-query-api
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/feat/std3-query-page' into feat/std3-query-page
+- Merge remote-tracking branch 'origin/dev' into feat/std3-query-page
+- Merge pull request #638 from dorel14/feat/std3-query-page
+- Merge remote-tracking branch 'origin/dev' into feat/std4-channel-scores
+- Merge pull request #639 from dorel14/feat/std4-channel-scores
+- Merge pull request #640 from dorel14/feat/std4-results-explorer
+- Merge pull request #642 from dorel14/feat/std5-operations
+- Merge pull request #641 from dorel14/fix/sync-incremental-field
+- Merge remote-tracking branch 'origin/dev' into feat/studio-query-results
+- Merge pull request #646 from dorel14/feat/studio-query-results
+- Merge pull request #647 from dorel14/perf/facet-segment-cache
+- Merge pull request #648 from dorel14/feat/studio-disjunctive-facets
+- Merge origin/dev
+- Merge remote-tracking branch 'origin/feat/studio-hybrid-matched' into feat/studio-top-terms-on-demand
+- Merge pull request #649 from dorel14/feat/studio-hybrid-matched
+- Merge pull request #650 from dorel14/feat/studio-top-terms-on-demand
+- Merge origin/dev
+- feat(data-sources)!: require allow_free_query=True for free SQL queries
+- refactor!: remove the deprecated whoosh.utils shim package
+- refactor!: remove CacheMiddleware and SynonymMiddleware
+- refactor!: scan only the whoosh_ng.plugins entry-point group
+- Merge origin/dev
+- Merge pull request #651 from dorel14/ci/studio-release
+- Merge pull request #652 from dorel14/chore/remove-8-0-deprecations
+- Merge pull request #653 from dorel14/dev
+
+### Tests
+
+- hit detail, explanation and comparison page (STD-4)
+- operations page and backend (STD-5)
+- build the sync backend from the saved dataset store
+- cover facets, filters, matched terms and summaries of the query page
+
+### Code Refactoring
+
+- check Iterable instead of catching TypeError in _docnums
+
+### Performance Improvements
+
+- cache overlapping facet value lists per segment
+
+### CI/CD
+
+- publish whoosh-ng-studio to PyPI on studio-v* tags
+- publish with PyPI trusted publishing; Studio starts at 0.1.0
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.0)
+
 ## v7.3.0 (2026-12-23)
 **Tag**: `v7.3.0`
 
@@ -40067,46 +40589,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.1...v1.2.2](https://github.com/dorel14/whoosh-ng/compare/v1.2.1...v1.2.2)
 
-### Commits
-
-### Code Refactoring
-
-- supprimer la navigation statique codée en dur
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Bug Fixes
-
-- align _config.yml with taskiq-flow pattern
-
-### Chores
-
-- v1.2.2
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.2)
-
-## v1.2.1 (2026-07-26)
-**Tag**: `v1.2.1`
-
-_This release is published under the BSD-2-Clause License._
-
-### Bug Fixes
-
-- **docs**: Restore front matter and add explicit nav config ([`74dc151`](https://github.com/dorel14/whoosh-ng/commit/74dc151104a7a89ffd1459a60e0e28488bf110ff))
-
-### Documentation
-
-- Fix Jekyll links with relative_url and clean deploy workflow ([`2f9afc2`](https://github.com/dorel14/whoosh-ng/commit/2f9afc20f5e41022117a636b0d223f92c660df3d))
-
----
-
-**Detailed Changes**: [v1.2.0...v1.2.1](https://github.com/dorel14/whoosh-ng/compare/v1.2.0...v1.2.1)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.1)
 
 
 ## DOCUMENT (FR): Core Concepts
