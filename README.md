@@ -5,7 +5,7 @@
 
 # Whoosh-NG
 
-**Whoosh-NG** is a modern, pure-Python full-text indexing and search library. Version 7.3.0 brings a complete modernization with Python 3.11+ support, strict type annotations, optional feature profiles, and automated semantic releases.
+**Whoosh-NG** is a modern, pure-Python full-text indexing and search library. Version 8.0.0 brings a complete modernization with Python 3.11+ support, strict type annotations, optional feature profiles, and automated semantic releases.
 
 ## Quick Start
 
@@ -118,7 +118,7 @@ The original Whoosh has had no release since 2016. We checked every open issue o
 
 See the [Migration Guide](https://dorel14.github.io/whoosh-ng/core/migration).
 
-## Recent Changes in 7.3.0
+## Recent Changes in 8.0.0
 
 ### Performance Highlights
 
