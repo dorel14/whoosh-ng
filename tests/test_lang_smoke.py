@@ -141,3 +141,17 @@ def test_wordnet_thesaurus_from_in_memory_prolog() -> None:
     assert thesaurus.synonyms("frank") == ["dog", "hotdog"]
     assert thesaurus.synonyms("cat") == []
     assert thesaurus.synonyms("unknownword") == []
+
+
+def test_french_stop_words_cover_common_function_words() -> None:
+    """The French list removes les/cet/cette/leurs/dont/ni/donc and keeps été (#662)."""
+    from whoosh.analysis import LanguageAnalyzer
+    from whoosh.lang import stopwords_for_language
+
+    fr = stopwords_for_language("fr")
+    assert {"les", "cet", "cette", "leurs", "dont", "ni", "donc"} <= fr
+    assert not {"été", "étés"} & fr
+    tokens = [t.text for t in LanguageAnalyzer("fr")("les vacances d'été dont cette tenue")]
+    assert "les" not in tokens
+    assert "dont" not in tokens
+    assert any(t.startswith("ét") for t in tokens)
