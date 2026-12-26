@@ -17,8 +17,7 @@ classifiers = [
   "Topic :: Text Processing :: Indexing",
 ]
 dependencies = [
-  # shortcut: whoosh-ng 8.0.0 is not released yet; raise to >=8 for the studio-v0.1.0 release.
-  "whoosh-ng>=7.3",
+  "whoosh-ng>=8.0.0",
   "nicegui>=4.2",
 ]
 

@@ -112,3 +112,34 @@ class TestVectorColumn:
     def test_unsupported_dtype_raises(self) -> None:
         with pytest.raises(ValueError, match="Unsupported dtype"):
             VECTOR(dimension=4, dtype="float64")
+
+
+def test_merge_mixes_documents_with_and_without_vector(tmp_path: Any) -> None:
+    """Merging segments where some documents lack a vector keeps them aligned (#657)."""
+    from whoosh_modern.searching.vector_searcher import VectorSearcher
+
+    schema = fields.Schema(
+        id=fields.ID(stored=True, unique=True),
+        e=VECTOR(stored=True, dimension=4, normalized=True),
+    )
+    ix = create_in(str(tmp_path), schema)
+    for i in range(30):
+        writer = ix.writer()
+        doc: dict[str, Any] = {"id": str(i)}
+        if i % 2:
+            doc["e"] = [0.0, 0.0, 0.0, float(i)]
+        writer.add_document(**doc)
+        writer.commit()
+    writer = ix.writer()
+    writer.add_document(id="gap")  # a gap inside one segment, then a vector after it
+    writer.add_document(id="last", e=[1.0, 0.0, 0.0, 0.0])
+    writer.commit(optimize=True)
+
+    with ix.searcher() as searcher:
+        hits = VectorSearcher(searcher.reader(), "e").search([1.0, 0.0, 0.0, 0.0], k=1)
+        assert searcher.stored_fields(hits[0][0])["id"] == "last"
+        with_vector = {
+            searcher.stored_fields(d)["id"]
+            for d, _ in VectorSearcher(searcher.reader(), "e").search([0, 0, 0, 1.0], k=100)
+        }
+    assert with_vector == {str(i) for i in range(1, 30, 2)} | {"last"}

@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from whoosh.columns import Column, ColumnReader, ColumnWriter
-from whoosh.system import emptybytes
 
 if TYPE_CHECKING:
     pass
@@ -48,7 +47,8 @@ class VectorColumn(Column):
         self.normalized = normalized
         self._np_dtype = np.float32 if dtype == "float32" else np.float16
         self.itemsize = int(dimension * np.dtype(self._np_dtype).itemsize)
-        self._default = emptybytes * self.itemsize
+        # A zero vector: documents without a value must still take one slot (#657).
+        self._default = b"\x00" * self.itemsize
 
     def __getstate__(self) -> dict[str, Any]:
         # The numpy scalar class is rebuilt from ``dtype`` on load: pickling
@@ -60,6 +60,8 @@ class VectorColumn(Column):
 
     def __setstate__(self, state: dict[str, Any]) -> None:
         self.__dict__.update(state)
+        # Indexes written before #657 pickled an empty default; rebuild it.
+        self._default = b"\x00" * self.itemsize
         if self.dtype == "float32":
             self._np_dtype = np.float32
         elif self.dtype == "float16":

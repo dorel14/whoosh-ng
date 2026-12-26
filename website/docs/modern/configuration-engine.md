@@ -371,6 +371,8 @@ reranking:
   batch_size: 16               # optional
   max_length: 512              # optional
   quantization: int8           # optional
+  threads: 0                   # optional
+  backend: llamacpp            # optional
   field: content               # stored field given to the reranker
   top_n: 30                    # default rerank_top_n
   min_score: 0.0               # default rerank_min_score

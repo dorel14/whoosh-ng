@@ -206,11 +206,29 @@ def test_no_block_no_reranker() -> None:
 def test_block_builds_libembedding_reranker(monkeypatch: pytest.MonkeyPatch) -> None:
     created = _fake_libembedding(monkeypatch)
     reranker = _engine(
-        model="m", batch_size=8, max_length=256, quantization="int8", top_n=20, min_score=0.1
+        model="m",
+        batch_size=8,
+        max_length=256,
+        quantization="int8",
+        threads=2,
+        backend="llamacpp",
+        top_n=20,
+        min_score=0.1,
     ).build()
     assert isinstance(reranker, LibEmbeddingReranker)
     assert reranker.score("q", ["a", "b"]) == [0.0, 1.0]
-    assert created == [("m", {"batch_size": 8, "max_length": 256, "quantization": "int8"})]
+    assert created == [
+        (
+            "m",
+            {
+                "batch_size": 8,
+                "max_length": 256,
+                "quantization": "int8",
+                "threads": 2,
+                "backend": "llamacpp",
+            },
+        )
+    ]
 
 
 def test_defaults_do_not_forward_unset_options(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -393,6 +393,9 @@ class RerankingConfig(BaseModel):
         batch_size: Pairs scored per model call.
         max_length: Maximum tokens per (query, document) pair.
         quantization: Optional quantization mode forwarded to libembedding.
+        threads: CPU threads for inference; libembedding's default (``0``)
+            uses the usable physical cores since libembedding-ng 2.2.
+        backend: Optional libembedding backend (for example ``"llamacpp"``).
         field: Stored field holding the text given to the reranker.
         top_n: Default number of fused candidates sent to the reranker.
         min_score: Default minimum reranker score of a kept result.
@@ -408,6 +411,8 @@ class RerankingConfig(BaseModel):
     batch_size: int | None = Field(default=None, gt=0)
     max_length: int | None = Field(default=None, gt=0)
     quantization: str | None = None
+    threads: int | None = Field(default=None, ge=0)
+    backend: str | None = None
     field: str = "content"
     top_n: int | None = Field(default=None, gt=0)
     min_score: float | None = None

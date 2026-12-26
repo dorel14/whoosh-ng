@@ -204,6 +204,8 @@ reranking:
   batch_size: 16                  # optionnel
   max_length: 512                 # optionnel
   quantization: int8              # optionnel, transmis à libembedding
+  threads: 0                      # optionnel, 0 = cœurs physiques utilisables
+  backend: llamacpp               # optionnel
   field: content                  # champ stocké donné au reranker
   top_n: 30                       # rerank_top_n par défaut
   min_score: 0.0                  # rerank_min_score par défaut
@@ -318,7 +320,8 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 
 - **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
 - **Utilisez `cache_size`.** `LibEmbeddingReranker` transmet les arguments nommés supplémentaires à `libembedding.Reranker`, dont `cache_size`. Réglez-le quand les mêmes paires requête/document sont scorées plusieurs fois.
-- **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain.
+- **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain. Depuis libembedding-ng 2.2 (requis par whoosh-ng), la valeur par défaut `threads=0` utilise les cœurs physiques utilisables ; en 2.1 elle tournait sur un seul thread, deux fois plus lentement sur 2 vCPU.
+- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Alibaba-NLP/gte-multilingual-reranker-base` (dans le registre de libembedding-ng 2.2) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)

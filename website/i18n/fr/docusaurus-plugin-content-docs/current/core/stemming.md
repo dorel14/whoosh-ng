@@ -134,6 +134,12 @@ custom_stops = frozenset(["the", "a", "an", "foo", "bar"])
 analyzer = RegexTokenizer() | StopFilter(stoplist=custom_stops)
 ```
 
+### La liste française
+
+La liste française est celle de Snowball avec quelques changements : `les`, `cet`, `cette`, `leurs`, `dont`, `ni` et `donc` sont ajoutés, et `été` / `étés` sont retirés, car ce sont aussi le nom « été » (`vacances d'été`). Les nouveaux index utilisent cette liste. Un index garde l'analyseur avec lequel il a été écrit : les index existants ne changent pas.
+
+La liste reste courte exprès : un mot vide n'est jamais indexé, il ne peut donc plus être cherché. Des listes plus longues comme [stopwords-iso](https://github.com/stopwords-iso/stopwords-fr) (690 mots) retirent aussi des mots comme `valeur`, `personne` ou les mois : elles conviennent mieux à l'analyse de texte qu'à la recherche. Pour en utiliser une, passez-la en `stoplist=`.
+
 ## StemmingAnalyzer (Recommandé)
 
 Le `StemmingAnalyzer` combine le tokeniseur, le racinement et le
