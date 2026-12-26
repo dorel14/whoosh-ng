@@ -15457,6 +15457,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+`filter` and `mask` take a query, a `Results` object or a collection of document numbers. Only `None` means "no filter": an empty `filter` (empty set, or a query or results matching nothing) returns no document, so a visibility rule that allows nothing stays closed. An empty `mask` excludes nothing.
+
 ## Collapsing
 
 Remove duplicates or limit per-group:
@@ -43422,6 +43424,8 @@ results = searcher.search(query, filter=filter_q)
 mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
+
+`filter` et `mask` acceptent une requête, un objet `Results` ou une collection de numéros de documents. Seul `None` signifie « pas de filtre » : un `filter` vide (ensemble vide, requête ou résultats sans correspondance) ne renvoie aucun document, une règle de visibilité qui n'autorise rien reste donc fermée. Un `mask` vide n'exclut rien.
 
 ## Surbrillance
 

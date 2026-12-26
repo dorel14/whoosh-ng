@@ -206,6 +206,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+`filter` et `mask` acceptent une requête, un objet `Results` ou une collection de numéros de documents. Seul `None` signifie « pas de filtre » : un `filter` vide (ensemble vide, requête ou résultats sans correspondance) ne renvoie aucun document, une règle de visibilité qui n'autorise rien reste donc fermée. Un `mask` vide n'exclut rien.
+
 ## Surbrillance
 
 ```python
