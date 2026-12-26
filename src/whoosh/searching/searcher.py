@@ -29,6 +29,7 @@
 
 import threading
 import weakref
+from numbers import Integral
 
 from whoosh import classify, highlight, query, scoring
 from whoosh.fields import UnknownFieldError
@@ -448,6 +449,8 @@ class Searcher:
         elif isinstance(obj, ResultsPage):
             c = obj.results.docs()
         elif isinstance(obj, frozenset | list | tuple):
+            if not all(isinstance(docnum, Integral) for docnum in obj):
+                raise ValueError(f"A filter collection must hold docnums: {obj!r:.100}")
             c = set(obj)
         elif isinstance(obj, query.Query):
             c = self._query_to_comb(obj)

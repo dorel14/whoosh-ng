@@ -2,11 +2,12 @@
 
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from whoosh_modern.data_sources.sql import open_connection
+from whoosh_modern.data_sources.sql import SQLSource, open_connection
 from whoosh_modern.data_sources.sql_safety import SQLSafety, dbapi_dialect
 
 # Run in a child process: the deadlock holds the GIL, so no in-process
@@ -55,3 +56,22 @@ def test_connection_is_still_recognised_as_sqlite(tmp_path: Path, timeout_ms: in
         assert dbapi_dialect(conn) == "sqlite"
     finally:
         conn.close()
+
+
+@pytest.mark.filterwarnings("error::DeprecationWarning")
+def test_incremental_sync_with_a_deadline(tmp_path: Path) -> None:
+    """A datetime is bound as ISO text on a serialized connection too."""
+    conn = open_connection(
+        str(tmp_path / "t.db"), SQLSafety(read_only=False, statement_timeout_ms=1000)
+    )
+    conn.execute("create table t(id integer, updated_at text)")
+    conn.execute("insert into t values (1, '2020-01-01 00:00:00'), (2, '2030-01-01 00:00:00')")
+    conn.commit()
+    source = SQLSource(
+        conn, "select * from t", incremental_field="updated_at", allow_free_query=True
+    )
+    try:
+        changed = [doc["id"] for doc in source.iter_changes(datetime(2025, 1, 1))]
+    finally:
+        conn.close()
+    assert changed == [2]

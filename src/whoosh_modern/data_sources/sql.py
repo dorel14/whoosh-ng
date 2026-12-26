@@ -722,7 +722,7 @@ class SQLSource:
         params: Any = {"since": since} if style == "named" else (since,)
         column = quote_identifier(self.incremental_field, _dbapi_dialect_name(self.connection))
         query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > {placeholder}"
-        if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
+        if isinstance(since, datetime) and isinstance(self.connection, sqlite3.Connection):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
             params = (since.isoformat(" "),)
         cursor.execute(query, params)
