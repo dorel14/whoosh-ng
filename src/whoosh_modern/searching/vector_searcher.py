@@ -4,13 +4,13 @@ Reads dense vectors directly from Whoosh segment columns and performs
 exact cosine similarity search using a single NumPy matrix product.
 
 Author: dorel14
-Version: 1.1.0
+Version: 1.2.0
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 import numpy as np
 
@@ -97,6 +97,9 @@ class VectorSearcher:
         self,
         query_vector: Sequence[float],
         k: int = 10,
+        *,
+        allowed: Iterable[int] | None = None,
+        excluded: Iterable[int] | None = None,
     ) -> list[tuple[int, float]]:
         """Search for the k most similar vectors to the query vector.
 
@@ -104,9 +107,15 @@ class VectorSearcher:
         product. Assumes vectors were L2-normalized at index time
         (``normalized=True`` on the VECTOR field).
 
+        ``allowed`` and ``excluded`` are applied before the top-k selection:
+        the result holds the ``k`` nearest documents among those accepted.
+
         Args:
             query_vector: Query vector (sequence or packed float32 bytes).
             k: Maximum number of results to return.
+            allowed: Only return these docnums. ``None`` allows every
+                document; an empty collection allows none.
+            excluded: Never return these docnums.
 
         Returns:
             List of ``(docnum, score)`` tuples sorted by descending score.
@@ -126,6 +135,13 @@ class VectorSearcher:
 
         scores = self._matrix @ query
 
+        rows: np.ndarray | None = None
+        if allowed is not None or excluded is not None:
+            rows = self._accepted_rows(allowed, excluded)
+            if len(rows) == 0:
+                return []
+            scores = scores[rows]
+
         if k >= len(scores):
             top_indices = np.argsort(scores)[::-1]
         else:
@@ -137,8 +153,26 @@ class VectorSearcher:
             score = float(scores[idx])
             if score <= -np.inf or np.isnan(score):
                 continue
-            results.append((self._row_to_docnum[idx], score))
+            row = idx if rows is None else rows[idx]
+            results.append((self._row_to_docnum[row], score))
         return results
+
+    def _accepted_rows(
+        self, allowed: Iterable[int] | None, excluded: Iterable[int] | None
+    ) -> np.ndarray:
+        """Return the matrix rows whose docnum is allowed and not excluded."""
+        n_docs = self._reader.doc_count_all()
+
+        def flags(docnums: Iterable[int]) -> np.ndarray:
+            numbers = np.fromiter(docnums, dtype=np.int64)
+            flagged = np.zeros(n_docs, dtype=bool)
+            flagged[numbers[(numbers >= 0) & (numbers < n_docs)]] = True
+            return flagged
+
+        accepted = np.ones(n_docs, dtype=bool) if allowed is None else flags(allowed)
+        if excluded is not None:
+            accepted &= ~flags(excluded)
+        return np.flatnonzero(accepted[np.asarray(self._row_to_docnum, dtype=np.int64)])
 
 
 __all__ = ["VectorSearcher"]
