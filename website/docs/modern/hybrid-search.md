@@ -53,7 +53,7 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
-`filter` and `mask` restrict the vector leg too. Vector hits outside the `filter`, or inside the `mask`, are dropped after the vector search, so the vector leg can return fewer than `vector_k` hits. The lexical leg applies both in the search itself.
+`filter` and `mask` restrict the vector leg too. The vector leg returns the `vector_k` nearest documents among those the `filter` accepts and the `mask` does not exclude, so a very selective filter (one tenant, one conversation) does not need a larger `vector_k`. With a VECTOR column the restriction applies before the nearest neighbours are selected. An external vector provider cannot see the filter: it is asked for more hits until `vector_k` of them pass, or until it has no more documents.
 
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 

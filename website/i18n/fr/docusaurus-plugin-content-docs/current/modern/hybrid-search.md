@@ -53,7 +53,7 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
-`filter` et `mask` restreignent aussi la voie vectorielle. Les résultats vectoriels hors du `filter`, ou dans le `mask`, sont retirés après la recherche vectorielle : la voie vectorielle peut donc renvoyer moins de `vector_k` résultats. La voie lexicale applique les deux dans la recherche elle-même.
+`filter` et `mask` restreignent aussi la voie vectorielle. La voie vectorielle renvoie les `vector_k` documents les plus proches parmi ceux que le `filter` accepte et que le `mask` n'exclut pas : un filtre très sélectif (un client, une conversation) ne demande donc pas d'augmenter `vector_k`. Avec une colonne VECTOR, la restriction s'applique avant la sélection des plus proches voisins. Un fournisseur vectoriel externe ne voit pas le filtre : on lui demande plus de résultats jusqu'à ce que `vector_k` d'entre eux passent, ou qu'il n'ait plus de documents.
 
 Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 

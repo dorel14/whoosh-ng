@@ -6,11 +6,12 @@ external :class:`VectorProvider` backends and native Whoosh VECTOR
 columns via :class:`VectorSearcher`.
 
 Author: dorel14
-Version: 2.2.0
+Version: 2.3.0
 """
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -32,6 +33,11 @@ from whoosh_modern.searching.parsing import parse_query
 if TYPE_CHECKING:
     from whoosh_modern.query_expansion import ExpansionExplanation, QueryExpander
 from whoosh_modern.searching.vector_searcher import VectorSearcher
+
+logger = logging.getLogger(__name__)
+
+#: Growth of ``k`` when a filter rejects too many of a vector provider's hits.
+_WIDEN_FACTOR = 4
 
 
 @dataclass(frozen=True)
@@ -338,7 +344,7 @@ class HybridSearcher:
             method: Fusion strategy. Either ``"weighted"`` or ``"rrf"``.
             rrf_k: Constant ``k`` used in RRF scoring. Defaults to 60.
             vector_k: Number of vector search results to retrieve before
-                fusion.
+                fusion, among the documents ``filter`` and ``mask`` accept.
             rerank_top_n: Number of fused candidates sent to the reranker
                 (only when a reranker is set). Defaults to ``limit``. The
                 fusion stage retrieves ``max(limit, rerank_top_n)``
@@ -631,16 +637,21 @@ class HybridSearcher:
                 bm25[key] = (float(hit.score) if hit.score is not None else 0.0, rank)
 
         vector: dict[Any, tuple[float, int]] = {}
+        allowed: set[int] | None = None
+        excluded: set[int] | None = None
+        if vector_ran:
+            allowed = self._docnums(kwargs.get("filter"))
+            excluded = self._docnums(kwargs.get("mask"))
         if query_vector is not None and self._vector_searcher is not None:
-            for rank, (docnum, score) in enumerate(
-                self._vector_searcher.search(query_vector, k=vector_k)
-            ):
+            native_hits = self._vector_searcher.search(
+                query_vector, k=vector_k, allowed=allowed, excluded=excluded
+            )
+            for rank, (docnum, score) in enumerate(native_hits):
                 vector[docnum] = (score, rank)
         elif query_vector is not None and self._vector_provider is not None:
-            for rank, hit in enumerate(self._vector_provider.search(query_vector, k=vector_k)):
-                vector[hit.doc_id] = (hit.score, rank)
-
-        vector = self._restrict(vector, by_docnum, kwargs)
+            vector = self._provider_hits(
+                self._vector_provider, query_vector, vector_k, allowed, excluded
+            )
 
         sparse: dict[Any, tuple[float, int]] = {}
         sparse_ran = options.sparse_vector is not None
@@ -686,34 +697,85 @@ class HybridSearcher:
             )
         return trace
 
-    def _restrict(
-        self, hits: dict[Any, tuple[float, int]], by_docnum: bool, kwargs: dict[str, Any]
+    def _provider_hits(
+        self,
+        provider: VectorProvider,
+        query_vector: Sequence[float],
+        k: int,
+        allowed: set[int] | None,
+        excluded: set[int] | None,
     ) -> dict[Any, tuple[float, int]]:
-        """Drop the vector hits the search's ``filter`` or ``mask`` excludes.
+        """Return the provider's ``k`` best hits that ``filter``/``mask`` accept.
 
-        The lexical leg applies them in ``Searcher.search``; the vector index
-        does not know them, so its hits are filtered afterwards (the vector
-        leg may then return fewer than ``vector_k`` hits). Ranks are
-        renumbered over the kept hits.
+        A provider ranks doc_ids and knows nothing of the index, so its hits
+        are filtered here. When fewer than ``k`` are accepted, the provider is
+        asked for more, until ``k`` are or it has no more documents. Ranks
+        are renumbered over the kept hits.
         """
-        allowed = self._docnums(kwargs.get("filter"))
-        excluded = self._docnums(kwargs.get("mask"))
+        if allowed is not None and not allowed:
+            return {}
+        hits = provider.search(query_vector, k=k)
         if allowed is None and excluded is None:
-            return hits
+            return {hit.doc_id: (hit.score, rank) for rank, hit in enumerate(hits)}
 
-        def keep(docnum: int | None) -> bool:
-            if docnum is None:
+        def accepts(doc_id: str) -> bool:
+            if allowed_ids is not None and doc_id not in allowed_ids:
                 return False
-            if allowed is not None and docnum not in allowed:
+            docnum = self._docnum_for(doc_id)
+            if docnum is None or (allowed is not None and docnum not in allowed):
                 return False
             return excluded is None or docnum not in excluded
 
-        if by_docnum:
-            kept = [key for key in hits if keep(key)]
-        else:
-            kept = [key for key in hits if keep(self._docnum_for(key))]
-        kept.sort(key=lambda key: hits[key][1])
-        return {key: (hits[key][0], rank) for rank, key in enumerate(kept)}
+        allowed_ids: set[str] | None = None
+        verdicts: dict[str, bool] = {}
+        fetch = k
+        # No need to look further once every allowed document is found.
+        wanted = k if allowed is None else min(k, len(allowed))
+        while True:
+            if allowed is not None and allowed_ids is None and len(hits) > len(allowed):
+                # Reading the ids of the allowed documents is now cheaper than
+                # looking every hit up in the index.
+                allowed_ids = self._live_ids(allowed)
+            kept: dict[Any, tuple[float, int]] = {}
+            for hit in hits:
+                verdict = verdicts.get(hit.doc_id)
+                if verdict is None:
+                    verdict = verdicts[hit.doc_id] = accepts(hit.doc_id)
+                if verdict and hit.doc_id not in kept:
+                    kept[hit.doc_id] = (hit.score, len(kept))
+                    if len(kept) >= wanted:
+                        return kept
+            if len(hits) < fetch:  # the provider has no more documents
+                return kept
+            fetch *= _WIDEN_FACTOR
+            try:
+                wider = provider.search(query_vector, k=fetch)
+            except Exception:
+                # Some indexes refuse a k above their size.
+                logger.warning(
+                    "Vector provider failed for k=%d: only %d of the %d requested "
+                    "hits pass the filter",
+                    fetch,
+                    len(kept),
+                    k,
+                    exc_info=True,
+                )
+                return kept
+            if len(wider) <= len(hits):
+                return kept
+            hits = wider
+
+    def _live_ids(self, docnums: Iterable[int]) -> set[str]:
+        """Return the stored ids of the live documents among ``docnums``."""
+        reader = self._searcher.reader()
+        n_docs = reader.doc_count_all()
+        ids: set[str] = set()
+        for docnum in docnums:
+            if 0 <= docnum < n_docs and not reader.is_deleted(docnum):
+                doc_id = reader.stored_fields(docnum).get(self._id_field)
+                if doc_id is not None:
+                    ids.add(str(doc_id))
+        return ids
 
     def _docnums(self, restriction: Any) -> set[int] | None:
         """Docnums of a ``filter``/``mask`` value, as ``Searcher.search`` takes it.
