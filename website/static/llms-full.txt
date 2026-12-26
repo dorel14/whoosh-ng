@@ -9066,6 +9066,87 @@ otherwise the number of segments will tend to increase forever!
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.0.1 (2026-12-26)
+**Tag**: `v8.0.1`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: Reject a vector_searcher built on another reader or column ([`1d679fd`](https://github.com/dorel14/whoosh-ng/commit/1d679fd6cc8617a0fcad7a2644f7f0eab55dd1a2))
+
+- **lang**: Complete the French stop word list, keep "été" ([`d56fffb`](https://github.com/dorel14/whoosh-ng/commit/d56fffb3258f7fa2140d3764c8fdec9045fed174))
+
+- **vector**: Give documents without a vector a zero-vector slot ([`b01f192`](https://github.com/dorel14/whoosh-ng/commit/b01f1923e2b405dc3f9babd5779dbd260045eba0))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`a162768`](https://github.com/dorel14/whoosh-ng/commit/a162768e90ef7984a05d92045fbd89fc9d3146d1))
+
+- Auto-update llms context files [skip ci] ([`4651f6e`](https://github.com/dorel14/whoosh-ng/commit/4651f6ed2787ce431bc683b2dc3274a23a462e61))
+
+- Update changelog and API docs [skip ci] ([`90d400d`](https://github.com/dorel14/whoosh-ng/commit/90d400d18d9cfdd623e925a37d1bc3df6b276e76))
+
+- **vector**: Documents without a vector, reuse of the vector matrix ([`384a583`](https://github.com/dorel14/whoosh-ng/commit/384a583d6df9796622dd0a55b80c48c163230949))
+
+### Performance Improvements
+
+- **hybrid**: Look up ids on demand and accept a prebuilt VectorSearcher ([`b869c2f`](https://github.com/dorel14/whoosh-ng/commit/b869c2f73667b7ae59611b8529f01e716ac11a55))
+
+- **reranking**: Require libembedding-ng 2.2, expose threads and backend ([`6353e97`](https://github.com/dorel14/whoosh-ng/commit/6353e97a45ade5e89683acfdced0c22cdd958d66))
+
+---
+
+**Detailed Changes**: [v8.0.0...v8.0.1](https://github.com/dorel14/whoosh-ng/compare/v8.0.0...v8.0.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.0.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- documents without a vector, reuse of the vector matrix
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Build System
+
+- require whoosh-ng>=8.0.0 for the 0.1.0 release
+
+### Other
+
+- Merge pull request #656 from dorel14/chore/studio-0.1.0
+- Merge pull request #660 from dorel14/fix/issues-657-659
+- Merge pull request #663 from dorel14/fix/fr-stopwords
+- Merge pull request #661 from dorel14/dev
+
+### Bug Fixes
+
+- give documents without a vector a zero-vector slot
+- reject a vector_searcher built on another reader or column
+- complete the French stop word list, keep "été"
+
+### Performance Improvements
+
+- look up ids on demand and accept a prebuilt VectorSearcher
+- require libembedding-ng 2.2, expose threads and backend
+
+### Tests
+
+- check HybridSearcher init reads no stored fields
+
+### Code Refactoring
+
+- expose VectorSearcher.reader and fieldname for the hybrid check
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.1)
+
 ## v8.0.0 (2026-12-24)
 **Tag**: `v8.0.0`
 
@@ -12593,38 +12674,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.2...v1.2.3](https://github.com/dorel14/whoosh-ng/compare/v1.2.2...v1.2.3)
 
-### Commits
-
-### Bug Fixes
-
-- remove invalid parent fields from all pages
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.2.3
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.3)
-
-## v1.2.2 (2026-07-26)
-**Tag**: `v1.2.2`
-
-_This release is published under the BSD-2-Clause License._
-
-### Bug Fixes
-
-- **docs**: Align _config.yml with taskiq-flow pattern ([`2124be0`](https://github.com/dorel14/whoosh-ng/commit/2124be0cf1fd4669c9ebdaa4ad485eabae22c279))
-
----
-
-**Detailed Changes**: [v1.2.1...v1.2.2](https://github.com/dorel14/whoosh-ng/compare/v1.2.1...v1.2.2)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.2)
 
 
 ## DOCUMENT: Core Concepts
@@ -37046,6 +37097,87 @@ otherwise the number of segments will tend to increase forever!
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
 
+## v8.0.1 (2026-12-26)
+**Tag**: `v8.0.1`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: Reject a vector_searcher built on another reader or column ([`1d679fd`](https://github.com/dorel14/whoosh-ng/commit/1d679fd6cc8617a0fcad7a2644f7f0eab55dd1a2))
+
+- **lang**: Complete the French stop word list, keep "été" ([`d56fffb`](https://github.com/dorel14/whoosh-ng/commit/d56fffb3258f7fa2140d3764c8fdec9045fed174))
+
+- **vector**: Give documents without a vector a zero-vector slot ([`b01f192`](https://github.com/dorel14/whoosh-ng/commit/b01f1923e2b405dc3f9babd5779dbd260045eba0))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`a162768`](https://github.com/dorel14/whoosh-ng/commit/a162768e90ef7984a05d92045fbd89fc9d3146d1))
+
+- Auto-update llms context files [skip ci] ([`4651f6e`](https://github.com/dorel14/whoosh-ng/commit/4651f6ed2787ce431bc683b2dc3274a23a462e61))
+
+- Update changelog and API docs [skip ci] ([`90d400d`](https://github.com/dorel14/whoosh-ng/commit/90d400d18d9cfdd623e925a37d1bc3df6b276e76))
+
+- **vector**: Documents without a vector, reuse of the vector matrix ([`384a583`](https://github.com/dorel14/whoosh-ng/commit/384a583d6df9796622dd0a55b80c48c163230949))
+
+### Performance Improvements
+
+- **hybrid**: Look up ids on demand and accept a prebuilt VectorSearcher ([`b869c2f`](https://github.com/dorel14/whoosh-ng/commit/b869c2f73667b7ae59611b8529f01e716ac11a55))
+
+- **reranking**: Require libembedding-ng 2.2, expose threads and backend ([`6353e97`](https://github.com/dorel14/whoosh-ng/commit/6353e97a45ade5e89683acfdced0c22cdd958d66))
+
+---
+
+**Detailed Changes**: [v8.0.0...v8.0.1](https://github.com/dorel14/whoosh-ng/compare/v8.0.0...v8.0.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.0.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- documents without a vector, reuse of the vector matrix
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Build System
+
+- require whoosh-ng>=8.0.0 for the 0.1.0 release
+
+### Other
+
+- Merge pull request #656 from dorel14/chore/studio-0.1.0
+- Merge pull request #660 from dorel14/fix/issues-657-659
+- Merge pull request #663 from dorel14/fix/fr-stopwords
+- Merge pull request #661 from dorel14/dev
+
+### Bug Fixes
+
+- give documents without a vector a zero-vector slot
+- reject a vector_searcher built on another reader or column
+- complete the French stop word list, keep "été"
+
+### Performance Improvements
+
+- look up ids on demand and accept a prebuilt VectorSearcher
+- require libembedding-ng 2.2, expose threads and backend
+
+### Tests
+
+- check HybridSearcher init reads no stored fields
+
+### Code Refactoring
+
+- expose VectorSearcher.reader and fieldname for the hybrid check
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.1)
+
 ## v8.0.0 (2026-12-24)
 **Tag**: `v8.0.0`
 
@@ -40573,38 +40705,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.2...v1.2.3](https://github.com/dorel14/whoosh-ng/compare/v1.2.2...v1.2.3)
 
-### Commits
-
-### Bug Fixes
-
-- remove invalid parent fields from all pages
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.2.3
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.3)
-
-## v1.2.2 (2026-07-26)
-**Tag**: `v1.2.2`
-
-_This release is published under the BSD-2-Clause License._
-
-### Bug Fixes
-
-- **docs**: Align _config.yml with taskiq-flow pattern ([`2124be0`](https://github.com/dorel14/whoosh-ng/commit/2124be0cf1fd4669c9ebdaa4ad485eabae22c279))
-
----
-
-**Detailed Changes**: [v1.2.1...v1.2.2](https://github.com/dorel14/whoosh-ng/compare/v1.2.1...v1.2.2)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.2)
 
 
 ## DOCUMENT (FR): Core Concepts

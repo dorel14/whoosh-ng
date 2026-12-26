@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.0.1 (2026-12-26)
+
+### Bug Fixes
+
+- **hybrid**: Reject a vector_searcher built on another reader or column
+  ([`1d679fd`](https://github.com/dorel14/whoosh-ng/commit/1d679fd6cc8617a0fcad7a2644f7f0eab55dd1a2))
+
+- **lang**: Complete the French stop word list, keep "été"
+  ([`d56fffb`](https://github.com/dorel14/whoosh-ng/commit/d56fffb3258f7fa2140d3764c8fdec9045fed174))
+
+- **vector**: Give documents without a vector a zero-vector slot
+  ([`b01f192`](https://github.com/dorel14/whoosh-ng/commit/b01f1923e2b405dc3f9babd5779dbd260045eba0))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`a162768`](https://github.com/dorel14/whoosh-ng/commit/a162768e90ef7984a05d92045fbd89fc9d3146d1))
+
+- Auto-update llms context files [skip ci]
+  ([`4651f6e`](https://github.com/dorel14/whoosh-ng/commit/4651f6ed2787ce431bc683b2dc3274a23a462e61))
+
+- Update changelog and API docs [skip ci]
+  ([`90d400d`](https://github.com/dorel14/whoosh-ng/commit/90d400d18d9cfdd623e925a37d1bc3df6b276e76))
+
+- **vector**: Documents without a vector, reuse of the vector matrix
+  ([`384a583`](https://github.com/dorel14/whoosh-ng/commit/384a583d6df9796622dd0a55b80c48c163230949))
+
+### Performance Improvements
+
+- **hybrid**: Look up ids on demand and accept a prebuilt VectorSearcher
+  ([`b869c2f`](https://github.com/dorel14/whoosh-ng/commit/b869c2f73667b7ae59611b8529f01e716ac11a55))
+
+- **reranking**: Require libembedding-ng 2.2, expose threads and backend
+  ([`6353e97`](https://github.com/dorel14/whoosh-ng/commit/6353e97a45ade5e89683acfdced0c22cdd958d66))
+
+
 ## v8.0.0 (2026-12-24)
 
 ### Bug Fixes
