@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+# Two runs at once would push against each other.
+concurrency:
+  group: sync-dev
+  cancel-in-progress: false
+
 jobs:
   sync-dev:
     runs-on: ubuntu-latest
@@ -30,12 +35,19 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-      - name: Merge master into dev
+      - name: Merge master into dev and push
         run: |
-          # Merge the latest master into dev to keep dev up-to-date.
-          # This creates a merge commit on dev for each master push.
-          git merge --no-ff origin/master -m "chore: merge master into dev [skip ci]"
-
-      - name: Push dev update
-        run: |
-          git push origin dev
+          # Merge the latest master into dev to keep dev up-to-date. dev can
+          # move while this runs (a PR merge, the llms*.txt commit): the push
+          # is then rejected, so start again from the new dev.
+          for attempt in 1 2 3 4 5; do
+            git fetch origin dev master
+            git reset --hard origin/dev
+            git merge --no-ff origin/master -m "chore: merge master into dev [skip ci]"
+            if git push origin dev; then
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::dev kept moving, could not push the merge of master"
+          exit 1

@@ -293,6 +293,10 @@ class WrappingCollector(Collector):
         self.matcher = self.child.matcher
         self.offset = self.child.offset
 
+    def computes_count(self):
+        # A wrapper must not claim an exact count its child cannot give.
+        return self.child.computes_count()
+
     def all_ids(self):
         return self.child.all_ids()
 

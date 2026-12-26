@@ -239,6 +239,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+`filter` and `mask` take a query, a `Results` object or a collection of document numbers. Only `None` means "no filter": an empty `filter` (empty set, or a query or results matching nothing) returns no document, so a visibility rule that allows nothing stays closed. An empty `mask` excludes nothing.
+
 ## Collapsing
 
 Remove duplicates or limit per-group:

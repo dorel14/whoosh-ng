@@ -15,6 +15,7 @@ from typing import Any
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources._async_bridge import iter_in_thread
+from whoosh_modern.data_sources._sqlite_serialized import SerializedConnection
 from whoosh_modern.data_sources.changes import Change, split_soft_deleted
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields
 from whoosh_modern.data_sources.secrets import redact, resolve_secrets
@@ -189,7 +190,11 @@ def open_connection(connection: Any, safety: SQLSafety | None = None) -> Any:
 
 def _safe_sqlite(path: str, safety: SQLSafety | None) -> sqlite3.Connection:
     """Open a SQLite file shareable between threads, applying ``safety``."""
-    conn = sqlite3.connect(path, check_same_thread=False)
+    factory = sqlite3.Connection
+    if safety is not None and safety.statement_timeout_ms is not None:
+        # The deadline callbacks deadlock a connection used by several threads.
+        factory = SerializedConnection
+    conn = sqlite3.connect(path, check_same_thread=False, factory=factory)
     if safety is not None:
         try:
             configure_connection(conn, "sqlite", safety)
@@ -717,7 +722,7 @@ class SQLSource:
         params: Any = {"since": since} if style == "named" else (since,)
         column = quote_identifier(self.incremental_field, _dbapi_dialect_name(self.connection))
         query = f"SELECT * FROM ({base}) AS _whoosh_changes WHERE {column} > {placeholder}"
-        if isinstance(since, datetime) and type(self.connection).__module__.startswith("sqlite3"):
+        if isinstance(since, datetime) and isinstance(self.connection, sqlite3.Connection):
             # Same text as sqlite3's default adapter, deprecated since Python 3.12.
             params = (since.isoformat(" "),)
         cursor.execute(query, params)
