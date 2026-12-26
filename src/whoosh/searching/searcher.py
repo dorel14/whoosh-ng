@@ -442,16 +442,17 @@ class Searcher:
     def _filter_to_comb(self, obj):
         if obj is None:
             return None
-        if isinstance(obj, set | DocIdSet):
+        if isinstance(obj, DocIdSet):
             c = obj
         elif isinstance(obj, Results):
             c = obj.docs()
         elif isinstance(obj, ResultsPage):
             c = obj.results.docs()
-        elif isinstance(obj, frozenset | list | tuple):
-            if not all(isinstance(docnum, Integral) for docnum in obj):
+        elif isinstance(obj, set | frozenset | list | tuple):
+            # Checking the distinct types keeps large collections cheap
+            if not all(issubclass(cls, Integral) for cls in set(map(type, obj))):
                 raise ValueError(f"A filter collection must hold docnums: {obj!r:.100}")
-            c = set(obj)
+            c = obj if isinstance(obj, set) else set(obj)
         elif isinstance(obj, query.Query):
             c = self._query_to_comb(obj)
         else:

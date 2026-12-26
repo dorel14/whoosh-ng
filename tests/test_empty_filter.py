@@ -75,7 +75,10 @@ def test_empty_filter_on_hybrid_search(searcher: Any) -> None:
     assert HybridSearcher(searcher).search(query.Term("t", "hello"), filter=set()) == []
 
 
-@pytest.mark.parametrize("value", [[query.Term("t", "hello")], ("1",), [None]])
-def test_collection_of_other_things_is_refused(searcher: Any, value: Any) -> None:
+@pytest.mark.parametrize("option", ["filter", "mask"])
+@pytest.mark.parametrize(
+    "value", [[query.Term("t", "hello")], {query.Term("t", "hello")}, ("1",), [None]]
+)
+def test_collection_of_other_things_is_refused(searcher: Any, value: Any, option: str) -> None:
     with pytest.raises(ValueError, match="docnums"):
-        searcher.search(query.Term("t", "hello"), filter=value)
+        searcher.search(query.Term("t", "hello"), **{option: value})
