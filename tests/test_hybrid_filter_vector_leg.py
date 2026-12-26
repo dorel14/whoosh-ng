@@ -195,6 +195,14 @@ def test_provider_calls() -> None:
         )
         assert [r.doc_id for r in found] == ["b"]
         assert provider.calls == [2, 2, 8]
+        # Every allowed document found, or none to find: no further call.
+        provider.calls.clear()
+        red = query.Term("tag", "red")
+        hybrid.search("nothing", query_vector=[0.0], method="rrf", vector_k=3, filter=red)
+        assert provider.calls == [3]
+        none = query.Term("tag", "green")
+        assert hybrid.search("nothing", query_vector=[0.0], method="rrf", filter=none) == []
+        assert provider.calls == [3]
 
 
 def test_vector_searcher_allowed_and_excluded() -> None:

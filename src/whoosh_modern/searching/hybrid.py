@@ -712,6 +712,8 @@ class HybridSearcher:
         asked for more, until ``k`` are or it has no more documents. Ranks
         are renumbered over the kept hits.
         """
+        if allowed is not None and not allowed:
+            return {}
         hits = provider.search(query_vector, k=k)
         if allowed is None and excluded is None:
             return {hit.doc_id: (hit.score, rank) for rank, hit in enumerate(hits)}
@@ -727,6 +729,8 @@ class HybridSearcher:
         allowed_ids: set[str] | None = None
         verdicts: dict[str, bool] = {}
         fetch = k
+        # No need to look further once every allowed document is found.
+        wanted = k if allowed is None else min(k, len(allowed))
         while True:
             if allowed is not None and allowed_ids is None and len(hits) > len(allowed):
                 # Reading the ids of the allowed documents is now cheaper than
@@ -739,7 +743,7 @@ class HybridSearcher:
                     verdict = verdicts[hit.doc_id] = accepts(hit.doc_id)
                 if verdict and hit.doc_id not in kept:
                     kept[hit.doc_id] = (hit.score, len(kept))
-                    if len(kept) >= k:
+                    if len(kept) >= wanted:
                         return kept
             if len(hits) < fetch:  # the provider has no more documents
                 return kept
