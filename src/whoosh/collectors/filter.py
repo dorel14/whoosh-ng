@@ -90,24 +90,35 @@ class FilterCollector(WrappingCollector):
         restrict = self.restrict
         ftc = top_searcher._filter_to_comb
 
-        self._allow = ftc(allow) if allow else None
-        self._restrict = ftc(restrict) if restrict else None
+        self._allow = ftc(allow) if allow is not None else None
+        self._restrict = ftc(restrict) if restrict is not None else None
         self.filtered_count = 0
 
+    def _allows_nothing(self):
+        return self._allow is not None and not self._allow
+
     def all_ids(self):
+        if self._allows_nothing():
+            return
+
         child = self.child
 
         _allow = self._allow
         _restrict = self._restrict
 
         for global_docnum in child.all_ids():
-            if (_allow and global_docnum not in _allow) or (
-                _restrict and global_docnum in _restrict
+            if (_allow is not None and global_docnum not in _allow) or (
+                _restrict is not None and global_docnum in _restrict
             ):
                 continue
             yield global_docnum
 
     def count(self):
+        # Answer without the wrapped collectors, which may count or walk the
+        # matches without knowing about the filter.
+        if self._allows_nothing():
+            return 0
+
         child = self.child
         if child.computes_count():
             return child.count()

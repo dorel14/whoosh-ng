@@ -447,6 +447,8 @@ class Searcher:
             c = obj.docs()
         elif isinstance(obj, ResultsPage):
             c = obj.results.docs()
+        elif isinstance(obj, frozenset | list | tuple):
+            c = set(obj)
         elif isinstance(obj, query.Query):
             c = self._query_to_comb(obj)
         else:
@@ -739,7 +741,8 @@ class Searcher:
             )
 
         # Filtering wraps last so it sees the docs first
-        if filter or mask:
+        # An empty filter allows no document: only None means "no filter".
+        if filter is not None or mask is not None:
             c = collectors.FilterCollector(c, filter, mask)
         return c
 
