@@ -191,7 +191,7 @@ def test_provider_calls() -> None:
             query_vector=[0.0],
             method="rrf",
             vector_k=2,
-            filter=query.Term("tag", "blue"),
+            mask=query.Term("tag", "red"),
         )
         assert [r.doc_id for r in found] == ["b"]
         assert provider.calls == [2, 2, 8]
