@@ -4,7 +4,7 @@ Reads dense vectors directly from Whoosh segment columns and performs
 exact cosine similarity search using a single NumPy matrix product.
 
 Author: dorel14
-Version: 1.0.0
+Version: 1.1.0
 """
 
 from __future__ import annotations
@@ -51,6 +51,16 @@ class VectorSearcher:
         self._matrix: np.ndarray | None = None
         self._row_to_docnum: list[int] = []
         self._build_matrix()
+
+    @property
+    def reader(self) -> IndexReader:
+        """The reader the vector matrix was built from."""
+        return self._reader
+
+    @property
+    def fieldname(self) -> str:
+        """The VECTOR field searched."""
+        return self._fieldname
 
     def _build_matrix(self) -> None:
         """Build the in-memory matrix from the column reader."""

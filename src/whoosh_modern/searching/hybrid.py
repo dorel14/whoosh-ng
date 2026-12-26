@@ -6,7 +6,7 @@ external :class:`VectorProvider` backends and native Whoosh VECTOR
 columns via :class:`VectorSearcher`.
 
 Author: dorel14
-Version: 2.1.0
+Version: 2.2.0
 """
 
 from __future__ import annotations
@@ -255,8 +255,8 @@ class HybridSearcher:
             if vector_column not in searcher.schema:
                 raise ValueError(f"Vector column {vector_column!r} not found in schema")
             if vector_searcher is not None and (
-                vector_searcher._reader is not searcher.reader()
-                or vector_searcher._fieldname != vector_column
+                vector_searcher.reader is not searcher.reader()
+                or vector_searcher.fieldname != vector_column
             ):
                 raise ValueError(
                     "vector_searcher must be built on this searcher's reader "
