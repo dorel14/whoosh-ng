@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.0.2 (2026-12-26)
+
+### Bug Fixes
+
+- **hybrid**: Pre-filter the vector leg so vector_k counts allowed documents
+  ([`69f09ac`](https://github.com/dorel14/whoosh-ng/commit/69f09acf214c35a5a10067d84bedb43249f2874b))
+
+### Build System
+
+- **deps**: Require libembedding-ng 2.3
+  ([`25d305b`](https://github.com/dorel14/whoosh-ng/commit/25d305b2cf187ea0bcea4ff6d78ab739758d7e8e))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`ca41011`](https://github.com/dorel14/whoosh-ng/commit/ca41011a0a91e8b5fce0cfba3c927e1bdbfade46))
+
+- Auto-update llms context files [skip ci]
+  ([`29b6af7`](https://github.com/dorel14/whoosh-ng/commit/29b6af7787e2d2b138bafa6c2c368b233db548cd))
+
+- Update changelog and API docs [skip ci]
+  ([`062cff0`](https://github.com/dorel14/whoosh-ng/commit/062cff0de2a8504f3fbd6d50c1aa5cb27b256d54))
+
+- **reranking**: Compare the two multilingual rerankers for small CPUs
+  ([`ea364de`](https://github.com/dorel14/whoosh-ng/commit/ea364deda755d4993bd73d36bdeb0ad6fc20b631))
+
+### Performance Improvements
+
+- **hybrid**: Stop widening once every allowed document is found
+  ([`1147b7e`](https://github.com/dorel14/whoosh-ng/commit/1147b7ef989720ae916be55322fd493b3b0ed2ee))
+
+
 ## v8.0.1 (2026-12-26)
 
 ### Bug Fixes
