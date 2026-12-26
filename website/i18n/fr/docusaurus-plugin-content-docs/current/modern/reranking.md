@@ -321,11 +321,24 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 - **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
 - **Utilisez `cache_size`.** `LibEmbeddingReranker` transmet les arguments nommés supplémentaires à `libembedding.Reranker`, dont `cache_size`. Réglez-le quand les mêmes paires requête/document sont scorées plusieurs fois.
 - **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain. Depuis libembedding-ng 2.2 (requis par whoosh-ng), la valeur par défaut `threads=0` utilise les cœurs physiques utilisables ; en 2.1 elle tournait sur un seul thread, deux fois plus lentement sur 2 vCPU.
-- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Alibaba-NLP/gte-multilingual-reranker-base` (dans le registre de libembedding-ng 2.2) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
+- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Horizon-Labs/multilingual-reranker-small` ou `Alibaba-NLP/gte-multilingual-reranker-base` (voir le tableau ci-dessous) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
+
+Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
+
+| | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
+|---|---|---|
+| Qualité (nDCG@10, SciFact) | 0,7370 | 0,7380 |
+| 20 passages courts en français | 1,0 à 1,1 s | 1,1 à 1,2 s |
+| 20 résumés longs | 5,0 s | 5,6 s |
+| Chargement | 3,5 s | 1,5 s |
+| Taille du fichier | 268 Mo | 325 Mo |
+| Langues | 40+ | 70+ |
+
+La longueur par défaut est de 512 jetons par paire : à 384, le nDCG tombe à 0,7319, car 30 % des documents SciFact sont coupés.
 
 - **Fonctionnement hors ligne avec un modèle pré-téléchargé.** Sur une machine sans accès internet, téléchargez le modèle une fois, puis utilisez `offline=True`. Pointez `cache_dir` vers le dossier qui contient le modèle :
 

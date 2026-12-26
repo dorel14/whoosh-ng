@@ -23353,7 +23353,7 @@ for r in results:
 | `expand` | Expand the text query, when a `query_expansion` block is configured. The vector search keeps the original query. |
 | `query_vector` | Your own query vector instead of the embedding of the query. |
 
-`filter` and `mask` restrict the vector leg too. Vector hits outside the `filter`, or inside the `mask`, are dropped after the vector search, so the vector leg can return fewer than `vector_k` hits. The lexical leg applies both in the search itself.
+`filter` and `mask` restrict the vector leg too. The vector leg returns the `vector_k` nearest documents among those the `filter` accepts and the `mask` does not exclude, so a very selective filter (one tenant, one conversation) does not need a larger `vector_k`. With a VECTOR column the restriction applies before the nearest neighbours are selected. An external vector provider cannot see the filter: it is asked for more hits until `vector_k` of them pass, or until it has no more documents.
 
 To re-score the best hybrid candidates with a cross-encoder, build a `HybridSearcher` with a `reranker` and use `rerank_top_n` and `rerank_min_score`; see [Reranking](./reranking.md). `SearchApplication(reranker=...)` or a `reranking:` config block does it for `hybrid_search()`: see [Reranking](./reranking.md).
 
@@ -26935,11 +26935,24 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 - **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
 - **Use `cache_size`.** `LibEmbeddingReranker` forwards extra keyword arguments to `libembedding.Reranker`, including `cache_size`. Set it when the same query and document pairs are scored more than once.
 - **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain. Since libembedding-ng 2.2 (required by whoosh-ng), the default `threads=0` uses the usable physical cores; with 2.1 it ran on one thread, twice as slow on 2 vCPUs.
-- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Alibaba-NLP/gte-multilingual-reranker-base` (in the libembedding-ng 2.2 registry); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
+- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Horizon-Labs/multilingual-reranker-small` or `Alibaba-NLP/gte-multilingual-reranker-base` (see the table below); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
+
+The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalent in quality; choose by load time, size and languages:
+
+| | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
+|---|---|---|
+| Quality (nDCG@10, SciFact) | 0.7370 | 0.7380 |
+| 20 short French passages | 1.0 to 1.1 s | 1.1 to 1.2 s |
+| 20 long abstracts | 5.0 s | 5.6 s |
+| Load time | 3.5 s | 1.5 s |
+| File size | 268 MB | 325 MB |
+| Languages | 40+ | 70+ |
+
+The default length is 512 tokens per pair: at 384, nDCG falls to 0.7319 because 30 % of the SciFact documents are cut.
 
 - **Run offline with a pre-downloaded model.** On machines without internet access, download the model once and then use `offline=True`. Point `cache_dir` at the folder that holds the model:
 
@@ -50743,7 +50756,7 @@ for r in results:
 | `expand` | Étend la requête texte, si un bloc `query_expansion` est configuré. La recherche vectorielle garde la requête d'origine. |
 | `query_vector` | Votre propre vecteur de requête, à la place de l'embedding de la requête. |
 
-`filter` et `mask` restreignent aussi la voie vectorielle. Les résultats vectoriels hors du `filter`, ou dans le `mask`, sont retirés après la recherche vectorielle : la voie vectorielle peut donc renvoyer moins de `vector_k` résultats. La voie lexicale applique les deux dans la recherche elle-même.
+`filter` et `mask` restreignent aussi la voie vectorielle. La voie vectorielle renvoie les `vector_k` documents les plus proches parmi ceux que le `filter` accepte et que le `mask` n'exclut pas : un filtre très sélectif (un client, une conversation) ne demande donc pas d'augmenter `vector_k`. Avec une colonne VECTOR, la restriction s'applique avant la sélection des plus proches voisins. Un fournisseur vectoriel externe ne voit pas le filtre : on lui demande plus de résultats jusqu'à ce que `vector_k` d'entre eux passent, ou qu'il n'ait plus de documents.
 
 Pour re-scorer les meilleurs candidats hybrides avec un cross-encoder, construisez un `HybridSearcher` avec un `reranker`, puis utilisez `rerank_top_n` et `rerank_min_score` ; voir [Reranking](./reranking.md). `SearchApplication(reranker=...)` ou un bloc de configuration `reranking:` le fait pour `hybrid_search()` : voir [Reranking](./reranking.md).
 
@@ -54346,11 +54359,24 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 - **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
 - **Utilisez `cache_size`.** `LibEmbeddingReranker` transmet les arguments nommés supplémentaires à `libembedding.Reranker`, dont `cache_size`. Réglez-le quand les mêmes paires requête/document sont scorées plusieurs fois.
 - **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain. Depuis libembedding-ng 2.2 (requis par whoosh-ng), la valeur par défaut `threads=0` utilise les cœurs physiques utilisables ; en 2.1 elle tournait sur un seul thread, deux fois plus lentement sur 2 vCPU.
-- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Alibaba-NLP/gte-multilingual-reranker-base` (dans le registre de libembedding-ng 2.2) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
+- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Horizon-Labs/multilingual-reranker-small` ou `Alibaba-NLP/gte-multilingual-reranker-base` (voir le tableau ci-dessous) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
+
+Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
+
+| | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
+|---|---|---|
+| Qualité (nDCG@10, SciFact) | 0,7370 | 0,7380 |
+| 20 passages courts en français | 1,0 à 1,1 s | 1,1 à 1,2 s |
+| 20 résumés longs | 5,0 s | 5,6 s |
+| Chargement | 3,5 s | 1,5 s |
+| Taille du fichier | 268 Mo | 325 Mo |
+| Langues | 40+ | 70+ |
+
+La longueur par défaut est de 512 jetons par paire : à 384, le nDCG tombe à 0,7319, car 30 % des documents SciFact sont coupés.
 
 - **Fonctionnement hors ligne avec un modèle pré-téléchargé.** Sur une machine sans accès internet, téléchargez le modèle une fois, puis utilisez `offline=True`. Pointez `cache_dir` vers le dossier qui contient le modèle :
 

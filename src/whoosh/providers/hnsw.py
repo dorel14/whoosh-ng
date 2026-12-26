@@ -77,6 +77,11 @@ class HNSWProvider(VectorProvider[tuple[np.ndarray, Any]]):
         else:
             query = np.array(query_vector, dtype=np.float32).reshape(1, -1)
 
+        # hnswlib raises when k exceeds the element count or ef is below k.
+        k = min(k, index.get_current_count())
+        if k <= 0:
+            return []
+        index.set_ef(max(k, 50))
         labels, distances = index.knn_query(query, k=k)
 
         hits: list[VectorHit] = []
