@@ -8,6 +8,63 @@ sidebars: changelogSidebar
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.0.3 (2026-12-26)
+**Tag**: `v8.0.3`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- Keep ISO datetimes on serialized SQLite connections, refuse non-docnum filter collections ([`02755cb`](https://github.com/dorel14/whoosh-ng/commit/02755cb72df839a4f4cbbfe479bf01eda1d80c83))
+
+- **data_sources**: Threads sharing a SQLite source with a statement deadline could freeze ([`ec41155`](https://github.com/dorel14/whoosh-ng/commit/ec411553f63402e7db3a2c2bd6a0b7cdb8aae710))
+
+- **search**: An empty filter allows no document instead of being ignored ([`0b4db50`](https://github.com/dorel14/whoosh-ng/commit/0b4db50c9ddd556bc8d3f30ab93f776ca15d181a))
+
+- **search**: Collapse was ignored with filter, mask or a time limit ([`ef68bf8`](https://github.com/dorel14/whoosh-ng/commit/ef68bf89cca1fd1bc91d27d22554baf93c32dcad))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`7ef1d7b`](https://github.com/dorel14/whoosh-ng/commit/7ef1d7b29ef751026dee52b568a29525890795b4))
+
+- Update changelog and API docs [skip ci] ([`8209027`](https://github.com/dorel14/whoosh-ng/commit/820902778a3f22d8b02a8b87c79dae2ae400c03c))
+
+---
+
+**Detailed Changes**: [v8.0.2...v8.0.3](https://github.com/dorel14/whoosh-ng/compare/v8.0.2...v8.0.3)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.0.3 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- an empty filter allows no document instead of being ignored
+- collapse was ignored with filter, mask or a time limit
+- threads sharing a SQLite source with a statement deadline could freeze
+- keep ISO datetimes on serialized SQLite connections, refuse non-docnum filter collections
+
+### CI/CD
+
+- retry the sync of dev when it moves during the run
+
+### Other
+
+- Merge pull request #669 from dorel14/fix/anomalies
+- Merge pull request #670 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.3)
+
 ## v8.0.2 (2026-12-26)
 **Tag**: `v8.0.2`
 
@@ -3635,31 +3692,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.4...v1.3.0](https://github.com/dorel14/whoosh-ng/compare/v1.2.4...v1.3.0)
 
-### Commits
-
-### Features
-
-- éviter les exécutions inutiles du workflow lors des commits de release
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.3.0 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.0)
-
-## v1.2.4 (2026-07-26)
-**Tag**: `v1.2.4`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.2.3...v1.2.4](https://github.com/dorel14/whoosh-ng/compare/v1.2.3...v1.2.4)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.4)
