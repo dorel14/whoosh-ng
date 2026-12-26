@@ -20794,6 +20794,8 @@ reranking:
   batch_size: 16               # optional
   max_length: 512              # optional
   quantization: int8           # optional
+  threads: 0                   # optional
+  backend: llamacpp            # optional
   field: content               # stored field given to the reranker
   top_n: 30                    # default rerank_top_n
   min_score: 0.0               # default rerank_min_score
@@ -26759,6 +26761,8 @@ reranking:
   batch_size: 16                  # optional
   max_length: 512                 # optional
   quantization: int8              # optional, forwarded to libembedding
+  threads: 0                      # optional, 0 = usable physical cores
+  backend: llamacpp               # optional
   field: content                  # stored field given to the reranker
   top_n: 30                       # default rerank_top_n
   min_score: 0.0                  # default rerank_min_score
@@ -26873,7 +26877,8 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 
 - **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
 - **Use `cache_size`.** `LibEmbeddingReranker` forwards extra keyword arguments to `libembedding.Reranker`, including `cache_size`. Set it when the same query and document pairs are scored more than once.
-- **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain.
+- **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain. Since libembedding-ng 2.2 (required by whoosh-ng), the default `threads=0` uses the usable physical cores; with 2.1 it ran on one thread, twice as slow on 2 vCPUs.
+- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Alibaba-NLP/gte-multilingual-reranker-base` (in the libembedding-ng 2.2 registry); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
@@ -29073,6 +29078,8 @@ schema = Schema(
 )
 ```
 
+A document may be written without a vector, for example when its embedding is computed later in a background job. It stores a zero vector, which vector search skips, and merges like any other document.
+
 ## Indexing with Vectors
 
 ### Generate Embeddings
@@ -29150,6 +29157,7 @@ For optimal vector search performance:
 - **HnswlibProvider**: use for larger indexes. HNSW provides O(log N) approximate search.
 - **Batch embeddings**: use `embed_batch()` instead of per-document `embed()` for +33% throughput.
 - **ProviderPool**: use multiple provider instances for parallel embedding on multi-core CPUs.
+- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` per reader and pass it as `vector_searcher=` to reuse it across queries until the next commit. The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
 
 ## See Also
 
@@ -48067,6 +48075,8 @@ reranking:
   batch_size: 16               # optionnel
   max_length: 512              # optionnel
   quantization: int8           # optionnel
+  threads: 0                   # optionnel
+  backend: llamacpp            # optionnel
   field: content               # champ stocké donné au reranker
   top_n: 30                    # rerank_top_n par défaut
   min_score: 0.0               # rerank_min_score par défaut
@@ -54105,6 +54115,8 @@ reranking:
   batch_size: 16                  # optionnel
   max_length: 512                 # optionnel
   quantization: int8              # optionnel, transmis à libembedding
+  threads: 0                      # optionnel, 0 = cœurs physiques utilisables
+  backend: llamacpp               # optionnel
   field: content                  # champ stocké donné au reranker
   top_n: 30                       # rerank_top_n par défaut
   min_score: 0.0                  # rerank_min_score par défaut
@@ -54219,7 +54231,8 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 
 - **Gardez `rerank_top_n` petit.** Chaque candidat coûte un passage du modèle. Commencez par 20 à 50 et mesurez avant d'augmenter.
 - **Utilisez `cache_size`.** `LibEmbeddingReranker` transmet les arguments nommés supplémentaires à `libembedding.Reranker`, dont `cache_size`. Réglez-le quand les mêmes paires requête/document sont scorées plusieurs fois.
-- **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain.
+- **Ajustez `threads` et `batch_size`.** `threads` fixe le nombre de threads CPU utilisés pour l'inférence. `batch_size` fixe le nombre de paires traitées par lot. Gardez les valeurs par défaut sauf si une mesure montre un gain. Depuis libembedding-ng 2.2 (requis par whoosh-ng), la valeur par défaut `threads=0` utilise les cœurs physiques utilisables ; en 2.1 elle tournait sur un seul thread, deux fois plus lentement sur 2 vCPU.
+- **Choisissez un petit modèle sur une machine sans GPU.** Un cross-encoder de 568M de paramètres comme `BAAI/bge-reranker-v2-m3` prend environ 5 s pour 20 passages courts sur 2 vCPU. Pour un reranking multilingue sur un petit CPU, utilisez `Alibaba-NLP/gte-multilingual-reranker-base` (dans le registre de libembedding-ng 2.2) ; en anglais, `jinaai/jina-reranker-v1-turbo-en-quantized` a pris 179 ms sur la même machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
@@ -56423,6 +56436,8 @@ schema = Schema(
 )
 ```
 
+Un document peut être écrit sans vecteur, par exemple quand son embedding est calculé plus tard par une tâche de fond. Il stocke un vecteur nul, que la recherche vectorielle ignore, et fusionne comme les autres documents.
+
 ## Indexation avec vecteurs
 
 ### Générer des embeddings
@@ -56500,6 +56515,7 @@ Pour des performances de recherche vectorielle optimales :
 - **HnswlibProvider** : utilisez-le pour les plus gros indexes. HNSW fournit une recherche approximative en O(log N).
 - **Embeddings par batch** : utilisez `embed_batch()` au lieu de `embed()` par document pour +33% de throughput.
 - **ProviderPool** : utilisez plusieurs instances de provider pour un embedding parallèle sur CPU multi-coeurs.
+- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` par reader et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes jusqu'au prochain commit. La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
 
 ## Voir aussi
 
