@@ -321,11 +321,24 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 - **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
 - **Use `cache_size`.** `LibEmbeddingReranker` forwards extra keyword arguments to `libembedding.Reranker`, including `cache_size`. Set it when the same query and document pairs are scored more than once.
 - **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain. Since libembedding-ng 2.2 (required by whoosh-ng), the default `threads=0` uses the usable physical cores; with 2.1 it ran on one thread, twice as slow on 2 vCPUs.
-- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Alibaba-NLP/gte-multilingual-reranker-base` (in the libembedding-ng 2.2 registry); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
+- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Horizon-Labs/multilingual-reranker-small` or `Alibaba-NLP/gte-multilingual-reranker-base` (see the table below); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
+
+The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalent in quality; choose by load time, size and languages:
+
+| | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
+|---|---|---|
+| Quality (nDCG@10, SciFact) | 0.7370 | 0.7380 |
+| 20 short French passages | 1.0 to 1.1 s | 1.1 to 1.2 s |
+| 20 long abstracts | 5.0 s | 5.6 s |
+| Load time | 3.5 s | 1.5 s |
+| File size | 268 MB | 325 MB |
+| Languages | 40+ | 70+ |
+
+The default length is 512 tokens per pair: at 384, nDCG falls to 0.7319 because 30 % of the SciFact documents are cut.
 
 - **Run offline with a pre-downloaded model.** On machines without internet access, download the model once and then use `offline=True`. Point `cache_dir` at the folder that holds the model:
 
