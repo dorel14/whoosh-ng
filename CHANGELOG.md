@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.0.3 (2026-12-26)
+
+### Bug Fixes
+
+- Keep ISO datetimes on serialized SQLite connections, refuse non-docnum filter collections
+  ([`02755cb`](https://github.com/dorel14/whoosh-ng/commit/02755cb72df839a4f4cbbfe479bf01eda1d80c83))
+
+- **data_sources**: Threads sharing a SQLite source with a statement deadline could freeze
+  ([`ec41155`](https://github.com/dorel14/whoosh-ng/commit/ec411553f63402e7db3a2c2bd6a0b7cdb8aae710))
+
+- **search**: An empty filter allows no document instead of being ignored
+  ([`0b4db50`](https://github.com/dorel14/whoosh-ng/commit/0b4db50c9ddd556bc8d3f30ab93f776ca15d181a))
+
+- **search**: Collapse was ignored with filter, mask or a time limit
+  ([`ef68bf8`](https://github.com/dorel14/whoosh-ng/commit/ef68bf89cca1fd1bc91d27d22554baf93c32dcad))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`7ef1d7b`](https://github.com/dorel14/whoosh-ng/commit/7ef1d7b29ef751026dee52b568a29525890795b4))
+
+- Update changelog and API docs [skip ci]
+  ([`8209027`](https://github.com/dorel14/whoosh-ng/commit/820902778a3f22d8b02a8b87c79dae2ae400c03c))
+
+
 ## v8.0.2 (2026-12-26)
 
 ### Bug Fixes
