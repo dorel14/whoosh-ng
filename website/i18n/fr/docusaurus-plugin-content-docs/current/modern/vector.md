@@ -79,6 +79,8 @@ schema = Schema(
 )
 ```
 
+Un document peut être écrit sans vecteur, par exemple quand son embedding est calculé plus tard par une tâche de fond. Il stocke un vecteur nul, que la recherche vectorielle ignore, et fusionne comme les autres documents.
+
 ## Indexation avec vecteurs
 
 ### Générer des embeddings
@@ -156,6 +158,7 @@ Pour des performances de recherche vectorielle optimales :
 - **HnswlibProvider** : utilisez-le pour les plus gros indexes. HNSW fournit une recherche approximative en O(log N).
 - **Embeddings par batch** : utilisez `embed_batch()` au lieu de `embed()` par document pour +33% de throughput.
 - **ProviderPool** : utilisez plusieurs instances de provider pour un embedding parallèle sur CPU multi-coeurs.
+- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` par reader et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes jusqu'au prochain commit. La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
 
 ## Voir aussi
 

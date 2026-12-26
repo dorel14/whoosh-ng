@@ -79,6 +79,8 @@ schema = Schema(
 )
 ```
 
+A document may be written without a vector, for example when its embedding is computed later in a background job. It stores a zero vector, which vector search skips, and merges like any other document.
+
 ## Indexing with Vectors
 
 ### Generate Embeddings
@@ -156,6 +158,7 @@ For optimal vector search performance:
 - **HnswlibProvider**: use for larger indexes. HNSW provides O(log N) approximate search.
 - **Batch embeddings**: use `embed_batch()` instead of per-document `embed()` for +33% throughput.
 - **ProviderPool**: use multiple provider instances for parallel embedding on multi-core CPUs.
+- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` per reader and pass it as `vector_searcher=` to reuse it across queries until the next commit. The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
 
 ## See Also
 
