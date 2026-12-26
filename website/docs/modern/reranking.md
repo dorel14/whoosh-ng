@@ -204,6 +204,8 @@ reranking:
   batch_size: 16                  # optional
   max_length: 512                 # optional
   quantization: int8              # optional, forwarded to libembedding
+  threads: 0                      # optional, 0 = usable physical cores
+  backend: llamacpp               # optional
   field: content                  # stored field given to the reranker
   top_n: 30                       # default rerank_top_n
   min_score: 0.0                  # default rerank_min_score
@@ -318,7 +320,8 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 
 - **Keep `rerank_top_n` small.** Each candidate costs one model pass. Start with 20 to 50 and measure before going higher.
 - **Use `cache_size`.** `LibEmbeddingReranker` forwards extra keyword arguments to `libembedding.Reranker`, including `cache_size`. Set it when the same query and document pairs are scored more than once.
-- **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain.
+- **Tune `threads` and `batch_size`.** `threads` sets the number of CPU threads used for inference. `batch_size` sets how many pairs are processed per batch. Leave them at their defaults unless you measure a gain. Since libembedding-ng 2.2 (required by whoosh-ng), the default `threads=0` uses the usable physical cores; with 2.1 it ran on one thread, twice as slow on 2 vCPUs.
+- **Pick a small model on a CPU-only machine.** A 568M-parameter cross-encoder such as `BAAI/bge-reranker-v2-m3` takes about 5 s for 20 short passages on 2 vCPUs. For multilingual reranking on a small CPU, use `Alibaba-NLP/gte-multilingual-reranker-base` (in the libembedding-ng 2.2 registry); for English, `jinaai/jina-reranker-v1-turbo-en-quantized` took 179 ms on the same machine.
 
 ```python
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)

@@ -58,7 +58,7 @@ class RerankingEngine:
         from whoosh_modern.reranking import CachingReranker, ChunkedReranker, LibEmbeddingReranker
 
         kwargs: dict[str, Any] = {}
-        for name in ("batch_size", "max_length", "quantization"):
+        for name in ("batch_size", "max_length", "quantization", "threads", "backend"):
             value = getattr(settings, name)
             if value is not None:
                 kwargs[name] = value
