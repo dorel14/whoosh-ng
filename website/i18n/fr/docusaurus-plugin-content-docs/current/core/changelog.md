@@ -8,6 +8,77 @@ sidebars: changelogSidebar
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
 
+## v8.0.2 (2026-12-26)
+**Tag**: `v8.0.2`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: Pre-filter the vector leg so vector_k counts allowed documents ([`69f09ac`](https://github.com/dorel14/whoosh-ng/commit/69f09acf214c35a5a10067d84bedb43249f2874b))
+
+### Build System
+
+- **deps**: Require libembedding-ng 2.3 ([`25d305b`](https://github.com/dorel14/whoosh-ng/commit/25d305b2cf187ea0bcea4ff6d78ab739758d7e8e))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`ca41011`](https://github.com/dorel14/whoosh-ng/commit/ca41011a0a91e8b5fce0cfba3c927e1bdbfade46))
+
+- Auto-update llms context files [skip ci] ([`29b6af7`](https://github.com/dorel14/whoosh-ng/commit/29b6af7787e2d2b138bafa6c2c368b233db548cd))
+
+- Update changelog and API docs [skip ci] ([`062cff0`](https://github.com/dorel14/whoosh-ng/commit/062cff0de2a8504f3fbd6d50c1aa5cb27b256d54))
+
+- **reranking**: Compare the two multilingual rerankers for small CPUs ([`ea364de`](https://github.com/dorel14/whoosh-ng/commit/ea364deda755d4993bd73d36bdeb0ad6fc20b631))
+
+### Performance Improvements
+
+- **hybrid**: Stop widening once every allowed document is found ([`1147b7e`](https://github.com/dorel14/whoosh-ng/commit/1147b7ef989720ae916be55322fd493b3b0ed2ee))
+
+---
+
+**Detailed Changes**: [v8.0.1...v8.0.2](https://github.com/dorel14/whoosh-ng/compare/v8.0.1...v8.0.2)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.0.2 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- compare the two multilingual rerankers for small CPUs
+- auto-update llms context files [skip ci]
+- auto-update llms context files [skip ci]
+
+### Build System
+
+- require libembedding-ng 2.3
+
+### Other
+
+- Merge pull request #664 from dorel14/docs/horizon-reranker
+- Merge pull request #666 from dorel14/fix/hybrid-prefilter-vector
+- Merge pull request #667 from dorel14/dev
+
+### Bug Fixes
+
+- pre-filter the vector leg so vector_k counts allowed documents
+
+### Performance Improvements
+
+- stop widening once every allowed document is found
+
+### Tests
+
+- cover a provider refusing a larger k with a mask
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.2)
+
 ## v8.0.1 (2026-12-26)
 **Tag**: `v8.0.1`
 
@@ -3590,31 +3661,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.2.3...v1.2.4](https://github.com/dorel14/whoosh-ng/compare/v1.2.3...v1.2.4)
 
-### Commits
-
-### Bug Fixes
-
-- remove invalid parent fields and align config with taskiq-flow
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.2.4
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.4)
-
-## v1.2.3 (2026-07-26)
-**Tag**: `v1.2.3`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.2.2...v1.2.3](https://github.com/dorel14/whoosh-ng/compare/v1.2.2...v1.2.3)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.2.3)
