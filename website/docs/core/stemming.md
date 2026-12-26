@@ -134,6 +134,12 @@ custom_stops = frozenset(["the", "a", "an", "foo", "bar"])
 analyzer = RegexTokenizer() | StopFilter(stoplist=custom_stops)
 ```
 
+### The French List
+
+The French list is the Snowball list with a few changes: `les`, `cet`, `cette`, `leurs`, `dont`, `ni` and `donc` are added, and `été` / `étés` are removed, because they are also the noun "summer" (`vacances d'été`). New indexes use this list. An index keeps the analyzer it was written with, so existing indexes are not affected.
+
+The list stays short on purpose: a stop word is never indexed, so it can no longer be searched. Longer lists such as [stopwords-iso](https://github.com/stopwords-iso/stopwords-fr) (690 words) also remove words like `valeur`, `personne` or months, which suits text mining better than search. To use one, pass it as `stoplist=`.
+
 ## StemmingAnalyzer (Recommended)
 
 The `StemmingAnalyzer` combines tokenizer, stemming, and stop word filtering:
