@@ -322,6 +322,9 @@ class CollapseCollector(WrappingCollector):
         # Total number of documents filtered out by collapsing
         self.collapsed_total = 0
 
+        # Global docnums of the documents kept after collapsing
+        self.kept = set()
+
         # If the keyer or orderer require a valid matcher, tell the child
         # collector we need it
         needs_current = (
@@ -331,6 +334,14 @@ class CollapseCollector(WrappingCollector):
         )
         self.child.prepare(top_searcher, q, context.set(needs_current=needs_current))
 
+        # Block quality optimizations skip matches, which would make the count
+        # of collapsed results wrong.
+        collector = self.child
+        while isinstance(collector, WrappingCollector):
+            collector = collector.child
+        if hasattr(collector, "usequality"):
+            collector.usequality = False
+
     def set_subsearcher(self, subsearcher, offset):
         WrappingCollector.set_subsearcher(self, subsearcher, offset)
 
@@ -339,81 +350,56 @@ class CollapseCollector(WrappingCollector):
         if self.orderer:
             self.orderer.set_searcher(subsearcher, offset)
 
-    def all_ids(self):
-        child = self.child
-        limit = self.limit
-        counters = defaultdict(int)
+    def computes_count(self):
+        return True
 
-        for subsearcher, offset in child.subsearchers():
-            self.set_subsearcher(subsearcher, offset)
-            matcher = child.matcher
-            keyer = self.keyer
-            for sub_docnum in child.matches():
-                ckey = keyer.key_for(matcher, sub_docnum)
-                if ckey is not None:
-                    if ckey in counters and counters[ckey] >= limit:
-                        continue
-                    else:
-                        counters[ckey] += 1
-                yield offset + sub_docnum
+    def all_ids(self):
+        return iter(sorted(self.kept))
 
     def count(self):
-        if self.child.computes_count():
-            return self.child.count() - self.collapsed_total
-        else:
-            return ilen(self.all_ids())
+        return len(self.kept)
 
-    def collect_matches(self):
-        lists = self.lists
-        limit = self.limit
-        keyer = self.keyer
-        orderer = self.orderer
-        collapsed_counts = self.collapsed_counts
-
+    def collect(self, sub_docnum):
+        # Collapsing happens here, not in collect_matches(), so that wrapping
+        # collectors (filter, time limit) which call collect() still collapse.
         child = self.child
-        matcher = child.matcher
-        offset = child.offset
-        for sub_docnum in child.matches():
-            # Collapsing category key
-            ckey = keyer.key_to_name(keyer.key_for(matcher, sub_docnum))
-            # Explicit check: a key of 0 (NUMERIC) is a valid category
-            if ckey is None or ckey == "" or ckey == b"":
-                # If the document isn't in a collapsing category, just add it
-                child.collect(sub_docnum)
+        keyer = self.keyer
+        global_docnum = self.offset + sub_docnum
+
+        # Collapsing category key
+        ckey = keyer.key_to_name(keyer.key_for(child.matcher, sub_docnum))
+        # Explicit check: a key of 0 (NUMERIC) is a valid category. A document
+        # with no collapsing category is always kept.
+        if not (ckey is None or ckey == "" or ckey == b""):
+            if self.orderer:
+                # If user specified a collapse order, use it
+                sortkey = self.orderer.key_for(child.matcher, sub_docnum)
             else:
-                global_docnum = offset + sub_docnum
+                # Otherwise, use the results order
+                sortkey = child.sort_key(sub_docnum)
 
-                if orderer:
-                    # If user specified a collapse order, use it
-                    sortkey = orderer.key_for(child.matcher, sub_docnum)
-                else:
-                    # Otherwise, use the results order
-                    sortkey = child.sort_key(sub_docnum)
+            # Current list of best docs for this collapse key
+            best = self.lists[ckey]
+            if len(best) >= self.limit:
+                # One document of this category goes: either this one, or the
+                # "least-best" one it replaces
+                self.collapsed_counts[ckey] += 1
+                self.collapsed_total += 1
+                if not sortkey < best[-1][0]:
+                    return 0
+                worst = best.pop()[1]
+                child.remove(worst)
+                self.kept.discard(worst)
+            insort(best, (sortkey, global_docnum))
 
-                # Current list of best docs for this collapse key
-                best = lists[ckey]
-                add = False
-                if len(best) < limit:
-                    # If the heap is not full yet, just add this document
-                    add = True
-                elif sortkey < best[-1][0]:
-                    # If the heap is full but this document has a lower sort
-                    # key than the highest key currently on the heap, replace
-                    # the "least-best" document
-                    # Tell the child collector to remove the document
-                    child.remove(best.pop()[1])
-                    add = True
-
-                if add:
-                    insort(best, (sortkey, global_docnum))
-                    child.collect(sub_docnum)
-                else:
-                    # Remember that a document was filtered
-                    collapsed_counts[ckey] += 1
-                    self.collapsed_total += 1
+        self.kept.add(global_docnum)
+        return child.collect(sub_docnum)
 
     def results(self):
         r = self.child.results()
+        r.collector = self
+        # Recomputed from the kept documents by Results.docs()
+        r.docset = None
         r.collapsed_counts = self.collapsed_counts
         return r
 
