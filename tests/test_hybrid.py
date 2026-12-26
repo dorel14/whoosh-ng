@@ -244,3 +244,7 @@ def test_init_reads_no_stored_fields_and_reuses_vector_searcher(
             assert h.explain("topic", "d7").doc_id == "d7"
             with pytest.raises(ValueError, match="Unknown document"):
                 h.explain("topic", "missing")
+            with pytest.raises(ValueError, match="needs vector_column"):
+                HybridSearcher(s, vector_searcher=reused)
+            with ix.searcher() as other, pytest.raises(ValueError, match="this searcher"):
+                HybridSearcher(other, vector_column="e", vector_searcher=reused)

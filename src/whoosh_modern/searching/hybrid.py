@@ -231,6 +231,8 @@ class HybridSearcher:
         Raises:
             ValueError: If ``vector_column`` or ``sparse_field`` is not in the
                 schema.
+            ValueError: If ``vector_searcher`` is given without
+                ``vector_column``, or was built on another reader or column.
         """
         self._query_expander = query_expander
         if sparse_field is not None and sparse_field not in searcher.schema:
@@ -252,9 +254,19 @@ class HybridSearcher:
         if vector_column is not None:
             if vector_column not in searcher.schema:
                 raise ValueError(f"Vector column {vector_column!r} not found in schema")
+            if vector_searcher is not None and (
+                vector_searcher._reader is not searcher.reader()
+                or vector_searcher._fieldname != vector_column
+            ):
+                raise ValueError(
+                    "vector_searcher must be built on this searcher's reader "
+                    f"for column {vector_column!r}"
+                )
             self._vector_searcher = vector_searcher or VectorSearcher(
                 searcher.reader(), vector_column
             )
+        elif vector_searcher is not None:
+            raise ValueError("vector_searcher needs vector_column")
 
     def _build_id_mapping(self) -> None:
         """Build the whole docnum <-> doc_id mapping from the stored fields."""
