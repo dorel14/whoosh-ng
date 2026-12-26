@@ -208,3 +208,33 @@ class TestHybridSearcherNative:
         searcher = _build_native_searcher(tmp_path)
         with pytest.raises(ValueError, match="not found in schema"):
             HybridSearcher(searcher, vector_column="nonexistent")
+
+
+def test_init_reads_no_stored_fields_and_reuses_vector_searcher(tmp_path, monkeypatch) -> None:
+    """Building a HybridSearcher is not O(N) in stored fields (#658)."""
+    from whoosh.fields import ID, STORED, TEXT, Schema
+    from whoosh.index import create_in
+    from whoosh_modern.fields import VECTOR
+    from whoosh_modern.searching.hybrid import HybridSearcher
+    from whoosh_modern.searching.vector_searcher import VectorSearcher
+
+    for id_type in (ID(stored=True, unique=True), STORED()):
+        ix = create_in(
+            str(tmp_path),
+            Schema(id=id_type, t=TEXT(stored=True), e=VECTOR(dimension=2, normalized=True)),
+        )
+        with ix.writer() as w:
+            for i in range(20):
+                w.add_document(id=f"d{i}", t=f"topic {i % 3}", e=[1.0, float(i)])
+        with ix.searcher() as s:
+            reused = VectorSearcher(s.reader(), "e")
+            calls: list[int] = []
+            original = s.reader().stored_fields
+            monkeypatch.setattr(s.reader(), "stored_fields", lambda n: calls.append(n) or original(n))
+            h = HybridSearcher(s, vector_column="e", vector_searcher=reused)
+            assert calls == [] and h._vector_searcher is reused
+            results = h.search("topic", query_vector=[1.0, 0.0], limit=5)
+            assert results and all(r.doc_id.startswith("d") for r in results)
+            assert h.explain("topic", "d7").doc_id == "d7"
+            with pytest.raises(ValueError):
+                h.explain("topic", "missing")

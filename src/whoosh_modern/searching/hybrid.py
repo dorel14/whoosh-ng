@@ -15,6 +15,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
+from whoosh.fields import ID
 from whoosh.query import Query
 from whoosh.searching import Searcher
 from whoosh.vector.base import VectorProvider
@@ -182,10 +183,8 @@ class HybridSearcher:
         _vector_searcher: Native VectorSearcher when using column mode.
         _id_field: Stored field name that holds the unique document ID
             used to match Whoosh results with vector hits.
-        _docnum_to_id: Cache mapping docnum -> doc_id for the current
-            searcher.
-        _id_to_docnum: Cache mapping doc_id -> docnum for fast field
-            lookup.
+        _docnum_to_id: Cache docnum -> doc_id, filled on demand.
+        _id_to_docnum: Cache doc_id -> docnum, filled on demand.
     """
 
     def __init__(
@@ -199,6 +198,7 @@ class HybridSearcher:
         rerank_field: str = "content",
         query_expander: QueryExpander | None = None,
         sparse_field: str | None = None,
+        vector_searcher: VectorSearcher | None = None,
     ) -> None:
         """Initialize the hybrid searcher.
 
@@ -223,6 +223,10 @@ class HybridSearcher:
                 :class:`~whoosh_modern.sparse.SPARSE` field. When set,
                 ``search(sparse_vector=...)`` adds a third list, ranked by
                 sparse dot product, to the fusion.
+            vector_searcher: Optional :class:`VectorSearcher` already built
+                on this searcher's reader for ``vector_column``. Pass it to
+                reuse its matrix across queries until the next commit,
+                instead of copying every vector at each instantiation.
 
         Raises:
             ValueError: If ``vector_column`` or ``sparse_field`` is not in the
@@ -241,15 +245,19 @@ class HybridSearcher:
         self._vector_searcher: VectorSearcher | None = None
         self._docnum_to_id: dict[int, str] = {}
         self._id_to_docnum: dict[str, int] = {}
-        self._build_id_mapping()
+        self._full_mapping = False
+        # An ID field is looked up by term; any other id field needs one scan.
+        self._id_by_term = id_field in searcher.schema and isinstance(searcher.schema[id_field], ID)
 
         if vector_column is not None:
             if vector_column not in searcher.schema:
                 raise ValueError(f"Vector column {vector_column!r} not found in schema")
-            self._vector_searcher = VectorSearcher(searcher.reader(), vector_column)
+            self._vector_searcher = vector_searcher or VectorSearcher(
+                searcher.reader(), vector_column
+            )
 
     def _build_id_mapping(self) -> None:
-        """Build docnum <-> doc_id mapping from the searcher's stored fields."""
+        """Build the whole docnum <-> doc_id mapping from the stored fields."""
         reader = self._searcher.reader()
         for docnum in reader.all_doc_ids():
             fields = reader.stored_fields(docnum)
@@ -257,10 +265,32 @@ class HybridSearcher:
                 doc_id = str(fields[self._id_field])
                 self._docnum_to_id[docnum] = doc_id
                 self._id_to_docnum[doc_id] = docnum
+        self._full_mapping = True
 
     def _doc_id_for(self, docnum: int) -> str | None:
-        """Return the doc_id for a given docnum, if known."""
-        return self._docnum_to_id.get(docnum)
+        """Return the doc_id stored for ``docnum``, or None."""
+        if docnum not in self._docnum_to_id:
+            fields = self._searcher.stored_fields(docnum)
+            if not fields or self._id_field not in fields:
+                return None
+            doc_id = str(fields[self._id_field])
+            self._docnum_to_id[docnum] = doc_id
+            self._id_to_docnum.setdefault(doc_id, docnum)
+        return self._docnum_to_id[docnum]
+
+    def _docnum_for(self, doc_id: str) -> int | None:
+        """Return the live docnum whose stored id is ``doc_id``, or None."""
+        docnum = self._id_to_docnum.get(doc_id)
+        if docnum is not None or self._full_mapping:
+            return docnum
+        if not self._id_by_term:
+            self._build_id_mapping()
+            return self._id_to_docnum.get(doc_id)
+        for candidate in self._searcher.document_numbers(**{self._id_field: doc_id}):
+            if self._doc_id_for(candidate) == doc_id:
+                self._id_to_docnum[doc_id] = candidate
+                return candidate
+        return None
 
     def search(
         self,
@@ -415,7 +445,7 @@ class HybridSearcher:
             ValueError: If ``doc_id`` is not in the index, or for the same
                 invalid arguments as :meth:`search`.
         """
-        docnum = self._id_to_docnum.get(doc_id)
+        docnum = self._docnum_for(doc_id)
         if docnum is None and self._vector_searcher is not None and doc_id.isdigit():
             docnum = int(doc_id)
         if docnum is None or not 0 <= docnum < self._searcher.doc_count_all():
@@ -491,7 +521,7 @@ class HybridSearcher:
         trace = self._run(query, query_vector, options, kwargs)
         pairs: list[tuple[HybridResult, SearchExplanation]] = []
         for result in trace.results:
-            docnum = self._id_to_docnum.get(result.doc_id)
+            docnum = self._docnum_for(result.doc_id)
             if docnum is None and trace.by_docnum and result.doc_id.isdigit():
                 docnum = int(result.doc_id)
             # A vector hit whose id is no longer in the index (stale vector)
@@ -669,7 +699,7 @@ class HybridSearcher:
         if by_docnum:
             kept = [key for key in hits if keep(key)]
         else:
-            kept = [key for key in hits if keep(self._id_to_docnum.get(key))]
+            kept = [key for key in hits if keep(self._docnum_for(key))]
         kept.sort(key=lambda key: hits[key][1])
         return {key: (hits[key][0], rank) for rank, key in enumerate(kept)}
 
@@ -835,7 +865,7 @@ class HybridSearcher:
                 doc_id = self._doc_id_for(key) or str(key)
                 fields: dict[str, object] = dict(stored) if stored else {}
             else:
-                docnum = self._id_to_docnum.get(key)
+                docnum = self._docnum_for(key)
                 doc_id, fields = key, self._fields_for(key)
             results.append(
                 HybridResult(
@@ -867,7 +897,7 @@ class HybridSearcher:
 
     def _fields_for(self, doc_id: str) -> dict[str, object]:
         """Return stored fields for a given doc_id."""
-        docnum = self._id_to_docnum.get(doc_id)
+        docnum = self._docnum_for(doc_id)
         if docnum is not None:
             fields = self._searcher.stored_fields(docnum)
             return dict(fields) if fields else {}
