@@ -71,3 +71,55 @@ def test_documents_without_indexed_content(tmp_path: Path) -> None:
 
     with ix.reader() as r:
         assert sorted(d["s"] for _, d in r.iter_docs()) == [0, 1, 2, 3]
+
+
+def _writer_with_tasks(ix: FileIndex) -> MpWriter:
+    writer = MpWriter(ix, procs=2, batchsize=1)
+    writer.add_document(a="x")
+    writer.add_document(a="y")
+    return writer
+
+
+def _kill(writer: MpWriter) -> None:
+    for task in writer.tasks:
+        task.kill()
+        task.join()
+
+
+def test_killed_subprocesses_do_not_block_add_document(tmp_path: Path) -> None:
+    ix = _index(tmp_path)
+    writer = _writer_with_tasks(ix)
+    _kill(writer)
+
+    def fill() -> None:
+        for i in range(200):
+            writer.add_document(a=f"doc{i}")
+
+    with pytest.raises(IndexingError, match="stopped unexpectedly"):
+        fill()
+
+    assert writer.is_closed
+    assert ix.doc_count() == 0
+
+
+def test_killed_subprocesses_do_not_block_commit(tmp_path: Path) -> None:
+    ix = _index(tmp_path)
+    writer = _writer_with_tasks(ix)
+    _kill(writer)
+
+    with pytest.raises(IndexingError, match="Nothing was committed"):
+        writer.commit()
+
+    assert writer.is_closed
+    assert ix.doc_count() == 0
+
+
+def test_cancel_stops_the_subprocesses(tmp_path: Path) -> None:
+    ix = _index(tmp_path)
+    writer = _writer_with_tasks(ix)
+    writer.cancel()
+
+    assert not any(task.is_alive() for task in writer.tasks)
+    with ix.writer() as w:
+        w.add_document(a="apres")
+    assert ix.doc_count() == 1

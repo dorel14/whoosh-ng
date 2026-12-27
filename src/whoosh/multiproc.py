@@ -76,7 +76,6 @@ class SubWriterTask(Process):
         self.kwargs = kwargs
         self.multisegment = multisegment
         self.tempname = tempname
-        self.running = True
 
     def run(self):
         # This is the main loop of the process. OK, so the way this works is
@@ -108,9 +107,7 @@ class SubWriterTask(Process):
             logger.exception("Indexing sub-process could not open a writer")
             error = f"{type(e).__name__}: {e}"
 
-        # If the parent task calls cancel() on me, it will set self.running to
-        # False, so I'll notice the next time through the loop
-        while self.running:
+        while True:
             # Take an object off the job queue
             jobinfo = jobqueue.get()
             # If the object is None, it means the parent task wants me to
@@ -129,12 +126,6 @@ class SubWriterTask(Process):
                     logger.exception("Indexing sub-process failed")
                     error = f"{type(e).__name__}: {e}"
             # jobqueue.task_done()
-
-        if not self.running:
-            # I was cancelled, so I'll cancel my underlying writer
-            if writer is not None:
-                writer.cancel()
-            return
 
         if error is None:
             try:
@@ -181,9 +172,6 @@ class SubWriterTask(Process):
                 writer.add_document(**args)
         # Remove the job file
         tempstorage.delete_file(filename)
-
-    def cancel(self):
-        self.running = False
 
 
 class MpWriter(SegmentWriter):
@@ -252,16 +240,57 @@ class MpWriter(SegmentWriter):
         if len(self.tasks) < self.procs:
             self._new_task()
         jobinfo = (filename, length)
-        self.jobqueue.put(jobinfo)
+        self._put_job(jobinfo)
         self.docbuffer = []
+
+    def _crashed(self):
+        # A sub-process only exits with 0, after it was told to finish
+        return any(task.exitcode not in (None, 0) for task in self.tasks)
+
+    def _put_job(self, jobinfo):
+        # The queue is bounded: without a timeout, the parent would wait forever
+        # for sub-processes which were killed
+        while not self._crashed():
+            try:
+                self.jobqueue.put(jobinfo, timeout=0.1)
+                return
+            except queue.Full:
+                pass
+        self._abort(["a sub-process stopped unexpectedly"])
+
+    def _collect_results(self):
+        # Read the results while the sub-processes run: one with a large result
+        # cannot exit before the parent has read it
+        results = []
+        while len(results) < len(self.tasks):
+            # Looked at before reading, so that nothing sent is missed
+            stopped = self._crashed() or not any(task.is_alive() for task in self.tasks)
+            try:
+                results.append(self.resultqueue.get(timeout=0.1))
+            except queue.Empty:
+                if stopped:
+                    break
+        return results
+
+    def _stop_tasks(self):
+        for task in self.tasks:
+            if task.is_alive():
+                task.terminate()
+            task.join()
+        # Jobs nobody will read must not keep this process from exiting
+        self.jobqueue.cancel_join_thread()
+
+    def _abort(self, errors):
+        self.cancel()
+        raise IndexingError(f"Nothing was committed: {'; '.join(errors)}")
 
     def cancel(self):
         if self.is_closed:
             # A failed commit already cancelled the writer
             return
         try:
-            for task in self.tasks:
-                task.cancel()
+            if self.tasks:
+                self._stop_tasks()
         finally:
             SegmentWriter.cancel(self)
 
@@ -319,24 +348,15 @@ class MpWriter(SegmentWriter):
         if self.docbuffer:
             self._enqueue()
         # Tell the tasks to finish
-        for task in self.tasks:
-            self.jobqueue.put(None)
+        for _ in self.tasks:
+            self._put_job(None)
 
         # Merge existing segments
         finalsegments = self._merge_segments(mergetype, optimize, merge)
 
-        # Wait for the subtasks to finish
-        for task in self.tasks:
-            task.join()
-
         # Pull a (run_file_name, fieldnames, segment) tuple off the result
         # queue for each sub-task, representing the final results of the task
-        results = []
-        for _ in self.tasks:
-            try:
-                results.append(self.resultqueue.get(timeout=1))
-            except queue.Empty:
-                pass
+        results = self._collect_results()
 
         # A sub-writer sends an error message instead of its results. Committing
         # the others would silently lose its documents
@@ -344,8 +364,10 @@ class MpWriter(SegmentWriter):
         if len(results) < len(self.tasks):
             errors.append("a sub-process stopped without returning its results")
         if errors:
-            SegmentWriter.cancel(self)
-            raise IndexingError(f"Nothing was committed: {'; '.join(errors)}")
+            self._abort(errors)
+
+        for task in self.tasks:
+            task.join()
 
         if self.multisegment:
             # If we're not merging the segments, we don't care about the runname
