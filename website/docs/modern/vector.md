@@ -166,9 +166,10 @@ A service that opens one searcher per request keeps the matrix until the index c
 shared = None
 
 with ix.searcher() as s:  # one searcher per request
-    if shared is None or not shared.compatible_with(s.reader()):
-        shared = VectorSearcher(s.reader(), "embedding")
-    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=shared)
+    matrix = shared  # local copy: another thread may replace `shared`
+    if matrix is None or not matrix.compatible_with(s.reader()):
+        matrix = shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
 ```
 
 ## See Also
