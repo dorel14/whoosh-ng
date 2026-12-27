@@ -123,3 +123,20 @@ def test_cancel_stops_the_subprocesses(tmp_path: Path) -> None:
     with ix.writer() as w:
         w.add_document(a="apres")
     assert ix.doc_count() == 1
+
+
+def test_failed_commit_stops_the_subprocesses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    writer = _writer_with_tasks(_index(tmp_path))
+
+    def fail(*args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(writer, "_merge_segments", fail)
+
+    with pytest.raises(OSError, match="disk full"):
+        writer.commit()
+
+    assert not any(task.is_alive() for task in writer.tasks)
+    writer.cancel()

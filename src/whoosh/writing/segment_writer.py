@@ -355,8 +355,9 @@ class SegmentWriter(IndexWriter):
         """
         self.pool.rollback(mark, docnum)
         self.perdocwriter.cancel_doc()
-        # A codec without deletions keeps an empty document
-        with suppress(NotImplementedError):
+        # A codec without deletions keeps an empty document; the memory codec
+        # raises KeyError, having nothing stored for a document it cancelled
+        with suppress(NotImplementedError, KeyError):
             self.newsegment.delete_document(docnum)
         self.docnum = docnum + 1
 

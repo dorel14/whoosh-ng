@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from whoosh import fields
+from whoosh.codec.memory import MemoryCodec
 from whoosh.codec.plaintext import PlainTextCodec
 from whoosh.codec.whoosh2 import W2Codec
 from whoosh.filedb.filestore import FileStorage, RamStorage
@@ -193,6 +194,14 @@ def test_other_codecs(codec: type) -> None:
     with ix.reader() as r:
         assert not _docs(r, "fantome")
         assert [r.stored_fields(n)["a"] for n in _docs(r, "commun")] == ["un commun", "deux commun"]
+
+
+def test_memory_codec_reports_the_refusal() -> None:
+    ix = RamStorage().create_index(_schema())
+    writer = ix.writer(codec=MemoryCodec())
+
+    _reject(writer)  # ValueError, not a KeyError from the cancellation
+    writer.cancel()
 
 
 def _docs(reader: Any, word: str) -> list[int]:

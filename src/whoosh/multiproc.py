@@ -338,7 +338,12 @@ class MpWriter(SegmentWriter):
         if self._added_sub:
             # If documents have been added to sub-writers, use the parallel
             # merge commit code
-            self._commit(mergetype, optimize, merge)
+            try:
+                self._commit(mergetype, optimize, merge)
+            except BaseException:
+                # Sub-processes left waiting would keep this process from exiting
+                self._stop_tasks()
+                raise
         else:
             # Otherwise, just do a regular-old commit
             SegmentWriter.commit(self, mergetype=mergetype, optimize=optimize, merge=merge)
