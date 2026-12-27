@@ -8,6 +8,46 @@ sidebars: changelogSidebar
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
 
+## v8.0.4 (2026-12-27)
+**Tag**: `v8.0.4`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **search**: Reject a set of non-docnums passed as filter or mask ([`36ca122`](https://github.com/dorel14/whoosh-ng/commit/36ca1226a5dfd5a6d23765538ddea54382807077))
+
+### Documentation
+
+- Update changelog and API docs [skip ci] ([`254aad6`](https://github.com/dorel14/whoosh-ng/commit/254aad64b1d0c23b0accb462f186fade7e1558a1))
+
+---
+
+**Detailed Changes**: [v8.0.3...v8.0.4](https://github.com/dorel14/whoosh-ng/compare/v8.0.3...v8.0.4)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.0.4 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+
+### Bug Fixes
+
+- reject a set of non-docnums passed as filter or mask
+
+### Other
+
+- Merge pull request #672 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.0.4)
+
 ## v8.0.3 (2026-12-26)
 **Tag**: `v8.0.3`
 
@@ -3666,31 +3706,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.3.0...v1.3.1](https://github.com/dorel14/whoosh-ng/compare/v1.3.0...v1.3.1)
 
-### Commits
-
-### Bug Fixes
-
-- align _config.yml with taskiq-flow and clean README front matter
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.3.1 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.1)
-
-## v1.3.0 (2026-07-26)
-**Tag**: `v1.3.0`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.2.4...v1.3.0](https://github.com/dorel14/whoosh-ng/compare/v1.2.4...v1.3.0)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.0)
