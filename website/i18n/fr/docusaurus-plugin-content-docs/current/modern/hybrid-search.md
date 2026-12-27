@@ -46,7 +46,7 @@ for r in results:
 | Option | Rôle |
 |---|---|
 | `limit` | Nombre de résultats fusionnés. |
-| `method` | `"weighted"` (défaut) : `alpha * bm25 + (1 - alpha) * vector` sur des scores normalisés min-max. `"rrf"` : Reciprocal Rank Fusion, `sum(1 / (k + rang))`, qui ignore l'échelle des scores. |
+| `method` | `"weighted"` (défaut) : `alpha * bm25 + (1 - alpha) * vector` sur des scores normalisés min-max (une liste qui n'a pas renvoyé le document ajoute 0 ; quand tous les scores d'une liste sont égaux, chacun compte 1). `"rrf"` : Reciprocal Rank Fusion, `sum(1 / (k + rang))`, qui ignore l'échelle des scores. |
 | `alpha` | Poids du score texte en mode `"weighted"`, de 0 (vecteur seul) à 1 (BM25 seul). |
 | `rrf_k` | Constante `k` de RRF (60 par défaut). |
 | `fields`, `group` | Champs cherchés par les termes sans préfixe, et combinaison `"and"` / `"or"` des termes. |
