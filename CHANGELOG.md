@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.0.4 (2026-12-27)
+
+### Bug Fixes
+
+- **search**: Reject a set of non-docnums passed as filter or mask
+  ([`36ca122`](https://github.com/dorel14/whoosh-ng/commit/36ca1226a5dfd5a6d23765538ddea54382807077))
+
+### Documentation
+
+- Update changelog and API docs [skip ci]
+  ([`254aad6`](https://github.com/dorel14/whoosh-ng/commit/254aad64b1d0c23b0accb462f186fade7e1558a1))
+
+
 ## v8.0.3 (2026-12-26)
 
 ### Bug Fixes
