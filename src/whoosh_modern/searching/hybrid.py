@@ -32,7 +32,7 @@ from whoosh_modern.searching.parsing import parse_query
 
 if TYPE_CHECKING:
     from whoosh_modern.query_expansion import ExpansionExplanation, QueryExpander
-from whoosh_modern.searching.vector_searcher import VectorSearcher
+from whoosh_modern.searching.vector_searcher import VectorCache, VectorSearcher
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +205,7 @@ class HybridSearcher:
         query_expander: QueryExpander | None = None,
         sparse_field: str | None = None,
         vector_searcher: VectorSearcher | None = None,
+        vector_cache: VectorCache | None = None,
     ) -> None:
         """Initialize the hybrid searcher.
 
@@ -230,15 +231,23 @@ class HybridSearcher:
                 ``search(sparse_vector=...)`` adds a third list, ranked by
                 sparse dot product, to the fusion.
             vector_searcher: Optional :class:`VectorSearcher` already built
-                on this searcher's reader for ``vector_column``. Pass it to
-                reuse its matrix across queries until the next commit,
-                instead of copying every vector at each instantiation.
+                for ``vector_column``. Pass it to reuse its matrix across
+                queries and searchers until the next commit, instead of
+                copying every vector at each instantiation. Its reader may
+                differ from this searcher's if
+                :meth:`VectorSearcher.compatible_with` accepts it.
+            vector_cache: Optional :class:`VectorCache` of this index. Only the
+                segments it does not hold yet are read, so it stays useful
+                after a commit. Exclusive with ``vector_searcher``.
 
         Raises:
             ValueError: If ``vector_column`` or ``sparse_field`` is not in the
                 schema.
             ValueError: If ``vector_searcher`` is given without
-                ``vector_column``, or was built on another reader or column.
+                ``vector_column``, or was built for another column or for
+                other documents than this searcher sees.
+            ValueError: If ``vector_cache`` is given without ``vector_column``,
+                or together with ``vector_searcher``.
         """
         self._query_expander = query_expander
         if sparse_field is not None and sparse_field not in searcher.schema:
@@ -257,19 +266,22 @@ class HybridSearcher:
         # An ID field is looked up by term; any other id field needs one scan.
         self._id_by_term = id_field in searcher.schema and isinstance(searcher.schema[id_field], ID)
 
+        if vector_cache is not None and (vector_column is None or vector_searcher is not None):
+            raise ValueError("vector_cache needs vector_column and no vector_searcher")
+
         if vector_column is not None:
             if vector_column not in searcher.schema:
                 raise ValueError(f"Vector column {vector_column!r} not found in schema")
             if vector_searcher is not None and (
-                vector_searcher.reader is not searcher.reader()
-                or vector_searcher.fieldname != vector_column
+                vector_searcher.fieldname != vector_column
+                or not vector_searcher.compatible_with(searcher.reader())
             ):
                 raise ValueError(
-                    "vector_searcher must be built on this searcher's reader "
+                    "vector_searcher does not match this searcher's reader "
                     f"for column {vector_column!r}"
                 )
             self._vector_searcher = vector_searcher or VectorSearcher(
-                searcher.reader(), vector_column
+                searcher.reader(), vector_column, cache=vector_cache
             )
         elif vector_searcher is not None:
             raise ValueError("vector_searcher needs vector_column")

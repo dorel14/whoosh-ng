@@ -2235,7 +2235,8 @@ class whoosh.codec.memory.MemoryCodec
 ```
 
 An in-memory-only codec for testing. Stores all data in Python objects
-rather than on disk.
+rather than on disk. It cannot write to an index: `ix.writer(codec=MemoryCodec())`
+raises `ValueError`. Use `codec.writer(schema)`, or `BufferedWriter`.
 
 **Class Attributes:**
 - `storage`: A `RamStorage` instance.
@@ -27630,6 +27631,19 @@ results = hybrid.search(
 - `hybrid.explain(...)` reports the `sparse` stage (dot product and rank) and
   the `sparse_part` of the fused score.
 
+## Refuse vectors from another model
+
+Documents and queries must be encoded by the same model: two models sharing a vocabulary, or the FP32 and INT8 files of one model, produce different weights and nothing in the postings tells them apart. Declare the encoder on the field:
+
+```python
+encoder = LibEmbeddingSparseEncoder("prithivida/Splade_PP_en_v1", top_terms=128)
+schema = Schema(id=ID(stored=True), splade=SPARSE(model=encoder.model_id))
+```
+
+The identifier is saved with the schema. `LibEmbeddingSparseEncoder` tags the vectors it returns with its `model_id` (the model name, or the `model_id=` you pass for your own file), and indexing or querying with another one raises `SparseModelMismatchError`, before anything is written or deleted. To change model, rebuild the index.
+
+Plain `{term: weight}` dictionaries carry no identifier and are not checked, nor are fields declared without `model`, or segments copied with `add_reader()`. With your own encoder, return `EncodedSparse(weights, "my-model")`, or pass `SparseQuery(..., model_id="my-model")`. Converting a vector with `dict()` drops the identifier.
+
 ## Accepted vector formats
 
 Any of these can be indexed or queried (`to_sparse_dict` normalises them):
@@ -27649,6 +27663,7 @@ are summed.
 | `top_terms` | `SPARSE`, `SparseQuery`, encoder | Keep only the heaviest terms: smaller index, faster queries |
 | `field_boost` | `SPARSE` | Multiply every weight of the field |
 | `stored` | `SPARSE` | Store the vector with the document |
+| `model` | `SPARSE` | Refuse vectors from another encoder |
 | `boost` | `SparseQuery` | Multiply the score of the whole query |
 | `min_weight` | encoder | Drop terms lighter than this weight |
 
@@ -29319,7 +29334,30 @@ For optimal vector search performance:
 - **HnswlibProvider**: use for larger indexes. HNSW provides O(log N) approximate search.
 - **Batch embeddings**: use `embed_batch()` instead of per-document `embed()` for +33% throughput.
 - **ProviderPool**: use multiple provider instances for parallel embedding on multi-core CPUs.
-- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` per reader and pass it as `vector_searcher=` to reuse it across queries until the next commit. The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` and pass it as `vector_searcher=` to reuse it across queries and searchers until the next commit. `VectorSearcher.compatible_with(reader)` tells when to rebuild it (see below). The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+
+A service that opens one searcher per request keeps the matrix until the index changes. A commit that adds, updates, deletes or merges documents makes `compatible_with` return `False`, and passing the old matrix raises `ValueError`.
+
+```python
+shared = None
+
+with ix.searcher() as s:  # one searcher per request
+    matrix = shared  # local copy: another thread may replace `shared`
+    if matrix is None or not matrix.compatible_with(s.reader()):
+        matrix = shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
+```
+
+**Keep vectors across commits**: `compatible_with` returns `False` after any commit, so the matrix is read again. With a `VectorCache`, only the segments added by the commit are read; deletions cost nothing to apply. Keep one cache per index (threads may share it) and pass it at each request:
+
+```python
+cache = VectorCache()  # lives as long as the service
+
+with ix.searcher() as s:
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_cache=cache)
+```
+
+Segments that left the index are released. A large segment merge, or `optimize()`, makes the merged segment be read again.
 
 ## See Also
 
@@ -31775,8 +31813,8 @@ Segment class for the plain text codec. Does not support compound files
 class whoosh.codec.memory.MemoryCodec
 ```
 
-An in-memory-only codec for testing. Stores all data in Python objects
-rather than on disk.
+Codec uniquement en mémoire, pour les tests. Les données sont gardées dans des
+objets Python et non sur disque. Il ne peut pas écrire dans un index : `ix.writer(codec=MemoryCodec())` lève `ValueError`. Utilisez `codec.writer(schema)` ou `BufferedWriter`.
 
 **Class Attributes:**
 - `storage`: A `RamStorage` instance.
@@ -55150,6 +55188,19 @@ results = hybrid.search(
 - `hybrid.explain(...)` donne l'étape `sparse` (produit scalaire et rang) et
   la part `sparse_part` du score fusionné.
 
+## Refuser les vecteurs d'un autre modèle
+
+Documents et requêtes doivent être encodés par le même modèle : deux modèles partageant un vocabulaire, ou les fichiers FP32 et INT8 d'un même modèle, donnent des poids différents que rien ne distingue dans l'index. Déclarez l'encodeur sur le champ :
+
+```python
+encoder = LibEmbeddingSparseEncoder("prithivida/Splade_PP_en_v1", top_terms=128)
+schema = Schema(id=ID(stored=True), splade=SPARSE(model=encoder.model_id))
+```
+
+L'identifiant est enregistré avec le schéma. `LibEmbeddingSparseEncoder` marque les vecteurs qu'il renvoie avec son `model_id` (le nom du modèle, ou le `model_id=` que vous passez pour votre propre fichier), et indexer ou interroger avec un autre lève `SparseModelMismatchError`, avant toute écriture ou suppression. Pour changer de modèle, reconstruisez l'index.
+
+Les dictionnaires `{terme: poids}` bruts n'ont pas d'identifiant et ne sont pas vérifiés, pas plus que les champs déclarés sans `model` ni les segments copiés avec `add_reader()`. Avec votre propre encodeur, renvoyez `EncodedSparse(poids, "mon-modele")`, ou passez `SparseQuery(..., model_id="mon-modele")`. Convertir un vecteur avec `dict()` fait perdre l'identifiant.
+
 ## Formats de vecteur acceptés
 
 Chacun peut être indexé ou interrogé (`to_sparse_dict` les normalise) :
@@ -55169,6 +55220,7 @@ termes en double sont additionnés.
 | `top_terms` | `SPARSE`, `SparseQuery`, encodeur | Garde seulement les termes les plus lourds : index plus petit, requêtes plus rapides |
 | `field_boost` | `SPARSE` | Multiplie chaque poids du champ |
 | `stored` | `SPARSE` | Stocke le vecteur avec le document |
+| `model` | `SPARSE` | Refuser les vecteurs d'un autre encodeur |
 | `boost` | `SparseQuery` | Multiplie le score de toute la requête |
 | `min_weight` | encodeur | Ignore les termes plus légers que ce poids |
 
@@ -56839,7 +56891,30 @@ Pour des performances de recherche vectorielle optimales :
 - **HnswlibProvider** : utilisez-le pour les plus gros indexes. HNSW fournit une recherche approximative en O(log N).
 - **Embeddings par batch** : utilisez `embed_batch()` au lieu de `embed()` par document pour +33% de throughput.
 - **ProviderPool** : utilisez plusieurs instances de provider pour un embedding parallèle sur CPU multi-coeurs.
-- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` par reader et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes jusqu'au prochain commit. La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
+- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes et les searchers jusqu'au prochain commit. `VectorSearcher.compatible_with(reader)` indique quand le reconstruire (voir ci-dessous). La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
+
+Un service qui ouvre un searcher par requête garde la matrice tant que l'index ne change pas. Après un commit qui ajoute, modifie, supprime ou fusionne des documents, `compatible_with` renvoie `False`, et passer l'ancienne matrice lève `ValueError`.
+
+```python
+shared = None
+
+with ix.searcher() as s:  # one searcher per request
+    matrix = shared  # copie locale : un autre thread peut remplacer `shared`
+    if matrix is None or not matrix.compatible_with(s.reader()):
+        matrix = shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
+```
+
+**Conserver les vecteurs d'un commit à l'autre** : `compatible_with` renvoie `False` après tout commit, et la matrice est donc relue. Avec un `VectorCache`, seuls les segments ajoutés par le commit sont lus ; appliquer les suppressions ne coûte presque rien. Gardez un cache par index (les threads peuvent le partager) et passez-le à chaque requête :
+
+```python
+cache = VectorCache()  # vit aussi longtemps que le service
+
+with ix.searcher() as s:
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_cache=cache)
+```
+
+Les segments sortis de l'index sont libérés. Une fusion de gros segments, ou `optimize()`, oblige à relire le segment fusionné.
 
 ## Voir aussi
 

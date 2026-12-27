@@ -158,7 +158,30 @@ For optimal vector search performance:
 - **HnswlibProvider**: use for larger indexes. HNSW provides O(log N) approximate search.
 - **Batch embeddings**: use `embed_batch()` instead of per-document `embed()` for +33% throughput.
 - **ProviderPool**: use multiple provider instances for parallel embedding on multi-core CPUs.
-- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` per reader and pass it as `vector_searcher=` to reuse it across queries until the next commit. The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` and pass it as `vector_searcher=` to reuse it across queries and searchers until the next commit. `VectorSearcher.compatible_with(reader)` tells when to rebuild it (see below). The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+
+A service that opens one searcher per request keeps the matrix until the index changes. A commit that adds, updates, deletes or merges documents makes `compatible_with` return `False`, and passing the old matrix raises `ValueError`.
+
+```python
+shared = None
+
+with ix.searcher() as s:  # one searcher per request
+    matrix = shared  # local copy: another thread may replace `shared`
+    if matrix is None or not matrix.compatible_with(s.reader()):
+        matrix = shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
+```
+
+**Keep vectors across commits**: `compatible_with` returns `False` after any commit, so the matrix is read again. With a `VectorCache`, only the segments added by the commit are read; deletions cost nothing to apply. Keep one cache per index (threads may share it) and pass it at each request:
+
+```python
+cache = VectorCache()  # lives as long as the service
+
+with ix.searcher() as s:
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_cache=cache)
+```
+
+Segments that left the index are released. A large segment merge, or `optimize()`, makes the merged segment be read again.
 
 ## See Also
 

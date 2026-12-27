@@ -51,6 +51,8 @@ class OutOfOrderError(Exception):
 
 class Codec:
     length_stats = True
+    #: True if the segments only live in memory and cannot be saved in an index
+    in_memory = False
 
     # Per document value writer
 
@@ -158,6 +160,13 @@ class PerDocumentWriter:
     def finish_doc(self):
         # This method is intentionally left empty.
         pass
+
+    def cancel_doc(self):
+        """Discard the stored data of the document being added.
+
+        Its number stays used; the writer marks it as deleted.
+        """
+        self.finish_doc()
 
     def close(self):
         # This method is intentionally left empty.

@@ -279,8 +279,8 @@ class W3PerDocWriter(base.PerDocWriterWithColumns):
         self._indoc = False
 
     def cancel_doc(self):
-        self._doccount -= 1
-        self._indoc = False
+        self._storedfields.clear()
+        self.finish_doc()
 
     def _column_filename(self, fieldname):
         return W3Codec.column_filename(self._segment, fieldname)

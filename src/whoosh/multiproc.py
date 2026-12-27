@@ -26,6 +26,7 @@
 # those of the authors and should not be interpreted as representing official
 # policies, either expressed or implied, of Matt Chaput.
 
+import logging
 import pickle
 import queue
 from multiprocessing import Process, Queue, cpu_count
@@ -33,7 +34,9 @@ from multiprocessing import Process, Queue, cpu_count
 from whoosh.codec import base
 from whoosh.externalsort import imerge
 from whoosh.util import random_name
-from whoosh.writing import SegmentWriter
+from whoosh.writing import IndexingError, SegmentWriter
+
+logger = logging.getLogger(__name__)
 
 
 def finish_subsegment(writer, k=64):
@@ -45,8 +48,9 @@ def finish_subsegment(writer, k=64):
     # while reducing.
     writer.pool.reduce_to(1, k)
 
-    # The filename of the single remaining run
-    runname = writer.pool.runs[0]
+    # The filename of the single remaining run. A writer which got no document,
+    # or only documents without indexed content, has none
+    runname = writer.pool.runs[0] if writer.pool.runs else None
     # The indexed field names
     fieldnames = writer.pool.fieldnames
     # The segment object (parent can use this to re-open the files created
@@ -72,7 +76,6 @@ class SubWriterTask(Process):
         self.kwargs = kwargs
         self.multisegment = multisegment
         self.tempname = tempname
-        self.running = True
 
     def run(self):
         # This is the main loop of the process. OK, so the way this works is
@@ -89,49 +92,68 @@ class SubWriterTask(Process):
         # queue and reads through the file processing the documents.
 
         jobqueue = self.jobqueue
-        resultqueue = self.resultqueue
-        multisegment = self.multisegment
+        error = None
+        writer = None
+        try:
+            # Open a placeholder object representing the index
+            ix = self.storage.open_index(self.indexname)
+            # Open a writer for the index. The _lk=False parameter means to not
+            # try to lock the index (the parent object that started me takes
+            # care of locking the index)
+            writer = self.writer = SegmentWriter(
+                ix, _lk=False, tempname=self.tempname, **self.kwargs
+            )
+        except Exception as e:
+            logger.exception("Indexing sub-process could not open a writer")
+            error = f"{type(e).__name__}: {e}"
 
-        # Open a placeholder object representing the index
-        ix = self.storage.open_index(self.indexname)
-        # Open a writer for the index. The _lk=False parameter means to not try
-        # to lock the index (the parent object that started me takes care of
-        # locking the index)
-        writer = self.writer = SegmentWriter(ix, _lk=False, tempname=self.tempname, **self.kwargs)
-
-        # If the parent task calls cancel() on me, it will set self.running to
-        # False, so I'll notice the next time through the loop
-        while self.running:
+        while True:
             # Take an object off the job queue
             jobinfo = jobqueue.get()
             # If the object is None, it means the parent task wants me to
             # finish up
             if jobinfo is None:
                 break
-            # The object from the queue is a tuple of (filename,
-            # number_of_docs_in_file). Pass those two pieces of information as
-            # arguments to _process_file().
-            self._process_file(*jobinfo)
+            # After an error, keep emptying the queue: the parent would block on
+            # a full queue if its sub-processes stopped reading it
+            if error is None:
+                # The object from the queue is a tuple of (filename,
+                # number_of_docs_in_file). Pass those two pieces of information
+                # as arguments to _process_file().
+                try:
+                    self._process_file(*jobinfo)
+                except Exception as e:
+                    logger.exception("Indexing sub-process failed")
+                    error = f"{type(e).__name__}: {e}"
             # jobqueue.task_done()
 
-        if not self.running:
-            # I was cancelled, so I'll cancel my underlying writer
-            writer.cancel()
-        else:
-            if multisegment:
-                # Actually finish the segment and return it with no run
-                runname = None
-                fieldnames = writer.pool.fieldnames
-                segment = writer._finalize_segment()
-            else:
-                # Merge all runs in the writer's pool into one run, close the
-                # segment, and return the run name and the segment
-                k = self.kwargs.get("k", 64)
-                runname, fieldnames, segment = finish_subsegment(writer, k)
+        if error is None:
+            try:
+                outcome = self._finish_work(writer)
+            except Exception as e:
+                logger.exception("Indexing sub-process could not finish its segment")
+                error = f"{type(e).__name__}: {e}"
 
-            # Put the results (the run filename and the segment object) on the
-            # result queue
-            resultqueue.put((runname, fieldnames, segment), timeout=5)
+        if error is not None:
+            # Close the files only: cancel() would destroy the temporary storage
+            # shared with the parent and the other sub-processes
+            if writer is not None:
+                writer._close_segment()
+            outcome = error
+
+        # Put the outcome on the result queue: the results (the run filename and
+        # the segment object), or the error message
+        self.resultqueue.put(outcome, timeout=5)
+
+    def _finish_work(self, writer):
+        if self.multisegment:
+            # Actually finish the segment and return it with no run
+            fieldnames = writer.pool.fieldnames
+            return None, fieldnames, writer._finalize_segment()
+
+        # Merge all runs in the writer's pool into one run, close the segment,
+        # and return the run name and the segment
+        return finish_subsegment(writer, self.kwargs.get("k", 64))
 
     def _process_file(self, filename, doc_count):
         # This method processes a "job file" written out by the parent task. A
@@ -150,9 +172,6 @@ class SubWriterTask(Process):
                 writer.add_document(**args)
         # Remove the job file
         tempstorage.delete_file(filename)
-
-    def cancel(self):
-        self.running = False
 
 
 class MpWriter(SegmentWriter):
@@ -221,13 +240,57 @@ class MpWriter(SegmentWriter):
         if len(self.tasks) < self.procs:
             self._new_task()
         jobinfo = (filename, length)
-        self.jobqueue.put(jobinfo)
+        self._put_job(jobinfo)
         self.docbuffer = []
 
+    def _crashed(self):
+        # A sub-process only exits with 0, after it was told to finish
+        return any(task.exitcode not in (None, 0) for task in self.tasks)
+
+    def _put_job(self, jobinfo):
+        # The queue is bounded: without a timeout, the parent would wait forever
+        # for sub-processes which were killed
+        while not self._crashed():
+            try:
+                self.jobqueue.put(jobinfo, timeout=0.1)
+                return
+            except queue.Full:
+                pass
+        self._abort(["a sub-process stopped unexpectedly"])
+
+    def _collect_results(self):
+        # Read the results while the sub-processes run: one with a large result
+        # cannot exit before the parent has read it
+        results = []
+        while len(results) < len(self.tasks):
+            # Looked at before reading, so that nothing sent is missed
+            stopped = self._crashed() or not any(task.is_alive() for task in self.tasks)
+            try:
+                results.append(self.resultqueue.get(timeout=0.1))
+            except queue.Empty:
+                if stopped:
+                    break
+        return results
+
+    def _stop_tasks(self):
+        for task in self.tasks:
+            if task.is_alive():
+                task.terminate()
+            task.join()
+        # Jobs nobody will read must not keep this process from exiting
+        self.jobqueue.cancel_join_thread()
+
+    def _abort(self, errors):
+        self.cancel()
+        raise IndexingError(f"Nothing was committed: {'; '.join(errors)}")
+
     def cancel(self):
+        if self.is_closed:
+            # A failed commit already cancelled the writer
+            return
         try:
-            for task in self.tasks:
-                task.cancel()
+            if self.tasks:
+                self._stop_tasks()
         finally:
             SegmentWriter.cancel(self)
 
@@ -242,6 +305,8 @@ class MpWriter(SegmentWriter):
         self._grouping -= 1
 
     def add_document(self, **fields):
+        # Checked here: the sub-processes receive pickled values
+        self._check_values(fields)
         # Add the document to the docbuffer
         self.docbuffer.append((0, fields))
         # If the buffer is full, flush it to the job queue
@@ -249,11 +314,16 @@ class MpWriter(SegmentWriter):
             self._enqueue()
         self._added_sub = True
 
-    def _read_and_renumber_run(self, path, offset):
+    def _read_and_renumber_run(self, path, offset, docmap=None):
         # Note that SortingPool._read_run() automatically deletes the run file
         # when it's finished
 
         gen = self.pool._read_run(path)
+        if docmap is not None:
+            return (
+                (fname, text, docmap[docnum], weight, value)
+                for fname, text, docnum, weight, value in gen
+            )
         # If offset is 0, just return the items unchanged
         if not offset:
             return gen
@@ -268,7 +338,12 @@ class MpWriter(SegmentWriter):
         if self._added_sub:
             # If documents have been added to sub-writers, use the parallel
             # merge commit code
-            self._commit(mergetype, optimize, merge)
+            try:
+                self._commit(mergetype, optimize, merge)
+            except BaseException:
+                # Sub-processes left waiting would keep this process from exiting
+                self._stop_tasks()
+                raise
         else:
             # Otherwise, just do a regular-old commit
             SegmentWriter.commit(self, mergetype=mergetype, optimize=optimize, merge=merge)
@@ -278,24 +353,26 @@ class MpWriter(SegmentWriter):
         if self.docbuffer:
             self._enqueue()
         # Tell the tasks to finish
-        for task in self.tasks:
-            self.jobqueue.put(None)
+        for _ in self.tasks:
+            self._put_job(None)
 
         # Merge existing segments
         finalsegments = self._merge_segments(mergetype, optimize, merge)
 
-        # Wait for the subtasks to finish
-        for task in self.tasks:
-            task.join()
-
         # Pull a (run_file_name, fieldnames, segment) tuple off the result
         # queue for each sub-task, representing the final results of the task
-        results = []
-        for _ in self.tasks:
-            try:
-                results.append(self.resultqueue.get(timeout=1))
-            except queue.Empty:
-                pass
+        results = self._collect_results()
+
+        # A sub-writer sends an error message instead of its results. Committing
+        # the others would silently lose its documents
+        errors = [result for result in results if isinstance(result, str)]
+        if len(results) < len(self.tasks):
+            errors.append("a sub-process stopped without returning its results")
+        if errors:
+            self._abort(errors)
+
+        for task in self.tasks:
+            task.join()
 
         if self.multisegment:
             # If we're not merging the segments, we don't care about the runname
@@ -338,11 +415,11 @@ class MpWriter(SegmentWriter):
             pdr = codec.per_document_reader(storage, segment)
             pdrs.append(pdr)
             basedoc = self.docnum
+            # A sub-writer has deletions when it rejected a document
             docmap = self.write_per_doc(fieldnames, pdr)
-            assert docmap is None
 
-            items = self._read_and_renumber_run(runname, basedoc)
-            sources.append(items)
+            if runname is not None:
+                sources.append(self._read_and_renumber_run(runname, basedoc, docmap))
 
         # Create a MultiLengths object combining the length files from the
         # subtask segments
@@ -373,6 +450,10 @@ class SerialMpWriter(MpWriter):
             SegmentWriter(ix, _lk=False, tempname=self.tempname, **self.subargs)
             for _ in range(self.procs)
         ]
+        # As with real sub-processes, the runs go to the temporary storage of
+        # this writer, which reads them back (RamStorage gives a new one each time)
+        for task in self.tasks:
+            task._tempstorage = task.pool.tempstore = self._tempstorage
         self.pointer = 0
         self._added_sub = False
 

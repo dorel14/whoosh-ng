@@ -55,12 +55,13 @@ class IndexingPathProfiler:
             schema = writer.schema
             docboost = writer._doc_boost(fields)
             fieldnames = sorted([name for name in fields if not name.startswith("_")])
-            writer._check_fields(schema, fieldnames)
+            writer._check_fields(schema, fieldnames, fields)
 
             perdocwriter = writer.perdocwriter
             pool_add = writer.pool.add
             docnum = writer.docnum
 
+            mark = writer.pool.mark()
             perdocwriter.start_doc(docnum)
             try:
                 for fieldname in fieldnames:
@@ -120,11 +121,12 @@ class IndexingPathProfiler:
                         doc_timings[column_key] = doc_timings.get(column_key, 0.0) + column_time
                         profiler._timings[column_key] += column_time
                         profiler._counts[column_key] += 1
-            except ValueError:
-                perdocwriter.cancel_doc()
+
+                perdocwriter.finish_doc()
+            except BaseException:
+                writer._reject_doc(docnum, mark)
                 raise
 
-            perdocwriter.finish_doc()
             writer.docnum += 1
             writer._added = True  # otherwise commit() discards the documents
 

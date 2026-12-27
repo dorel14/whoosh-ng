@@ -126,6 +126,19 @@ results = hybrid.search(
 - `hybrid.explain(...)` donne l'étape `sparse` (produit scalaire et rang) et
   la part `sparse_part` du score fusionné.
 
+## Refuser les vecteurs d'un autre modèle
+
+Documents et requêtes doivent être encodés par le même modèle : deux modèles partageant un vocabulaire, ou les fichiers FP32 et INT8 d'un même modèle, donnent des poids différents que rien ne distingue dans l'index. Déclarez l'encodeur sur le champ :
+
+```python
+encoder = LibEmbeddingSparseEncoder("prithivida/Splade_PP_en_v1", top_terms=128)
+schema = Schema(id=ID(stored=True), splade=SPARSE(model=encoder.model_id))
+```
+
+L'identifiant est enregistré avec le schéma. `LibEmbeddingSparseEncoder` marque les vecteurs qu'il renvoie avec son `model_id` (le nom du modèle, ou le `model_id=` que vous passez pour votre propre fichier), et indexer ou interroger avec un autre lève `SparseModelMismatchError`, avant toute écriture ou suppression. Pour changer de modèle, reconstruisez l'index.
+
+Les dictionnaires `{terme: poids}` bruts n'ont pas d'identifiant et ne sont pas vérifiés, pas plus que les champs déclarés sans `model` ni les segments copiés avec `add_reader()`. Avec votre propre encodeur, renvoyez `EncodedSparse(poids, "mon-modele")`, ou passez `SparseQuery(..., model_id="mon-modele")`. Convertir un vecteur avec `dict()` fait perdre l'identifiant.
+
 ## Formats de vecteur acceptés
 
 Chacun peut être indexé ou interrogé (`to_sparse_dict` les normalise) :
@@ -145,6 +158,7 @@ termes en double sont additionnés.
 | `top_terms` | `SPARSE`, `SparseQuery`, encodeur | Garde seulement les termes les plus lourds : index plus petit, requêtes plus rapides |
 | `field_boost` | `SPARSE` | Multiplie chaque poids du champ |
 | `stored` | `SPARSE` | Stocke le vecteur avec le document |
+| `model` | `SPARSE` | Refuser les vecteurs d'un autre encodeur |
 | `boost` | `SparseQuery` | Multiplie le score de toute la requête |
 | `min_weight` | encodeur | Ignore les termes plus légers que ce poids |
 

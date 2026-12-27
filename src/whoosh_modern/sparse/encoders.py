@@ -17,7 +17,7 @@ import threading
 from collections.abc import Sequence
 from typing import Any, Protocol, runtime_checkable
 
-from whoosh_modern.sparse.field import to_sparse_dict
+from whoosh_modern.sparse.field import EncodedSparse, to_sparse_dict
 
 __all__ = ["LibEmbeddingSparseEncoder", "SparseEncoder"]
 
@@ -50,6 +50,9 @@ class LibEmbeddingSparseEncoder:
         top_terms: Keep only the heaviest terms per text (``None`` keeps
             all of them).
         min_weight: Drop terms lighter than this weight.
+        model_id: Identifier carried by the encoded vectors, compared with a
+            :class:`~whoosh_modern.sparse.SPARSE` field's ``model``. Defaults
+            to ``model_name``; set it when loading your own model file.
         **model_kwargs: Passed to ``SparseTextEmbedding`` (``provider``,
             ``cache_dir``, ``threads``, ``batch_size``, ...).
     """
@@ -60,9 +63,11 @@ class LibEmbeddingSparseEncoder:
         *,
         top_terms: int | None = None,
         min_weight: float = 0.0,
+        model_id: str | None = None,
         **model_kwargs: Any,
     ) -> None:
         self.model_name = model_name
+        self.model_id = model_id or model_name
         self.top_terms = top_terms
         self.min_weight = min_weight
         self._model_kwargs = model_kwargs
@@ -105,12 +110,12 @@ class LibEmbeddingSparseEncoder:
             texts: Texts to encode.
 
         Returns:
-            One ``{term: weight}`` mapping per text.
+            One ``{term: weight}`` mapping per text, carrying ``model_id``.
         """
         if not texts:
             return []
         embeddings = self._get_model().embed(list(texts))
-        return [to_sparse_dict(e, self.top_terms) for e in embeddings]
+        return [EncodedSparse(to_sparse_dict(e, self.top_terms), self.model_id) for e in embeddings]
 
     def close(self) -> None:
         """Release the model."""

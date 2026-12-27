@@ -275,6 +275,23 @@ class IndexWriter:
         ]
         return unique_fields
 
+    def _check_values(self, fields):
+        """Let fields refuse a value before anything is written or deleted.
+
+        A field with a true ``checks_values`` attribute defines
+        ``check_value(fieldname, value)``, which raises for a value it cannot
+        accept.
+        """
+        schema = self.schema
+        if not schema.checks_values:
+            return
+        for name, value in fields.items():
+            if value is None or name.startswith("_") or name not in schema:
+                continue
+            check = getattr(schema[name], "check_value", None)
+            if check is not None:
+                check(name, value)
+
     def update_document(self, **fields):
         """The keyword arguments map field names to the values to index/store.
 
@@ -328,17 +345,24 @@ class IndexWriter:
         arguments.
         """
 
-        # Delete the set of documents matching the unique terms
+        # Find the set of documents matching the unique terms
+        old = []
         unique_fields = self._unique_fields(fields)
         if unique_fields:
             with self.searcher() as s:
                 uniqueterms = [(name, fields[name]) for name in unique_fields]
-                docs = s._find_unique(uniqueterms)
-                for docnum in docs:
-                    self.delete_document(docnum)
+                old = list(s._find_unique(uniqueterms))
 
-        # Add the given fields
+        self._replace_document(old, fields)
+
+    def _replace_document(self, old, fields):
+        """Add a document, then delete the ones it replaces.
+
+        In that order, a document that is refused leaves the old ones in place.
+        """
         self.add_document(**fields)
+        for docnum in old:
+            self.delete_document(docnum)
 
     def batch_update_documents(self, docs):
         """Batch version of :meth:`update_document`.
@@ -377,11 +401,8 @@ class IndexWriter:
         with self.searcher() as s:
             for fields in batch:
                 uniqueterms = [(name, fields[name]) for name in unique_fields if name in fields]
-                if uniqueterms:
-                    docs_to_delete = s._find_unique(uniqueterms)
-                    for docnum in docs_to_delete:
-                        self.delete_document(docnum)
-                self.add_document(**fields)
+                old = list(s._find_unique(uniqueterms)) if uniqueterms else []
+                self._replace_document(old, fields)
 
     def add_batch(self, docs, batch_size=None):
         """Batch version of :meth:`add_document`.
