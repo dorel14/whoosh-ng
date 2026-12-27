@@ -6,7 +6,7 @@ external :class:`VectorProvider` backends and native Whoosh VECTOR
 columns via :class:`VectorSearcher`.
 
 Author: dorel14
-Version: 2.3.0
+Version: 2.3.1
 """
 
 from __future__ import annotations
@@ -880,8 +880,7 @@ class HybridSearcher:
         ``bm25``, ``vector`` and ``sparse`` are ``(score, rank)``; a rank of
         -1 means the document is not in that list.
         """
-        (bm25_score, bm25_rank), (vector_score, vector_rank) = bm25, vector
-        sparse_score, sparse_rank = sparse
+        bm25_rank, vector_rank, sparse_rank = bm25[1], vector[1], sparse[1]
         if options.method == "rrf":
             k = options.rrf_k
             lexical = 1.0 / (k + bm25_rank) if bm25_rank >= 0 else 0.0
@@ -891,8 +890,8 @@ class HybridSearcher:
         else:
             alpha = options.alpha
             (bm25_min, bm25_max), (vec_min, vec_max), (sp_min, sp_max) = norms
-            bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
-            vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
+            bm25_norm = self._scaled(bm25, norms[0])
+            vector_norm = self._scaled(vector, norms[1])
             lexical = alpha * bm25_norm
             semantic = (1.0 - alpha) * vector_norm
             parts = {
@@ -906,7 +905,7 @@ class HybridSearcher:
             }
             learned = 0.0
             if options.sparse_vector is not None:
-                sparse_norm = self._min_max_scale(sparse_score, sp_min, sp_max)
+                sparse_norm = self._scaled(sparse, norms[2])
                 learned = options.sparse_weight * sparse_norm
                 parts["params"]["sparse_weight"] = options.sparse_weight
                 parts["params"]["sparse_range"] = (sp_min, sp_max)
@@ -974,11 +973,25 @@ class HybridSearcher:
             return (0.0, 1.0)
         return (min(values), max(values))
 
+    def _scaled(self, entry: tuple[float, int], bounds: tuple[float, float]) -> float:
+        """Normalise a ``(score, rank)`` entry over its list's ``(min, max)``.
+
+        A list that did not return the document (rank -1) adds nothing: its
+        score of 0.0 is a placeholder, which scaled would be negative when the
+        list's minimum is above it.
+        """
+        score, rank = entry
+        return self._min_max_scale(score, *bounds) if rank >= 0 else 0.0
+
     @staticmethod
     def _min_max_scale(value: float, min_val: float, max_val: float) -> float:
-        """Scale ``value`` to ``[0, 1]`` using min-max normalization."""
+        """Scale ``value`` to ``[0, 1]`` using min-max normalization.
+
+        When every score of a list is equal (a single hit, for instance), each
+        is the best of its list and scales to 1.0.
+        """
         if max_val == min_val:
-            return 0.5 if value == max_val else 0.0
+            return 1.0 if value >= max_val else 0.0
         return (value - min_val) / (max_val - min_val)
 
     def _fields_for(self, doc_id: str) -> dict[str, object]:
