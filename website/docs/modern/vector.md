@@ -158,7 +158,18 @@ For optimal vector search performance:
 - **HnswlibProvider**: use for larger indexes. HNSW provides O(log N) approximate search.
 - **Batch embeddings**: use `embed_batch()` instead of per-document `embed()` for +33% throughput.
 - **ProviderPool**: use multiple provider instances for parallel embedding on multi-core CPUs.
-- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` per reader and pass it as `vector_searcher=` to reuse it across queries until the next commit. The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+- **Reuse the vector matrix**: with `vector_column=`, `HybridSearcher` copies every vector into a matrix. Build one `VectorSearcher(searcher.reader(), "embedding")` and pass it as `vector_searcher=` to reuse it across queries and searchers until the next commit. `VectorSearcher.compatible_with(reader)` tells when to rebuild it (see below). The id lookup is done on demand (by term for an `ID` field), so building a `HybridSearcher` costs little otherwise.
+
+A service that opens one searcher per request keeps the matrix until the index changes. A commit that adds, updates, deletes or merges documents makes `compatible_with` return `False`, and passing the old matrix raises `ValueError`.
+
+```python
+shared = None
+
+with ix.searcher() as s:  # one searcher per request
+    if shared is None or not shared.compatible_with(s.reader()):
+        shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=shared)
+```
 
 ## See Also
 

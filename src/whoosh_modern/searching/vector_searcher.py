@@ -4,13 +4,14 @@ Reads dense vectors directly from Whoosh segment columns and performs
 exact cosine similarity search using a single NumPy matrix product.
 
 Author: dorel14
-Version: 1.2.0
+Version: 1.3.0
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -19,12 +20,39 @@ from whoosh.reading import IndexReader
 logger = logging.getLogger(__name__)
 
 
+def _segment_snapshot(reader: IndexReader) -> tuple[Any, ...] | None:
+    """Describe what a reader's docnums point to.
+
+    Args:
+        reader: The index reader to describe.
+
+    Returns:
+        For each segment in reader order, its ID, size and deleted docnums.
+        ``None`` if a sub-reader is not backed by a segment, in which case
+        two readers cannot be compared.
+    """
+    if reader.doc_count_all() == 0:
+        return ()
+    snapshot: list[tuple[str, int, frozenset[int]]] = []
+    for leaf, _ in reader.leaf_readers():
+        get_segment = getattr(leaf, "segment", None)
+        segment = get_segment() if get_segment is not None else None
+        if segment is None:
+            return None
+        snapshot.append(
+            (segment.segment_id(), leaf.doc_count_all(), frozenset(segment.deleted_docs()))
+        )
+    return tuple(snapshot)
+
+
 class VectorSearcher:
     """Search dense vectors stored in a Whoosh VECTOR column.
 
     Reads vectors from a segment column and builds an in-memory NumPy
     matrix for exact cosine similarity. The matrix is rebuilt on each
-    :meth:`__init__` call to reflect the current index state.
+    :meth:`__init__` call to reflect the current index state. It is a copy, so
+    it stays usable after the reader is closed, and can serve any other reader
+    showing the same documents (see :meth:`compatible_with`).
 
     Top-k selection uses ``np.argpartition`` for O(N) complexity
     instead of a full sort.
@@ -50,6 +78,8 @@ class VectorSearcher:
         self._column = self._fieldobj.column_type
         self._matrix: np.ndarray | None = None
         self._row_to_docnum: list[int] = []
+        self._n_docs = reader.doc_count_all()
+        self._snapshot = _segment_snapshot(reader)
         self._build_matrix()
 
     @property
@@ -62,6 +92,29 @@ class VectorSearcher:
         """The VECTOR field searched."""
         return self._fieldname
 
+    def compatible_with(self, reader: IndexReader) -> bool:
+        """Tell whether the matrix is valid for another reader.
+
+        True when ``reader`` is the one the matrix was built from, or shows the
+        same segments with the same deletions and the same vector column: its
+        docnums then designate the same documents. Any commit that adds,
+        updates, deletes or merges documents makes it False.
+
+        Args:
+            reader: An open Whoosh index reader.
+
+        Returns:
+            Whether :meth:`search` results apply to ``reader``.
+        """
+        if reader is self._reader:
+            return True
+        if self._snapshot is None or self._fieldname not in reader.schema:
+            return False
+        column = reader.schema[self._fieldname].column_type  # type: ignore[reportAttributeAccessIssue]
+        if (column.dimension, column.dtype) != (self._column.dimension, self._column.dtype):
+            return False
+        return _segment_snapshot(reader) == self._snapshot
+
     def _build_matrix(self) -> None:
         """Build the in-memory matrix from the column reader."""
         try:
@@ -70,7 +123,7 @@ class VectorSearcher:
             self._matrix = np.array([], dtype=np.float32).reshape(0, self._column.dimension)
             self._row_to_docnum = []
             return
-        n_docs = self._reader.doc_count_all()
+        n_docs = self._n_docs
         default_bytes = self._column._default
         np_dtype = np.float32 if self._column.dtype == "float32" else np.float16
 
@@ -161,7 +214,7 @@ class VectorSearcher:
         self, allowed: Iterable[int] | None, excluded: Iterable[int] | None
     ) -> np.ndarray:
         """Return the matrix rows whose docnum is allowed and not excluded."""
-        n_docs = self._reader.doc_count_all()
+        n_docs = self._n_docs
 
         def flags(docnums: Iterable[int]) -> np.ndarray:
             numbers = np.fromiter(docnums, dtype=np.int64)

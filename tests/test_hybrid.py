@@ -246,5 +246,6 @@ def test_init_reads_no_stored_fields_and_reuses_vector_searcher(
                 h.explain("topic", "missing")
             with pytest.raises(ValueError, match="needs vector_column"):
                 HybridSearcher(s, vector_searcher=reused)
-            with ix.searcher() as other, pytest.raises(ValueError, match="this searcher"):
+            with ix.searcher() as other:
+                # Same commit, other reader: the matrix is still valid (#673)
                 HybridSearcher(other, vector_column="e", vector_searcher=reused)
