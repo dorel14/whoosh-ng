@@ -138,7 +138,7 @@ class SubWriterTask(Process):
 
         if error is None:
             try:
-                result = self._finish_work(writer)
+                outcome = self._finish_work(writer)
             except Exception as e:
                 logger.exception("Indexing sub-process could not finish its segment")
                 error = f"{type(e).__name__}: {e}"
@@ -148,11 +148,11 @@ class SubWriterTask(Process):
             # shared with the parent and the other sub-processes
             if writer is not None:
                 writer._close_segment()
-            result = error
+            outcome = error
 
-        # Put the results (the run filename and the segment object), or the
-        # error message, on the result queue
-        self.resultqueue.put(result, timeout=5)
+        # Put the outcome on the result queue: the results (the run filename and
+        # the segment object), or the error message
+        self.resultqueue.put(outcome, timeout=5)
 
     def _finish_work(self, writer):
         if self.multisegment:
