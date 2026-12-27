@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "whoosh-ng"
-version = "8.0.4"
+version = "8.1.0"
 description = "Fast, pure-Python full-text indexing, search, and spell checking library."
 readme = "README.md"
 requires-python = ">=3.11"

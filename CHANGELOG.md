@@ -7,6 +7,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.1.0 (2026-12-27)
+
+### Bug Fixes
+
+- A segment without any vector made VectorSearcher raise ValueError.
+  ([`e762a38`](https://github.com/dorel14/whoosh-ng/commit/e762a3870176ccb14b0a5c34337320ac4500d8f1))
+
+- **codec**: Refuse MemoryCodec in a writer that saves to an index
+  ([`f56fa48`](https://github.com/dorel14/whoosh-ng/commit/f56fa485a5dabb076f806d36d99e544f652c8f79))
+
+- **vector**: Release live masks left without their block
+  ([`b503862`](https://github.com/dorel14/whoosh-ng/commit/b503862689afd0197edb771c6ed4e5170b99a29f))
+
+- **writing**: Discard everything of a refused document
+  ([`443afef`](https://github.com/dorel14/whoosh-ng/commit/443afef53e84f92b914f3e847820114a964ac6d2))
+
+- **writing**: MpWriter no longer hangs on a dead or cancelled sub-process
+  ([`7cbf7f2`](https://github.com/dorel14/whoosh-ng/commit/7cbf7f26a246f05eec54b46ccfc2abb743b67401))
+
+- **writing**: Never lose documents silently with MpWriter
+  ([`7bcd280`](https://github.com/dorel14/whoosh-ng/commit/7bcd280ebddc9687906012dc838cf4ed605de95f))
+
+- **writing**: Review comments on refused documents and MpWriter
+  ([`a52c0fe`](https://github.com/dorel14/whoosh-ng/commit/a52c0feea33173be28787b069c84e4c098e05580))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`3593e82`](https://github.com/dorel14/whoosh-ng/commit/3593e820836e2d91e0ac0a5102bb33a4902dea09))
+
+- Auto-update llms context files [skip ci]
+  ([`9f0efe3`](https://github.com/dorel14/whoosh-ng/commit/9f0efe3c873250f8102dd945e46c905f4b5a4bd4))
+
+- Auto-update llms context files [skip ci]
+  ([`4a0558c`](https://github.com/dorel14/whoosh-ng/commit/4a0558c55105ebae84cc6c8f53eb6ce378ae5d59))
+
+- Auto-update llms context files [skip ci]
+  ([`1ab367a`](https://github.com/dorel14/whoosh-ng/commit/1ab367a7b450ea6c1a83a42a013b2cbed0f2fd5c))
+
+- Update changelog and API docs [skip ci]
+  ([`ca152bc`](https://github.com/dorel14/whoosh-ng/commit/ca152bcf4cf52f0f1a220aac7c5872327e39b86e))
+
+- **hybrid**: Keep a local reference to the shared VectorSearcher
+  ([`2d0ae43`](https://github.com/dorel14/whoosh-ng/commit/2d0ae43c3d2c165711bc4132538bea2f3ab0cc22))
+
+### Features
+
+- **hybrid**: Reuse a VectorSearcher across searchers of an unchanged index
+  ([`ea3df2c`](https://github.com/dorel14/whoosh-ng/commit/ea3df2c91b4e2fef578e488e38dd1a66d8c9a91d))
+
+- **sparse**: Record the encoder of a SPARSE field and refuse to mix models
+  ([`56c2d56`](https://github.com/dorel14/whoosh-ng/commit/56c2d5665c7a80477889b25cbedd1e91dbe6a867))
+
+### Performance Improvements
+
+- **vector**: Bulk-read vector columns and cheaper filtered search
+  ([`e762a38`](https://github.com/dorel14/whoosh-ng/commit/e762a3870176ccb14b0a5c34337320ac4500d8f1))
+
+- **vector**: Cache vectors per segment
+  ([`1f92452`](https://github.com/dorel14/whoosh-ng/commit/1f924529b03dcbb62ff9e646661b775fdc6d26c8))
+
+
 ## v8.0.4 (2026-12-27)
 
 ### Bug Fixes
