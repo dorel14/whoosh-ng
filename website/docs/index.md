@@ -6,7 +6,7 @@ sidebars: docs
 
 # Whoosh-NG Documentation
 
-> **Latest release**: v8.0.4 | [View releases on GitHub](https://github.com/dorel14/whoosh-ng/releases) | Last updated: 2026-12-27
+> **Latest release**: v8.1.0 | [View releases on GitHub](https://github.com/dorel14/whoosh-ng/releases) | Last updated: 2026-12-27
 
 Welcome to the official documentation for **Whoosh-NG**, a pure-Python full-text indexing and search library for Python 3.11 to 3.14.
 
