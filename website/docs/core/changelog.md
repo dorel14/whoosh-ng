@@ -8,6 +8,54 @@ sidebars: changelogSidebar
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.1.1 (2026-12-27)
+**Tag**: `v8.1.1`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: A list without the document adds nothing to the weighted score ([`7e0450d`](https://github.com/dorel14/whoosh-ng/commit/7e0450d9a37da33d4d20bbc1137ca9c859dc965d))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`5d5b744`](https://github.com/dorel14/whoosh-ng/commit/5d5b7447c5c7ced7df28bb9b57c02a0a39b31964))
+
+- Update changelog and API docs [skip ci] ([`0a9cabd`](https://github.com/dorel14/whoosh-ng/commit/0a9cabd97e6dc811f0473aefb72bb8b8ee08d3df))
+
+---
+
+**Detailed Changes**: [v8.1.0...v8.1.1](https://github.com/dorel14/whoosh-ng/compare/v8.1.0...v8.1.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.1.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- a list without the document adds nothing to the weighted score
+
+### Code Refactoring
+
+- normalise each list's score in one place
+
+### Other
+
+- Merge pull request #681 from dorel14/fix/680-weighted-fusion
+- Merge pull request #682 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.1.1)
+
 ## v8.1.0 (2026-12-27)
 **Tag**: `v8.1.0`
 
@@ -3758,31 +3806,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.3.2...v1.3.3](https://github.com/dorel14/whoosh-ng/compare/v1.3.2...v1.3.3)
 
-### Commits
-
-### Bug Fixes
-
-- reorganize nav_order for coherent navigation (Guides 1-90, API 100-190, Examples 200-270)
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.3.3 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.3)
-
-## v1.3.2 (2026-07-26)
-**Tag**: `v1.3.2`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.3.1...v1.3.2](https://github.com/dorel14/whoosh-ng/compare/v1.3.1...v1.3.2)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.2)
