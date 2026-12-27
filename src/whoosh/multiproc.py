@@ -242,6 +242,8 @@ class MpWriter(SegmentWriter):
         self._grouping -= 1
 
     def add_document(self, **fields):
+        # Checked here: the sub-processes receive pickled values
+        self._check_values(fields)
         # Add the document to the docbuffer
         self.docbuffer.append((0, fields))
         # If the buffer is full, flush it to the job queue

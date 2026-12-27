@@ -92,6 +92,10 @@ class Schema:
     field name, field number, and field object itself.
     """
 
+    #: Whether a field validates values before they are written. A class
+    #: default, so that writers pay nothing for schemas without such a field.
+    checks_values = False
+
     def __init__(self, **fields):
         """
         All keyword arguments to the constructor are treated as fieldname =
@@ -252,6 +256,9 @@ class Schema:
                 raise FieldConfigurationError(
                     f"Error: {e} instantiating field {name!r}: {fieldtype!r}"
                 )
+
+        if getattr(fieldtype, "checks_values", False):
+            self.checks_values = True
 
         if not isinstance(fieldtype, FieldType):
             raise FieldConfigurationError(f"{fieldtype!r} is not a FieldType object")

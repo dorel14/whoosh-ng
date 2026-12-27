@@ -275,6 +275,23 @@ class IndexWriter:
         ]
         return unique_fields
 
+    def _check_values(self, fields):
+        """Let fields refuse a value before anything is written or deleted.
+
+        A field with a true ``checks_values`` attribute defines
+        ``check_value(fieldname, value)``, which raises for a value it cannot
+        accept.
+        """
+        schema = self.schema
+        if not schema.checks_values:
+            return
+        for name, value in fields.items():
+            if value is None or name.startswith("_") or name not in schema:
+                continue
+            check = getattr(schema[name], "check_value", None)
+            if check is not None:
+                check(name, value)
+
     def update_document(self, **fields):
         """The keyword arguments map field names to the values to index/store.
 
@@ -327,6 +344,9 @@ class IndexWriter:
         ``_stored_<fieldname>``, ``_<fieldname>_boost``, and ``_boost`` keyword
         arguments.
         """
+
+        # Before the deletion: a refused document must keep the one it replaces
+        self._check_values(fields)
 
         # Delete the set of documents matching the unique terms
         unique_fields = self._unique_fields(fields)

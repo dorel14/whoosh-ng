@@ -35,11 +35,49 @@ from whoosh.scoring import WeightingModel, WeightScorer
 
 __all__ = [
     "SPARSE",
+    "EncodedSparse",
     "SparseDotProduct",
+    "SparseModelMismatchError",
     "SparseQuery",
     "SparseWeights",
     "to_sparse_dict",
 ]
+
+
+class SparseModelMismatchError(ValueError):
+    """A sparse vector comes from another encoder than the field's."""
+
+
+class EncodedSparse(dict[str, float]):
+    """A ``{term: weight}`` mapping that remembers which encoder made it.
+
+    :class:`SPARSE` and :class:`SparseQuery` compare ``model_id`` with the
+    field's ``model``. It is stored and pickled as a plain ``dict``, so index
+    files never depend on this class; copies keep the identifier.
+    """
+
+    def __init__(self, weights: Any, model_id: str) -> None:
+        super().__init__(weights)
+        self.model_id = model_id
+
+    def __copy__(self) -> EncodedSparse:
+        return EncodedSparse(self, self.model_id)
+
+    def __deepcopy__(self, memo: dict[int, Any]) -> EncodedSparse:
+        return EncodedSparse(self, self.model_id)
+
+    def __reduce__(self) -> tuple[type, tuple[dict[str, float]]]:
+        return dict, (dict(self),)
+
+
+def _check_model(fieldname: str, expected: str | None, model_id: str | None) -> None:
+    """Raise if both identifiers are known and differ."""
+    if expected is not None and model_id is not None and model_id != expected:
+        raise SparseModelMismatchError(
+            f"Sparse field {fieldname!r} was declared with encoder {expected!r}, "
+            f"but the vector comes from {model_id!r}. Encode with {expected!r}, "
+            "or rebuild the index to change encoder."
+        )
 
 
 def to_sparse_dict(value: Any, top_terms: int | None = None) -> dict[str, float]:
@@ -209,20 +247,48 @@ class SPARSE(FieldType):
         stored: Store the original value with the document.
         field_boost: Factor applied to every weight of this field.
         top_terms: Keep only the heaviest ``top_terms`` terms per document.
+        model: Identifier of the encoder, saved with the schema. Documents and
+            queries carrying another identifier (see :class:`EncodedSparse`)
+            are refused with :class:`SparseModelMismatchError`. Plain mappings are
+            not checked.
     """
 
     scorable = False
     spelling = False
+    # Class default: schemas saved before 8.1 have no such attribute
+    model: str | None = None
 
     def __init__(
-        self, stored: bool = False, field_boost: float = 1.0, top_terms: int | None = None
+        self,
+        stored: bool = False,
+        field_boost: float = 1.0,
+        top_terms: int | None = None,
+        model: str | None = None,
     ) -> None:
+        self.model = model
         self.format = SparseWeights(field_boost=field_boost, top_terms=top_terms)
         self.analyzer = None
         self.stored = stored
         self.unique = False
         self.vector = None
         self.column_type = None
+
+    @property
+    def checks_values(self) -> bool:
+        """Whether writers must call :meth:`check_value` (a model is declared)."""
+        return self.model is not None
+
+    def check_value(self, fieldname: str, value: Any) -> None:
+        """Refuse a vector made by another encoder, before anything is written.
+
+        Args:
+            fieldname: The field name, for the message.
+            value: The document's sparse vector.
+
+        Raises:
+            SparseModelMismatchError: If ``value`` names another encoder.
+        """
+        _check_model(fieldname, self.model, getattr(value, "model_id", None))
 
     def index(
         self, value: Any, **kwargs: Any
@@ -326,6 +392,12 @@ class SparseQuery(Or):
         top_terms: Keep only the heaviest ``top_terms`` query terms, which
             bounds query cost.
         boost: Boost applied to the whole query.
+        model_id: Encoder of the query vector. Defaults to the one the vector
+            carries, if any.
+
+    Raises:
+        SparseModelMismatchError: When searching, if the encoder differs from the
+            field's ``model``.
     """
 
     def __init__(
@@ -334,7 +406,9 @@ class SparseQuery(Or):
         vector: Any,
         top_terms: int | None = None,
         boost: float = 1.0,
+        model_id: str | None = None,
     ) -> None:
+        self.model_id = model_id or getattr(vector, "model_id", None)
         self.fieldname = fieldname
         self.vector = to_sparse_dict(vector, top_terms)
         terms = [Term(fieldname, term, boost=w) for term, w in sorted(self.vector.items())]
@@ -367,6 +441,9 @@ class SparseQuery(Or):
         Returns:
             A matcher summing the per-term products.
         """
+        if self.fieldname in searcher.schema:
+            field = searcher.schema[self.fieldname]
+            _check_model(self.fieldname, getattr(field, "model", None), self.model_id)
         sparse_context = (
             searcher.context(weighting=SparseDotProduct())
             if context is None

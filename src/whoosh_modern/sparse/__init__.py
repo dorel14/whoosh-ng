@@ -10,7 +10,9 @@ from __future__ import annotations
 from whoosh_modern.sparse.encoders import LibEmbeddingSparseEncoder, SparseEncoder
 from whoosh_modern.sparse.field import (
     SPARSE,
+    EncodedSparse,
     SparseDotProduct,
+    SparseModelMismatchError,
     SparseQuery,
     SparseWeights,
     to_sparse_dict,
@@ -18,9 +20,11 @@ from whoosh_modern.sparse.field import (
 
 __all__ = [
     "SPARSE",
+    "EncodedSparse",
     "LibEmbeddingSparseEncoder",
     "SparseDotProduct",
     "SparseEncoder",
+    "SparseModelMismatchError",
     "SparseQuery",
     "SparseWeights",
     "to_sparse_dict",

@@ -350,6 +350,8 @@ class SegmentWriter(IndexWriter):
         docboost = self._doc_boost(fields)
         fieldnames = sorted([name for name in fields if not name.startswith("_")])
         self._check_fields(schema, fieldnames)
+        if schema.checks_values:
+            self._check_values(fields)
 
         perdocwriter.start_doc(docnum)
         try:
@@ -421,6 +423,8 @@ class SegmentWriter(IndexWriter):
             docboost = self._doc_boost(fields)
             fieldnames = sorted(name for name in fields if not name.startswith("_"))
             self._check_fields(schema, fieldnames)
+            if schema.checks_values:
+                self._check_values(fields)
 
             perdocwriter.start_doc(docnum)
             try:
