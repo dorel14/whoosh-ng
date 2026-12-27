@@ -61,7 +61,7 @@ class UnifiedPipelineProfiler:
             schema = writer.schema
             docboost = writer._doc_boost(fields)
             fieldnames = sorted([name for name in fields if not name.startswith("_")])
-            writer._check_fields(schema, fieldnames)
+            writer._check_fields(schema, fieldnames, fields)
 
             perdocwriter = writer.perdocwriter
             pool_add = writer.pool.add
