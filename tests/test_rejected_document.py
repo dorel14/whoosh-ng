@@ -196,12 +196,15 @@ def test_other_codecs(codec: type) -> None:
         assert [r.stored_fields(n)["a"] for n in _docs(r, "commun")] == ["un commun", "deux commun"]
 
 
-def test_memory_codec_reports_the_refusal() -> None:
+def test_memory_codec_is_refused_by_an_index_writer() -> None:
     ix = RamStorage().create_index(_schema())
-    writer = ix.writer(codec=MemoryCodec())
 
-    _reject(writer)  # ValueError, not a KeyError from the cancellation
-    writer.cancel()
+    with pytest.raises(ValueError, match="Use BufferedWriter"):
+        ix.writer(codec=MemoryCodec())
+
+    with ix.writer() as writer:  # The refusal left no lock behind
+        writer.add_document(**_doc("un", 1))
+    _check(ix, ["un"])
 
 
 def _docs(reader: Any, word: str) -> list[int]:

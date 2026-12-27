@@ -551,8 +551,8 @@ Segment class for the plain text codec. Does not support compound files
 class whoosh.codec.memory.MemoryCodec
 ```
 
-An in-memory-only codec for testing. Stores all data in Python objects
-rather than on disk.
+Codec uniquement en mémoire, pour les tests. Les données sont gardées dans des
+objets Python et non sur disque. Il ne peut pas écrire dans un index : `ix.writer(codec=MemoryCodec())` lève `ValueError`. Utilisez `codec.writer(schema)` ou `BufferedWriter`.
 
 **Class Attributes:**
 - `storage`: A `RamStorage` instance.

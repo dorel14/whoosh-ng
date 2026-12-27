@@ -546,7 +546,8 @@ class whoosh.codec.memory.MemoryCodec
 ```
 
 An in-memory-only codec for testing. Stores all data in Python objects
-rather than on disk.
+rather than on disk. It cannot write to an index: `ix.writer(codec=MemoryCodec())`
+raises `ValueError`. Use `codec.writer(schema)`, or `BufferedWriter`.
 
 **Class Attributes:**
 - `storage`: A `RamStorage` instance.

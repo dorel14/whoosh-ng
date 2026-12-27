@@ -37,6 +37,8 @@ from whoosh.writing import SegmentWriter
 
 
 class MemWriter(SegmentWriter):
+    accepts_in_memory_codec = True
+
     def _reject_doc(self, docnum, mark):
         # Values are kept by docnum here, so the number can be given again
         self.pool.rollback(mark, docnum)
@@ -47,6 +49,8 @@ class MemWriter(SegmentWriter):
 
 
 class MemoryCodec(base.Codec):
+    in_memory = True
+
     def __init__(self):
         from whoosh.filedb.filestore import RamStorage
 

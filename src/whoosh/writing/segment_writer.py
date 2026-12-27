@@ -48,6 +48,9 @@ class SegmentWriter(IndexWriter):
     # this to False.
     stream_merges = True
 
+    #: Only a writer that never saves a table of contents can use such a codec
+    accepts_in_memory_codec = False
+
     def __init__(
         self,
         ix,
@@ -62,6 +65,13 @@ class SegmentWriter(IndexWriter):
         tempname=None,
         **kwargs,
     ):
+        # Refused now: commit() would fail after all the documents were added
+        if getattr(codec, "in_memory", False) and not self.accepts_in_memory_codec:
+            raise ValueError(
+                f"{type(codec).__name__} keeps documents in memory and cannot write them "
+                "to an index. Use BufferedWriter, or codec.writer(schema) to work in memory."
+            )
+
         # Lock the index
         self.writelock = None
         if _lk:
@@ -355,9 +365,8 @@ class SegmentWriter(IndexWriter):
         """
         self.pool.rollback(mark, docnum)
         self.perdocwriter.cancel_doc()
-        # A codec without deletions keeps an empty document; the memory codec
-        # raises KeyError, having nothing stored for a document it cancelled
-        with suppress(NotImplementedError, KeyError):
+        # A codec without deletions keeps an empty document
+        with suppress(NotImplementedError):
             self.newsegment.delete_document(docnum)
         self.docnum = docnum + 1
 

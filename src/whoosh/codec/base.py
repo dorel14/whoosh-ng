@@ -51,6 +51,8 @@ class OutOfOrderError(Exception):
 
 class Codec:
     length_stats = True
+    #: True if the segments only live in memory and cannot be saved in an index
+    in_memory = False
 
     # Per document value writer
 
