@@ -334,11 +334,14 @@ class SegmentWriter(IndexWriter):
         self.add_postings_to_pool(reader, basedoc, docmap)
         self._added = True
 
-    def _check_fields(self, schema, fieldnames):
+    def _check_fields(self, schema, fieldnames, fields=None):
         # Check if the caller gave us a bogus field
         for name in fieldnames:
             if name not in schema:
                 raise UnknownFieldError(f"No field named {name!r} in {schema}")
+        # Values are checked here too, before anything is written
+        if fields is not None and schema.checks_values:
+            self._check_values(fields)
 
     def _reject_doc(self, docnum, mark):
         """Discard a document that failed while it was being added.
@@ -366,7 +369,7 @@ class SegmentWriter(IndexWriter):
 
         docboost = self._doc_boost(fields)
         fieldnames = sorted([name for name in fields if not name.startswith("_")])
-        self._check_fields(schema, fieldnames)
+        self._check_fields(schema, fieldnames, fields)
 
         mark = self.pool.mark()
         perdocwriter.start_doc(docnum)
@@ -442,7 +445,7 @@ class SegmentWriter(IndexWriter):
         for fields in docs:
             docboost = self._doc_boost(fields)
             fieldnames = sorted(name for name in fields if not name.startswith("_"))
-            self._check_fields(schema, fieldnames)
+            self._check_fields(schema, fieldnames, fields)
 
             mark = self.pool.mark()
             perdocwriter.start_doc(docnum)
