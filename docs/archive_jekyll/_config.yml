@@ -36,7 +36,7 @@ just_the_docs:
     fr:
       name: Français
       nav_fold: true
-  footer_content: "Whoosh-NG Documentation v8.1.0 | Last updated: 2026-12-27"
+  footer_content: "Whoosh-NG Documentation v8.1.1 | Last updated: 2026-12-27"
 
 # Collections for organized content
 collections:

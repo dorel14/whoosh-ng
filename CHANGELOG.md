@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.1.1 (2026-12-27)
+
+### Bug Fixes
+
+- **hybrid**: A list without the document adds nothing to the weighted score
+  ([`7e0450d`](https://github.com/dorel14/whoosh-ng/commit/7e0450d9a37da33d4d20bbc1137ca9c859dc965d))
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`5d5b744`](https://github.com/dorel14/whoosh-ng/commit/5d5b7447c5c7ced7df28bb9b57c02a0a39b31964))
+
+- Update changelog and API docs [skip ci]
+  ([`0a9cabd`](https://github.com/dorel14/whoosh-ng/commit/0a9cabd97e6dc811f0473aefb72bb8b8ee08d3df))
+
+
 ## v8.1.0 (2026-12-27)
 
 ### Bug Fixes
