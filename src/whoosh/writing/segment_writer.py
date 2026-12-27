@@ -340,6 +340,23 @@ class SegmentWriter(IndexWriter):
             if name not in schema:
                 raise UnknownFieldError(f"No field named {name!r} in {schema}")
 
+    def _reject_doc(self, docnum, mark):
+        """Discard a document that failed while it was being added.
+
+        Columns may already hold its values, so its number cannot be given to
+        the next document: the slot is kept, marked as deleted, and nothing of
+        it can be searched.
+
+        :param docnum: the number of the document in the new segment.
+        :param mark: the pool's :meth:`~PostingPool.mark` before the document.
+        """
+        self.pool.rollback(mark, docnum)
+        self.perdocwriter.cancel_doc()
+        # A codec without deletions keeps an empty document
+        with suppress(NotImplementedError):
+            self.newsegment.delete_document(docnum)
+        self.docnum = docnum + 1
+
     def add_document(self, **fields):
         self._check_state()
         perdocwriter = self.perdocwriter
@@ -351,7 +368,9 @@ class SegmentWriter(IndexWriter):
         fieldnames = sorted([name for name in fields if not name.startswith("_")])
         self._check_fields(schema, fieldnames)
 
+        mark = self.pool.mark()
         perdocwriter.start_doc(docnum)
+        spelled = []  # Spelling postings carry no docnum: added on success only
         try:
             for fieldname in fieldnames:
                 value = fields.get(fieldname)
@@ -375,7 +394,7 @@ class SegmentWriter(IndexWriter):
                     for word in field.spellable_words(value):
                         word = utf8encode(word)[0]
 
-                        add_post((spellfield, word, 0, 1, vbytes))
+                        spelled.append((spellfield, word, 0, 1, vbytes))
 
                 vformat = field.vector
                 if vformat:
@@ -393,11 +412,14 @@ class SegmentWriter(IndexWriter):
                 if column and customval is not None:
                     cv = field.to_column_value(customval)
                     perdocwriter.add_column_value(fieldname, column, cv)
-        except ValueError as ex:
-            perdocwriter.cancel_doc()
-            raise ex
 
-        perdocwriter.finish_doc()
+            perdocwriter.finish_doc()
+        except BaseException:
+            self._reject_doc(docnum, mark)
+            raise
+
+        for item in spelled:
+            add_post(item)
         self._added = True
         self.docnum += 1
 
@@ -422,7 +444,9 @@ class SegmentWriter(IndexWriter):
             fieldnames = sorted(name for name in fields if not name.startswith("_"))
             self._check_fields(schema, fieldnames)
 
+            mark = self.pool.mark()
             perdocwriter.start_doc(docnum)
+            spelled = []
             try:
                 for fieldname in fieldnames:
                     value = fields.get(fieldname)
@@ -445,7 +469,7 @@ class SegmentWriter(IndexWriter):
                         spellfield = field.spelling_fieldname(fieldname)
                         for word in field.spellable_words(value):
                             word = utf8encode(word)[0]
-                            pool_add((spellfield, word, 0, 1, vbytes))
+                            spelled.append((spellfield, word, 0, 1, vbytes))
 
                     vformat = field.vector
                     if vformat:
@@ -465,15 +489,18 @@ class SegmentWriter(IndexWriter):
                     if column and customval is not None:
                         cv = field.to_column_value(customval)
                         perdocwriter.add_column_value(fieldname, column, cv)
-            except ValueError:
-                perdocwriter.cancel_doc()
+
+                perdocwriter.finish_doc()
+            except BaseException:
+                self._reject_doc(docnum, mark)
                 raise
 
-            perdocwriter.finish_doc()
+            for item in spelled:
+                pool_add(item)
             self._added = True
             docnum += 1
-
-        self.docnum = docnum
+            # Kept up to date: a later document of the batch may be rejected
+            self.docnum = docnum
 
     def doc_count(self):
         return self.docnum - self.docbase

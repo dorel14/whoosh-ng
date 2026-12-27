@@ -90,6 +90,27 @@ class PostingPool(SortingPool):
             self.save()
         self.current.append(item)
 
+    def mark(self):
+        """Return the state of the pool, to :meth:`rollback` a document."""
+        return len(self.runs), len(self.current), self.currentsize
+
+    def rollback(self, mark, docnum):
+        """Remove the postings added since ``mark`` for a rejected document."""
+        nruns, length, size = mark
+        if len(self.runs) == nruns:
+            del self.current[length:]
+            self.currentsize = size
+            return
+        # The pool was flushed while the document was being added: its postings
+        # are spread over the new runs
+        self.current = [item for item in self.current if item[2] != docnum]
+        self.currentsize = sum(map(_posting_size, self.current))
+        for i in range(nruns, len(self.runs)):
+            items = [item for item in self._read_run(self.runs[i]) if item[2] != docnum]
+            path, f = self._new_run()
+            self._write_run(f, items)
+            self.runs[i] = path
+
     def iter_postings(self):
         # This is just an alias for items() to be consistent with the
         # iter_postings()/add_postings() interface of a lot of other classes

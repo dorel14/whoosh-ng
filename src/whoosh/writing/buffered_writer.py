@@ -194,13 +194,26 @@ class BufferedWriter(IndexWriter):
 
     def add_document(self, **fields):
         with self.lock:
-            # Hijack a writer to make the calls into the codec
-            with self.codec.writer(self.writer.schema) as w:
-                w.add_document(**fields)
+            self._buffer_document(fields)
+            self._commit_if_full()
 
-            self.bufferedcount += 1
-            if self.bufferedcount >= self.limit:
-                self.commit()
+    def _buffer_document(self, fields):
+        # Hijack a writer to make the calls into the codec
+        with self.codec.writer(self.writer.schema) as w:
+            w.add_document(**fields)
+        self.bufferedcount += 1
+
+    def _commit_if_full(self):
+        if self.bufferedcount >= self.limit:
+            self.commit()
+
+    def _replace_document(self, old, fields):
+        with self.lock:
+            # Commit after the deletions: it renumbers the documents
+            self._buffer_document(fields)
+            for docnum in old:
+                self.delete_document(docnum)
+            self._commit_if_full()
 
     def update_document(self, **fields):
         with self.lock:

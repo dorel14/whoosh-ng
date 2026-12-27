@@ -37,6 +37,11 @@ from whoosh.writing import SegmentWriter
 
 
 class MemWriter(SegmentWriter):
+    def _reject_doc(self, docnum, mark):
+        # Values are kept by docnum here, so the number can be given again
+        self.pool.rollback(mark, docnum)
+        self.perdocwriter.cancel_doc()
+
     def commit(self, mergetype=None, optimize=None, merge=None, callback=None):
         self._finalize_segment()
 
@@ -107,6 +112,12 @@ class MemPerDocWriter(base.PerDocWriterWithColumns):
 
     def add_vector_items(self, fieldname, fieldobj, items):
         self._vectors[fieldname] = tuple(items)
+
+    def cancel_doc(self):
+        # Nothing is published yet, and the next document takes this number
+        for values in self._colvalues.values():
+            values.pop(self._docnum, None)
+        self._doccount -= 1
 
     def finish_doc(self):
         with self._segment._lock:

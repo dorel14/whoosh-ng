@@ -249,11 +249,16 @@ class MpWriter(SegmentWriter):
             self._enqueue()
         self._added_sub = True
 
-    def _read_and_renumber_run(self, path, offset):
+    def _read_and_renumber_run(self, path, offset, docmap=None):
         # Note that SortingPool._read_run() automatically deletes the run file
         # when it's finished
 
         gen = self.pool._read_run(path)
+        if docmap is not None:
+            return (
+                (fname, text, docmap[docnum], weight, value)
+                for fname, text, docnum, weight, value in gen
+            )
         # If offset is 0, just return the items unchanged
         if not offset:
             return gen
@@ -338,10 +343,10 @@ class MpWriter(SegmentWriter):
             pdr = codec.per_document_reader(storage, segment)
             pdrs.append(pdr)
             basedoc = self.docnum
+            # A sub-writer has deletions when it rejected a document
             docmap = self.write_per_doc(fieldnames, pdr)
-            assert docmap is None
 
-            items = self._read_and_renumber_run(runname, basedoc)
+            items = self._read_and_renumber_run(runname, basedoc, docmap)
             sources.append(items)
 
         # Create a MultiLengths object combining the length files from the

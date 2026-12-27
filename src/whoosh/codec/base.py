@@ -159,6 +159,13 @@ class PerDocumentWriter:
         # This method is intentionally left empty.
         pass
 
+    def cancel_doc(self):
+        """Discard the stored data of the document being added.
+
+        Its number stays used; the writer marks it as deleted.
+        """
+        self.finish_doc()
+
     def close(self):
         # This method is intentionally left empty.
         pass

@@ -596,6 +596,10 @@ class W2PerDocWriter(base.PerDocumentWriter):
         self.stored.add(self.storedfields)
         self.storedfields = None
 
+    def cancel_doc(self):
+        self.storedfields = {}
+        self.finish_doc()
+
     def close(self):
         if self.storedfields is not None:
             self.stored.add(self.storedfields)

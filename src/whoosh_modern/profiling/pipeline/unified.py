@@ -67,6 +67,7 @@ class UnifiedPipelineProfiler:
             pool_add = writer.pool.add
             docnum = writer.docnum
 
+            mark = writer.pool.mark()
             perdocwriter.start_doc(docnum)
             try:
                 for fieldname in fieldnames:
@@ -138,11 +139,12 @@ class UnifiedPipelineProfiler:
                     if other_time > 0:
                         doc_timings[f"other:{fieldname}"] = other_time
                         profiler._other_time += other_time
-            except ValueError:
-                perdocwriter.cancel_doc()
+
+                perdocwriter.finish_doc()
+            except BaseException:
+                writer._reject_doc(docnum, mark)
                 raise
 
-            perdocwriter.finish_doc()
             writer.docnum += 1
             writer._added = True  # otherwise commit() discards the documents
 
