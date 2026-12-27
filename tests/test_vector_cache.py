@@ -232,3 +232,13 @@ def _plain(ix: Any, numbers: range) -> None:
     with ix.writer() as w:
         for number in numbers:
             w.add_document(id=str(number), e=_vector(number))
+
+
+def test_release_drops_a_live_mask_left_without_its_block(ix: Any) -> None:
+    cache = VectorCache()
+    _commit(ix, delete=(1,))
+    _assert_same_as_fresh(ix, cache)
+    assert cache._live
+    cache._blocks.clear()  # as if released while another thread stored the mask
+    cache.release("e", set())
+    assert not cache._live

@@ -181,9 +181,10 @@ class VectorCache:
     def release(self, fieldname: str, segment_ids: set[str]) -> None:
         """Drop the field's matrices of segments that are not in ``segment_ids``."""
         with self._lock:
-            for key in [k for k in self._blocks if k[0] == fieldname and k[1] not in segment_ids]:
-                del self._blocks[key]
-                self._live.pop(key, None)
+            # Both maps: a thread may have added a live mask after its block left
+            for entries in (self._blocks, self._live):
+                for key in [k for k in entries if k[0] == fieldname and k[1] not in segment_ids]:
+                    del entries[key]
 
 
 class VectorSearcher:
