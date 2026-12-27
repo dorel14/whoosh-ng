@@ -230,15 +230,18 @@ class HybridSearcher:
                 ``search(sparse_vector=...)`` adds a third list, ranked by
                 sparse dot product, to the fusion.
             vector_searcher: Optional :class:`VectorSearcher` already built
-                on this searcher's reader for ``vector_column``. Pass it to
-                reuse its matrix across queries until the next commit,
-                instead of copying every vector at each instantiation.
+                for ``vector_column``. Pass it to reuse its matrix across
+                queries and searchers until the next commit, instead of
+                copying every vector at each instantiation. Its reader may
+                differ from this searcher's if
+                :meth:`VectorSearcher.compatible_with` accepts it.
 
         Raises:
             ValueError: If ``vector_column`` or ``sparse_field`` is not in the
                 schema.
             ValueError: If ``vector_searcher`` is given without
-                ``vector_column``, or was built on another reader or column.
+                ``vector_column``, or was built for another column or for
+                other documents than this searcher sees.
         """
         self._query_expander = query_expander
         if sparse_field is not None and sparse_field not in searcher.schema:
@@ -261,11 +264,11 @@ class HybridSearcher:
             if vector_column not in searcher.schema:
                 raise ValueError(f"Vector column {vector_column!r} not found in schema")
             if vector_searcher is not None and (
-                vector_searcher.reader is not searcher.reader()
-                or vector_searcher.fieldname != vector_column
+                vector_searcher.fieldname != vector_column
+                or not vector_searcher.compatible_with(searcher.reader())
             ):
                 raise ValueError(
-                    "vector_searcher must be built on this searcher's reader "
+                    "vector_searcher does not match this searcher's reader "
                     f"for column {vector_column!r}"
                 )
             self._vector_searcher = vector_searcher or VectorSearcher(

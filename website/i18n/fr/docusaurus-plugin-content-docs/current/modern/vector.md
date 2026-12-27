@@ -158,7 +158,19 @@ Pour des performances de recherche vectorielle optimales :
 - **HnswlibProvider** : utilisez-le pour les plus gros indexes. HNSW fournit une recherche approximative en O(log N).
 - **Embeddings par batch** : utilisez `embed_batch()` au lieu de `embed()` par document pour +33% de throughput.
 - **ProviderPool** : utilisez plusieurs instances de provider pour un embedding parallèle sur CPU multi-coeurs.
-- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` par reader et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes jusqu'au prochain commit. La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
+- **Réutiliser la matrice de vecteurs** : avec `vector_column=`, `HybridSearcher` copie tous les vecteurs dans une matrice. Construisez un `VectorSearcher(searcher.reader(), "embedding")` et passez-le en `vector_searcher=` pour le réutiliser entre les requêtes et les searchers jusqu'au prochain commit. `VectorSearcher.compatible_with(reader)` indique quand le reconstruire (voir ci-dessous). La recherche des ids se fait à la demande (par terme pour un champ `ID`) : construire un `HybridSearcher` coûte donc peu par ailleurs.
+
+Un service qui ouvre un searcher par requête garde la matrice tant que l'index ne change pas. Après un commit qui ajoute, modifie, supprime ou fusionne des documents, `compatible_with` renvoie `False`, et passer l'ancienne matrice lève `ValueError`.
+
+```python
+shared = None
+
+with ix.searcher() as s:  # one searcher per request
+    matrix = shared  # copie locale : un autre thread peut remplacer `shared`
+    if matrix is None or not matrix.compatible_with(s.reader()):
+        matrix = shared = VectorSearcher(s.reader(), "embedding")
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
+```
 
 ## Voir aussi
 
