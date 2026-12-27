@@ -16,9 +16,14 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from whoosh.columns import EmptyColumnReader
 from whoosh.reading import IndexReader
+from whoosh_modern.columns.vector_column import VectorColumn
 
 logger = logging.getLogger(__name__)
+
+# A filtered search multiplies only the accepted rows when they are under 1/5
+_GATHER_RATIO = 5
 
 
 def _segment_snapshot(reader: IndexReader) -> tuple[Any, ...] | None:
@@ -66,28 +71,54 @@ def _load_block(reader: IndexReader, fieldname: str, column: Any, skip_deleted: 
     Returns:
         The vectors of the segment.
     """
-    vectors: list[np.ndarray] = []
-    docnums: list[int] = []
+    empty = _Block(np.empty((0, column.dimension), dtype=np.float32), np.empty(0, dtype=np.int64))
     try:
         creader = reader.column_reader(fieldname, column, translate=False)
     except NotImplementedError:
-        pass
-    else:
-        default_bytes = column._default
-        np_dtype = np.float32 if column.dtype == "float32" else np.float16
-        for docnum in range(reader.doc_count_all()):
-            if skip_deleted and reader.is_deleted(docnum):
-                continue
-            raw = creader[docnum]
-            if raw and raw != default_bytes:
-                docnums.append(docnum)
-                vectors.append(np.frombuffer(raw, dtype=np_dtype))
+        return empty
+    if isinstance(creader, EmptyColumnReader):
+        # No document of this segment has a vector
+        return empty
 
-    if vectors:
-        matrix = np.array(vectors, dtype=np.float32)
-    else:
-        matrix = np.empty((0, column.dimension), dtype=np.float32)
-    return _Block(matrix, np.asarray(docnums, dtype=np.int64))
+    n_docs = reader.doc_count_all()
+    deleted: np.ndarray | None = None
+    if skip_deleted and reader.has_deletions():
+        deleted = np.fromiter((d for d in range(n_docs) if reader.is_deleted(d)), dtype=np.int64)
+
+    if isinstance(creader, VectorColumn.Reader):
+        matrix = creader.rows(n_docs)
+        docnums = _docnums_with_value(matrix, column.itemsize)
+        if deleted is not None:
+            docnums = docnums[~np.isin(docnums, deleted)]
+        if len(docnums) != len(matrix):
+            matrix = matrix[docnums]
+        return _Block(matrix.astype(np.float32, copy=False), docnums)
+
+    # Other codecs: one value at a time
+    skipped = set() if deleted is None else set(deleted.tolist())
+    np_dtype = np.float32 if column.dtype == "float32" else np.float16
+    vectors: list[np.ndarray] = []
+    numbers: list[int] = []
+    for docnum in range(n_docs):
+        raw = creader[docnum]
+        if docnum not in skipped and raw and raw != column._default:
+            numbers.append(docnum)
+            vectors.append(np.frombuffer(raw, dtype=np_dtype))
+    if not vectors:
+        return empty
+    return _Block(np.array(vectors, dtype=np.float32), np.asarray(numbers, dtype=np.int64))
+
+
+def _docnums_with_value(matrix: np.ndarray, itemsize: int) -> np.ndarray:
+    """Return the rows whose stored bytes are not all zero (the default)."""
+    raw = matrix.view(np.uint8).reshape(len(matrix), itemsize)
+    words = np.frombuffer(raw, np.uint64).reshape(len(matrix), -1) if itemsize % 8 == 0 else raw
+    # Most rows are settled by their first word; look at the others in full
+    keep = words[:, 0] != 0
+    doubt = np.flatnonzero(~keep)
+    if len(doubt):
+        keep[doubt] = words[doubt].any(axis=1)
+    return np.flatnonzero(keep)
 
 
 class VectorCache:
@@ -102,6 +133,8 @@ class VectorCache:
     def __init__(self) -> None:
         """Create an empty cache."""
         self._blocks: dict[tuple[str, str, int, int, str], _Block] = {}
+        # Per segment, the deletions seen and the matching live rows
+        self._live: dict[tuple[str, str, int, int, str], tuple[frozenset[int], np.ndarray]] = {}
         self._lock = threading.Lock()
 
     def __len__(self) -> int:
@@ -112,9 +145,12 @@ class VectorCache:
         """Release every cached matrix."""
         with self._lock:
             self._blocks.clear()
+            self._live.clear()
 
-    def get_block(self, reader: IndexReader, segment: Any, fieldname: str, column: Any) -> _Block:
-        """Return the block of a segment, reading it if it is not cached."""
+    def get_block(
+        self, reader: IndexReader, segment: Any, fieldname: str, column: Any
+    ) -> tuple[_Block, np.ndarray | None]:
+        """Return a segment's block and live rows, reading what is not cached."""
         key = (
             fieldname,
             segment.segment_id(),
@@ -129,13 +165,25 @@ class VectorCache:
             block = _load_block(reader, fieldname, column, skip_deleted=False)
             with self._lock:
                 block = self._blocks.setdefault(key, block)
-        return block
+
+        deleted = frozenset(segment.deleted_docs())
+        if not deleted:
+            return block, None
+        with self._lock:
+            seen = self._live.get(key)
+        if seen is None or seen[0] != deleted:
+            live = ~np.isin(block.docnums, np.fromiter(deleted, np.int64, len(deleted)))
+            seen = (deleted, live)
+            with self._lock:
+                self._live[key] = seen
+        return block, seen[1]
 
     def release(self, fieldname: str, segment_ids: set[str]) -> None:
         """Drop the field's matrices of segments that are not in ``segment_ids``."""
         with self._lock:
             for key in [k for k in self._blocks if k[0] == fieldname and k[1] not in segment_ids]:
                 del self._blocks[key]
+                self._live.pop(key, None)
 
 
 class VectorSearcher:
@@ -155,8 +203,9 @@ class VectorSearcher:
         _reader: The Whoosh index reader.
         _fieldname: Name of the VECTOR field.
         _column: The VectorColumn configuration.
-        _parts: Per segment, the matrix, the docnum of each row and the rows
-            that are not deleted (``None`` if all are).
+        _parts: Per segment, the matrix, the docnum of each row inside the
+            segment, the rows that are not deleted (``None`` if all are) and
+            the segment's first docnum.
     """
 
     def __init__(
@@ -204,7 +253,7 @@ class VectorSearcher:
         """
         if reader is self._reader:
             return True
-        if self._snapshot is None or self._fieldname not in reader.schema:
+        if self._snapshot is None or self._fieldname not in reader.schema:  # type: ignore[reportAttributeAccessIssue]
             return False
         column = reader.schema[self._fieldname].column_type  # type: ignore[reportAttributeAccessIssue]
         if (column.dimension, column.dtype) != (self._column.dimension, self._column.dtype):
@@ -213,9 +262,9 @@ class VectorSearcher:
 
     def _load_parts(
         self, cache: VectorCache | None
-    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray | None]]:
-        """Gather each segment's matrix, global docnums and live rows."""
-        parts: list[tuple[np.ndarray, np.ndarray, np.ndarray | None]] = []
+    ) -> list[tuple[np.ndarray, np.ndarray, np.ndarray | None, int]]:
+        """Gather each segment's matrix, docnums, live rows and first docnum."""
+        parts: list[tuple[np.ndarray, np.ndarray, np.ndarray | None, int]] = []
         segment_ids: set[str] = set()
         for leaf, offset in self._reader.leaf_readers():
             get_segment = getattr(leaf, "segment", None)
@@ -225,12 +274,9 @@ class VectorSearcher:
                 block = _load_block(leaf, self._fieldname, self._column, skip_deleted=True)
             else:
                 segment_ids.add(segment.segment_id())
-                block = cache.get_block(leaf, segment, self._fieldname, self._column)
-                deleted = np.fromiter(segment.deleted_docs(), dtype=np.int64)
-                if len(deleted):
-                    live = ~np.isin(block.docnums, deleted)
+                block, live = cache.get_block(leaf, segment, self._fieldname, self._column)
             if len(block.docnums):
-                parts.append((block.matrix, block.docnums + offset, live))
+                parts.append((block.matrix, block.docnums, live, offset))
         if cache is not None:
             cache.release(self._fieldname, segment_ids)
         return parts
@@ -282,18 +328,27 @@ class VectorSearcher:
         # Best candidates of each segment, then the best among them
         found_scores: list[np.ndarray] = []
         found_docnums: list[np.ndarray] = []
-        for matrix, docnums, live in self._parts:
-            scores = matrix @ query
+        for matrix, docnums, live, offset in self._parts:
             keep = live
             if accepted is not None:
-                keep = accepted[docnums] if keep is None else keep & accepted[docnums]
-            if keep is not None:
-                scores, docnums = scores[keep], docnums[keep]
+                wanted = accepted[docnums + offset]
+                keep = wanted if keep is None else keep & wanted
+            rows: np.ndarray | None = None
+            if keep is None:
+                scores = matrix @ query
+            else:
+                rows = np.flatnonzero(keep)
+                # Below about a quarter of the rows, gathering them first is faster
+                if len(rows) * _GATHER_RATIO < len(matrix):
+                    scores = matrix[rows] @ query
+                else:
+                    scores = (matrix @ query)[rows]
             if 0 < k < len(scores):
                 top = np.argpartition(scores, -k)[-k:]
-                scores, docnums = scores[top], docnums[top]
+                scores = scores[top]
+                rows = top if rows is None else rows[top]
             found_scores.append(scores)
-            found_docnums.append(docnums)
+            found_docnums.append((docnums if rows is None else docnums[rows]) + offset)
 
         scores = np.concatenate(found_scores)
         docnums = np.concatenate(found_docnums)

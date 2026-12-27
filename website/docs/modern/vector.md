@@ -172,6 +172,17 @@ with ix.searcher() as s:  # one searcher per request
     hybrid = HybridSearcher(s, vector_column="embedding", vector_searcher=matrix)
 ```
 
+**Keep vectors across commits**: `compatible_with` returns `False` after any commit, so the matrix is read again. With a `VectorCache`, only the segments added by the commit are read; deletions cost nothing to apply. Keep one cache per index (threads may share it) and pass it at each request:
+
+```python
+cache = VectorCache()  # lives as long as the service
+
+with ix.searcher() as s:
+    hybrid = HybridSearcher(s, vector_column="embedding", vector_cache=cache)
+```
+
+Segments that left the index are released. A large segment merge, or `optimize()`, makes the merged segment be read again.
+
 ## See Also
 
 - [Embeddings](/modern/embeddings) — Embedding providers and configuration

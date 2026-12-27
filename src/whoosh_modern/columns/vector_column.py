@@ -4,7 +4,7 @@ Provides a fixed-length binary column optimized for storing dense
 vectors (float32/float16) with optional L2 normalization.
 
 Author: dorel14
-Version: 1.0.0
+Version: 1.1.0
 """
 
 from __future__ import annotations
@@ -179,6 +179,27 @@ class VectorColumn(Column):
                 return self._defaultbytes
             pos = self._basepos + self._itemsize * docnum
             return self._dbfile.get(pos, self._itemsize)
+
+        def rows(self, count: int) -> np.ndarray:
+            """Stored values of the first documents, as one array.
+
+            Args:
+                count: Maximum number of documents to read.
+
+            Returns:
+                A ``(n, dimension)`` array of the column's dtype. It does not
+                reference the index file, so it outlives the reader.
+            """
+            n = min(self._count, count)
+            size = n * self._itemsize
+            dtype = np.float32 if self._dtype == "float32" else np.float16
+            buf = getattr(self._dbfile, "_buf", None)
+            if isinstance(buf, memoryview):
+                # Memory-mapped segment: copy, so that the file can be closed
+                flat = np.frombuffer(buf[self._basepos : self._basepos + size], dtype).copy()
+            else:
+                flat = np.frombuffer(self._dbfile.get(self._basepos, size), dtype)
+            return flat.reshape(n, self._dimension)
 
         def __iter__(self):
             count = self._count

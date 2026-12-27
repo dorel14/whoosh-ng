@@ -165,3 +165,70 @@ def test_cache_shared_between_threads(ix: Any) -> None:
         thread.join()
     assert errors == []
     _assert_same_as_fresh(ix, cache)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("merged", [False, True])
+def test_segment_without_any_vector(cached: bool, merged: bool) -> None:
+    schema = fields.Schema(id=fields.ID(unique=True), e=VECTOR(dimension=2, normalized=True))
+    ix = RamStorage().create_index(schema)
+    if not merged:
+        with ix.writer() as w:
+            w.add_document(id="1", e=[1.0, 0.0])
+    w = ix.writer()
+    w.add_document(id="2")
+    w.commit(merge=False)
+    with ix.searcher() as s:
+        cache = VectorCache() if cached else None
+        found = VectorSearcher(s.reader(), "e", cache=cache).search([1.0, 0.0])
+        assert [d for d, _ in found] == ([] if merged else [0])
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float16"])
+@pytest.mark.parametrize("dimension", [3, 8])
+@pytest.mark.parametrize("storage", ["ram", "file"])
+def test_bulk_read_matches_stored_vectors(
+    dtype: str, dimension: int, storage: str, tmp_path: Path
+) -> None:
+    """Missing vectors are left out, and a vector starting with zeros is kept."""
+    schema = fields.Schema(e=VECTOR(dimension=dimension, dtype=dtype))
+    ix = (
+        RamStorage().create_index(schema)
+        if storage == "ram"
+        else FileStorage(str(tmp_path)).create_index(schema)
+    )
+    last = [0.0] * (dimension - 1) + [1.0]
+    with ix.writer() as w:
+        w.add_document(e=last)
+        w.add_document()
+        w.add_document(e=[1.0] * dimension)
+        w.add_document()
+    with ix.searcher() as s:
+        searcher = VectorSearcher(s.reader(), "e")
+    # The searcher is closed: the vectors are copies
+    found = dict(searcher.search(last, k=10))
+    assert sorted(found) == [0, 2]
+    assert found[0] == pytest.approx(1.0)
+    assert found[2] == pytest.approx(1.0, abs=1e-3)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_selective_filter_gathers_the_same_hits(cached: bool) -> None:
+    schema = fields.Schema(id=fields.ID(unique=True), e=VECTOR(dimension=2, normalized=True))
+    ix = RamStorage().create_index(schema)
+    _plain(ix, range(40))
+    with ix.searcher() as s:
+        cache = VectorCache() if cached else None
+        searcher = VectorSearcher(s.reader(), "e", cache=cache)
+        everything = searcher.search(QUERY, k=40)
+        for allowed in ([3], [3, 17, 30], list(range(30))):
+            expected = [(d, x) for d, x in everything if d in allowed]
+            got = searcher.search(QUERY, k=40, allowed=allowed)
+            assert [d for d, _ in got] == [d for d, _ in expected]
+            assert [x for _, x in got] == pytest.approx([x for _, x in expected])
+
+
+def _plain(ix: Any, numbers: range) -> None:
+    with ix.writer() as w:
+        for number in numbers:
+            w.add_document(id=str(number), e=_vector(number))
