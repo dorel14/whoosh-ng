@@ -46,7 +46,7 @@ for r in results:
 | Option | Meaning |
 |---|---|
 | `limit` | Number of fused hits. |
-| `method` | `"weighted"` (default): `alpha * bm25 + (1 - alpha) * vector` on min-max normalized scores. `"rrf"`: Reciprocal Rank Fusion, `sum(1 / (k + rank))`, which ignores score scales. |
+| `method` | `"weighted"` (default): `alpha * bm25 + (1 - alpha) * vector` on min-max normalized scores (a list that did not return the document adds 0; when all scores of a list are equal, each counts 1). `"rrf"`: Reciprocal Rank Fusion, `sum(1 / (k + rank))`, which ignores score scales. |
 | `alpha` | Weight of the text score in `"weighted"` mode, between 0 (vector only) and 1 (BM25 only). |
 | `rrf_k` | Constant `k` of RRF (default 60). |
 | `fields`, `group` | Fields searched by the unprefixed terms of the query, and `"and"` / `"or"` combination of the terms. |

@@ -6,7 +6,7 @@ external :class:`VectorProvider` backends and native Whoosh VECTOR
 columns via :class:`VectorSearcher`.
 
 Author: dorel14
-Version: 2.3.0
+Version: 2.3.1
 """
 
 from __future__ import annotations
@@ -891,8 +891,14 @@ class HybridSearcher:
         else:
             alpha = options.alpha
             (bm25_min, bm25_max), (vec_min, vec_max), (sp_min, sp_max) = norms
-            bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
-            vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
+            # A list that did not return the document adds nothing: its score
+            # of 0.0 is a placeholder, below the list's minimum it would give a
+            # negative value
+            bm25_norm = vector_norm = 0.0
+            if bm25_rank >= 0:
+                bm25_norm = self._min_max_scale(bm25_score, bm25_min, bm25_max)
+            if vector_rank >= 0:
+                vector_norm = self._min_max_scale(vector_score, vec_min, vec_max)
             lexical = alpha * bm25_norm
             semantic = (1.0 - alpha) * vector_norm
             parts = {
@@ -906,7 +912,9 @@ class HybridSearcher:
             }
             learned = 0.0
             if options.sparse_vector is not None:
-                sparse_norm = self._min_max_scale(sparse_score, sp_min, sp_max)
+                sparse_norm = 0.0
+                if sparse_rank >= 0:
+                    sparse_norm = self._min_max_scale(sparse_score, sp_min, sp_max)
                 learned = options.sparse_weight * sparse_norm
                 parts["params"]["sparse_weight"] = options.sparse_weight
                 parts["params"]["sparse_range"] = (sp_min, sp_max)
@@ -976,9 +984,13 @@ class HybridSearcher:
 
     @staticmethod
     def _min_max_scale(value: float, min_val: float, max_val: float) -> float:
-        """Scale ``value`` to ``[0, 1]`` using min-max normalization."""
+        """Scale ``value`` to ``[0, 1]`` using min-max normalization.
+
+        When every score of a list is equal (a single hit, for instance), each
+        is the best of its list and scales to 1.0.
+        """
         if max_val == min_val:
-            return 0.5 if value == max_val else 0.0
+            return 1.0 if value >= max_val else 0.0
         return (value - min_val) / (max_val - min_val)
 
     def _fields_for(self, doc_id: str) -> dict[str, object]:
