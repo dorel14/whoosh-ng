@@ -69,6 +69,7 @@ class UnifiedPipelineProfiler:
 
             mark = writer.pool.mark()
             perdocwriter.start_doc(docnum)
+            spelled = []  # Added on success only, see SegmentWriter.add_document
             try:
                 for fieldname in fieldnames:
                     value = fields.get(fieldname)
@@ -115,7 +116,7 @@ class UnifiedPipelineProfiler:
                         spellfield = field.spelling_fieldname(fieldname)
                         for word in field.spellable_words(value):
                             word = writer._utf8encode(word)[0]
-                            pool_add((spellfield, word, 0, 1, vbytes))
+                            spelled.append((spellfield, word, 0, 1, vbytes))
                         other_time += time.perf_counter() - t0
 
                     vformat = field.vector
@@ -145,6 +146,8 @@ class UnifiedPipelineProfiler:
                 writer._reject_doc(docnum, mark)
                 raise
 
+            for item in spelled:
+                pool_add(item)
             writer.docnum += 1
             writer._added = True  # otherwise commit() discards the documents
 
