@@ -161,7 +161,7 @@ def make_systems(searcher: Any, encoder: LibEmbeddingSparseEncoder) -> dict[str,
         return [h["id"] for h in searcher.search(lexical(text), limit=DEPTH)]
 
     def splade(text: str) -> list[str]:
-        query = SparseQuery("sparse", encoder.encode([text])[0])
+        query = SparseQuery("sparse", encoder.encode_query([text])[0])
         return [h["id"] for h in searcher.search(query, limit=DEPTH)]
 
     def fused(method: str) -> SearchFn:
@@ -172,7 +172,7 @@ def make_systems(searcher: Any, encoder: LibEmbeddingSparseEncoder) -> dict[str,
                 method=method,
                 alpha=0.5,
                 sparse_weight=0.5,
-                sparse_vector=encoder.encode([text])[0],
+                sparse_vector=encoder.encode_query([text])[0],
                 sparse_k=DEPTH,
             )
             return [h.doc_id for h in hits]
