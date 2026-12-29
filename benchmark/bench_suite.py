@@ -533,7 +533,7 @@ def bench_sparse(docs: list[dict], tmp: Path, res: Result, repeat: int) -> None:
     rows = [{"id": f"e{i}", "sp": v} for i, v in enumerate(enc_vecs)]
     secs, eix = _timed(lambda: build(rows), 1)
     res["sparse.splade_index_300"] = {"s": secs, "check": eix.doc_count()}
-    qv = enc.encode(["oil prices", "interest rates", "bank loan"])
+    qv = enc.encode_query(["oil prices", "interest rates", "bank loan"])
     with eix.searcher() as s:
         out = [[h["id"] for h in s.search(SparseQuery("sp", q), limit=5)] for q in qv]
     res["sparse.splade_search_3q"] = {"check": _digest(out)}

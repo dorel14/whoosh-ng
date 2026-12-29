@@ -20,7 +20,7 @@ demande aucune base vectorielle.
   et du vecteur du document sur leurs termes communs ;
 - `LibEmbeddingSparseEncoder` transforme un texte en vecteur avec un modèle
   creux de [libembedding-ng](https://pypi.org/project/libembedding-ng/)
-  (SPLADE++, BGE-M3 sparse).
+  (SPLADE++, OpenSearch multilingue, BGE-M3 sparse).
 
 ## Exemple minimal : vecteurs faits main
 
@@ -68,15 +68,44 @@ with ix.writer() as w:
     for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
         w.add_document(id=doc_id, body=text, splade=vector)
 
-query_vector = encoder.encode(["a kitten napping"])[0]
+query_vector = encoder.encode_query(["a kitten napping"])[0]
 with ix.searcher() as s:
     print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
 # The cat sleeps on the sofa all afternoon.
 ```
 
 Les termes sont les indices du vocabulaire du modèle sous forme de chaînes
-(`"4937"`) : indexez et interrogez avec le même modèle. SPLADE++ est un modèle
-anglais ; pour le multilingue, utilisez `BAAI/bge-m3`.
+(`"4937"`) : indexez et interrogez avec le même modèle. Utilisez
+`encode()` pour les documents et `encode_query()` pour les requêtes : les deux ne
+diffèrent que pour les modèles asymétriques, décrits ci-dessous.
+
+## Choisir un modèle
+
+| Modèle | Langues | Taille | Requêtes |
+|---|---|---|---|
+| `prithivida/Splade_PP_en_v1` (défaut) | anglais | 532 Mo | exécutent le modèle |
+| `dorel14/Splade_PP_en_v1-int8` | anglais | 206 Mo | exécutent le modèle |
+| `dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8` | 15, dont le français | 503 Mo | sans exécuter le modèle |
+| `BAAI/bge-m3` | plus de 100 | 2,3 Go | exécutent le modèle |
+
+- Sur CPU, SPLADE++ INT8 encode environ 2,5 fois plus vite que le modèle par défaut, avec la même qualité sur SciFact.
+- Le modèle OpenSearch est asymétrique : les documents passent par le modèle, alors qu'une requête se réduit à ses propres tokens pondérés par une table IDF. `encode_query()` ne coûte donc presque rien. Encoder les requêtes avec `encode()` est plus lent et donne de moins bons résultats : nDCG@10 de 0,495 au lieu de 0,549 sur Alloprof (français).
+- `prune_ratio=0.1` retire de chaque document les termes plus légers que 10 % du plus lourd. Avec le modèle OpenSearch, cela divise par deux le nombre de termes par document pour 0,1 point de nDCG@10. Les requêtes ne sont pas élaguées.
+
+```python
+encoder = LibEmbeddingSparseEncoder(
+    "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8",
+    prune_ratio=0.1,
+)
+document_vectors = encoder.encode(["Le chat dort sur le canapé."])
+query_vector = encoder.encode_query(["où dort le chat ?"])[0]
+```
+
+Ces chiffres sont les mesures de libembedding-ng.
+
+:::warning Reconstruisez les index créés avec `BAAI/bge-m3`
+Avant libembedding-ng 2.5, les poids creux de `BAAI/bge-m3` étaient sans rapport avec le texte. Whoosh-NG requiert maintenant la 2.6 : encodez à nouveau les documents et reconstruisez l'index. La vérification de `model` ne peut pas le détecter, car le nom du modèle est le même.
+:::
 
 ## Avancé : recherche hybride lexicale + creuse
 
@@ -161,6 +190,7 @@ termes en double sont additionnés.
 | `model` | `SPARSE` | Refuser les vecteurs d'un autre encodeur |
 | `boost` | `SparseQuery` | Multiplie le score de toute la requête |
 | `min_weight` | encodeur | Ignore les termes plus légers que ce poids |
+| `prune_ratio` | encodeur | Dans les documents, ignore les termes plus légers que cette fraction du plus lourd |
 
 Le query parser transmet un mot à la fois à un champ `SPARSE`
 (`terms:pet` donne `SparseQuery("terms", {"pet": 1.0})`). Construisez une

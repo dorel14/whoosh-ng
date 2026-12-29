@@ -19,7 +19,7 @@ vectors in the regular inverted index, so sparse search needs no vector store:
   the document vector over their shared terms;
 - `LibEmbeddingSparseEncoder` turns text into vectors with a
   [libembedding-ng](https://pypi.org/project/libembedding-ng/) sparse model
-  (SPLADE++, BGE-M3 sparse).
+  (SPLADE++, OpenSearch multilingual, BGE-M3 sparse).
 
 ## Minimal example: hand-made vectors
 
@@ -66,14 +66,43 @@ with ix.writer() as w:
     for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
         w.add_document(id=doc_id, body=text, splade=vector)
 
-query_vector = encoder.encode(["a kitten napping"])[0]
+query_vector = encoder.encode_query(["a kitten napping"])[0]
 with ix.searcher() as s:
     print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
 # The cat sleeps on the sofa all afternoon.
 ```
 
 Terms are the model's vocabulary indices as strings (`"4937"`), so index and
-query with the same model.
+query with the same model. Use `encode()` for documents and `encode_query()` for
+queries: they only differ for asymmetric models, described below.
+
+## Choose a model
+
+| Model | Languages | Size | Queries |
+|---|---|---|---|
+| `prithivida/Splade_PP_en_v1` (default) | English | 532 MB | run the model |
+| `dorel14/Splade_PP_en_v1-int8` | English | 206 MB | run the model |
+| `dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8` | 15, including French | 503 MB | no model run |
+| `BAAI/bge-m3` | 100+ | 2.3 GB | run the model |
+
+- On a CPU, the INT8 SPLADE++ encodes about 2.5 times faster than the default model, with the same quality on SciFact.
+- The OpenSearch model is asymmetric: documents go through the model, while a query is its own tokens weighted by an IDF table. `encode_query()` therefore costs almost nothing. Encoding queries with `encode()` is slower and gives worse results: nDCG@10 0.495 instead of 0.549 on French Alloprof.
+- `prune_ratio=0.1` drops, in each document, the terms lighter than 10 % of the heaviest one. With the OpenSearch model this halves the terms per document for 0.1 point of nDCG@10. Queries are not pruned.
+
+```python
+encoder = LibEmbeddingSparseEncoder(
+    "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8",
+    prune_ratio=0.1,
+)
+document_vectors = encoder.encode(["Le chat dort sur le canapé."])
+query_vector = encoder.encode_query(["où dort le chat ?"])[0]
+```
+
+These figures are libembedding-ng's own measurements.
+
+:::warning Rebuild indexes made with `BAAI/bge-m3`
+Before libembedding-ng 2.5, the sparse weights of `BAAI/bge-m3` were unrelated to the text. Whoosh-NG now requires 2.6: encode the documents again and rebuild the index. The `model` check cannot detect this, because the model name is the same.
+:::
 
 ## Advanced: hybrid lexical + sparse search
 
@@ -157,6 +186,7 @@ are summed.
 | `model` | `SPARSE` | Refuse vectors from another encoder |
 | `boost` | `SparseQuery` | Multiply the score of the whole query |
 | `min_weight` | encoder | Drop terms lighter than this weight |
+| `prune_ratio` | encoder | In documents, drop terms lighter than this fraction of the heaviest one |
 
 The query parser hands a `SPARSE` field one word at a time
 (`terms:pet` gives `SparseQuery("terms", {"pet": 1.0})`). Build a
