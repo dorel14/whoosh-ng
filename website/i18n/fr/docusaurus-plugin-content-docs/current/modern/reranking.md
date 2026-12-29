@@ -327,7 +327,7 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
 
-Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
+Ces deux rerankers multilingues du registre de libembedding-ng se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
 
 | | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
 |---|---|---|
@@ -339,6 +339,10 @@ Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en 
 | Langues | 40+ | 70+ |
 
 La longueur par défaut est de 512 jetons par paire : à 384, le nDCG tombe à 0,7319, car 30 % des documents SciFact sont coupés.
+
+Pour des passages courts quand la latence compte, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (14 langues, 119 Mo) est plus rapide : libembedding-ng a mesuré 213 ms pour 20 passages français d'environ 90 caractères sur 2 cœurs, contre 535 ms pour `gte`. Préférez `gte` pour des textes longs ou spécialisés : sur Alloprof (français), le nDCG@10 est de 0,414 contre 0,470.
+
+Depuis libembedding-ng 2.3.1, les rerankers INT8 dynamiques (`gte`, mMiniLM, Jina quantifié) notent plusieurs paires à la fois sur CPU, avec des scores identiques : de 298 à 226 ms pour 20 passages courts avec `gte` sur 2 vCPU. Un appel avec un seul document est plus lent, car il tourne sur un seul thread.
 
 - **Fonctionnement hors ligne avec un modèle pré-téléchargé.** Sur une machine sans accès internet, téléchargez le modèle une fois, puis utilisez `offline=True`. Pointez `cache_dir` vers le dossier qui contient le modèle :
 

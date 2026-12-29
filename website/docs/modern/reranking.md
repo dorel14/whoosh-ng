@@ -327,7 +327,7 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
 
-The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalent in quality; choose by load time, size and languages:
+These two multilingual rerankers of the libembedding-ng registry are equivalent in quality; choose by load time, size and languages:
 
 | | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
 |---|---|---|
@@ -339,6 +339,10 @@ The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalen
 | Languages | 40+ | 70+ |
 
 The default length is 512 tokens per pair: at 384, nDCG falls to 0.7319 because 30 % of the SciFact documents are cut.
+
+For short passages under a tight latency, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (14 languages, 119 MB) is faster: libembedding-ng measured 213 ms for 20 French passages of about 90 characters on 2 cores, against 535 ms for `gte`. Prefer `gte` for long or specialised texts: on French Alloprof, nDCG@10 is 0.414 against 0.470.
+
+Since libembedding-ng 2.3.1, dynamic INT8 rerankers (`gte`, mMiniLM, quantized Jina) score several pairs at once on the CPU, with identical scores: 298 to 226 ms for 20 short passages with `gte` on 2 vCPUs. A call with a single document is slower, because it runs on one thread.
 
 - **Run offline with a pre-downloaded model.** On machines without internet access, download the model once and then use `offline=True`. Point `cache_dir` at the folder that holds the model:
 

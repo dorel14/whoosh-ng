@@ -183,8 +183,12 @@ class _FakeModel:
         self.kwargs = kwargs
         self.closed = False
 
-    def embed(self, texts: list[str]) -> list[Any]:
+    def embed(self, texts: list[str], **options: Any) -> list[Any]:
+        self.embed_options = options
         return [types.SimpleNamespace(indices=[len(t), 1], values=[1.0, 0.5]) for t in texts]
+
+    def query_embed(self, texts: list[str]) -> list[Any]:
+        return [types.SimpleNamespace(indices=[7, 8], values=[0.5, 2.0]) for _ in texts]
 
     def close(self) -> None:
         self.closed = True
@@ -206,6 +210,28 @@ class TestEncoder:
         encoder.close()
         assert model.closed
         assert encoder._model is None  # pyright: ignore[reportPrivateUsage]
+
+    def test_encode_query_uses_query_embed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        fake = types.ModuleType("libembedding")
+        fake.SparseTextEmbedding = _FakeModel  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "libembedding", fake)
+
+        encoder = LibEmbeddingSparseEncoder("m", top_terms=1, prune_ratio=0.1)
+        assert encoder.encode_query([]) == []
+        assert encoder._model is None  # pyright: ignore[reportPrivateUsage]
+        (vector,) = encoder.encode_query(["abc"])
+        assert vector == {"8": 2.0}
+        assert vector.model_id == "m"  # type: ignore[attr-defined]
+        encoder.encode(["abc"])
+        model = encoder._model  # pyright: ignore[reportPrivateUsage]
+        assert model.embed_options == {"prune_ratio": 0.1}
+        assert "prune_ratio" not in model.kwargs
+
+    def test_encode_query_on_old_libembedding(self) -> None:
+        encoder = LibEmbeddingSparseEncoder("m")
+        encoder._model = types.SimpleNamespace(embed=None)  # pyright: ignore[reportPrivateUsage]
+        with pytest.raises(RuntimeError, match="2.5"):
+            encoder.encode_query(["abc"])
 
     def test_concurrent_first_use_loads_one_model(self, monkeypatch: pytest.MonkeyPatch) -> None:
         created: list[Any] = []
@@ -245,5 +271,5 @@ def test_real_splade_model() -> None:  # pragma: no cover - opt-in
     vectors = encoder.encode(texts)
     ix = _index({str(i): v for i, v in enumerate(vectors)})
     with ix.searcher() as s:
-        hits = s.search(SparseQuery("terms", encoder.encode(["a kitten napping"])[0]))
+        hits = s.search(SparseQuery("terms", encoder.encode_query(["a kitten napping"])[0]))
         assert hits[0]["id"] == "0"
