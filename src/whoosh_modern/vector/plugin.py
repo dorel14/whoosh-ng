@@ -22,7 +22,7 @@ class VectorPlugin(Plugin):
     """
 
     name = "whoosh_vector"
-    version = "8.1.1"
+    version = "8.2.0"
 
     @classmethod
     def is_available(cls) -> bool:

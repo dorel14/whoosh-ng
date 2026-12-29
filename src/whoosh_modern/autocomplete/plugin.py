@@ -25,7 +25,7 @@ class AutocompletePlugin(Plugin):
     """
 
     name = "whoosh_autocomplete"
-    version = "8.1.1"
+    version = "8.2.0"
 
     def register(self, manager: Any) -> None:
         """Register the autocomplete provider in the registry.
