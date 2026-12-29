@@ -8,6 +8,50 @@ sidebars: changelogSidebar
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.2.0 (2026-12-29)
+**Tag**: `v8.2.0`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`805458b`](https://github.com/dorel14/whoosh-ng/commit/805458b34ccbe5569715fd383c6878f3efe9946f))
+
+- Update changelog and API docs [skip ci] ([`bb00328`](https://github.com/dorel14/whoosh-ng/commit/bb00328c09311a756a718777be5dbb3d0444e60b))
+
+### Features
+
+- **sparse**: Encode queries with encode_query() and prune documents ([`d8d8fb0`](https://github.com/dorel14/whoosh-ng/commit/d8d8fb0a9e36200ee759216a5fb6ae3d33440607))
+
+---
+
+**Detailed Changes**: [v8.1.1...v8.2.0](https://github.com/dorel14/whoosh-ng/compare/v8.1.1...v8.2.0)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.2.0 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+
+### Features
+
+- encode queries with encode_query() and prune documents
+
+### Other
+
+- Merge pull request #684 from dorel14/feat/683-sparse-encode-query
+- Merge pull request #685 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.2.0)
+
 ## v8.1.1 (2026-12-27)
 **Tag**: `v8.1.1`
 
@@ -3740,71 +3784,5 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.3.3...v2.0.0](https://github.com/dorel14/whoosh-ng/compare/v1.3.3...v2.0.0)
 
-### Commits
-
-### Documentation
-
-- merge duplicate FastAPI example into fastapi-search.md
-- auto-update llms context files
-- auto-update llms context files
-- auto-update llms context files
-- auto-update llms context files
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-- ..
-- Merge pull request #10 from dorel14/master
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- style(benchmark): ajouter un saut de ligne final manquant dans reuters_modern.py
-- Merge branch 'dev' of https://github.com/dorel14/whoosh-ng into dev
-- Potential fix for pull request finding 'CodeQL / Workflow does not contain permissions'
-- Potential fix for pull request finding 'CodeQL / Workflow does not contain permissions'
-- Potential fix for pull request finding 'CodeQL / Workflow does not contain permissions'
-- .
-- .
-- .
-- Merge pull request #11 from dorel14/dev
-
-### Features
-
-- ✨ Introduce ModelIndex and SearchField for auto-mapping
-- ajouter AutoIndexer et améliorer la génération de schémas
-- add modern API with data sources, schema discovery, facets, validation, middleware, and SearchView
-- add sqlalchemy and sqlmodel to models extra and configure mypy overrides
-
-### Bug Fixes
-
-- address review findings in CI/CD workflows and documentation
-
-### Code Refactoring
-
-- moderniser les annotations de type avec la syntaxe union PEP 604
-- moderniser les annotations de type avec Coroutine et ajouter des ignores pyright
-- ajouter des annotations de retour aux méthodes replace des matchers
-- moderniser la vérification isinstance avec la syntaxe union PEP 604
-
-### CI/CD
-
-- ajouter des extras d'installation et simplifier la couverture
-
-### Chores
-
-- v2.0.0 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v2.0.0)
-
-## v1.3.3 (2026-07-26)
-**Tag**: `v1.3.3`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.3.2...v1.3.3](https://github.com/dorel14/whoosh-ng/compare/v1.3.2...v1.3.3)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.3)

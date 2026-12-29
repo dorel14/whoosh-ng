@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 <!-- version list -->
 
+## v8.2.0 (2026-12-29)
+
+### Documentation
+
+- Auto-update llms context files [skip ci]
+  ([`805458b`](https://github.com/dorel14/whoosh-ng/commit/805458b34ccbe5569715fd383c6878f3efe9946f))
+
+- Update changelog and API docs [skip ci]
+  ([`bb00328`](https://github.com/dorel14/whoosh-ng/commit/bb00328c09311a756a718777be5dbb3d0444e60b))
+
+### Features
+
+- **sparse**: Encode queries with encode_query() and prune documents
+  ([`d8d8fb0`](https://github.com/dorel14/whoosh-ng/commit/d8d8fb0a9e36200ee759216a5fb6ae3d33440607))
+
+
 ## v8.1.1 (2026-12-27)
 
 ### Bug Fixes
