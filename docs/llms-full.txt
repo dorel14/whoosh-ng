@@ -9067,6 +9067,54 @@ otherwise the number of segments will tend to increase forever!
 
 Release notes for Whoosh-NG, auto-generated from GitHub releases and commit messages.
 
+## v8.1.1 (2026-12-27)
+**Tag**: `v8.1.1`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: A list without the document adds nothing to the weighted score ([`7e0450d`](https://github.com/dorel14/whoosh-ng/commit/7e0450d9a37da33d4d20bbc1137ca9c859dc965d))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`5d5b744`](https://github.com/dorel14/whoosh-ng/commit/5d5b7447c5c7ced7df28bb9b57c02a0a39b31964))
+
+- Update changelog and API docs [skip ci] ([`0a9cabd`](https://github.com/dorel14/whoosh-ng/commit/0a9cabd97e6dc811f0473aefb72bb8b8ee08d3df))
+
+---
+
+**Detailed Changes**: [v8.1.0...v8.1.1](https://github.com/dorel14/whoosh-ng/compare/v8.1.0...v8.1.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.1.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- a list without the document adds nothing to the weighted score
+
+### Code Refactoring
+
+- normalise each list's score in one place
+
+### Other
+
+- Merge pull request #681 from dorel14/fix/680-weighted-fusion
+- Merge pull request #682 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.1.1)
+
 ## v8.1.0 (2026-12-27)
 **Tag**: `v8.1.0`
 
@@ -12817,34 +12865,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.3.2...v1.3.3](https://github.com/dorel14/whoosh-ng/compare/v1.3.2...v1.3.3)
 
-### Commits
-
-### Bug Fixes
-
-- reorganize nav_order for coherent navigation (Guides 1-90, API 100-190, Examples 200-270)
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.3.3 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.3)
-
-## v1.3.2 (2026-07-26)
-**Tag**: `v1.3.2`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.3.1...v1.3.2](https://github.com/dorel14/whoosh-ng/compare/v1.3.1...v1.3.2)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.2)
 
 
 ## DOCUMENT: Core Concepts
@@ -27112,7 +27134,7 @@ We measured whether splitting a batch across threads speeds things up. With `BAA
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
 
-The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalent in quality; choose by load time, size and languages:
+These two multilingual rerankers of the libembedding-ng registry are equivalent in quality; choose by load time, size and languages:
 
 | | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
 |---|---|---|
@@ -27124,6 +27146,10 @@ The two multilingual rerankers of the libembedding-ng 2.3 registry are equivalen
 | Languages | 40+ | 70+ |
 
 The default length is 512 tokens per pair: at 384, nDCG falls to 0.7319 because 30 % of the SciFact documents are cut.
+
+For short passages under a tight latency, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (14 languages, 119 MB) is faster: libembedding-ng measured 213 ms for 20 French passages of about 90 characters on 2 cores, against 535 ms for `gte`. Prefer `gte` for long or specialised texts: on French Alloprof, nDCG@10 is 0.414 against 0.470.
+
+Since libembedding-ng 2.3.1, dynamic INT8 rerankers (`gte`, mMiniLM, quantized Jina) score several pairs at once on the CPU, with identical scores: 298 to 226 ms for 20 short passages with `gte` on 2 vCPUs. A call with a single document is slower, because it runs on one thread.
 
 - **Run offline with a pre-downloaded model.** On machines without internet access, download the model once and then use `offline=True`. Point `cache_dir` at the folder that holds the model:
 
@@ -27606,7 +27632,7 @@ vectors in the regular inverted index, so sparse search needs no vector store:
   the document vector over their shared terms;
 - `LibEmbeddingSparseEncoder` turns text into vectors with a
   [libembedding-ng](https://pypi.org/project/libembedding-ng/) sparse model
-  (SPLADE++, BGE-M3 sparse).
+  (SPLADE++, OpenSearch multilingual, BGE-M3 sparse).
 
 ## Minimal example: hand-made vectors
 
@@ -27653,14 +27679,43 @@ with ix.writer() as w:
     for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
         w.add_document(id=doc_id, body=text, splade=vector)
 
-query_vector = encoder.encode(["a kitten napping"])[0]
+query_vector = encoder.encode_query(["a kitten napping"])[0]
 with ix.searcher() as s:
     print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
 # The cat sleeps on the sofa all afternoon.
 ```
 
 Terms are the model's vocabulary indices as strings (`"4937"`), so index and
-query with the same model.
+query with the same model. Use `encode()` for documents and `encode_query()` for
+queries: they only differ for asymmetric models, described below.
+
+## Choose a model
+
+| Model | Languages | Size | Queries |
+|---|---|---|---|
+| `prithivida/Splade_PP_en_v1` (default) | English | 532 MB | run the model |
+| `dorel14/Splade_PP_en_v1-int8` | English | 206 MB | run the model |
+| `dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8` | 15, including French | 503 MB | no model run |
+| `BAAI/bge-m3` | 100+ | 2.3 GB | run the model |
+
+- On a CPU, the INT8 SPLADE++ encodes about 2.5 times faster than the default model, with the same quality on SciFact.
+- The OpenSearch model is asymmetric: documents go through the model, while a query is its own tokens weighted by an IDF table. `encode_query()` therefore costs almost nothing. Encoding queries with `encode()` is slower and gives worse results: nDCG@10 0.495 instead of 0.549 on French Alloprof.
+- `prune_ratio=0.1` drops, in each document, the terms lighter than 10 % of the heaviest one. With the OpenSearch model this halves the terms per document for 0.1 point of nDCG@10. Queries are not pruned.
+
+```python
+encoder = LibEmbeddingSparseEncoder(
+    "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8",
+    prune_ratio=0.1,
+)
+document_vectors = encoder.encode(["Le chat dort sur le canapé."])
+query_vector = encoder.encode_query(["où dort le chat ?"])[0]
+```
+
+These figures are libembedding-ng's own measurements.
+
+:::warning Rebuild indexes made with `BAAI/bge-m3`
+Before libembedding-ng 2.5, the sparse weights of `BAAI/bge-m3` were unrelated to the text. Whoosh-NG now requires 2.6: encode the documents again and rebuild the index. The `model` check cannot detect this, because the model name is the same.
+:::
 
 ## Advanced: hybrid lexical + sparse search
 
@@ -27744,6 +27799,7 @@ are summed.
 | `model` | `SPARSE` | Refuse vectors from another encoder |
 | `boost` | `SparseQuery` | Multiply the score of the whole query |
 | `min_weight` | encoder | Drop terms lighter than this weight |
+| `prune_ratio` | encoder | In documents, drop terms lighter than this fraction of the heaviest one |
 
 The query parser hands a `SPARSE` field one word at a time
 (`terms:pet` gives `SparseQuery("terms", {"pet": 1.0})`). Build a
@@ -37318,6 +37374,54 @@ otherwise the number of segments will tend to increase forever!
 
 Notes de version pour Whoosh-NG, generees automatiquement a partir des releases GitHub et des messages de commits.
 
+## v8.1.1 (2026-12-27)
+**Tag**: `v8.1.1`
+
+_This release is published under the MIT AND BSD-2-Clause AND Apache-2.0 License._
+
+### Bug Fixes
+
+- **hybrid**: A list without the document adds nothing to the weighted score ([`7e0450d`](https://github.com/dorel14/whoosh-ng/commit/7e0450d9a37da33d4d20bbc1137ca9c859dc965d))
+
+### Documentation
+
+- Auto-update llms context files [skip ci] ([`5d5b744`](https://github.com/dorel14/whoosh-ng/commit/5d5b7447c5c7ced7df28bb9b57c02a0a39b31964))
+
+- Update changelog and API docs [skip ci] ([`0a9cabd`](https://github.com/dorel14/whoosh-ng/commit/0a9cabd97e6dc811f0473aefb72bb8b8ee08d3df))
+
+---
+
+**Detailed Changes**: [v8.1.0...v8.1.1](https://github.com/dorel14/whoosh-ng/compare/v8.1.0...v8.1.1)
+
+### Commits
+
+### Chores
+
+- merge master into dev [skip ci]
+- merge master into dev [skip ci]
+- v8.1.1 [skip ci]
+
+### Documentation
+
+- update changelog and API docs [skip ci]
+- auto-update llms context files [skip ci]
+
+### Bug Fixes
+
+- a list without the document adds nothing to the weighted score
+
+### Code Refactoring
+
+- normalise each list's score in one place
+
+### Other
+
+- Merge pull request #681 from dorel14/fix/680-weighted-fusion
+- Merge pull request #682 from dorel14/dev
+
+
+[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v8.1.1)
+
 ## v8.1.0 (2026-12-27)
 **Tag**: `v8.1.0`
 
@@ -41068,34 +41172,8 @@ _This release is published under the BSD-2-Clause License._
 
 **Detailed Changes**: [v1.3.2...v1.3.3](https://github.com/dorel14/whoosh-ng/compare/v1.3.2...v1.3.3)
 
-### Commits
-
-### Bug Fixes
-
-- reorganize nav_order for coherent navigation (Guides 1-90, API 100-190, Examples 200-270)
-
-### Other
-
-- Merge branch 'master' of https://github.com/dorel14/whoosh-ng
-
-### Chores
-
-- v1.3.3 [skip ci]
-
 
 [View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.3)
-
-## v1.3.2 (2026-07-26)
-**Tag**: `v1.3.2`
-
-_This release is published under the BSD-2-Clause License._
-
----
-
-**Detailed Changes**: [v1.3.1...v1.3.2](https://github.com/dorel14/whoosh-ng/compare/v1.3.1...v1.3.2)
-
-
-[View on GitHub](https://github.com/dorel14/whoosh-ng/releases/tag/v1.3.2)
 
 
 ## DOCUMENT (FR): Core Concepts
@@ -54743,7 +54821,7 @@ Nous avons mesuré si répartir un lot sur plusieurs threads accélère le calcu
 reranker = LibEmbeddingReranker(threads=4, batch_size=64, cache_size=1000)
 ```
 
-Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
+Ces deux rerankers multilingues du registre de libembedding-ng se valent en qualité ; choisissez selon le temps de chargement, la taille et les langues :
 
 | | `Horizon-Labs/multilingual-reranker-small` | `Alibaba-NLP/gte-multilingual-reranker-base` |
 |---|---|---|
@@ -54755,6 +54833,10 @@ Les deux rerankers multilingues du registre de libembedding-ng 2.3 se valent en 
 | Langues | 40+ | 70+ |
 
 La longueur par défaut est de 512 jetons par paire : à 384, le nDCG tombe à 0,7319, car 30 % des documents SciFact sont coupés.
+
+Pour des passages courts quand la latence compte, `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` (14 langues, 119 Mo) est plus rapide : libembedding-ng a mesuré 213 ms pour 20 passages français d'environ 90 caractères sur 2 cœurs, contre 535 ms pour `gte`. Préférez `gte` pour des textes longs ou spécialisés : sur Alloprof (français), le nDCG@10 est de 0,414 contre 0,470.
+
+Depuis libembedding-ng 2.3.1, les rerankers INT8 dynamiques (`gte`, mMiniLM, Jina quantifié) notent plusieurs paires à la fois sur CPU, avec des scores identiques : de 298 à 226 ms pour 20 passages courts avec `gte` sur 2 vCPU. Un appel avec un seul document est plus lent, car il tourne sur un seul thread.
 
 - **Fonctionnement hors ligne avec un modèle pré-téléchargé.** Sur une machine sans accès internet, téléchargez le modèle une fois, puis utilisez `offline=True`. Pointez `cache_dir` vers le dossier qui contient le modèle :
 
@@ -55238,7 +55320,7 @@ demande aucune base vectorielle.
   et du vecteur du document sur leurs termes communs ;
 - `LibEmbeddingSparseEncoder` transforme un texte en vecteur avec un modèle
   creux de [libembedding-ng](https://pypi.org/project/libembedding-ng/)
-  (SPLADE++, BGE-M3 sparse).
+  (SPLADE++, OpenSearch multilingue, BGE-M3 sparse).
 
 ## Exemple minimal : vecteurs faits main
 
@@ -55286,15 +55368,44 @@ with ix.writer() as w:
     for (doc_id, text), vector in zip(texts.items(), encoder.encode(list(texts.values()))):
         w.add_document(id=doc_id, body=text, splade=vector)
 
-query_vector = encoder.encode(["a kitten napping"])[0]
+query_vector = encoder.encode_query(["a kitten napping"])[0]
 with ix.searcher() as s:
     print(s.search(SparseQuery("splade", query_vector, top_terms=32))[0]["body"])
 # The cat sleeps on the sofa all afternoon.
 ```
 
 Les termes sont les indices du vocabulaire du modèle sous forme de chaînes
-(`"4937"`) : indexez et interrogez avec le même modèle. SPLADE++ est un modèle
-anglais ; pour le multilingue, utilisez `BAAI/bge-m3`.
+(`"4937"`) : indexez et interrogez avec le même modèle. Utilisez
+`encode()` pour les documents et `encode_query()` pour les requêtes : les deux ne
+diffèrent que pour les modèles asymétriques, décrits ci-dessous.
+
+## Choisir un modèle
+
+| Modèle | Langues | Taille | Requêtes |
+|---|---|---|---|
+| `prithivida/Splade_PP_en_v1` (défaut) | anglais | 532 Mo | exécutent le modèle |
+| `dorel14/Splade_PP_en_v1-int8` | anglais | 206 Mo | exécutent le modèle |
+| `dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8` | 15, dont le français | 503 Mo | sans exécuter le modèle |
+| `BAAI/bge-m3` | plus de 100 | 2,3 Go | exécutent le modèle |
+
+- Sur CPU, SPLADE++ INT8 encode environ 2,5 fois plus vite que le modèle par défaut, avec la même qualité sur SciFact.
+- Le modèle OpenSearch est asymétrique : les documents passent par le modèle, alors qu'une requête se réduit à ses propres tokens pondérés par une table IDF. `encode_query()` ne coûte donc presque rien. Encoder les requêtes avec `encode()` est plus lent et donne de moins bons résultats : nDCG@10 de 0,495 au lieu de 0,549 sur Alloprof (français).
+- `prune_ratio=0.1` retire de chaque document les termes plus légers que 10 % du plus lourd. Avec le modèle OpenSearch, cela divise par deux le nombre de termes par document pour 0,1 point de nDCG@10. Les requêtes ne sont pas élaguées.
+
+```python
+encoder = LibEmbeddingSparseEncoder(
+    "dorel14/opensearch-neural-sparse-encoding-multilingual-v1-int8",
+    prune_ratio=0.1,
+)
+document_vectors = encoder.encode(["Le chat dort sur le canapé."])
+query_vector = encoder.encode_query(["où dort le chat ?"])[0]
+```
+
+Ces chiffres sont les mesures de libembedding-ng.
+
+:::warning Reconstruisez les index créés avec `BAAI/bge-m3`
+Avant libembedding-ng 2.5, les poids creux de `BAAI/bge-m3` étaient sans rapport avec le texte. Whoosh-NG requiert maintenant la 2.6 : encodez à nouveau les documents et reconstruisez l'index. La vérification de `model` ne peut pas le détecter, car le nom du modèle est le même.
+:::
 
 ## Avancé : recherche hybride lexicale + creuse
 
@@ -55379,6 +55490,7 @@ termes en double sont additionnés.
 | `model` | `SPARSE` | Refuser les vecteurs d'un autre encodeur |
 | `boost` | `SparseQuery` | Multiplie le score de toute la requête |
 | `min_weight` | encodeur | Ignore les termes plus légers que ce poids |
+| `prune_ratio` | encodeur | Dans les documents, ignore les termes plus légers que cette fraction du plus lourd |
 
 Le query parser transmet un mot à la fois à un champ `SPARSE`
 (`terms:pet` donne `SparseQuery("terms", {"pet": 1.0})`). Construisez une
