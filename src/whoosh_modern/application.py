@@ -920,6 +920,23 @@ class SearchApplication:
 
         return tempfile.mkdtemp()
 
+    def search_fields(self) -> list[str] | None:
+        """Return the fields a tool should search by default, or ``None`` if it may choose.
+
+        A subclass whose schema has many fields names the ones meant for free
+        text; Search Studio follows it.
+        """
+        return None
+
+    def prepare_query(self, text: str) -> Any:
+        """Return what to search for ``text``: a rewritten string, or a query object.
+
+        The default returns ``text``. A subclass applies here what it knows of
+        its domain (synonyms, identifiers...), so that :meth:`search` and
+        Search Studio find the same documents.
+        """
+        return text
+
     def search(
         self,
         query: Any,

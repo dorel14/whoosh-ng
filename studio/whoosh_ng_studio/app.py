@@ -79,13 +79,16 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def build_root(backend: StudioBackend, settings: EvalSettings | None = None) -> Callable[[], None]:
+def build_root(
+    backend: StudioBackend, settings: EvalSettings | None = None, *, images: bool = False
+) -> Callable[[], None]:
     """Return the NiceGUI root function of Search Studio.
 
     Args:
         backend: Engine access used by every page.
         settings: Evaluation roots and data directory (defaults: no root,
             ``./.whoosh-ng-studio``).
+        images: Show the pictures of the documents (see :func:`run`).
 
     Returns:
         The root function, for ``ui.run(root)`` or ``user_simulation(root)``.
@@ -99,7 +102,7 @@ def build_root(backend: StudioBackend, settings: EvalSettings | None = None) -> 
         compare_page(backend, name, q, a, b)
 
     def query_route(name: str | None = None, q: str | None = None) -> None:
-        query_page(backend, name, q)
+        query_page(backend, name, q, images=images)
 
     def root() -> None:
         router = ui.context.client.sub_pages_router
@@ -144,6 +147,7 @@ def run(
     show: bool = True,
     eval_roots: Iterable[str | Path] = (),
     data_dir: str | Path = ".whoosh-ng-studio",
+    images: bool = False,
 ) -> None:
     """Start Search Studio (blocks until the server stops).
 
@@ -157,6 +161,9 @@ def run(
         eval_roots: Directories evaluation query files may be read from on the
             server; with none, only uploads are offered.
         data_dir: Directory where evaluation runs are saved (``evaluations/``).
+        images: Show the picture of a result whose stored ``image_url`` is an
+            https address. Off by default: the browser then asks the picture
+            to the site that holds it, which learns what is looked at.
 
     Raises:
         ValueError: If ``host`` is not loopback and ``auth`` is ``None``.
@@ -171,7 +178,11 @@ def run(
     app.on_shutdown(backend.close)
     theme.apply()
     ui.run(
-        build_root(backend, EvalSettings(tuple(Path(r) for r in eval_roots), Path(data_dir))),
+        build_root(
+            backend,
+            EvalSettings(tuple(Path(r) for r in eval_roots), Path(data_dir)),
+            images=images,
+        ),
         host=host,
         port=port,
         title="Search Studio",

@@ -38,8 +38,9 @@ __all__ = [
 
 QueryMode = Literal["lexical", "vector", "hybrid"]
 
-#: Bounds on the queries typed in Studio.
-STUDIO_LIMITS = QueryLimits()
+#: Bounds on the queries typed in Studio. A word makes one clause per field searched, so the
+#: default (64) would refuse six words on a catalog with a name field per language.
+STUDIO_LIMITS = QueryLimits(max_clauses=256)
 #: Most hits per page.
 MAX_LIMIT = 100
 #: Most values returned per facet, most frequent first.
@@ -308,38 +309,44 @@ def _matched_by_docnum(target: Any, parsed: Any, docnums: set[int]) -> dict[int,
     return {hit.docnum: _matched(results, hit) for hit in results}
 
 
-def _fields(index: Index, request: QueryRequest) -> list[str]:
+def _fields(target: Any, request: QueryRequest) -> list[str]:
     # The page offers every indexed text field, so "none picked" means all of
-    # them, not the engine default (TEXT fields only, which skips KEYWORD).
+    # them, not the engine default (TEXT fields only, which skips KEYWORD),
+    # unless the application says which ones are meant for free text.
     if request.fields:
         return list(request.fields)
+    declared = getattr(target, "search_fields", None)  # whoosh-ng 8.3
+    if declared is not None and (chosen := declared()):
+        return list(chosen)
+    index = target if isinstance(target, Index) else target.index
     return [f.name for f in describe_schema(index.schema) if f.kind == "text" and f.indexed]
 
 
-def _hybrid_options(index: Index, request: QueryRequest, rerank: bool) -> dict[str, Any]:
+def _hybrid_options(target: Any, request: QueryRequest, rerank: bool) -> dict[str, Any]:
     options: dict[str, Any] = {
         "limit": request.limit,
         "offset": request.offset,
         "method": request.method,
         "alpha": request.alpha,
-        "fields": _fields(index, request) or None,
+        "fields": _fields(target, request) or None,
         "group": request.group,
     }
     if rerank:
         options["rerank"] = request.rerank
     elif request.rerank:
         raise ValueError("reranking needs an application with a reranker")
-    restriction = _filter(index, request)
+    restriction = _filter(target.index, request)
     if restriction is not None:
         options["filter"] = restriction
     return options
 
 
-def _parse(index: Index, request: QueryRequest) -> Any:
+def _parse(target: Any, request: QueryRequest) -> Any:
+    prepare = None if request.fields else getattr(target, "prepare_query", None)
     return parse_query(
-        request.text,
-        index.schema,
-        fields=_fields(index, request) or None,
+        request.text if prepare is None else prepare(request.text),
+        (target if isinstance(target, Index) else target.index).schema,
+        fields=_fields(target, request) or None,
         group=request.group,
         limits=STUDIO_LIMITS,
     )
@@ -361,7 +368,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
             sort field is not sortable, or a filter is not on a facet field.
     """
     index = target if isinstance(target, Index) else target.index
-    parsed = _parse(index, request)
+    parsed = _parse(target, request)
     if request.mode == "lexical":
         return _lexical(
             target,
@@ -382,7 +389,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         hits = [QueryHit(r.rank, r.doc_id, {"vector": r.score}, r.fields) for r in found]
         return QueryResults(hits, None, str(parsed))
     fused = app.hybrid_search(
-        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
+        request.text, **_hybrid_options(target, request, capabilities(target).rerank)
     )
     # Facet counts come from the lexical matches of the same query and filters.
     facets = _lexical(target, parsed, request, limit=1).facets if facet_fields(index) else {}
@@ -469,7 +476,7 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
     if request.mode == "lexical":
         if hit.docnum is None:
             return None
-        parsed = _parse(index, request)
+        parsed = _parse(target, request)
         limit = request.offset + request.limit
         with index.searcher() as searcher:
             return explain_lexical(
@@ -482,11 +489,11 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
             )
     if request.mode == "vector":
         return None
-    _parse(index, request)  # same limits as run_query
+    _parse(target, request)  # same limits as run_query
     if not capabilities(target).semantic:
         return None
     app: Any = target  # hybrid needs a SearchApplication
     pairs = app.hybrid_search_explained(
-        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
+        request.text, **_hybrid_options(target, request, capabilities(target).rerank)
     )
     return next((exp for result, exp in pairs if result.doc_id == hit.doc_id), None)

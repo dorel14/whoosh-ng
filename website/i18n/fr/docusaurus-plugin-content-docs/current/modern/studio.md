@@ -102,7 +102,7 @@ Elle contient :
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
   fusionne, ne contiennent pas le document ;
-- tous les champs stockés, en entier ;
+- tous les champs stockés, en entier, avec des liens pour les adresses https ; avec `run(..., images=True)`, la photo à l'adresse stockée dans `image_url` (désactivé par défaut : le navigateur la demande alors au site qui l'héberge) ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
