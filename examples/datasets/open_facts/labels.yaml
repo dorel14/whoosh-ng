@@ -1,0 +1,29 @@
+# French names of the product fields in Search Studio, in the order shown.
+product_name: Nom
+brands: Marque
+brands_text: Marque
+categories: Catégorie
+categories_text: Catégorie
+countries: Pays
+quantity: Quantité
+labels: Labels
+languages: Langues
+source: Origine
+allergens: Allergènes
+packaging: Emballage
+ingredients: Ingrédients
+generic_name: Désignation
+product_name_fr: Nom français
+product_name_en: Nom anglais
+product_name_de: Nom allemand
+product_name_es: Nom espagnol
+product_name_it: Nom italien
+product_name_other: Nom, autres langues
+barcode: Code-barres
+completeness: Complétude
+last_modified: Modifié le
+main_language: Langue principale
+product_url: Page du produit
+image_url: Photo
+product_id: Identifiant
+names_by_language: Noms par langue

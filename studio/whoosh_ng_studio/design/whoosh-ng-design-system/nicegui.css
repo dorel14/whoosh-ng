@@ -126,15 +126,17 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 .wng-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); width: 100%; padding: var(--space-4); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
 .wng-split { display: flex; align-items: flex-start; gap: var(--space-6); width: 100%; }
 .wng-split__main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--space-3); }
-.wng-split .wng-facets { flex: 0 0 224px; width: 224px; gap: var(--space-6); }
+/* Panneau latéral : sous le menu, ce que la page y met (facettes) */
+.wng-side { width: 100%; }
+.wng-side:not(:empty) { margin-top: var(--space-4); padding: var(--space-4) var(--space-3) 0; border-top: 1px solid var(--border); }
+.wng-side .wng-facets { width: 100%; gap: var(--space-6); }
 .wng-split__side { flex: 0 0 420px; width: 420px; position: sticky; top: 72px; max-height: calc(100vh - 88px); overflow: auto; }
 .wng-facets .q-checkbox { flex: 1; min-width: 0; }
 .wng-facets .q-checkbox__label { overflow-wrap: anywhere; }
-@media (max-width: 1599px) { .wng-split--open .wng-facets { display: none; } }
+@media (min-width: 1024px) { .wng-narrow.q-btn { display: none; } }
 @media (max-width: 1023px) {
   .wng-split { flex-direction: column; }
-  .wng-split .wng-facets, .wng-split__main { flex: none; width: 100%; }
-  .wng-split__main { order: -1; }
+  .wng-split__main { flex: none; width: 100%; }
   .wng-split__side { position: fixed; inset: 56px 0 0 0; z-index: 10; width: auto; max-height: none; padding: var(--space-3); background: var(--bg); }
 }
 

@@ -7,7 +7,7 @@ and, next to it, the sheet of the picked result with everything else.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
@@ -42,7 +42,7 @@ from whoosh_ng_studio.query import (
     Scenario,
     naming_fields,
 )
-from whoosh_ng_studio.summary import matched_label, summarize
+from whoosh_ng_studio.summary import label_order, matched_label, summarize
 
 __all__ = ["compare_page", "default_fields", "query_page"]
 
@@ -134,9 +134,11 @@ class _QueryStudio:
         text: str,
         images: bool,
         scenarios: Sequence[Scenario],
+        labels: Mapping[str, str],
     ) -> None:
         self.backend = backend
         self.scenarios = scenarios
+        self.labels = labels
         self.images = images
         self.index = index
         self.offset = 0
@@ -148,12 +150,14 @@ class _QueryStudio:
         self.page: QueryResults | None = None
         self.picked: int | None = None  # position of the open hit in the page
         self.hits_table: ui.table | None = None
+        self.panel = theme.SidePanel.current()
+        self.facets = self.panel.content
+        self.facets.clear()  # those of the page before
         self.recent: list[str] = app.storage.client.setdefault(f"recent-{index}", [])
         if not self._form(names, text):
             return
         self.split = ui.element("div").classes("wng-split")
         with self.split:
-            self.facets = ui.element("div").classes("contents")
             self.main = ui.element("div").classes("wng-split__main")
             self.side = ui.element("div").classes("wng-split__side")
         self.side.set_visibility(False)
@@ -293,8 +297,8 @@ class _QueryStudio:
         self.run()
 
     def _options(self, caps: Any, fields: list[Any]) -> None:
-        text_fields = [f.name for f in fields if f.kind == "text" and f.indexed]
-        sortable = [f.name for f in fields if f.sortable]
+        text_fields = self._choices(f.name for f in fields if f.kind == "text" and f.indexed)
+        sortable = self._choices(f.name for f in fields if f.sortable)
         self.group = theme.segmented(GROUPS, "and").mark("group")
         self.fields = (
             theme.select(text_fields, "Champs (tous par défaut)", multiple=True)
@@ -312,7 +316,7 @@ class _QueryStudio:
             .bind_visibility_from(self.mode, "value", value="lexical")
         ):
             self.sort = (
-                theme.select({"": "Pertinence", **{f: f for f in sortable}}, "Tri", value="")
+                theme.select({"": "Pertinence", **sortable}, "Tri", value="")
                 .classes("min-w-36")
                 .mark("sort")
             )
@@ -329,6 +333,10 @@ class _QueryStudio:
             row.bind_visibility_from(self.method, "value", value="weighted")
             self.rerank = ui.checkbox("Reranking", value=False)
             self.rerank.set_visibility(caps.rerank)
+
+    def _choices(self, names: Iterable[str]) -> dict[str, str]:
+        """Return field name -> text to show, the labelled fields first."""
+        return {name: self.labels.get(name, name) for name in label_order(names, self.labels)}
 
     def _changed_options(self) -> int:
         """Count the settings that change the search of the current mode."""
@@ -444,7 +452,7 @@ class _QueryStudio:
             self._hits(request, page)
         if page.facets:
             with self.facets:
-                _facets(page.facets, filters, self.expanded, self._toggle)
+                _facets(page.facets, filters, self.expanded, self._toggle, self.labels)
 
     def _summary(self, page: QueryResults, filters: tuple[tuple[str, str], ...]) -> None:
         with ui.row().classes("items-center gap-3 w-full"):
@@ -456,6 +464,10 @@ class _QueryStudio:
             else:
                 ui.label("Meilleurs résultats").classes("h4").mark("summary")
             ui.space()
+            if any(page.facets.values()):  # narrow screens close the side panel
+                ui.button("Facettes", icon="o_filter_list", on_click=self.panel.drawer.show).props(
+                    "flat dense no-caps color=secondary"
+                ).classes("wng-narrow").mark("open-facets")
             self.column_button = (
                 ui.button("Colonnes", icon="o_view_column")
                 .props("flat dense no-caps color=secondary")
@@ -472,7 +484,7 @@ class _QueryStudio:
             with ui.row().classes("items-center gap-2").mark("active-filters"):
                 for name, value in filters:
                     ui.chip(
-                        f"{name} : {value}",
+                        f"{self.labels.get(name, name)} : {value}",
                         removable=True,
                         color=None,
                         on_value_change=lambda _, pair=(name, value): self._toggle(pair),
@@ -501,7 +513,7 @@ class _QueryStudio:
             ).mark("no-hits")
             return
         score_keys = [k for k in SCORE_LABELS if any(k in h.scores for h in page.hits)]
-        field_keys = sorted({k for h in page.hits for k in h.fields})
+        field_keys = label_order(sorted({k for h in page.hits for k in h.fields}), self.labels)
         if not field_keys:
             ui.label(
                 "Cet index ne stocke aucun champ : seuls l'id, les scores et les champs "
@@ -509,7 +521,8 @@ class _QueryStudio:
             ).classes("caption text-muted").mark("no-stored")
         picks = default_fields(page.hits)
         columns: list[Any] = [("rank", "Rang"), ("doc_id", "Id")]
-        columns += [(f"f_{k}", k) for k in picks + [k for k in field_keys if k not in picks]]
+        others = [k for k in field_keys if k not in picks]
+        columns += [(f"f_{k}", self.labels.get(k, k)) for k in picks + others]
         columns += [(k, SCORE_LABELS[k], "right") for k in score_keys]
         if request.mode != "vector":
             columns.append(("matched", "Trouvé dans"))
@@ -517,7 +530,7 @@ class _QueryStudio:
             {
                 "rank": hit.rank + 1,
                 "doc_id": hit.doc_id,
-                "matched": matched_label(hit.matched),
+                "matched": matched_label(hit.matched, self.labels),
                 **{k: score(hit.scores[k]) if k in hit.scores else "" for k in score_keys},
                 **{f"f_{k}": cell(v) for k, v in hit.fields.items()},
             }
@@ -596,7 +609,7 @@ class _QueryStudio:
                     close.props["aria-label"] = "Fermer la fiche"
             if self.images:
                 _picture(hit)
-            _hit_detail(self.backend, self.index, self.request, hit)
+            _hit_detail(self.backend, self.index, self.request, hit, self.labels)
 
     def _close(self) -> None:
         self.picked = None
@@ -620,19 +633,22 @@ def query_page(
     *,
     images: bool = False,
     scenarios: Mapping[str, Sequence[Scenario]] | None = None,
+    labels: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """Query Studio: run lexical, vector or hybrid searches on one index.
 
     ``q`` is a query to run at once. ``images`` shows the picture at a stored
     ``image_url`` in the sheet of a result. ``scenarios`` are the ready-made
-    searches of each index, by index name.
+    searches of each index, by index name, and ``labels`` the names to show
+    for its fields.
     """
     with theme.page():
         theme.page_head("Requête")
         picked = pick_index(backend, name)
         if picked is not None:
             examples = (scenarios or {}).get(picked[1], ())
-            _QueryStudio(backend, *picked, q or "", images, examples)
+            names = (labels or {}).get(picked[1], {})
+            _QueryStudio(backend, *picked, q or "", images, examples, names)
 
 
 def _can_run(scenario: Scenario, caps: Capabilities) -> bool:
@@ -650,14 +666,20 @@ def _scenario_note(scenario: Scenario) -> str:
     return f"{how}. {scenario.hint}" if scenario.hint else how
 
 
-def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: QueryHit) -> None:
+def _hit_detail(
+    backend: StudioBackend,
+    index: str,
+    request: QueryRequest,
+    hit: QueryHit,
+    labels: Mapping[str, str],
+) -> None:
     """Show why ``hit`` ranks there, the stages that scored it and its stored fields."""
     explanation = load(
         "Impossible d'expliquer ce résultat", lambda: backend.explain(index, request, hit)
     )
     if explanation is not None:
         with ui.column().classes("gap-2").mark("summary-lines"):
-            for line in summarize(explanation):
+            for line in summarize(explanation, labels):
                 ui.label(line).classes("body-sm")
     elif request.mode == "vector":
         ui.label(
@@ -680,8 +702,9 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
     ).mark("channels")
     if hit.fields:
         with ui.element("div").classes("wng-kv").mark("stored-fields"):
-            for name, value in hit.fields.items():
-                ui.label(name)
+            for name in label_order(hit.fields, labels):
+                value = hit.fields[name]
+                ui.label(labels.get(name, name))
                 if _is_web_address(value):
                     ui.link(value, value, new_tab=True).classes("wng-link").props(
                         'rel="noopener noreferrer"'
@@ -739,6 +762,7 @@ def _facets(
     active: tuple[tuple[str, str], ...],
     expanded: set[str],
     toggle: Callable[[tuple[str, str]], None],
+    labels: Mapping[str, str],
 ) -> None:
     """Facet panel: the engine's counts per value; a click filters on it.
 
@@ -746,11 +770,12 @@ def _facets(
     in the browser (no new search); "Afficher moins" brings the top back.
     """
     with theme.facets_panel().mark("facets"):
-        for name, values in facets.items():
+        for name in label_order(facets, labels):
+            values = facets[name]
             if not values:  # no document of these results has the field
                 continue
             with ui.column().classes("gap-1 w-full items-stretch").mark(f"facet-{name}"):
-                ui.label(name).classes("label")
+                ui.label(labels.get(name, name)).classes("label")
                 with ui.column().classes("gap-0 items-stretch") as top:
                     _facet_values(name, values[:_FACET_SHOWN], active, toggle)
                 if len(values) <= _FACET_SHOWN:

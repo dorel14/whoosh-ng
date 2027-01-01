@@ -69,7 +69,7 @@ note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
 alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
 le sont.
 
-Le panneau de facettes (à gauche des résultats) liste les valeurs des champs
+Les facettes, dans le panneau latéral sous le menu (le bouton **Facettes** l'ouvre sur un écran étroit), listent les valeurs des champs
 `KEYWORD` et `BOOLEAN`, et des champs `ID` dont plusieurs documents partagent les
 valeurs (une classe, un chemin de catégorie : 1000 valeurs au plus), avec le nombre de documents correspondants compté par le
 moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
@@ -128,12 +128,26 @@ datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
+### Noms des champs
+
+Donnez à `run()` les noms à afficher à la place de ceux des champs, pour chaque index :
+
+```python
+run(
+    LocalBackend(hub),
+    labels={"open-facts": {"product_name": "Nom", "brands": "Marque", "brands_text": "Marque"}},
+)
+```
+
+Ils apparaissent dans le tableau, les facettes, les options et la fiche d'un résultat. Les champs
+nommés viennent d'abord, dans l'ordre donné ; ceux qui partagent un nom font une seule entrée dans
+**Trouvé dans**. Un préfixe saisi (`brands:`) utilise toujours le nom du champ.
+
 ## Détail du résultat et comparaison
 
 Cliquez sur une ligne, ou sur son identifiant, pour ouvrir la fiche du résultat à
-côté du tableau. Ses flèches mènent au résultat précédent et au suivant. Sur un
-écran de moins de 1600 px, les facettes s'effacent tant que la fiche est ouverte.
-Elle contient :
+côté du tableau. Ses flèches mènent au résultat précédent et au suivant. Elle
+contient :
 
 - un résumé en français courant : pour chaque champ, les termes trouvés et leur part
   du score, les termes qui se distinguent parce que rares ou très courants, les étapes d'une recherche hybride, et le déplacement dû au reranking
