@@ -195,6 +195,7 @@ def gtin14(code: str) -> str | None:
     if len(digits) not in _GTIN_LENGTHS or not (digits.isascii() and digits.isdigit()):
         return None
     body, check = digits[:-1], int(digits[-1])
+    # GS1: weights 3, 1, 3... from the digit next to the check digit, whatever the length.
     total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
     return digits.zfill(14) if (10 - total % 10) % 10 == check else None
 

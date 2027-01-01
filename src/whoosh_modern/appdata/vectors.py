@@ -6,6 +6,7 @@ Version: 1.0.0
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -56,7 +57,7 @@ def cached_vectors(
             progress(start + len(batch), len(missing))
     if missing:
         target.parent.mkdir(parents=True, exist_ok=True)
-        temporary = target.with_name(f"{target.stem}.part.npz")
+        temporary = target.with_name(f"{target.stem}.{os.getpid()}.part.npz")
         np.savez_compressed(
             temporary, ids=np.array([*vectors]), vectors=np.stack([*vectors.values()])
         )

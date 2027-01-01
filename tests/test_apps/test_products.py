@@ -296,3 +296,41 @@ def test_default_schema_is_unchanged(tmp_path: Path) -> None:
     assert "product_class" in app.index.schema
     assert "gtin" not in app.index.schema
     app.close()
+
+
+def test_hybrid_reads_the_query_like_search(tmp_path: Path) -> None:
+    pytest.importorskip("numpy")
+    from whoosh_modern.vector.numpy_provider import NumpyProvider
+
+    class Model:
+        """Embedder and reranker that note the text they are given."""
+
+        seen: list[str] = []
+
+        def embed(self, text: str) -> list[float]:
+            self.seen.append(text)
+            return [1.0, 0.0]
+
+        def rerank(self, query: str, texts: list[str]) -> list[tuple[int, float]]:
+            self.seen.append(query)
+            return [(i, 1.0 - i) for i in range(len(texts))]
+
+    docs = [normalize_product(row, "beauty") for row in (CREAM, SOAP)]
+    model = Model()
+    app = EcommerceSearchApplication(
+        source=IterableSource(lambda: iter(docs), id_field="product_id"),  # type: ignore[arg-type]
+        storage=FileStorage(str(tmp_path / "ix")),
+        languages=["fr", "en", "de"],
+        synonyms={"savon": ["seife"]},
+    ).build()
+    app._vector_provider = NumpyProvider()
+    app._vector_provider.add([("beauty-3017620422003", [1.0, 0.0])])
+    app._embedding_provider, app._reranker = model, model  # type: ignore[assignment]
+    app._rerank_field = "product_name"
+    try:
+        for query in ("savon", "96385074"):  # a synonym, then a barcode
+            found = {hit.doc_id: hit.channels for hit in app.hybrid_search(query, limit=5)}
+            assert "lexical" in found["beauty-96385074"]
+        assert model.seen == ["savon", "savon", "96385074", "96385074"]
+    finally:
+        app.close()
