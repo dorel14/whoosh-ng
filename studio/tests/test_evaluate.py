@@ -345,7 +345,7 @@ def test_cli_passes_eval_roots_and_data_dir(
     ],
 )
 def test_compare_preset_alpha_is_sanitized(raw: str, alpha: float) -> None:
-    from whoosh_ng_studio.pages import _preset
+    from whoosh_ng_studio.components import preset as _preset
 
     assert _preset(raw)["alpha"] == alpha
     assert _preset("[1]") == {}

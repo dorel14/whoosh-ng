@@ -42,27 +42,39 @@ def summarize(explanation: SearchExplanation) -> list[str]:
     return lines
 
 
-def _rarity(idf: float | None) -> str:
-    if idf is None:
-        return ""
-    if idf >= _RARE:
-        return " Terme rare dans ce champ : il pèse lourd dans le score."
-    if idf >= _COMMON:
-        return " Terme assez fréquent : poids moyen."
-    return " Terme très courant : il pèse peu."
+def _percent(share: float) -> str:
+    return f"{share * 100:.0f}\u202f%"
 
 
 def _lexical(tree: Any, stage: Any) -> list[str]:
-    """Sentences of the BM25 tree; ``stage`` adds the rank (plain lexical search)."""
+    """Sentences of the BM25 tree; ``stage`` adds the rank (plain lexical search).
+
+    One sentence per field, heaviest first, then the terms whose rarity stands out.
+    """
     terms = [node for node in tree.walk() if node.term is not None]
-    found = [node for node in terms if node.matched]
+    found = sorted((node for node in terms if node.matched), key=lambda n: -n.score)
     missing = [node for node in terms if not node.matched]
     lines: list[str] = []
     total = tree.score or 0.0
-    for node in sorted(found, key=lambda n: -n.score):
-        name, text = node.term
-        share = f", {node.score / total:.0%} du score" if total > 0 else ""
-        lines.append(f"Trouvé dans « {name} » : {text}{share}.{_rarity(node.details.get('idf'))}")
+    by_field: dict[str, list[Any]] = {}
+    for node in found:
+        by_field.setdefault(node.term[0], []).append(node)
+    for name, nodes in sorted(by_field.items(), key=lambda kv: -sum(n.score for n in kv[1])):
+        words = ", ".join(
+            f"{n.term[1]} ({_percent(n.score / total)})" if total > 0 else n.term[1] for n in nodes
+        )
+        lines.append(f"Trouvé dans « {name} » : {words}.")
+    if total > 0 and lines:
+        lines[0] = lines[0].replace("%)", "% du score)", 1)  # say once what the figures are
+    idfs = [(node.term, node.details.get("idf")) for node in found]
+    rare = [f"{text} (« {name} »)" for (name, text), idf in idfs if idf and idf >= _RARE]
+    common = [
+        f"{text} (« {name} »)" for (name, text), idf in idfs if idf is not None and idf < _COMMON
+    ]
+    if rare:
+        lines.append(f"Rare, donc pèse lourd : {', '.join(rare)}.")
+    if common:
+        lines.append(f"Très courant, donc pèse peu : {', '.join(common)}.")
     matched_fields = {n.term[0] for n in found}
     absent = sorted({n.term[0] for n in missing} - matched_fields)
     if absent:
@@ -81,7 +93,7 @@ def _stages(explanation: SearchExplanation) -> list[str]:
         ("vectorielle", explanation.vector, "similarité"),
     ):
         if stage is None or stage.rank is None:
-            lines.append(f"Recherche {label} : n'a pas trouvé ce document.")
+            lines.append(f"Recherche {label} : pas parmi ses premiers résultats.")
         else:
             lines.append(f"Recherche {label} : rang {stage.rank + 1} ({what} {stage.score:.4f}).")
     fusion = explanation.fusion
@@ -93,7 +105,7 @@ def _stages(explanation: SearchExplanation) -> list[str]:
             )
         else:
             alpha = fusion.params.get("alpha")
-            weights = f" ({alpha:.0%} lexical)" if isinstance(alpha, int | float) else ""
+            weights = f" ({_percent(alpha)} lexical)" if isinstance(alpha, int | float) else ""
             lines.append(f"Fusion pondérée des scores normalisés{weights}.")
     rerank = explanation.rerank
     if (

@@ -24,7 +24,7 @@ Donnez un fichier de requêtes (`.jsonl` BEIR avec `_id` et `text`, ou TSV
 Le résumé donne le nombre de requêtes, combien sont jugées (au moins un
 document pertinent), combien sont ignorées, et combien d'ids de documents des
 qrels manquent dans l'index (jusqu'à 2000 ids vérifiés, chacun cherché dans le
-champ `id` indexé ; sans ce champ la vérification est omise et la page le
+champ identifiant indexé (`id`, sinon le seul champ stocké unique) ; sans ce champ la vérification est omise et la page le
 dit). Beaucoup d'ids absents indiquent en général un mapping d'ids différent
 entre l'index et les qrels.
 
@@ -56,6 +56,6 @@ par requête avec toutes les métriques.
 
 Chaque run est enregistré dans
 `<data-dir>/evaluations/<horodatage>-<index>.json` (`--data-dir`, défaut
-`./.whoosh-ng-studio`). L'historique liste la date, l'index et le nDCG de
+`./.whoosh-ng-studio`). L'onglet **Historique** liste la date, l'index et le nDCG de
 chaque stratégie ; **Ouvrir** recharge un run (`EvaluationReport.from_dict`) et
 **Supprimer** l'efface. Studio n'écrit jamais hors du dossier de données.

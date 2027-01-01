@@ -23,7 +23,7 @@ Give a queries file (BEIR `.jsonl` with `_id` and `text`, or TSV
 The summary gives the number of queries, how many are judged (at least one
 relevant document), how many are ignored, and how many qrels document ids
 are missing from the index (up to 2000 ids are checked, by looking each one
-up in the indexed `id` field; without such a field the check is skipped and
+up in the indexed id field, `id` or the only unique stored field; without one the check is skipped and
 the page says so). A large share of missing ids usually means ids mapped
 differently in the index and in the qrels.
 
@@ -52,7 +52,7 @@ with every metric.
 ## Saved runs
 
 Every run is saved as `<data-dir>/evaluations/<timestamp>-<index>.json`
-(`--data-dir`, default `./.whoosh-ng-studio`). The history lists the date,
+(`--data-dir`, default `./.whoosh-ng-studio`). The **Historique** tab lists the date,
 index and the nDCG of each strategy; **Ouvrir** reloads a run
 (`EvaluationReport.from_dict`) and **Supprimer** deletes it. Studio never
 writes outside the data directory.
