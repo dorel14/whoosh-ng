@@ -296,8 +296,9 @@ async def _delete(backend: StudioBackend, name: str) -> None:
         ui.label(f"Supprimer « {name} » ?").classes("h4")
         count = f"{theme.fr_count(documents)} document{'s' if documents > 1 else ''}"
         ui.label(
-            f"Son index ({count}) et son historique seront effacés"
+            f"Sa définition, son index ({count}) et son historique seront effacés"
             + (", ainsi que le fichier déposé." if uploaded else ". Vos données d'origine restent.")
+            + (" Les sauvegardes de l'index sont gardées." if backend.operations().backups else "")
             + " Cette action est définitive."
         ).classes("body-sm")
         with ui.row().classes("w-full justify-end gap-3"):
