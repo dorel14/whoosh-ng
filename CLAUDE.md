@@ -5,6 +5,7 @@ Guidance for Claude Code in this repo. **Read [AGENTS.md](AGENTS.md) for convent
 ## Environment
 
 - Windows. Use `.venv/Scripts/python.exe -m <tool>` (ruff, pyright, pytest). No `python -m build` installed.
+- Linux (Claude Code web sessions): same commands with `.venv/bin/python`; a SessionStart hook runs `uv sync`. `.kilo/plans/` is not in this repo: read it in the private repo `whoosh-ng-notes` (`plans/`, and `memory/MEMORY.md` for maintainer decisions) if the session has it. Never copy its content here.
 - Work on `dev`. PRs target `dev`. Conventional Commits. Never push or commit without being asked.
 - `llms-doc.yml` auto-commits `llms*.txt` to `dev` after each push: always `git fetch` and merge `origin/dev` before pushing.
 - Line endings are LF everywhere (`.gitattributes`). Never write CRLF; check `git diff --stat` for whole-file rewrites before committing.
