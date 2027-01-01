@@ -44,7 +44,7 @@ def home(backend: StudioBackend) -> None:
             return
         if not summaries:
             if backend.workspace is not None:
-                theme.empty("Aucun index. Créez un dataset à partir d'un fichier.").mark("empty")
+                theme.empty("Aucun index. Créez un dataset pour commencer.").mark("empty")
                 theme.primary_button(
                     "Nouveau dataset", on_click=lambda: ui.navigate.to("/datasets/new")
                 ).mark("new-dataset")
@@ -258,7 +258,7 @@ def datasets_page(backend: StudioBackend) -> None:
             return
         if not datasets:
             theme.empty(
-                "Aucun dataset. Créez-en un à partir d'un fichier."
+                "Aucun dataset. Créez-en un pour commencer."
                 if creates
                 else "Aucun dataset. Lancez « whoosh-ng-studio --workspace DOSSIER » pour en "
                 "créer, ou « --datasets DOSSIER » avec le dossier d'un FileDatasetStore."

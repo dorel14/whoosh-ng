@@ -53,7 +53,12 @@ from whoosh_modern.data_sources.secrets import (
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
 )
-from whoosh_modern.data_sources.sql_introspection import TableInfo, describe_table
+from whoosh_modern.data_sources.sql_introspection import (
+    TableInfo,
+    describe_table,
+    list_schemas,
+    list_tables,
+)
 from whoosh_modern.data_sources.sql_safety import SQLSafety, install_engine_safety
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -62,10 +67,15 @@ logger = logging.getLogger(__name__)
 
 Document = Mapping[str, Any]
 
-__all__ = ["SQLTableSource"]
+__all__ = ["SQLTableSource", "source_tables"]
 
 DEFAULT_BATCH_SIZE = 1000
 
+
+#: Schemas that hold the catalog of a server, not the data of an application.
+_SYSTEM_SCHEMAS = frozenset(
+    {"information_schema", "mysql", "performance_schema", "sys", "guest", "pg_catalog", "pg_toast"}
+)
 
 _TAGS = ("__datetime__", "__date__", "__decimal__", "__uuid__", "__bytes__")
 _RAW_PREFIX = "__wng_k"
@@ -826,3 +836,52 @@ class SQLTableSource:
             "statement_timeout_ms": self.safety.statement_timeout_ms,
             "connection": self._connection_label(),
         }
+
+
+def source_tables(
+    connection: Any, *, safety: SQLSafety | None = None
+) -> tuple[tuple[str | None, str], ...]:
+    """List the tables a :class:`SQLTableSource` could read through ``connection``.
+
+    Args:
+        connection: As for :class:`SQLTableSource`: engine, URL or reference.
+        safety: Read-only and timeout settings; read-only by default.
+
+    Returns:
+        ``(schema, table)`` pairs. The tables of the default schema come
+        first, with ``None`` as schema. Catalog schemas, schemas the user may
+        not read, and views are left out.
+
+    Raises:
+        ConnectorUnavailable: If ``sqlalchemy`` is not installed.
+        SecretResolutionError: If a reference cannot be resolved.
+        ConnectionFailed: If the database cannot be reached.
+    """
+    source = SQLTableSource(connection, "tables", safety=safety)
+    label = source._connection_label()  # pyright: ignore[reportPrivateUsage]
+    try:
+        engine = source._get_engine()  # pyright: ignore[reportPrivateUsage]
+        try:
+            with engine.connect() as conn:
+                found: list[tuple[str | None, str]] = [(None, t) for t in list_tables(conn)]
+                default = conn.dialect.default_schema_name
+                others = [
+                    s
+                    for s in list_schemas(conn)
+                    if s != default and s.lower() not in _SYSTEM_SCHEMAS
+                ]
+        except DataSourceError:
+            raise
+        except Exception as exc:
+            raise ConnectionFailed(
+                f"Cannot list the tables of {label}: {type(exc).__name__}", source="sql_table"
+            ) from None
+        for schema in others:
+            try:
+                with engine.connect() as conn:  # a refusal may end the transaction
+                    found += [(schema, t) for t in list_tables(conn, schema)]
+            except Exception as exc:
+                logger.debug("Skipping schema %r: %s", schema, type(exc).__name__)
+        return tuple(found)
+    finally:
+        source.close()

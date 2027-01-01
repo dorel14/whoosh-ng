@@ -172,7 +172,21 @@ whoosh-ng-studio --workspace my-data
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
 
-The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. SQL sources are not in Studio yet.
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted.
+
+### Index a database table
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # and the driver of your database
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobody types a URL or a query in the browser: **Nouveau dataset > Base de données** offers these names, then their tables. A password in clear is refused: put the whole URL in an environment variable (`env:ERP_URL`), or only the password (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, with quotes so that the shell leaves it alone). The dataset keeps the reference, never the value.
+
+- The session is read-only and each page of rows may take one minute at most. Use an account that may only read the tables to index: Studio offers every table that the account sees.
+- The table needs a primary key or a unique column that is never empty. Views have none, so they are not offered.
+- The identifier of a document is one column. For a table whose key has several columns, such as order lines, Studio warns when the chosen column is not a key: rows with the same value would be merged.
+- **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
 
 ### Change or delete a dataset
 
@@ -231,7 +245,7 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -240,6 +254,7 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DI
 | `--port N` | TCP port (default `8080`). |
 | `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
 | `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
+| `--connection NAME=URL` | Database whose tables may be indexed (repeatable, with `--workspace`). No password in clear. |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
