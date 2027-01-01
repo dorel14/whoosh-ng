@@ -8,7 +8,8 @@ Outside the loopback interface an ``auth`` check is required.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from pathlib import Path
 
 from nicegui import app, ui
 from starlette.requests import HTTPConnection
@@ -17,6 +18,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
+from whoosh_ng_studio.evaluate import EvalSettings
+from whoosh_ng_studio.evaluate_page import evaluate_page
 from whoosh_ng_studio.pages import (
     compare_page,
     dataset_page,
@@ -77,15 +80,24 @@ def is_loopback(host: str) -> bool:
         return False
 
 
-def build_root(backend: StudioBackend) -> Callable[[], None]:
+def build_root(backend: StudioBackend, settings: EvalSettings | None = None) -> Callable[[], None]:
     """Return the NiceGUI root function of Search Studio.
 
     Args:
         backend: Engine access used by every page.
+        settings: Evaluation roots and data directory (defaults: no root,
+            ``./.whoosh-ng-studio``).
 
     Returns:
         The root function, for ``ui.run(root)`` or ``user_simulation(root)``.
     """
+
+    eval_settings = settings or EvalSettings()
+
+    def compare_route(
+        name: str | None = None, q: str | None = None, a: str | None = None, b: str | None = None
+    ) -> None:
+        compare_page(backend, name, q, a, b)
 
     def root() -> None:
         with theme.header("Search Studio"):
@@ -93,6 +105,7 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
             ui.link("Index", "/").classes("body").mark("nav-indexes")
             ui.link("Requête", "/query").classes("body").mark("nav-query")
             ui.link("Comparer", "/compare").classes("body").mark("nav-compare")
+            ui.link("Évaluer", "/evaluate").classes("body").mark("nav-evaluate")
             ui.link("Datasets", "/datasets").classes("body").mark("nav-datasets")
             ui.link("Opérations", "/operations").classes("body").mark("nav-operations")
         ui.sub_pages(
@@ -101,9 +114,11 @@ def build_root(backend: StudioBackend) -> Callable[[], None]:
                 "/index/{name}": lambda name: index_page(backend, name),
                 "/query": lambda: query_page(backend),
                 "/query/{name}": lambda name: query_page(backend, name),
-                "/compare": lambda: compare_page(backend),
+                "/compare": compare_route,
+                "/evaluate": lambda: evaluate_page(backend, eval_settings),
+                "/evaluate/{name}": lambda name: evaluate_page(backend, eval_settings, name),
                 "/operations": lambda: operations_page(backend),
-                "/compare/{name}": lambda name: compare_page(backend, name),
+                "/compare/{name}": compare_route,
                 "/datasets": lambda: datasets_page(backend),
                 "/dataset/{name}": lambda name: dataset_page(backend, name),
             }
@@ -119,6 +134,8 @@ def run(
     port: int = 8080,
     auth: AuthCheck | None = None,
     show: bool = True,
+    eval_roots: Iterable[str | Path] = (),
+    data_dir: str | Path = ".whoosh-ng-studio",
 ) -> None:
     """Start Search Studio (blocks until the server stops).
 
@@ -129,6 +146,9 @@ def run(
         auth: Check run on every HTTP and WebSocket request. Required when
             ``host`` is not a loopback address.
         show: Open a browser tab on start.
+        eval_roots: Directories evaluation query files may be read from on the
+            server; with none, only uploads are offered.
+        data_dir: Directory where evaluation runs are saved (``evaluations/``).
 
     Raises:
         ValueError: If ``host`` is not loopback and ``auth`` is ``None``.
@@ -143,7 +163,7 @@ def run(
     app.on_shutdown(backend.close)
     theme.apply()
     ui.run(
-        build_root(backend),
+        build_root(backend, EvalSettings(tuple(Path(r) for r in eval_roots), Path(data_dir))),
         host=host,
         port=port,
         title="Search Studio",
