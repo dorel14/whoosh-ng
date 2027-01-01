@@ -85,3 +85,11 @@ def test_nothing_to_correct(searcher: Any, text: str) -> None:
 
 def test_correction_options(searcher: Any) -> None:
     assert correct_query("nivae", searcher, FIELDS, FuzzyOptions(min_length=6)) is None
+
+
+def test_a_large_limit_is_honoured() -> None:
+    index = RamStorage().create_index(Schema(title=TEXT))
+    with index.writer() as writer:
+        writer.add_document(title=" ".join(f"ch{chr(97 + i)}{chr(97 + i)}" for i in range(26)))
+    with index.searcher() as opened:
+        assert len(complete_query("ch", opened, ["title"], limit=25)) == 25
