@@ -249,7 +249,7 @@ async def test_delete_from_the_page(backend: LocalBackend) -> None:
     async with user_simulation(build_root(backend)) as user:
         await user.open("/dataset/stock")
         user.find(marker="delete").click()
-        await user.should_see("Son index (2 documents)")
+        await user.should_see("son index (2 documents)")
         user.find(marker="cancel").click()
         await user.should_not_see(marker="confirm-delete", retries=20)
         assert backend.can_change("stock")
