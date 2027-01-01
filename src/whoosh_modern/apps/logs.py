@@ -6,11 +6,11 @@ Version: 1.0.0
 
 from __future__ import annotations
 
-import copy
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator
 from datetime import datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -32,17 +32,20 @@ __all__ = [
     "parse_otlp",
 ]
 
-_KEY_VALUE = re.compile(r"[=@]")
-_PART = re.compile(r"[\W_]+")
+#: Where a token is cut, from the widest parts to single words: ``key=value``, then the steps
+#: of a path or an address, then punctuation, then ``_``. Each level is indexed, so a host, a
+#: file name or ``ERR_CONNECTION_REFUSED`` is found inside a longer token.
+_SEPARATORS = tuple(re.compile(pattern) for pattern in (r"[=@]", r"[/\\:?&|]+", r"\W+", r"_+"))
 
 
-def _pieces(text: str) -> list[str]:
-    """Split on ``=`` and ``@`` first, then on punctuation, keeping each piece whole."""
-    out: list[str] = []
-    for piece in _KEY_VALUE.split(text):
-        subs = [p for p in _PART.split(piece) if p]
-        out += ([piece] if piece and piece != text else []) + (subs if subs != [piece] else [])
-    return out
+@lru_cache(maxsize=65536)  # log lines repeat the same hosts, paths and keys
+def _pieces(text: str, level: int = 0) -> tuple[str, ...]:
+    """Return the parts of ``text`` at every level, largest first, without ``text`` itself."""
+    for number, separator in enumerate(_SEPARATORS[level:], start=level + 1):
+        parts = [part for part in separator.split(text) if part]
+        if parts != [text]:
+            return tuple(piece for part in parts for piece in (part, *_pieces(part, number)))
+    return ()
 
 
 class _PartsFilter(Filter):
@@ -50,11 +53,11 @@ class _PartsFilter(Filter):
 
     def __call__(self, tokens: Iterable[Any]) -> Iterator[Any]:
         for token in tokens:
+            text = token.text
             yield token
-            for part in _pieces(token.text):
-                sub = copy.copy(token)
-                sub.text = part
-                yield sub
+            for part in _pieces(text):
+                token.text = part  # same token object, as the other filters do
+                yield token
 
 
 #: A token is a run of non-space characters (brackets, quotes, commas excluded) that starts
@@ -77,11 +80,12 @@ DEFAULT_FIELDS: dict[str, Any] = {
     "message": TEXT(stored=True, analyzer=LOG_ANALYZER),
     "log_template": ID(stored=True),
     "exception": TEXT(analyzer=LOG_ANALYZER),
+    "attributes": TEXT(analyzer=LOG_ANALYZER),
     "trace_id": ID(stored=True),
 }
 
 #: Facets offered by :meth:`SearchApplication.faceted_search` for this template.
-FACETS = ("level", "component", "host")
+FACETS = ("level", "service", "component", "host")
 
 
 class LogFormat(NamedTuple):
@@ -164,6 +168,9 @@ def parse_lines(
 #: OpenTelemetry severity numbers: 1-4 trace, 5-8 debug, 9-12 info, 13-16 warn...
 _SEVERITIES = ("trace", "debug", "info", "warning", "error", "fatal")
 _EPOCH = datetime(1970, 1, 1)
+#: Attribute where .NET loggers put the message before its values are filled in.
+_TEMPLATE = "{OriginalFormat}"
+_HOLE = re.compile(r"\{([\w.]+)\}")
 
 
 def _otlp_value(value: dict[str, Any] | None) -> Any:
@@ -181,6 +188,29 @@ def _otlp_attributes(items: list[dict[str, Any]] | None) -> dict[str, Any]:
     return {item["key"]: _otlp_value(item.get("value")) for item in items or []}
 
 
+def _attribute_text(attributes: dict[str, Any]) -> str:
+    """Write ``attributes`` as ``key=value`` lines, to be searched.
+
+    Left out: the parts that have their own field, and decimal numbers
+    (durations and timings, a third of the values of a browser event).
+    """
+    return "\n".join(
+        f"{key}={value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)}"
+        for key, value in attributes.items()
+        if value not in (None, "", [], {})
+        and not isinstance(value, float)
+        and key != _TEMPLATE
+        and not key.startswith("exception.")
+    )
+
+
+def _fill(template: str, attributes: dict[str, Any]) -> str:
+    """Put the attribute values in the ``{name}`` holes of ``template``."""
+    return _HOLE.sub(
+        lambda hole: str(attributes[hole[1]]) if hole[1] in attributes else hole[0], template
+    )
+
+
 def _otlp_document(
     record: dict[str, Any], resource: dict[str, Any], scope: str, number: int
 ) -> dict[str, Any]:
@@ -188,6 +218,9 @@ def _otlp_document(
     body = _otlp_value(record.get("body"))
     if body is not None and not isinstance(body, str):
         body = json.dumps(body, ensure_ascii=False)
+    # Some loggers send the template as the body, and its values as attributes only.
+    filled = _fill(body, attributes) if body else body
+    template = attributes.get(_TEMPLATE) or (body if filled != body else None)
     severity = int(record.get("severityNumber") or 0)
     level = (
         _SEVERITIES[min((severity - 1) // 4, 5)]
@@ -198,14 +231,14 @@ def _otlp_document(
     doc: dict[str, Any] = {
         "id": str(number),
         "raw": json.dumps(record, ensure_ascii=False, separators=(",", ":")),
-        "message": body or str(attributes.get("event.name") or record.get("eventName") or ""),
+        "message": filled or str(attributes.get("event.name") or record.get("eventName") or ""),
         "service": resource.get("service.name"),
         "host": resource.get("host.name") or resource.get("service.instance.id"),
         "component": scope,
         "level": level,
         "exception": "\n".join(str(part) for part in exception if part),
-        # The message before its values are filled in, as .NET loggers send it.
-        "log_template": attributes.get("{OriginalFormat}"),
+        "attributes": _attribute_text(attributes),
+        "log_template": template,
         "trace_id": record.get("traceId"),
     }
     # Some loggers leave the event time at 0: the collector's reading time is set then.
@@ -221,7 +254,9 @@ def parse_otlp(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
     Each line is an export request (``{"resourceLogs": [...]}``), as the
     ``file`` exporter of the OpenTelemetry Collector writes them. ``service``,
     ``host`` and ``component`` come from ``service.name``, ``host.name`` (else
-    ``service.instance.id``) and the scope name; times are UTC.
+    ``service.instance.id``) and the scope name; times are UTC. ``attributes``
+    holds the other attributes as ``key=value`` lines, and a message sent as a
+    template (``user {id}``) gets its values.
 
     Args:
         lines: OTLP JSON lines. Blank lines and requests without logs (traces,
@@ -257,7 +292,7 @@ class LogSearchApplication(SearchApplication):
 
     The raw line is stored as is; the parsed fields (``timestamp``, ``host``,
     ``component``, ``level``...) are searchable and ``FACETS`` give level,
-    component and host counts. Lines the parser does not understand are still
+    service, component and host counts. Lines the parser does not understand are still
     indexed, with their raw text as message. Pass ``fields=`` to add or replace
     field types.
 

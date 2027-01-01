@@ -186,3 +186,27 @@ def test_fr_datetime() -> None:
 def test_oversized_settings_in_the_address_are_ignored() -> None:
     assert preset("[" * 200_000) == {}
     assert preset('{"mode": "hybrid"}') == {"mode": "hybrid", "alpha": 0.5}
+
+
+def test_a_log_shows_its_message_first() -> None:
+    logs = [
+        QueryHit(i, str(i), {}, {"component": f"c{i}", "message": f"error {i} " * 20})
+        for i in range(3)
+    ]
+    assert default_fields(logs) == ["message", "component"]
+
+
+async def test_a_facet_without_value_is_left_out(tmp_path: Path) -> None:
+    (tmp_path / "logs").mkdir()
+    schema = Schema(id=ID(unique=True, stored=True), text=TEXT, level=KEYWORD, service=KEYWORD)
+    index = create_in(tmp_path / "logs", schema)
+    with index.writer() as writer:
+        writer.add_document(id="1", text="ready", level="info")
+        writer.add_document(id="2", text="stop", service="cart")
+    index.close()
+    backend = LocalBackend.from_paths([tmp_path])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/query/logs?q=ready")
+        await user.should_see(marker="facet-level")
+        await user.should_not_see(marker="facet-service")
+    backend.close()

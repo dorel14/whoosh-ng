@@ -92,7 +92,11 @@ def test_tokenisation() -> None:
         "23",
         "port",
     ]
-    assert tokens("/var/log/httpd.conf") == ["/var/log/httpd.conf", "var", "log", "httpd", "conf"]
+    path = ["/var/log/httpd.conf", "var", "log", "httpd.conf", "httpd", "conf"]
+    assert tokens("/var/log/httpd.conf") == path
+    error = ["net::err_timed_out", "net", "err_timed_out", "err", "timed", "out"]
+    assert tokens("net::ERR_TIMED_OUT") == error
+    assert "10.0.0.1" in tokens("http://10.0.0.1:8080/cart")
     assert tokens("org.apache.Foo") == ["org.apache.foo", "org", "apache", "foo"]
     uuid = "123e4567-e89b-12d3-a456-426614174000"
     assert tokens(uuid)[0] == uuid
@@ -215,6 +219,34 @@ def test_otlp_severities_and_bodies(record: dict, level: str, message: str) -> N
 def test_otlp_error_names_the_line(line: str) -> None:
     with pytest.raises(ValueError, match="line 2 is not OTLP JSON"):
         list(parse_otlp([_otlp([PLACED]), line]))
+
+
+def test_otlp_attributes_are_searched_and_fill_the_message(tmp_path: Path) -> None:
+    cart = {
+        "body": {"stringValue": "GetCart called with userId={userId}, {missing}"},
+        "attributes": [
+            _attribute("userId", stringValue="u-42"),
+            _attribute("url.path", stringValue="/api/cart"),
+            _attribute("status", intValue="503"),
+            _attribute("duration", doubleValue=12.5),
+            _attribute("note", stringValue=""),
+        ],
+    }
+    (doc,) = parse_otlp([_otlp([cart])])
+    assert doc["message"] == "GetCart called with userId=u-42, {missing}"
+    assert doc["log_template"] == "GetCart called with userId={userId}, {missing}"
+    assert doc["attributes"] == "userId=u-42\nurl.path=/api/cart\nstatus=503"
+    (failed,) = parse_otlp([_otlp([FAILED])])
+    assert "attributes" not in failed  # the exception and the template have their own fields
+
+    logs = tmp_path / "logs.json"
+    logs.write_text(_otlp([PLACED, cart]), encoding="utf-8")
+    app = LogSearchApplication.from_otlp(logs, storage=FileStorage(str(tmp_path / "ix"))).build()
+    try:
+        for query in ("/api/cart", "status=503", "u-42", "attributes:503"):
+            assert ids(app.search(query)) == ["1"], query
+    finally:
+        app.close()
 
 
 def test_search_otlp_logs(tmp_path: Path) -> None:

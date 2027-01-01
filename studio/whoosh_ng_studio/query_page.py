@@ -44,7 +44,7 @@ DEFAULT_FIELDS = 3
 #: A field whose values are longer than this (on average) starts hidden.
 SHORT_TEXT = 48
 #: Stored fields that name a document, shown first.
-_NAMES = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet")
+_NAMES = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet", "message")
 #: Facet values shown before "Afficher plus".
 _FACET_SHOWN = 5
 
@@ -539,6 +539,8 @@ def _facets(
     """
     with theme.facets_panel().mark("facets"):
         for name, values in facets.items():
+            if not values:  # no document of these results has the field
+                continue
             with ui.column().classes("gap-1 w-full items-stretch").mark(f"facet-{name}"):
                 ui.label(name).classes("label")
                 with ui.column().classes("gap-0 items-stretch") as top:

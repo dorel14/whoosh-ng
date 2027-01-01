@@ -113,7 +113,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Recherche de logs
 
-`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
+`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
 
 ```python
 from datetime import datetime
@@ -127,14 +127,14 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Analyseurs.** Un `LogFormat` est une regex à groupes nommés (`timestamp` obligatoire ; `level`, `host`, `component`, `message`... facultatifs) et un format `strptime`. `FORMATS` contient `"apache"` (journal d'erreurs Apache) et `"openssh"` (syslog ; la ligne n'a pas de niveau : échecs, utilisateurs invalides et refus sont `warning`, le reste `info`). Un format dont l'horodatage n'a pas d'année prend `year=`. Passez votre propre `LogFormat` à `from_lines` pour un autre format.
 
-**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` lit des lignes OTLP JSON, telles que l'exporteur `file` du collecteur OpenTelemetry les écrit. `service` est `service.name`, `host` est `host.name` (sinon `service.instance.id`), `component` est le nom du scope, `level` vient du numéro de sévérité (de `trace` à `fatal`), `exception` réunit les attributs `exception.*`, et les heures sont en UTC. `raw` garde l'enregistrement entier en JSON. Une ligne qui n'est pas de l'OTLP lève `ValueError` avec son numéro. `parse_otlp(lines)` donne seulement les documents.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` lit des lignes OTLP JSON, telles que l'exporteur `file` du collecteur OpenTelemetry les écrit. `service` est `service.name`, `host` est `host.name` (sinon `service.instance.id`), `component` est le nom du scope, `level` vient du numéro de sévérité (de `trace` à `fatal`), `exception` réunit les attributs `exception.*`, et les heures sont en UTC. `attributes` contient les autres attributs, une ligne `clé=valeur` chacun, cherchés comme le message ; les nombres décimaux (durées) sont laissés de côté. Un message envoyé comme un modèle (`user {id}`) reçoit ses valeurs, et `log_template` garde le modèle. `raw` garde l'enregistrement entier en JSON. Une ligne qui n'est pas de l'OTLP lève `ValueError` avec son numéro. `parse_otlp(lines)` donne seulement les documents.
 
 ```python
 app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
 app.search("service:checkout level:error charge")
 ```
 
-**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x.properties x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. Les hôtes, noms de fichier et codes contenus dans un token plus long restent aussi entiers : `ERR_CONNECTION_REFUSED` trouve `net::ERR_CONNECTION_REFUSED`. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
 
 ### Logs de l'OpenTelemetry Demo
 

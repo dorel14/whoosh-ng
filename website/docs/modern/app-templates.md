@@ -113,7 +113,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Log search
 
-`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
+`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
 
 ```python
 from datetime import datetime
@@ -127,14 +127,14 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
 
-**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` reads OTLP JSON lines, as the `file` exporter of the OpenTelemetry Collector writes them. `service` is `service.name`, `host` is `host.name` (else `service.instance.id`), `component` is the scope name, `level` comes from the severity number (`trace` to `fatal`), `exception` joins the `exception.*` attributes, and times are UTC. `raw` keeps the whole record as JSON. A line that is not OTLP raises `ValueError` with its number. `parse_otlp(lines)` gives the documents alone.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` reads OTLP JSON lines, as the `file` exporter of the OpenTelemetry Collector writes them. `service` is `service.name`, `host` is `host.name` (else `service.instance.id`), `component` is the scope name, `level` comes from the severity number (`trace` to `fatal`), `exception` joins the `exception.*` attributes, and times are UTC. `attributes` holds the other attributes as `key=value` lines, searched like the message; decimal numbers (timings) are left out. A message sent as a template (`user {id}`) gets its values, and `log_template` keeps the template. `raw` keeps the whole record as JSON. A line that is not OTLP raises `ValueError` with its number. `parse_otlp(lines)` gives the documents alone.
 
 ```python
 app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
 app.search("service:checkout level:error charge")
 ```
 
-**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x.properties x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. Hosts, file names and codes inside a longer token are kept whole too: `net::ERR_CONNECTION_REFUSED` is found by `ERR_CONNECTION_REFUSED`. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
 
 ### OpenTelemetry Demo logs
 
