@@ -22,7 +22,7 @@ __all__ = ["complete_query", "correct_query"]
 _LAST_WORD = re.compile(r"(?<![\w:])\w{2,}$")
 #: A word, unless it names a field (``brand:``).
 _WORD = re.compile(r"\w+(?!\w|:)")
-#: Completions tried for one that goes with the words before it.
+#: Fewest candidates looked at: with ``before``, the most frequent words may not go with it.
 _TRIED = 20
 
 
@@ -78,7 +78,7 @@ def complete_query(
                 counts[word] = max(counts.get(word, 0), info.doc_frequency())
                 where.setdefault(word, []).append(name)
     found: list[str] = []
-    for word in nlargest(_TRIED, counts, key=lambda w: (counts[w], -len(w))):
+    for word in nlargest(max(_TRIED, limit), counts, key=lambda w: (counts[w], -len(w))):
         if before is not None:
             together = And([before, Or([Term(name, word) for name in where[word]])])
             if searcher.search(together, limit=1).is_empty():

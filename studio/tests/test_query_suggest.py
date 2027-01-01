@@ -12,7 +12,7 @@ from nicegui.testing import user_simulation
 from whoosh.fields import ID, KEYWORD, TEXT, Schema
 from whoosh.index import create_in
 from whoosh_ng_studio import LocalBackend, build_root
-from whoosh_ng_studio.query import QueryRequest, naming_fields
+from whoosh_ng_studio.query import QueryRequest, Suggestions, naming_fields
 
 DOCS = [
     ("1", "nivea cream", "Body", "a soft cream with chamomile"),
@@ -59,7 +59,7 @@ def test_proposals(shop: LocalBackend) -> None:
 
 def test_proposals_follow_the_page(shop: LocalBackend) -> None:
     food = QueryRequest("ni", filters=(("category", "Food"),), offset=20, fuzzy=True)
-    assert shop.suggest("shop", food).hits == []
+    assert shop.suggest("shop", food) == Suggestions()
     vector = shop.suggest("shop", QueryRequest("nivea cr", mode="vector"))
     assert (vector.queries, vector.hits) == (["nivea cream"], [])
 

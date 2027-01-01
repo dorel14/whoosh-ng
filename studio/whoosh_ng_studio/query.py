@@ -563,9 +563,12 @@ def suggest(target: Any, request: QueryRequest, limit: int = 3) -> Suggestions:
     fields = _fields(target, request)
     naming = [name for name in naming_fields(index.schema.names()) if name in fields]
     try:
-        before = _parse(target, replace(request, text=words)) if words else None
+        # A completion must go with the words before it, the filters and the language.
+        together = [_parse(target, replace(request, text=words)) if words else None]
+        together = [q for q in (*together, _filter(target, request)) if q is not None]
     except QueryTooCostlyError:
         return Suggestions()
+    before = wq.And(together) if together else None
     with index.searcher() as searcher:
         queries = complete_query(text, searcher, naming or fields, before=before, limit=4)
         if request.mode == "vector":
