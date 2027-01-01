@@ -65,11 +65,21 @@ def main() -> None:
         report(app, args.logs)
         if args.studio:
             from whoosh_modern.searching.hub import SearchHub
-            from whoosh_ng_studio import LocalBackend, run
+            from whoosh_ng_studio import LocalBackend, Scenario, run
 
             hub = SearchHub()
             hub.register("otel-demo-logs", app)
-            run(LocalBackend(hub), port=args.port)
+            examples = [
+                Scenario(
+                    "Une erreur réseau", "ERR_CONNECTION_REFUSED", hint="Un code dans le message"
+                ),
+                Scenario("Toutes les erreurs", "level:error", hint="Filtre par niveau"),
+                Scenario("Un service", "service:cart", hint="Les logs du panier"),
+                Scenario("Une adresse d'API", "/api/cart", hint="Message et attributs"),
+                Scenario("Les requêtes SQL", "SELECT", hint="Seulement dans les attributs"),
+                Scenario("Les commandes", "Order placed", hint="Une étape de l'achat"),
+            ]
+            run(LocalBackend(hub), port=args.port, scenarios={"otel-demo-logs": examples})
         app.close()
 
 

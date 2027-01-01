@@ -722,7 +722,7 @@ class SearchApplication:
             ValueError: If ``rerank=True`` and no reranker is set.
         """
         offset = _pop_offset(kwargs)
-        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        hybrid, query, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
         return hybrid.search(query, query_vector=query_vector, **kwargs)[offset:]
 
     def hybrid_search_explained(
@@ -747,7 +747,7 @@ class SearchApplication:
                 provider is configured.
         """
         offset = _pop_offset(kwargs)
-        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        hybrid, query, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
         return hybrid.search_explained(query, query_vector=query_vector, **kwargs)[offset:]
 
     def vector_search(
@@ -813,8 +813,8 @@ class SearchApplication:
 
     def _prepare_hybrid(
         self, query: Any, query_vector: Sequence[float] | None, kwargs: dict[str, Any]
-    ) -> tuple[Any, Sequence[float] | None, dict[str, Any]]:
-        """Build the HybridSearcher and resolve the query vector and options."""
+    ) -> tuple[Any, Any, Sequence[float] | None, dict[str, Any]]:
+        """Build the HybridSearcher and resolve the query, its vector and the options."""
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if self._vector_provider is None:
@@ -848,7 +848,12 @@ class SearchApplication:
             reranker=reranker,
             rerank_field=self._resolved_rerank_field(),
         )
-        return hybrid, query_vector, kwargs
+        if isinstance(query, str):
+            prepared = self.prepare_query(query)
+            if prepared is not query and kwargs.get("rerank_query") is None:
+                kwargs["rerank_query"] = query  # the model reads what was typed
+            query = prepared
+        return hybrid, query, query_vector, kwargs
 
     def _reranking_config(self) -> Any | None:
         """Return the ``reranking`` config block, or ``None``."""
@@ -919,6 +924,37 @@ class SearchApplication:
         import tempfile
 
         return tempfile.mkdtemp()
+
+    def search_fields(self) -> list[str] | None:
+        """Return the fields a tool should search by default, or ``None`` if it may choose.
+
+        A subclass whose schema has many fields names the ones meant for free
+        text; Search Studio follows it.
+        """
+        return None
+
+    @property
+    def languages(self) -> tuple[str, ...]:
+        """Language codes that :meth:`language_scope` accepts (none by default)."""
+        return ()
+
+    def language_scope(self, language: str) -> tuple[list[str], Any]:
+        """Return the fields to search for ``language`` and the filter that goes with them.
+
+        Raises:
+            ValueError: If the application does not offer ``language``.
+        """
+        raise ValueError(f"this application does not search by language ({language!r})")
+
+    def prepare_query(self, text: str) -> Any:
+        """Return what to search for ``text``: a rewritten string, or a query object.
+
+        The default returns ``text``. A subclass applies here what it knows of
+        its domain (synonyms, identifiers...), so that :meth:`search`,
+        the text side of :meth:`hybrid_search` and Search Studio find the same
+        documents. Embeddings and rerankers still read ``text`` itself.
+        """
+        return text
 
     def search(
         self,

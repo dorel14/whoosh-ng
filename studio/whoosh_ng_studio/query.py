@@ -29,6 +29,7 @@ __all__ = [
     "QueryHit",
     "QueryRequest",
     "QueryResults",
+    "Scenario",
     "capabilities",
     "explain_hit",
     "facet_fields",
@@ -38,8 +39,9 @@ __all__ = [
 
 QueryMode = Literal["lexical", "vector", "hybrid"]
 
-#: Bounds on the queries typed in Studio.
-STUDIO_LIMITS = QueryLimits()
+#: Bounds on the queries typed in Studio. A word makes one clause per field searched, so the
+#: default (64) would refuse six words on a catalog with a name field per language.
+STUDIO_LIMITS = QueryLimits(max_clauses=256)
 #: Most hits per page.
 MAX_LIMIT = 100
 #: Most values returned per facet, most frequent first.
@@ -72,6 +74,10 @@ class QueryRequest:
         filters: ``(field, value)`` pairs that hits must have (facets):
             values of one field are alternatives, fields are all required.
             Lexical and hybrid search only.
+        language: Search in this language only, one of
+            :attr:`Capabilities.languages`; ``None`` for every language.
+            With ``fields``, those fields are searched, among the documents
+            in this language. Lexical and hybrid search only.
     """
 
     text: str
@@ -86,6 +92,7 @@ class QueryRequest:
     alpha: float = 0.5
     rerank: bool = False
     filters: tuple[tuple[str, str], ...] = ()
+    language: str | None = None
 
     def __post_init__(self) -> None:
         """Check the ranges.
@@ -103,6 +110,41 @@ class QueryRequest:
             raise ValueError("alpha must be between 0 and 1")
         if self.filters and self.mode == "vector":
             raise ValueError("vector search does not take facet filters")
+        if self.language is not None and self.mode == "vector":
+            raise ValueError("vector search covers every language")
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """A ready-made search offered on the Query Studio page of an index.
+
+    Attributes:
+        name: Short label.
+        query: The query text.
+        mode: ``lexical``, ``vector`` or ``hybrid``.
+        language: Language to search in (see :attr:`QueryRequest.language`).
+        group: ``and`` (every term) or ``or`` (any term).
+        hint: What the search shows, in a few words.
+    """
+
+    name: str
+    query: str
+    mode: QueryMode = "lexical"
+    language: str | None = None
+    group: Literal["and", "or"] = "and"
+    hint: str = ""
+
+    def __post_init__(self) -> None:
+        """Check the settings when Studio starts, not when the scenario is clicked.
+
+        Raises:
+            ValueError: If the query is empty or a setting is not valid.
+        """
+        if not isinstance(self.query, str):  # an unquoted barcode in a YAML file
+            raise ValueError(f"the query of scenario {self.name!r} must be text")
+        if not self.query.strip():
+            raise ValueError(f"scenario {self.name!r} has no query")
+        QueryRequest(self.query, mode=self.mode, group=self.group, language=self.language)
 
 
 @dataclass(frozen=True)
@@ -113,11 +155,13 @@ class Capabilities:
         vector: A vector provider is set.
         embed: Query text can be embedded (embedding provider set).
         rerank: A reranker is set.
+        languages: Language codes that can be searched on their own.
     """
 
     vector: bool = False
     embed: bool = False
     rerank: bool = False
+    languages: tuple[str, ...] = ()
 
     @property
     def semantic(self) -> bool:
@@ -181,6 +225,7 @@ def capabilities(target: Any) -> Capabilities:
         vector=target.vector_provider is not None,
         embed=bool(target.can_embed),
         rerank=target.reranker is not None,
+        languages=tuple(getattr(target, "languages", ())),  # whoosh-ng 8.3
     )
 
 
@@ -221,22 +266,32 @@ def facet_fields(index: Index) -> list[str]:
     return [f.name for f in fields if f.type in _FACET_TYPES or f.name in shared]
 
 
-def _filter(index: Index, request: QueryRequest, skip: str | None = None) -> Any:
-    """Build the filter query of ``request``, leaving out field ``skip``."""
+def _language_scope(target: Any, language: str) -> tuple[list[str], Any]:
+    if language not in capabilities(target).languages:
+        raise ValueError(f"this index cannot be searched in {language!r} only")
+    return target.language_scope(language)
+
+
+def _filter(target: Any, request: QueryRequest, skip: str | None = None) -> Any:
+    """Build the filter query of ``request``, leaving out the facet field ``skip``."""
+    clauses = []
+    if request.language is not None:
+        clauses.append(_language_scope(target, request.language)[1])
+    clauses += _facet_clauses(target, request, skip)
+    return wq.And(clauses) if clauses else None
+
+
+def _facet_clauses(target: Any, request: QueryRequest, skip: str | None) -> list[Any]:
     if not request.filters:
-        return None
-    allowed = set(facet_fields(index))
+        return []
+    allowed = set(facet_fields(target if isinstance(target, Index) else target.index))
     by_field: dict[str, list[str]] = {}
     for name, value in request.filters:
         if name not in allowed:
             raise ValueError(f"cannot filter on {name!r}: not a facet field")
         if name != skip:
             by_field.setdefault(name, []).append(value)
-    if not by_field:
-        return None
-    return wq.And(
-        [wq.Or([wq.Term(name, value) for value in values]) for name, values in by_field.items()]
-    )
+    return [wq.Or([wq.Term(name, value) for value in values]) for name, values in by_field.items()]
 
 
 def _facet_options(names: list[str]) -> dict[str, Any]:
@@ -308,38 +363,46 @@ def _matched_by_docnum(target: Any, parsed: Any, docnums: set[int]) -> dict[int,
     return {hit.docnum: _matched(results, hit) for hit in results}
 
 
-def _fields(index: Index, request: QueryRequest) -> list[str]:
+def _fields(target: Any, request: QueryRequest) -> list[str]:
     # The page offers every indexed text field, so "none picked" means all of
-    # them, not the engine default (TEXT fields only, which skips KEYWORD).
+    # them, not the engine default (TEXT fields only, which skips KEYWORD),
+    # unless the application says which ones are meant for free text.
     if request.fields:
         return list(request.fields)
+    if request.language is not None:
+        return list(_language_scope(target, request.language)[0])
+    declared = getattr(target, "search_fields", None)  # whoosh-ng 8.3
+    if declared is not None and (chosen := declared()):
+        return list(chosen)
+    index = target if isinstance(target, Index) else target.index
     return [f.name for f in describe_schema(index.schema) if f.kind == "text" and f.indexed]
 
 
-def _hybrid_options(index: Index, request: QueryRequest, rerank: bool) -> dict[str, Any]:
+def _hybrid_options(target: Any, request: QueryRequest, rerank: bool) -> dict[str, Any]:
     options: dict[str, Any] = {
         "limit": request.limit,
         "offset": request.offset,
         "method": request.method,
         "alpha": request.alpha,
-        "fields": _fields(index, request) or None,
+        "fields": _fields(target, request) or None,
         "group": request.group,
     }
     if rerank:
         options["rerank"] = request.rerank
     elif request.rerank:
         raise ValueError("reranking needs an application with a reranker")
-    restriction = _filter(index, request)
+    restriction = _filter(target, request)
     if restriction is not None:
         options["filter"] = restriction
     return options
 
 
-def _parse(index: Index, request: QueryRequest) -> Any:
+def _parse(target: Any, request: QueryRequest) -> Any:
+    prepare = None if request.fields else getattr(target, "prepare_query", None)
     return parse_query(
-        request.text,
-        index.schema,
-        fields=_fields(index, request) or None,
+        request.text if prepare is None else prepare(request.text),
+        (target if isinstance(target, Index) else target.index).schema,
+        fields=_fields(target, request) or None,
         group=request.group,
         limits=STUDIO_LIMITS,
     )
@@ -361,7 +424,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
             sort field is not sortable, or a filter is not on a facet field.
     """
     index = target if isinstance(target, Index) else target.index
-    parsed = _parse(index, request)
+    parsed = _parse(target, request)
     if request.mode == "lexical":
         return _lexical(
             target,
@@ -382,7 +445,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         hits = [QueryHit(r.rank, r.doc_id, {"vector": r.score}, r.fields) for r in found]
         return QueryResults(hits, None, str(parsed))
     fused = app.hybrid_search(
-        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
+        request.text, **_hybrid_options(target, request, capabilities(target).rerank)
     )
     # Facet counts come from the lexical matches of the same query and filters.
     facets = _lexical(target, parsed, request, limit=1).facets if facet_fields(index) else {}
@@ -414,14 +477,14 @@ def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> 
 
     def run(search: Any) -> QueryResults:
         page = _page(
-            search(parsed, **kwargs, **_facet_options(names), **_filter_kw(index, request)),
+            search(parsed, **kwargs, **_facet_options(names), **_filter_kw(target, request)),
             request,
             parsed,
             id_field(index),
         )
         for name in dict.fromkeys(n for n, _ in request.filters):
             others = search(
-                parsed, limit=1, **_facet_options([name]), **_filter_kw(index, request, name)
+                parsed, limit=1, **_facet_options([name]), **_filter_kw(target, request, name)
             )
             page.facets.update(_facets(others))
         return page
@@ -432,8 +495,8 @@ def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> 
     return run(target.search)
 
 
-def _filter_kw(index: Index, request: QueryRequest, skip: str | None = None) -> dict[str, Any]:
-    restriction = _filter(index, request, skip)
+def _filter_kw(target: Any, request: QueryRequest, skip: str | None = None) -> dict[str, Any]:
+    restriction = _filter(target, request, skip)
     return {} if restriction is None else {"filter": restriction}
 
 
@@ -469,7 +532,7 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
     if request.mode == "lexical":
         if hit.docnum is None:
             return None
-        parsed = _parse(index, request)
+        parsed = _parse(target, request)
         limit = request.offset + request.limit
         with index.searcher() as searcher:
             return explain_lexical(
@@ -478,15 +541,15 @@ def explain_hit(target: Any, request: QueryRequest, hit: QueryHit) -> SearchExpl
                 hit.docnum,
                 doc_id=hit.doc_id,
                 limit=limit,
-                filter=_filter(index, request),
+                filter=_filter(target, request),
             )
     if request.mode == "vector":
         return None
-    _parse(index, request)  # same limits as run_query
+    _parse(target, request)  # same limits as run_query
     if not capabilities(target).semantic:
         return None
     app: Any = target  # hybrid needs a SearchApplication
     pairs = app.hybrid_search_explained(
-        request.text, **_hybrid_options(index, request, capabilities(target).rerank)
+        request.text, **_hybrid_options(target, request, capabilities(target).rerank)
     )
     return next((exp for result, exp in pairs if result.doc_id == hit.doc_id), None)

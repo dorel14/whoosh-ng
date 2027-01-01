@@ -84,6 +84,35 @@ Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
 sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
 avec le nombre de documents que chacune ajouterait.
 
+Quand l'application déclare des langues (`EcommerceSearchApplication(languages=...)`),
+une liste **Langue** cherche dans les noms d'une seule langue, parmi les documents qui l'ont.
+Elle s'applique à la recherche lexicale et hybride ; la recherche vectorielle couvre toutes
+les langues, la liste y est donc masquée. Votre propre application peut la proposer avec la
+propriété `languages` et `language_scope()`.
+
+### Recherches prêtes à l'emploi
+
+Donnez à `run()` les recherches à proposer pour chaque index. Elles sont listées sur la page
+avant la première recherche, puis restent sous **Exemples** :
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+Un scénario remet les options et les filtres à zéro, puis se lance avec ses propres réglages.
+Ceux que l'index ne peut pas lancer (pas de vecteurs, langue inconnue) ne sont pas proposés.
+
 Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
@@ -102,7 +131,7 @@ Elle contient :
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
   fusionne, ne contiennent pas le document ;
-- tous les champs stockés, en entier ;
+- tous les champs stockés, en entier, avec des liens pour les adresses https ; avec `run(..., images=True)`, la photo à l'adresse stockée dans `image_url` (désactivé par défaut : le navigateur la demande alors au site qui l'héberge) ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical

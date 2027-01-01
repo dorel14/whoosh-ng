@@ -74,6 +74,35 @@ the counts follow the active filters. A field's counts apply the filters of
 the other fields but not its own, so after picking one value of a field its
 other values stay listed, with the number of documents each would add.
 
+When the application declares languages (`EcommerceSearchApplication(languages=...)`),
+a **Langue** list searches the names of one language, among the documents that have it.
+It applies to lexical and hybrid search; vector search covers every language, so the
+list is hidden there. Your own application can offer it with the `languages` property and
+`language_scope()`.
+
+### Ready-made searches
+
+Give `run()` the searches to offer on each index. They are listed on the page before the
+first search, then stay under **Exemples**:
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+A scenario resets the options and the filters, then runs with its own settings. Those that the
+index cannot run (no vectors, unknown language) are left out.
+
 The index and dataset values come
 from `whoosh_modern.introspection`.
 
@@ -90,7 +119,7 @@ give way while the sheet is open. It holds:
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
 - a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
   for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
-- every stored field, in full;
+- every stored field, in full, with links for https addresses; with `run(..., images=True)`, the picture at the stored `image_url` (off by default: the browser then asks it to the site that holds it);
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits

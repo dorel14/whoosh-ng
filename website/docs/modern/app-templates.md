@@ -38,6 +38,44 @@ titles = app.suggest("oak")              # autocomplete on product titles
 
 Pass `fields={...}` to add or replace types (price, brand...). Pass `vector_provider` (see [Hybrid search](hybrid-search.md)) to use `hybrid_search`. Empty cells in a numeric column are rejected by the field: drop them before indexing (unrated products).
 
+## International catalogs
+
+Pass `languages` to switch to the canonical product schema, made for catalogs in several languages:
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # every language, accents optional
+app.search("shampooings", language="fr")          # French names only, French stemming
+app.search("3017620422003")                       # a whole barcode: that product only
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Names**: `product_name` (main name), one `product_name_<code>` per language with its stemmer, `product_name_other` for the other languages, and the original names in `names_by_language`.
+- **Facets**: `brands`, `categories`, `countries`, `languages`, `source`, `labels`, comma-separated. `PRODUCT_FACETS` counts a product under each of its values; a plain field name would count the first one only.
+- **Barcodes**: a query that is an EAN-8, UPC-A, EAN-13 or GTIN-14 with a right check digit searches the `gtin` field, whatever its leading zeros. A cut or wrong code finds nothing by accident.
+- **Price and availability**: not in the schema; add `COMMERCE_FIELDS` through `fields=` when your source has them.
+- `language` cannot be combined with `fields` or `filter`.
+
+Without `languages`, the template keeps the fields above.
+
+### Open Facts catalog
+
+`examples/datasets/open_facts` builds a demo catalog of 50,000 real products (food, beauty, pet food) from the official [Open Food Facts export](https://huggingface.co/datasets/openfoodfacts/product-database), at a pinned revision and without terms to accept, and opens it in [Search Studio](studio):
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+The sample is deterministic and spread over sources, languages and categories; a product present in two databases is kept once. A multilingual model computes the vectors, so "something to wash my dog" finds "shampooing chien". The source has no description, no price and no relevance judgment: measure relevance on WANDS, below.
+
+`whoosh_modern.appdata.open_facts` turns any Open Facts file (Parquet or JSONL, Open Products Facts included) into canonical documents. It never reads contributor names.
+
 ## Wayfair WANDS baseline
 
 The repository holds the WANDS manifest and a script, not the data: `examples/datasets/wands/` (`manifest.yaml` pins commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, with the sha256 of each file; the three files are tab-separated with a header).
@@ -147,6 +185,8 @@ python examples/datasets/otel_demo/index_otel_logs.py --logs logs.json --out ote
 The script prints the services, the levels and, for a few queries we wrote, the precision and recall against a regex. `--studio` then opens [Search Studio](studio) on the index. Each capture is different, so there is no reference baseline.
 
 ## Attribution
+
+Open Facts data: [Open Food Facts](https://world.openfoodfacts.org), Open Beauty Facts and Open Pet Food Facts contributors, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Credit the source, and share a derived database that you publish under the same license. Product pictures have their own license.
 
 Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright (c) 2021 ecir2022. Please cite Chen et al., "WANDS: Dataset for Product Search Relevance Assessment", ECIR 2022.
 

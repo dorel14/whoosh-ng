@@ -19610,6 +19610,44 @@ titles = app.suggest("oak")              # autocomplete on product titles
 
 Pass `fields={...}` to add or replace types (price, brand...). Pass `vector_provider` (see [Hybrid search](hybrid-search.md)) to use `hybrid_search`. Empty cells in a numeric column are rejected by the field: drop them before indexing (unrated products).
 
+## International catalogs
+
+Pass `languages` to switch to the canonical product schema, made for catalogs in several languages:
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # every language, accents optional
+app.search("shampooings", language="fr")          # French names only, French stemming
+app.search("3017620422003")                       # a whole barcode: that product only
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Names**: `product_name` (main name), one `product_name_<code>` per language with its stemmer, `product_name_other` for the other languages, and the original names in `names_by_language`.
+- **Facets**: `brands`, `categories`, `countries`, `languages`, `source`, `labels`, comma-separated. `PRODUCT_FACETS` counts a product under each of its values; a plain field name would count the first one only.
+- **Barcodes**: a query that is an EAN-8, UPC-A, EAN-13 or GTIN-14 with a right check digit searches the `gtin` field, whatever its leading zeros. A cut or wrong code finds nothing by accident.
+- **Price and availability**: not in the schema; add `COMMERCE_FIELDS` through `fields=` when your source has them.
+- `language` cannot be combined with `fields` or `filter`.
+
+Without `languages`, the template keeps the fields above.
+
+### Open Facts catalog
+
+`examples/datasets/open_facts` builds a demo catalog of 50,000 real products (food, beauty, pet food) from the official [Open Food Facts export](https://huggingface.co/datasets/openfoodfacts/product-database), at a pinned revision and without terms to accept, and opens it in [Search Studio](studio):
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+The sample is deterministic and spread over sources, languages and categories; a product present in two databases is kept once. A multilingual model computes the vectors, so "something to wash my dog" finds "shampooing chien". The source has no description, no price and no relevance judgment: measure relevance on WANDS, below.
+
+`whoosh_modern.appdata.open_facts` turns any Open Facts file (Parquet or JSONL, Open Products Facts included) into canonical documents. It never reads contributor names.
+
 ## Wayfair WANDS baseline
 
 The repository holds the WANDS manifest and a script, not the data: `examples/datasets/wands/` (`manifest.yaml` pins commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, with the sha256 of each file; the three files are tab-separated with a header).
@@ -19714,6 +19752,8 @@ python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-lo
 **Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
 
 ## Attribution
+
+Open Facts data: [Open Food Facts](https://world.openfoodfacts.org), Open Beauty Facts and Open Pet Food Facts contributors, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Credit the source, and share a derived database that you publish under the same license. Product pictures have their own license.
 
 Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright (c) 2021 ecir2022. Please cite Chen et al., "WANDS: Dataset for Product Search Relevance Assessment", ECIR 2022.
 
@@ -28947,7 +28987,7 @@ give way while the sheet is open. It holds:
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
 - a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
   for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
-- every stored field, in full;
+- every stored field, in full, with links for https addresses; with `run(..., images=True)`, the picture at the stored `image_url` (off by default: the browser then asks it to the site that holds it);
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
@@ -47405,6 +47445,44 @@ titles = app.suggest("oak")              # autocomplétion sur les titres
 
 Passez `fields={...}` pour ajouter ou remplacer des types (prix, marque...). Passez `vector_provider` (voir [Recherche hybride](hybrid-search.md)) pour utiliser `hybrid_search`. Les cellules vides d'une colonne numérique sont refusées par le champ : retirez-les avant l'indexation (produits non notés).
 
+## Catalogues internationaux
+
+Passez `languages` pour utiliser le schéma produit canonique, fait pour les catalogues en plusieurs langues :
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # toutes les langues, accents facultatifs
+app.search("shampooings", language="fr")          # noms français seulement, racinisation française
+app.search("3017620422003")                       # un code-barres entier : ce produit seulement
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Noms** : `product_name` (nom principal), un `product_name_<code>` par langue avec son stemmer, `product_name_other` pour les autres langues, et les noms d'origine dans `names_by_language`.
+- **Facettes** : `brands`, `categories`, `countries`, `languages`, `source`, `labels`, séparées par des virgules. `PRODUCT_FACETS` compte un produit sous chacune de ses valeurs ; un simple nom de champ ne compterait que la première.
+- **Codes-barres** : une requête qui est un EAN-8, UPC-A, EAN-13 ou GTIN-14 avec une clé juste cherche dans le champ `gtin`, quels que soient ses zéros initiaux. Un code coupé ou faux ne trouve rien par accident.
+- **Prix et disponibilité** : absents du schéma ; ajoutez `COMMERCE_FIELDS` avec `fields=` quand votre source les fournit.
+- `language` ne se combine pas avec `fields` ni `filter`.
+
+Sans `languages`, le template garde les champs ci-dessus.
+
+### Catalogue Open Facts
+
+`examples/datasets/open_facts` construit un catalogue de démonstration de 50 000 vrais produits (alimentaire, cosmétique, animaux) depuis l'[export officiel d'Open Food Facts](https://huggingface.co/datasets/openfoodfacts/product-database), à une révision figée et sans conditions à accepter, et l'ouvre dans [Search Studio](studio) :
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+L'échantillon est déterministe et réparti entre sources, langues et catégories ; un produit présent dans deux bases n'est gardé qu'une fois. Un modèle multilingue calcule les vecteurs : « something to wash my dog » trouve « shampooing chien ». La source n'a ni description, ni prix, ni jugement de pertinence : mesurez la pertinence sur WANDS, ci-dessous.
+
+`whoosh_modern.appdata.open_facts` transforme tout fichier Open Facts (Parquet ou JSONL, Open Products Facts compris) en documents canoniques. Il ne lit jamais les noms des contributeurs.
+
 ## Référence Wayfair WANDS
 
 Le dépôt contient le manifeste WANDS et un script, pas les données : `examples/datasets/wands/` (`manifest.yaml` fige le commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, avec le sha256 de chaque fichier ; les trois fichiers sont séparés par des tabulations, avec un en-tête).
@@ -47509,6 +47587,8 @@ python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-lo
 **Référence, pas un benchmark.** Mesure du 2026-12-22 sur la branche `feat/app-log` (depuis `dev` à `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 coeurs), 16 Go de RAM, Python 3.12 (machine en usage léger : les latences sont indicatives) : 20 requêtes sur 2 x 2 000 lignes, précision 1,000 et rappel 1,000 sur les 20 (avant les morceaux de `key=value`, `rhost=<IP>` n'était pas trouvé par son IP : rappel 0,80 sur deux requêtes d'IP). Latence de 0,6 à 31 ms (médiane environ 6 ms), toutes les réponses renvoyées.
 
 ## Attribution
+
+Données Open Facts : contributeurs d'[Open Food Facts](https://world.openfoodfacts.org), d'Open Beauty Facts et d'Open Pet Food Facts, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Citez la source, et partagez sous la même licence une base dérivée que vous publiez. Les photos des produits ont leur propre licence.
 
 Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
 
@@ -56702,7 +56782,7 @@ Elle contient :
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
   fusionne, ne contiennent pas le document ;
-- tous les champs stockés, en entier ;
+- tous les champs stockés, en entier, avec des liens pour les adresses https ; avec `run(..., images=True)`, la photo à l'adresse stockée dans `image_url` (désactivé par défaut : le navigateur la demande alors au site qui l'héberge) ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical

@@ -1,0 +1,38 @@
+# Open Facts products: food, beauty and pet food, from the official Parquet export.
+# run_open_facts.py downloads the two small files (sha256 checked) and reads the food file
+# (7.9 GB) in ranges: only the columns and the row groups it needs, at the pinned revision.
+name: ecommerce-open-facts
+date: "2027-01-01"
+source:
+  provider: openfoodfacts
+  url: https://huggingface.co/datasets/openfoodfacts/product-database
+  repository: openfoodfacts/product-database
+  commit: 027bc8b255e09b1a22b8eee0955b1d0065bae507
+  # Food is not in files: a partial read cannot check the sha256 of the whole file.
+  food:
+    file: food.parquet
+    row_groups: 60 # about 60,000 products, 7 MB read; drawn with the sampling seed
+files:
+  - name: beauty.parquet
+    url: https://huggingface.co/datasets/openfoodfacts/product-database/resolve/027bc8b255e09b1a22b8eee0955b1d0065bae507/beauty.parquet
+    sha256: d8edb21b0821d44349221fdcecc9e3a2c61ce442da21fd845a439f832a846687
+    format: parquet
+  - name: petfood.parquet
+    url: https://huggingface.co/datasets/openfoodfacts/product-database/resolve/027bc8b255e09b1a22b8eee0955b1d0065bae507/petfood.parquet
+    sha256: 11a2277b1aecd0a4212a00c54de4692db9474cd7070a6edfbf0e2e6a750d34cb
+    format: parquet
+license:
+  name: ODbL-1.0
+  attribution: "Open Food Facts, Open Beauty Facts and Open Pet Food Facts contributors, ODbL 1.0"
+  redistribution_reviewed: false
+  notes: >
+    Databases under the Open Database License: credit the source, and share a derived
+    database you publish under the same license. Product pictures have their own license.
+    Raw data is never committed here. Contributor names in the files are never read.
+sampling:
+  seed: 42
+  tiers:
+    tiny: 5000
+    small: 50000
+id_field: code
+documents: beauty.parquet

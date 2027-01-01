@@ -71,9 +71,10 @@ def _lexical(tree: Any, stage: Any) -> list[str]:
     common = [
         f"{text} (« {name} »)" for (name, text), idf in idfs if idf is not None and idf < _COMMON
     ]
-    if rare:
+    # Only what stands out: when every term is rare (or common), rarity explains nothing.
+    if 0 < len(rare) < len(found):
         lines.append(f"Rare, donc pèse lourd : {', '.join(rare)}.")
-    if common:
+    if 0 < len(common) < len(found):
         lines.append(f"Très courant, donc pèse peu : {', '.join(common)}.")
     matched_fields = {n.term[0] for n in found}
     absent = sorted({n.term[0] for n in missing} - matched_fields)
