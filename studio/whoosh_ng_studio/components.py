@@ -42,6 +42,8 @@ logger = logging.getLogger(__name__)
 
 #: Longest cell text in a table; longer values are cut.
 CELL_MAX = 120
+#: Longest strategy settings read from an address (deeply nested JSON exhausts the parser).
+PRESET_MAX = 1000
 MODES = {"lexical": "Lexicale", "vector": "Vectorielle", "hybrid": "Hybride"}
 GROUPS = {"and": "Tous les termes", "or": "Au moins un terme"}
 METHODS = {"rrf": "RRF", "weighted": "Pondérée"}
@@ -139,8 +141,10 @@ def weight_slider(value: float) -> tuple[ui.row, ui.slider]:
 
 def preset(raw: str | None) -> dict[str, Any]:
     """Read strategy settings given as JSON in a page URL (``{}`` when absent or invalid)."""
+    if not raw or len(raw) > PRESET_MAX:
+        return {}
     try:
-        data = json.loads(raw) if raw else {}
+        data = json.loads(raw)
     except ValueError:
         return {}
     if not isinstance(data, dict):

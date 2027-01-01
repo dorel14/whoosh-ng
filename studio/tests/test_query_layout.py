@@ -10,6 +10,7 @@ from nicegui.testing import user_simulation
 from whoosh.fields import ID, KEYWORD, TEXT, Schema
 from whoosh.index import create_in
 from whoosh_ng_studio import LocalBackend, build_root, theme
+from whoosh_ng_studio.components import preset
 from whoosh_ng_studio.query import QueryHit, QueryRequest, facet_fields, id_field
 from whoosh_ng_studio.query_page import default_fields
 
@@ -180,3 +181,8 @@ def test_fr_datetime() -> None:
     assert theme.fr_datetime("2026-12-15T09:05:00") == "15/12/2026 09:05"
     assert theme.fr_datetime("hier") == "hier"
     assert theme.fr_datetime(None) == ""
+
+
+def test_oversized_settings_in_the_address_are_ignored() -> None:
+    assert preset("[" * 200_000) == {}
+    assert preset('{"mode": "hybrid"}') == {"mode": "hybrid", "alpha": 0.5}
