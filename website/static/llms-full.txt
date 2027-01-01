@@ -21511,6 +21511,28 @@ You can also register in code: `get_registry().register(info)`.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
 
+## REST APIs
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # or basic, or api_key with an optional "header"
+    pagination="page",            # page, offset, cursor, next, or None
+    page_param="p",               # the names this API uses
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} becomes "brand.name"
+)
+source.probe()                    # lists of documents, pagination and total of the first response
+```
+
+- `document_path` is found when it is not given: the response itself, `results`, `data`, `items`..., else its likeliest list of objects. A response without any list is an error.
+- `next` follows the link of the response (`next`, `@odata.nextLink`, the `Link` header, or `next_path`).
+- A read is complete or fails. It does not stop because a page is shorter than asked, since a server may cap the size; `max_pages` stops it on purpose.
+- A busy server (429, 502, 503, 504) is asked again, after the delay it gives, four times at most.
+- Redirections and next pages stay on the same server, so credentials go nowhere else. Responses are limited to 50 MB. Only `GET` is supported.
+
 ## SQL safety
 
 > **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
@@ -21639,9 +21661,11 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
 cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
-primary key or a non-null unique column), the primary key (a composite key is fine), or the
-first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
-(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+primary key or a non-null unique column), `key_columns`, the primary key (a composite key is
+fine), or the first unique key without null. A table with none of them is refused with
+`NoUsableKeyError` (`code = "no_usable_key"`); add a key, or give
+`key_columns=["client", "article"]`. These columns are checked on the whole table before the first
+page, and refused if a value is empty or repeated. `sample(limit)` reads a few rows without a key.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
 `Checkpoint` (the key of the last finished row). With a store, progress is saved every
@@ -21735,6 +21759,11 @@ then fields unique without nulls in the sample, then name-only guesses. The samp
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
 
+`key_candidates` answers another question: which fields, together, identify a row. It holds the
+keys the source declares (`is_declared_key(...)`), else the smallest groups, of three fields at
+most, unique in the sample: `(("order", "line"),)`. `check_key(rows, columns)` counts the rows
+whose identifier is empty or repeated.
+
 ## Datasets and field mapping
 
 `whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
@@ -21761,7 +21790,9 @@ Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyw
 `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
 `COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
 JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
-Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+An identifier may join several fields: `MappingSpec.from_report(report, report.key_candidates[0])`
+adds a field `id` with `parts=("order", "line")`, whose value is `1001|2`. Other concatenations and
+extraction are not supported; the `vector` role only records `dimension`
 and `model` and creates no index field.
 
 A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
@@ -29113,12 +29144,42 @@ whoosh-ng-studio --workspace my-data
 **Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
 
 1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
-2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: identifier, text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. One field must identify each row.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
 3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
 
-The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. SQL sources are not in Studio yet.
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted.
+
+### Index a database table
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # and the driver of your database
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobody types a URL or a query in the browser: **Nouveau dataset > Base de données** offers these names, then their tables. A password in clear is refused: put the whole URL in an environment variable (`env:ERP_URL`), or only the password (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, with quotes so that the shell leaves it alone). The dataset keeps the reference, never the value.
+
+- The session is read-only and each page of rows may take one minute at most. Use an account that may only read the tables to index: Studio offers every table that the account sees.
+- The key of the table is the identifier, even when it has several columns. If the table declares none, choose the columns that tell two rows apart: the database checks them on every row before the indexing, which is refused if some are empty or repeated. An index on these columns makes the reading faster.
+- Views are not offered.
+- **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
+
+### Index a web API
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Each `--api NAME=URL` gives Studio the address of an API. In **Nouveau dataset > API web**, choose the name, then type a path under this address, such as `products?active=1`. A path that leaves the address is refused, and so is a redirection or a next page on another server: the key is sent nowhere else. `--api-auth` takes `NAME=bearer:env:TOKEN`, `NAME=basic:USER:env:PASSWORD` or `NAME=header:X-API-Key:env:KEY`; a key in clear is refused.
+
+Studio reads the first response with a `GET` request, then shows:
+
+- **Liste de documents**, when the response holds several lists of objects.
+- **Pagination**: a link to the next page or a cursor is recognised. A page number or an offset cannot be guessed: choose it, and give the names that the API uses (`page`, `size`, `offset`, `limit`...). Studio warns when the API announces more documents than what is read.
+
+Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
 
 ### Change or delete a dataset
 
@@ -29177,7 +29238,7 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -29186,6 +29247,9 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DI
 | `--port N` | TCP port (default `8080`). |
 | `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
 | `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
+| `--connection NAME=URL` | Database whose tables may be indexed (repeatable, with `--workspace`). No password in clear. |
+| `--api NAME=URL` | Web API whose JSON documents may be indexed (repeatable, with `--workspace`). |
+| `--api-auth NAME=AUTH` | How to sign in to this API. No key in clear. |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
@@ -49393,6 +49457,28 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
 
+## API REST
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # ou basic, ou api_key avec un "header" facultatif
+    pagination="page",            # page, offset, cursor, next, ou None
+    page_param="p",               # les noms que cette API utilise
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} devient "brand.name"
+)
+source.probe()                    # listes de documents, pagination et total de la première réponse
+```
+
+- `document_path` est trouvé s'il n'est pas donné : la réponse elle-même, `results`, `data`, `items`..., sinon la liste d'objets la plus probable. Une réponse sans aucune liste est une erreur.
+- `next` suit le lien de la réponse (`next`, `@odata.nextLink`, l'en-tête `Link`, ou `next_path`).
+- Une lecture est complète ou échoue. Elle ne s'arrête pas parce qu'une page est plus courte que demandé, car un serveur peut limiter la taille ; `max_pages` l'arrête volontairement.
+- Un serveur occupé (429, 502, 503, 504) est rappelé, après le délai qu'il indique, quatre fois au plus.
+- Les redirections et les pages suivantes restent sur le même serveur : les identifiants ne partent nulle part ailleurs. Les réponses sont limitées à 50 Mo. Seul `GET` est pris en charge.
+
 ## Sécurité SQL
 
 > **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)
@@ -49526,10 +49612,12 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
 LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
-`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
-acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
-refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
-`id_field` unique.
+`id_field` (clé primaire ou colonne unique non nulle), `key_columns`, la clé primaire (une clé
+composite est acceptée), ou la première clé unique sans colonne nulle. Une table sans aucune de
+ces clés est refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé, ou
+donnez `key_columns=["client", "article"]`. Ces colonnes sont vérifiées sur toute la table avant la
+première page, et refusées si une valeur est vide ou répétée. `sample(limit)` lit quelques lignes
+sans avoir besoin de clé.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
 `Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
@@ -49626,6 +49714,11 @@ clés garanties, puis les champs uniques et sans null dans l'échantillon, puis 
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
 
+`key_candidates` répond à une autre question : quels champs, ensemble, identifient une ligne. Il
+contient les clés déclarées par la source (`is_declared_key(...)`), sinon les plus petits groupes,
+de trois champs au plus, uniques dans l'échantillon : `(("commande", "ligne"),)`. `check_key(rows,
+columns)` compte les lignes dont l'identifiant est vide ou répété.
+
 ## Datasets et mapping de champs
 
 `whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
@@ -49652,7 +49745,9 @@ Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`
 `numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
 `COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
 des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
-La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+Un identifiant peut réunir plusieurs champs : `MappingSpec.from_report(report,
+report.key_candidates[0])` ajoute un champ `id` avec `parts=("commande", "ligne")`, de valeur
+`1001|2`. Les autres concaténations et l'extraction ne sont pas gérées ; le rôle `vector` enregistre seulement
 `dimension` et `model` et ne crée aucun champ d'index.
 
 Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références
@@ -57041,12 +57136,42 @@ whoosh-ng-studio --workspace mes-donnees
 **Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
 
 1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
-2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : identifiant, texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Un champ doit identifier chaque ligne.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
 3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
 
-Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Les sources SQL ne sont pas encore dans Studio.
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées.
+
+### Indexer une table de base de données
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # et le pilote de votre base
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlchemy. Personne ne tape d'URL ni de requête dans le navigateur : **Nouveau dataset > Base de données** propose ces noms, puis leurs tables. Un mot de passe en clair est refusé : mettez l'URL entière dans une variable d'environnement (`env:ERP_URL`), ou seulement le mot de passe (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, entre apostrophes pour que le shell n'y touche pas). Le dataset garde la référence, jamais la valeur.
+
+- La session est en lecture seule et chaque page de lignes dispose d'une minute au plus. Utilisez un compte qui ne peut lire que les tables à indexer : Studio propose toutes les tables que ce compte voit.
+- La clé de la table sert d'identifiant, même quand elle a plusieurs colonnes. Si la table n'en déclare pas, choisissez les colonnes qui distinguent deux lignes : la base les vérifie sur toutes les lignes avant l'indexation, qui est refusée si certaines sont vides ou répétées. Un index sur ces colonnes accélère la lecture.
+- Les vues ne sont pas proposées.
+- **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
+
+### Indexer une API web
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Chaque `--api NOM=URL` donne à Studio l'adresse d'une API. Dans **Nouveau dataset > API web**, choisissez le nom, puis tapez un chemin sous cette adresse, comme `products?active=1`. Un chemin qui sort de l'adresse est refusé, tout comme une redirection ou une page suivante sur un autre serveur : la clé n'est envoyée nulle part ailleurs. `--api-auth` accepte `NOM=bearer:env:TOKEN`, `NOM=basic:UTILISATEUR:env:PASSWORD` ou `NOM=header:X-API-Key:env:KEY` ; une clé en clair est refusée.
+
+Studio lit la première réponse avec une requête `GET`, puis affiche :
+
+- **Liste de documents**, quand la réponse contient plusieurs listes d'objets.
+- **Pagination** : un lien vers la page suivante ou un curseur est reconnu. Un numéro de page ou un décalage ne se devine pas : choisissez-le, et donnez les noms que l'API utilise (`page`, `size`, `offset`, `limit`...). Studio prévient quand l'API annonce plus de documents que ce qui est lu.
+
+Les objets imbriqués deviennent des champs (`brand.name` s'appelle `brand_name`). L'API est lue en entier à chaque synchronisation ; les documents qui en ont disparu restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
 ### Modifier ou supprimer un dataset
 
@@ -57110,7 +57235,7 @@ Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la 
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
@@ -57119,6 +57244,9 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DI
 | `--port N` | Port TCP (`8080` par défaut). |
 | `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
 | `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
+| `--connection NAME=URL` | Base dont les tables peuvent être indexées (répétable, avec `--workspace`). Aucun mot de passe en clair. |
+| `--api NAME=URL` | API web dont les documents JSON peuvent être indexés (répétable, avec `--workspace`). |
+| `--api-auth NAME=AUTH` | Comment se connecter à cette API. Aucune clé en clair. |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
 | `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |
