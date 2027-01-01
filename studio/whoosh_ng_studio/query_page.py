@@ -19,6 +19,7 @@ from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
 from whoosh_ng_studio.components import (
     GROUPS,
+    LANGUAGES,
     METHODS,
     MODES,
     SCORE_LABELS,
@@ -54,19 +55,6 @@ SHORT_TEXT = 48
 _FACET_SHOWN = 5
 #: Searches remembered per index while the browser tab stays open.
 _RECENT = 5
-#: Language codes with a name; another code is shown as it is.
-_LANGUAGES = {
-    "ar": "Arabe",
-    "de": "Allemand",
-    "en": "Anglais",
-    "es": "Espagnol",
-    "fr": "Français",
-    "it": "Italien",
-    "nl": "Néerlandais",
-    "pl": "Polonais",
-    "pt": "Portugais",
-    "sv": "Suédois",
-}
 
 
 def default_fields(hits: list[QueryHit]) -> list[str]:
@@ -198,7 +186,7 @@ class _QueryStudio:
                     theme.select(
                         {
                             "": "Toutes les langues",
-                            **{code: _LANGUAGES.get(code, code) for code in caps.languages},
+                            **{code: LANGUAGES.get(code, code) for code in caps.languages},
                         },
                         "Langue",
                         value="",
@@ -662,7 +650,7 @@ def _scenario_note(scenario: Scenario) -> str:
     """Say how ``scenario`` searches, then what it shows."""
     how = MODES[scenario.mode]
     if scenario.language is not None:
-        how += f", {_LANGUAGES.get(scenario.language, scenario.language).lower()}"
+        how += f", {LANGUAGES.get(scenario.language, scenario.language).lower()}"
     return f"{how}. {scenario.hint}" if scenario.hint else how
 
 

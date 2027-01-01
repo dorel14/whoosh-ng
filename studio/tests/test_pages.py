@@ -25,6 +25,8 @@ async def test_home_lists_indexes_with_counts(indexes_dir: Path) -> None:
 
 async def test_home_without_index_explains_how_to_start() -> None:
     class Empty:
+        workspace = None
+
         def indexes(self) -> list[IndexSummary]:
             return []
 

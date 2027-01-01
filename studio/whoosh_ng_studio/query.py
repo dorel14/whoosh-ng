@@ -11,6 +11,7 @@ bounded size and nesting) and :data:`MAX_LIMIT` hits per page.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from itertools import islice
@@ -57,7 +58,20 @@ _FACET_TYPES = frozenset({"KEYWORD", "BOOLEAN"})
 #: field is an identifier.
 MAX_ID_VALUES = 1000
 #: Names of the fields that say what a document is (also as an ending: ``product_name``).
-_NAMING = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet", "message")
+#: Without accents: "Libellé" counts as "libelle".
+_NAMING = (
+    "title",
+    "titre",
+    "name",
+    "nom",
+    "designation",
+    "label",
+    "libelle",
+    "intitule",
+    "subject",
+    "sujet",
+    "message",
+)
 
 
 @dataclass(frozen=True)
@@ -247,16 +261,21 @@ class Suggestions:
     text: str = ""
 
 
+def fold_accents(text: str) -> str:
+    """Return ``text`` without its accents."""
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
 def naming_fields(names: Iterable[str]) -> list[str]:
     """Return the fields of ``names`` that say what a document is, the best first."""
-    names = sorted(names)
+    plain = {name: fold_accents(name).lower() for name in sorted(names)}
     return [
         name  # "title" before "product_name"
         for exact in (True, False)
         for known in _NAMING
-        for name in names
-        if (name.lower() == known if exact else name.lower().endswith(f"_{known}"))
-        and not name.lower().startswith("generic")
+        for name, text in plain.items()
+        if (text == known if exact else text.endswith(f"_{known}"))
+        and not text.startswith("generic")
     ]
 
 

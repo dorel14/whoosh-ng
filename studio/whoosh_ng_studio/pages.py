@@ -42,6 +42,12 @@ def home(backend: StudioBackend) -> None:
         if summaries is None:
             return
         if not summaries:
+            if backend.workspace is not None:
+                theme.empty("Aucun index. Créez un dataset à partir d'un fichier.").mark("empty")
+                theme.primary_button(
+                    "Nouveau dataset", on_click=lambda: ui.navigate.to("/datasets/new")
+                ).mark("new-dataset")
+                return
             theme.empty(
                 "Aucun index. Lancez « whoosh-ng-studio DOSSIER » avec un dossier d'index."
             ).mark("empty")
@@ -239,14 +245,22 @@ def index_page(backend: StudioBackend, name: str) -> None:
 def datasets_page(backend: StudioBackend) -> None:
     """Dataset definitions: one card each, with its problems."""
     with theme.page():
-        theme.page_head("Datasets")
+        actions = theme.page_head("Datasets")
+        creates = backend.workspace is not None
+        if creates:
+            with actions:
+                theme.primary_button(
+                    "Nouveau dataset", on_click=lambda: ui.navigate.to("/datasets/new")
+                ).mark("new-dataset")
         datasets = load("Impossible de lire les datasets", backend.datasets)
         if datasets is None:
             return
         if not datasets:
             theme.empty(
-                "Aucun dataset. Lancez « whoosh-ng-studio --datasets DOSSIER » "
-                "avec le dossier d'un FileDatasetStore."
+                "Aucun dataset. Créez-en un à partir d'un fichier."
+                if creates
+                else "Aucun dataset. Lancez « whoosh-ng-studio --workspace DOSSIER » pour en "
+                "créer, ou « --datasets DOSSIER » avec le dossier d'un FileDatasetStore."
             ).mark("empty")
             return
         with ui.element("div").classes("wng-tiles"):
@@ -381,6 +395,7 @@ def _sync_section(backend: StudioBackend) -> None:
                 ("updated", "Mis à jour", "right"),
                 ("deleted", "Supprimés", "right"),
                 ("errors", "Erreurs", "right"),
+                ("unreadable", "Valeurs illisibles", "right"),
             ],
             rows,
             "id",

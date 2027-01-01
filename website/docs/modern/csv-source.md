@@ -36,6 +36,8 @@ source = FastCSVSource(
 | `null_values` | `()` | Cells equal to one of these strings become `None`. |
 | `date_format` | `None` | `strptime` format of dates; `None` means ISO 8601. |
 | `on_bad_line` | `"lenient"` | `"lenient"` keeps uneven rows (extra cells as `extra_N`) and lists them; `"error"` raises; `"skip"` drops the row; `"report"` drops it and lists it. |
+| `on_bad_value` | `"reject"` | With `infer_types`, a value of the wrong type drops its row (`"reject"`) or stays as text in a row that is kept (`"keep"`). |
+| `type_tolerance` | `0.0` | Share of the sampled values that may not match the type of their column. `0.1` keeps a column of numbers with a few `n/a`. |
 | `infer_types` | `False` | Detect bool, int, float, date and datetime columns and convert them. |
 | `discovery_sample_size` | `None` | Rows used for discovery; `None` uses `sample_size` (5 by default). |
 

@@ -517,7 +517,7 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # ou "incremental" (défaut)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # dernières exécutions, la plus récente d'abord
 ```
 

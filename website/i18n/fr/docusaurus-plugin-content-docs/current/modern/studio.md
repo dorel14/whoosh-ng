@@ -173,6 +173,24 @@ lexicales : on compare alors tous les termes et au moins un terme.
 
 Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
+## Créer un dataset à partir d'un fichier
+
+```bash
+whoosh-ng-studio --workspace mes-donnees
+```
+
+**Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
+
+1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : identifiant, texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Un champ doit identifier chaque ligne.
+3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
+
+Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
+
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Un fichier déposé est une copie : une nouvelle version est un nouveau dataset. Les sources SQL et la suppression d'un dataset ne sont pas encore dans Studio.
+
+Depuis Python : `LocalBackend(hub, workspace=Workspace("mes-donnees", source_roots=[...]))`.
+
 ## Opérations
 
 La page **Opérations** (`/operations`, entrée « Opérations » du menu) pilote les
@@ -224,13 +242,15 @@ Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la 
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
 |---|---|
 | `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
 | `--port N` | Port TCP (`8080` par défaut). |
+| `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
+| `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
 | `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |

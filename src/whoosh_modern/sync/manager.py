@@ -37,7 +37,7 @@ from whoosh_modern.data_sources.config import DataSourceConfig
 from whoosh_modern.data_sources.contract import close_source
 from whoosh_modern.data_sources.registry import ConnectorRegistry, get_registry
 from whoosh_modern.data_sources.secrets import MASK, is_secret_ref, redact, resolve_secret
-from whoosh_modern.datasets.dataset import Dataset
+from whoosh_modern.datasets.dataset import Dataset, SourceRef
 from whoosh_modern.datasets.store import DatasetStore
 from whoosh_modern.indexing.batch_writer import BatchIndexWriter
 from whoosh_modern.indexing.changes import Change as IndexChange
@@ -133,6 +133,7 @@ class SyncManager:
         mode: SyncMode | str = SyncMode.INCREMENTAL,
         *,
         trigger: SyncTrigger = SyncTrigger.MANUAL,
+        progress: Callable[[SyncCounters], None] | None = None,
     ) -> SyncRun:
         """Synchronize ``dataset`` once and return the recorded run.
 
@@ -143,6 +144,7 @@ class SyncManager:
             dataset: A dataset or its name.
             mode: ``full`` or ``incremental``.
             trigger: What started the run.
+            progress: Called with the counters so far after each batch.
 
         Returns:
             The finished run, also saved in the job store.
@@ -166,7 +168,7 @@ class SyncManager:
         secrets = _Secrets()
         try:
             self.jobs.save_run(run)
-            self._execute(ds, run, secrets)
+            self._execute(ds, run, secrets, progress)
             run.status = RunStatus.PARTIAL if run.counters.errors else RunStatus.SUCCEEDED
         except Exception as exc:
             run.status = RunStatus.FAILED
@@ -192,12 +194,24 @@ class SyncManager:
         if len(run.error_samples) < MAX_ERROR_SAMPLES:
             run.error_samples.append(secrets.scrub(message))
 
-    def _build_source(self, ds: Dataset, secrets: _Secrets) -> Any:
+    def open_source(self, ref: SourceRef) -> Any:
+        """Build the source ``ref`` describes, to look at it before a dataset uses it.
+
+        The caller closes it
+        (:func:`~whoosh_modern.data_sources.contract.close_source`).
+
+        Raises:
+            ConnectorError: If the connector is unknown, misses a parameter or
+                an optional dependency.
+        """
+        return self._build_source(ref, _Secrets())
+
+    def _build_source(self, ref: SourceRef, secrets: _Secrets) -> Any:
         """Build the source, resolving secret references only now."""
-        options = secrets.resolve(ds.source_ref.options)
+        options = secrets.resolve(ref.options)
         known = {k: v for k, v in options.items() if k in _CONFIG_FIELDS}
         extra = {k: v for k, v in options.items() if k not in _CONFIG_FIELDS}
-        config = DataSourceConfig(type=ds.source_ref.connector, options=extra, **known)
+        config = DataSourceConfig(type=ref.connector, options=extra, **known)
         return (self._registry or get_registry()).create(config)
 
     def _events(
@@ -224,9 +238,15 @@ class SyncManager:
                 "(no iter_changes / iter_change_events): use mode 'full'"
             )
 
-    def _execute(self, ds: Dataset, run: SyncRun, secrets: _Secrets) -> None:
+    def _execute(
+        self,
+        ds: Dataset,
+        run: SyncRun,
+        secrets: _Secrets,
+        progress: Callable[[SyncCounters], None] | None = None,
+    ) -> None:
         counters = run.counters
-        source = self._build_source(ds, secrets)
+        source = self._build_source(ds.source_ref, secrets)
         index = self._index(ds) if callable(self._index) else self._index
         mapper = DocumentMapper(ds.mapping, ds.id_field)
         since = self.checkpoints.load(ds.name) if run.mode is SyncMode.INCREMENTAL else None
@@ -248,6 +268,8 @@ class SyncManager:
                 if len(batch) >= self._batch_size:
                     self._apply(writer, index, ds, batch, counters)
                     batch = []
+                    if progress is not None:
+                        progress(counters)
             self._apply(writer, index, ds, batch, counters)
             new_checkpoint = getattr(source, "checkpoint", None)
             writer.close()
@@ -256,6 +278,9 @@ class SyncManager:
             raise
         finally:
             close_source(source)
+        counters.unreadable = mapper.unreadable
+        for message in mapper.samples:
+            self._sample(run, secrets, message)
         # The commit succeeded: only now may the position move.
         if run.mode is SyncMode.FULL:
             self.checkpoints.delete(ds.name)

@@ -10,6 +10,7 @@ import argparse
 
 from whoosh_ng_studio.app import run
 from whoosh_ng_studio.backend import LocalBackend
+from whoosh_ng_studio.workspace import Workspace
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -28,6 +29,18 @@ def main(argv: list[str] | None = None) -> None:
         "--datasets", metavar="DIR", help="directory of dataset definitions (FileDatasetStore)"
     )
     parser.add_argument(
+        "--workspace",
+        metavar="DIR",
+        help="directory where Studio creates datasets and their indexes (off without it)",
+    )
+    parser.add_argument(
+        "--source-root",
+        metavar="DIR",
+        action="append",
+        default=[],
+        help="directory whose files may be indexed in place (repeatable, with --workspace)",
+    )
+    parser.add_argument(
         "--eval-root",
         metavar="DIR",
         action="append",
@@ -43,8 +56,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--port", type=int, default=8080, help="TCP port (default 8080)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     args = parser.parse_args(argv)
+    if args.source_root and args.workspace is None:
+        parser.error("--source-root needs --workspace")
+    workspace = Workspace(args.workspace, source_roots=args.source_root) if args.workspace else None
     run(
-        LocalBackend.from_paths(args.paths, args.datasets),
+        LocalBackend.from_paths(args.paths, args.datasets, workspace=workspace),
         port=args.port,
         show=not args.no_browser,
         eval_roots=args.eval_root,

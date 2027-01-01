@@ -158,6 +158,24 @@ embedder, both strategies are lexical, so you compare all terms with any term.
 
 Studio computes no score: every value comes from the engine.
 
+## Create a dataset from a file
+
+```bash
+whoosh-ng-studio --workspace my-data
+```
+
+**Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
+
+1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: identifier, text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. One field must identify each row.
+3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
+
+What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
+
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. An uploaded file is a copy: a new version is a new dataset. SQL sources and the deletion of a dataset are not in Studio yet.
+
+From Python: `LocalBackend(hub, workspace=Workspace("my-data", source_roots=[...]))`.
+
 ## Operations
 
 The **Opérations** page (`/operations`, menu entry
@@ -204,13 +222,15 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
 |---|---|
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
+| `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
+| `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
