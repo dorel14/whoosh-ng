@@ -125,6 +125,22 @@ def navigation(path: str) -> None:
                     ui.label(label)
 
 
+class SidePanel:
+    """Panneau latéral : le menu, puis une zone que la page courante peut remplir.
+
+    La zone appartient à la page : elle se vide quand on en change."""
+
+    def __init__(self, drawer: ui.left_drawer, content: ui.element) -> None:
+        self.drawer = drawer
+        self.content = content
+        app.storage.client["side-panel"] = self
+
+    @staticmethod
+    def current() -> "SidePanel":
+        """Panneau de la fenêtre ouverte."""
+        return app.storage.client["side-panel"]
+
+
 def page() -> ui.column:
     """Conteneur d'une page : pleine largeur, bornée sur les très grands écrans."""
     return ui.column().classes("wng-page")

@@ -150,7 +150,7 @@ async def test_labels_replace_the_field_names(shop: LocalBackend) -> None:
         assert "Nom : nivea" in {row["matched"] for row in table.rows}
         user.find(marker="options").click()
         fields = next(iter(user.find(marker="fields").elements))
-        assert list(fields.options) == ["title", "body", "category", "id"]
+        assert list(fields.options) == ["title", "category", "body", "id"]
         assert fields.options["title"] == "Nom"
         user.find(marker="hits").trigger("open", {"rank": 1})
         await user.should_see("Trouvé dans « Nom »")

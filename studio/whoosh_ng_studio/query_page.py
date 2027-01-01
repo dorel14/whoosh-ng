@@ -150,12 +150,14 @@ class _QueryStudio:
         self.page: QueryResults | None = None
         self.picked: int | None = None  # position of the open hit in the page
         self.hits_table: ui.table | None = None
+        self.panel = theme.SidePanel.current()
+        self.facets = self.panel.content
+        self.facets.clear()  # those of the page before
         self.recent: list[str] = app.storage.client.setdefault(f"recent-{index}", [])
         if not self._form(names, text):
             return
         self.split = ui.element("div").classes("wng-split")
         with self.split:
-            self.facets = ui.element("div").classes("contents")
             self.main = ui.element("div").classes("wng-split__main")
             self.side = ui.element("div").classes("wng-split__side")
         self.side.set_visibility(False)
@@ -462,6 +464,10 @@ class _QueryStudio:
             else:
                 ui.label("Meilleurs résultats").classes("h4").mark("summary")
             ui.space()
+            if any(page.facets.values()):  # narrow screens close the side panel
+                ui.button("Facettes", icon="o_filter_list", on_click=self.panel.drawer.show).props(
+                    "flat dense no-caps color=secondary"
+                ).classes("wng-narrow").mark("open-facets")
             self.column_button = (
                 ui.button("Colonnes", icon="o_view_column")
                 .props("flat dense no-caps color=secondary")

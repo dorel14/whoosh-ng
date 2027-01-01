@@ -61,7 +61,7 @@ by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 
-The facet panel (left of the results) lists the values of the `KEYWORD` and
+The facets, in the side panel under the menu (the **Facettes** button opens it on a narrow screen), list the values of the `KEYWORD` and
 `BOOLEAN` fields, and of the `ID` fields whose values several documents share
 (a class, a category path: at most 1000 values), with the number of matching documents counted by the
 engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
@@ -135,8 +135,7 @@ typed prefix (`brands:`) still uses the field name.
 ## Hit detail and comparison
 
 Click a row, or its id, to open the sheet of the hit beside the table. Its arrows
-go to the previous and next hits. On screens narrower than 1600 px the facets
-give way while the sheet is open. It holds:
+go to the previous and next hits. It holds:
 
 - a plain-French summary: for each field, the terms found and their share of the
   score, the terms that stand out as rare or very common, the

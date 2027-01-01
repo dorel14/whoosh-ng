@@ -123,10 +123,17 @@ def build_root(
             toggle = ui.button(icon="menu").props("flat dense round color=white")
             toggle.props["aria-label"] = "Ouvrir ou fermer le menu"
             toggle.move(header, 0)
-        with ui.left_drawer().props("width=208 breakpoint=1023").classes("p-3") as drawer:
+        with ui.left_drawer().props("width=256 breakpoint=1023").classes("p-3") as drawer:
             menu()
+            side = theme.SidePanel(drawer, ui.element("div").classes("wng-side"))
         toggle.on_click(drawer.toggle)
-        router.on_path_changed(lambda _path: menu.refresh())
+
+        def path_changed(path: str) -> None:
+            menu.refresh()
+            if not path.startswith("/query"):  # the query page fills the panel, and empties it
+                side.content.clear()
+
+        router.on_path_changed(path_changed)
         ui.sub_pages(
             {
                 "/": lambda: home(backend),
