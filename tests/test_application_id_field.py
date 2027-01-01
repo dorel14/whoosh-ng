@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -35,30 +35,30 @@ def _provider() -> NumpyProvider:
 
 
 @pytest.fixture
-def built(tmp_path: Path) -> SearchApplication:
+def built(tmp_path: Path) -> Iterator[SearchApplication]:
     path = tmp_path / "docs.jsonl"
     path.write_text("\n".join(json.dumps(d) for d in DOCS), encoding="utf-8")
-    return SearchApplication(
+    app = SearchApplication(
         source=JSONSource(str(path), id_field="sku"),
         storage=FileStorage(str(tmp_path / "ix")),
         fields=FIELDS,
         vector_provider=_provider(),
         embedding_provider=_Embedder(),
     ).build()
+    yield app
+    app.close()
 
 
 def test_vector_search_reads_the_source_id_field(built: SearchApplication) -> None:
     hits = built.vector_search("anything", limit=2)
     assert [h.doc_id for h in hits] == ["A1", "B2"]
     assert hits[0].fields["name"] == "leather chair"
-    built.close()
 
 
 def test_hybrid_fuses_both_channels_on_the_source_id_field(built: SearchApplication) -> None:
     best = built.hybrid_search("leather", limit=2, fields=["name"])[0]
     assert best.doc_id == "A1"
     assert {"lexical", "vector"} <= set(best.channels)
-    built.close()
 
 
 def test_opened_application_uses_the_unique_field(built: SearchApplication, tmp_path: Path) -> None:
@@ -68,5 +68,7 @@ def test_opened_application_uses_the_unique_field(built: SearchApplication, tmp_
         vector_provider=_provider(),
         embedding_provider=_Embedder(),
     ).open()
-    assert app.vector_search("anything", limit=1)[0].fields["name"] == "leather chair"
-    app.close()
+    try:
+        assert app.vector_search("anything", limit=1)[0].fields["name"] == "leather chair"
+    finally:
+        app.close()
