@@ -6,8 +6,8 @@ without touching them. :class:`LocalBackend` runs in the Studio process and
 uses only the public whoosh-ng API (:class:`~whoosh_modern.searching.hub.SearchHub`).
 
 Operations (sync, enrichment queues, backups) are off unless the services are
-handed to :class:`LocalBackend`; Studio starts them but never restores or
-deletes anything.
+handed to :class:`LocalBackend`. Studio changes or deletes only the datasets of
+its own workspace, and never restores a backup.
 """
 
 from __future__ import annotations
@@ -181,6 +181,20 @@ class StudioBackend(Protocol):
         self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
     ) -> SyncRun:
         """Create ``dataset``, index its source and open the index."""
+        ...
+
+    def can_change(self, name: str) -> bool:
+        """Tell whether dataset ``name`` can be changed and deleted."""
+        ...
+
+    def update_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Replace the definition of ``dataset`` and index its source again."""
+        ...
+
+    def delete_dataset(self, name: str) -> None:
+        """Delete dataset ``name`` and its index."""
         ...
 
     def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
@@ -528,6 +542,53 @@ class LocalBackend:
         index, run = self.workspace.create(dataset, progress)
         self.hub.register(dataset.name, index)
         return run
+
+    def can_change(self, name: str) -> bool:
+        """Tell whether dataset ``name`` belongs to the workspace, so can change."""
+        workspace = self.workspace
+        if workspace is None or self.dataset_store is not workspace.datasets:
+            return False
+        try:
+            return workspace.datasets.get(name) is not None
+        except DatasetError:  # not a valid name, or a damaged file
+            return False
+
+    def _own(self, name: str) -> Workspace:
+        if self.workspace is None or not self.can_change(name):
+            raise OperationUnavailableError(f"dataset {name!r} is not in the workspace")
+        return self.workspace
+
+    def update_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Replace the definition of ``dataset`` and index its source again.
+
+        Searches use the current index until the new one is complete.
+
+        Raises:
+            OperationUnavailableError: If the dataset is not in the workspace.
+            DatasetError: If it is not valid or changed since it was read.
+            DatasetCreationError: If the indexing failed; nothing has changed.
+            SyncError: If the dataset is being synchronized.
+        """
+
+        def switch(index: Index) -> None:
+            self.hub.register(dataset.name, index, replace=True)
+
+        return self._own(dataset.name).update(dataset, progress, switch=switch)
+
+    def delete_dataset(self, name: str) -> None:
+        """Delete dataset ``name``, its index, its history and its uploaded file.
+
+        Its backups are kept, and so is a file that was read in place.
+
+        Raises:
+            OperationUnavailableError: If the dataset is not in the workspace.
+            SyncError: If the dataset is being synchronized.
+        """
+        self._own(name).delete(name)
+        if name in self.hub.names():
+            self.hub.unregister(name)
 
     def _sync(self) -> SyncManager:
         if self.sync_manager is None:

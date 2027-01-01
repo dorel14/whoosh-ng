@@ -1,22 +1,24 @@
-"""Search Studio page that creates a dataset from a file (``/datasets/new``).
+"""Search Studio pages that create a dataset from a file, or change one.
 
 One page, three steps that appear in turn: the file, its fields, the name.
 Every step stays on the page, so going back loses nothing. The
 :class:`~whoosh_ng_studio.workspace.Workspace` reads the file and proposes the
-fields; the page only lets the user change them.
+fields; the page only lets the user change them. ``/dataset/NAME/edit`` is the
+same page, filled with what the dataset already says.
 """
 
 from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from nicegui import events, run, ui
 
-from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec
+from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec, SourceRef
 from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS
 from whoosh_modern.discovery import FieldReport
 from whoosh_modern.sync import SyncCounters, SyncRun
@@ -24,9 +26,9 @@ from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
 from whoosh_ng_studio.components import LANGUAGES, cell, show_error, url
 from whoosh_ng_studio.query import fold_accents
-from whoosh_ng_studio.workspace import SourcePreview, set_role
+from whoosh_ng_studio.workspace import SourcePreview, keep_choices, set_role
 
-__all__ = ["create_page", "slug"]
+__all__ = ["create_page", "edit_page", "slug"]
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +74,8 @@ _DATES = {
     "%m/%d/%Y": "MM/JJ/AAAA",
     "%d.%m.%Y": "JJ.MM.AAAA",
 }
+#: Language of texts that do not share one: each field keeps its analyzer.
+_KEEP = "="
 _ISSUES = {
     "empty_mapping": "Gardez au moins un champ.",
     "duplicate_target": "Deux champs ont le même nom.",
@@ -110,15 +114,31 @@ def create_page(backend: StudioBackend) -> None:
                 "Studio y rangera les fichiers et les index."
             ).mark("create-off")
             return
-        _NewDataset(backend, backend.workspace)
+        _DatasetForm(backend, backend.workspace)
 
 
-class _NewDataset:
-    """State and widgets of one open creation page."""
+def edit_page(backend: StudioBackend, name: str) -> None:
+    """Change the fields or the file of dataset ``name``, then index it again."""
+    with theme.page():
+        theme.page_head(f"Modifier « {name} »", back=("Retour au dataset", url("dataset", name)))
+        if backend.workspace is None or not backend.can_change(name):
+            theme.empty(
+                f"« {name} » ne peut pas être modifié ici : il n'existe pas, ou n'a pas été créé "
+                "dans ce Studio."
+            ).mark("edit-off")
+            return
+        _DatasetForm(backend, backend.workspace, backend.dataset(name))
 
-    def __init__(self, backend: StudioBackend, workspace: Any) -> None:
+
+class _DatasetForm:
+    """State and widgets of one open page; ``dataset`` is the one to change, if any."""
+
+    def __init__(
+        self, backend: StudioBackend, workspace: Any, dataset: Dataset | None = None
+    ) -> None:
         self.backend = backend
         self.workspace = workspace
+        self.dataset = dataset
         self.path: Path | None = None
         self.source: SourcePreview | None = None
         self.fields: list[FieldMapping] = []
@@ -129,6 +149,11 @@ class _NewDataset:
             self.settings = ui.element("div").classes("wng-bar").mark("settings")
             self.feedback = ui.column().classes("w-full gap-2")
         self.fields_box = ui.column().classes("w-full gap-6 items-stretch")
+        if dataset is not None:
+            ref = dataset.source_ref
+            if ref.options.get("path"):
+                self.path = Path(ref.options["path"])
+            ui.timer(0, lambda: self._show(lambda: ref, ref.options), once=True)
 
     # -- 1. file -------------------------------------------------------------------------
 
@@ -136,7 +161,9 @@ class _NewDataset:
         suffixes = [s for info in self.workspace.file_connectors() for s in info.suffixes]
         ui.label(f"Un tableau de données : {', '.join(suffixes)}.").classes("body-sm text-muted")
         ui.upload(
-            label="Déposez un fichier ici, ou cliquez sur +",
+            label="Déposez un fichier ici, ou cliquez sur +"
+            if self.dataset is None
+            else "Pour remplacer les données, déposez un autre fichier",
             max_files=1,
             max_file_size=self.workspace.max_upload,
             auto_upload=True,
@@ -181,35 +208,74 @@ class _NewDataset:
 
     async def _read(self, path: Path, **settings: Any) -> None:
         """Read a sample of the file and show its fields."""
-        self.path, self.source = path, None
+        self.path = path
+        kept: dict[str, Any] = {}
+        if self.dataset is not None:  # options that do not depend on the file itself
+            own = ("path", "encoding", "delimiter")
+            kept = {k: v for k, v in self.dataset.source_ref.options.items() if k not in own}
+        await self._show(
+            lambda: self.workspace.source_ref(path, **{**kept, **settings}),
+            None if settings else kept,
+        )
+
+    async def _show(
+        self, make_ref: Callable[[], SourceRef], settings: dict[str, Any] | None
+    ) -> None:
+        """Read a sample of a source and show its fields.
+
+        Args:
+            make_ref: Returns the source; called outside the event loop.
+            settings: Values of the reading settings to offer, or ``None`` to
+                leave those on the page.
+        """
+        self.source = None
         self.feedback.clear()
         self.fields_box.clear()
         with self.feedback:
             ui.spinner()
         try:
-            ref = await run.io_bound(lambda: self.workspace.source_ref(path, **settings))
-            if not settings:
-                self._reading_options(ref)
+            ref = await run.io_bound(make_ref)
+            if settings is not None:
+                self._reading_options(ref, settings)
             source = await run.io_bound(self.workspace.preview, ref)
         except Exception as exc:  # whatever an unreadable file raises
             self._fail("Impossible de lire ce fichier", exc)
             return
         self.source = source
-        self.fields = list(source.mapping.fields)
+        mapping = source.mapping
+        if self.dataset is not None:
+            mapping = keep_choices(mapping, self.dataset.mapping)
+        self.fields = list(mapping.fields)
         self.feedback.clear()
         with self.feedback:
             ui.label(
-                f"{path.name} : {len(self.fields)} champs, décrits à partir de "
-                f"{theme.fr_count(source.report.rows_seen)} lignes."
+                f"{self.path.name if self.path else ref.connector} : {len(self.fields)} champs, "
+                f"décrits à partir de {theme.fr_count(source.report.rows_seen)} lignes."
             ).classes("body-sm").mark("file-read")
+            self._differences()
         with self.fields_box:
             with theme.section("2. Champs"):
                 self._preview()
                 self._mapping()
-            with theme.section("3. Nom et création"):
+            with theme.section("3. Nom et création" if self.dataset is None else "3. Enregistrer"):
                 self._creation()
 
-    def _reading_options(self, ref: Any) -> None:
+    def _differences(self) -> None:
+        """Say which columns the dataset gains and loses with this file."""
+        if self.dataset is None:
+            return
+        before = {f.source for f in self.dataset.mapping.fields}
+        now = {f.source for f in self.fields}
+        for names, text, marker in (
+            (before - now, "Absents de ce fichier, ces champs seront supprimés", "lost"),
+            (now - before, "Nouveaux champs", "gained"),
+        ):
+            if names:
+                ui.label(f"{text} : {', '.join(sorted(names))}.").classes(
+                    "body-sm text-warning"
+                ).mark(marker)
+
+    def _reading_options(self, ref: SourceRef, settings: dict[str, Any]) -> None:
         """Offer the settings that a file may need, when its connector has them."""
         self.settings.clear()
         with self.settings:
@@ -223,8 +289,11 @@ class _NewDataset:
                     continue
                 if key != "date_format" and key not in ref.options:
                     continue
+                value = settings.get(key, "")
+                if value not in options:
+                    value = "auto" if key == "delimiter" else ""
                 choices[key] = (
-                    theme.select(options, label, value="auto" if key == "delimiter" else "")
+                    theme.select(options, label, value=value)
                     .classes("min-w-40")
                     .mark(f"setting-{key}")
                 )
@@ -281,7 +350,8 @@ class _NewDataset:
             name = (event.value or "").strip() or field.target
             self.fields[position] = replace(self.fields[position], target=name)
 
-        role = ui.select(ROLES, value=field.role, on_change=change_role).props(
+        roles = ROLES | ({} if field.role in ROLES else {field.role: field.role})
+        role = ui.select(roles, value=field.role, on_change=change_role).props(
             "outlined dense options-dense"
         )
         role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
@@ -311,28 +381,34 @@ class _NewDataset:
     # -- 3. creation ---------------------------------------------------------------------
 
     def _creation(self) -> None:
-        assert self.path is not None
+        languages = {"": "Aucune (mots exacts)"}
+        languages |= {code: LANGUAGES[code] for code in LANGUAGE_ANALYZERS}
+        before = self.dataset.mapping.fields if self.dataset is not None else ()
+        used = {f.analyzer or "" for f in before if f.role == "text"} or {""}
+        language = used.pop() if len(used) == 1 else _KEEP
+        if language not in languages:
+            language = _KEEP
+            languages = {_KEEP: "Inchangée"} | languages
         with ui.element("div").classes("wng-bar"):
-            self.name = (
-                ui.input("Nom du dataset", value=slug(self.path.stem))
-                .props("outlined dense stack-label")
-                .classes("min-w-64")
-                .mark("name")
-            )
-            self.language = (
-                theme.select(
-                    {"": "Aucune (mots exacts)"}
-                    | {code: LANGUAGES[code] for code in LANGUAGE_ANALYZERS},
-                    "Langue des textes",
-                    value="",
+            if self.dataset is None:
+                assert self.path is not None
+                self.name = (
+                    ui.input("Nom du dataset", value=slug(self.path.stem))
+                    .props("outlined dense stack-label")
+                    .classes("min-w-64")
+                    .mark("name")
                 )
+            self.language = (
+                theme.select(languages, "Langue des textes", value=language)
                 .classes("min-w-48")
                 .mark("language")
             )
-            self.button = theme.primary_button("Créer et indexer", on_click=self._create)
-            self.button.mark("create")
+            label = "Créer et indexer" if self.dataset is None else "Enregistrer et réindexer"
+            self.button = theme.primary_button(label, on_click=self._save)
+            self.button.mark("create" if self.dataset is None else "save")
         ui.label(
             "Avec une langue, « chaises » trouve aussi « chaise », et les accents sont facultatifs."
+            + ("" if self.dataset is None else " La recherche reste possible pendant l'indexation.")
         ).classes("caption text-muted")
         self.result = ui.column().classes("w-full gap-2")
 
@@ -343,17 +419,19 @@ class _NewDataset:
             ValueError: With a message for the user, if something is missing.
         """
         assert self.source is not None
-        name = (self.name.value or "").strip()
-        if not name or slug(name) != name.replace("_", "-").strip("-"):
+        name = (self.name.value or "").strip() if self.dataset is None else self.dataset.name
+        if self.dataset is None and (not name or slug(name) != name.replace("_", "-").strip("-")):
             raise ValueError("le nom n'accepte que des minuscules sans accent, chiffres et tirets")
         bad = [f.target for f in self.fields if not re.fullmatch(r"[^\W_]\w*", f.target)]
         if bad:
             raise ValueError(f"nom de champ refusé : {', '.join(bad)} (lettres, chiffres et _)")
-        language = self.language.value or None
-        fields = [replace(f, analyzer=language) if f.role == "text" else f for f in self.fields]
+        fields = self.fields
+        if self.language.value != _KEEP:
+            language = self.language.value or None
+            fields = [replace(f, analyzer=language) if f.role == "text" else f for f in fields]
         ids = [f.target for f in fields if f.role == "id"]
-        dataset = Dataset(
-            name=name,
+        dataset = replace(
+            self.dataset or Dataset(name, self.source.source_ref, ""),
             source_ref=self.source.source_ref,
             id_field=ids[0] if ids else "",
             mapping=MappingSpec(tuple(fields)),
@@ -364,7 +442,7 @@ class _NewDataset:
             raise ValueError(" ".join(messages))
         return dataset
 
-    async def _create(self) -> None:
+    async def _save(self) -> None:
         if self.busy:
             return
         self.result.clear()
@@ -380,17 +458,25 @@ class _NewDataset:
             status = ui.label("Indexation…").classes("body-sm").mark("progress")
             timer = ui.timer(0.5, lambda: self._show_progress(status))
         try:
-            done = await run.io_bound(self.backend.create_dataset, dataset, self._progress)
+            act = (
+                self.backend.create_dataset if self.dataset is None else self.backend.update_dataset
+            )
+            done = await run.io_bound(act, dataset, self._progress)
         except Exception as exc:  # the file or the index may fail in any way
             self.result.clear()
             with self.result:
-                show_error("Création impossible, rien n'a été gardé", exc)
+                show_error(
+                    "Création impossible, rien n'a été gardé"
+                    if self.dataset is None
+                    else "Modification impossible, le dataset est resté comme avant",
+                    exc,
+                )
             return
         finally:
             timer.cancel()
             self.busy = False
             self.button.props(remove="loading")
-        self.button.disable()  # created: the same form would only be refused
+        self.button.disable()  # done: the same form would only be refused
         self.result.clear()
         with self.result:
             self._created(dataset.name, done)

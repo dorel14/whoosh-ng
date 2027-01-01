@@ -27,6 +27,7 @@ import dataclasses
 import threading
 import uuid
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from typing import Any
 
@@ -153,11 +154,30 @@ class SyncManager:
             SyncError: If the dataset is unknown or already being synchronized.
         """
         mode = SyncMode(mode)
-        ds = self._resolve(dataset)
+        name = dataset.name if isinstance(dataset, Dataset) else dataset
+        with self._exclusive(name):
+            return self._run(self._resolve(dataset), mode, trigger, progress)
+
+    @contextmanager
+    def _exclusive(self, name: str) -> Iterator[None]:
+        """Keep any other operation of this manager away from dataset ``name``."""
         with self._guard:
-            if ds.name in self._running:
-                raise SyncError(f"dataset {ds.name!r} is already being synchronized")
-            self._running.add(ds.name)
+            if name in self._running:
+                raise SyncError(f"dataset {name!r} is already being synchronized")
+            self._running.add(name)
+        try:
+            yield
+        finally:
+            with self._guard:
+                self._running.discard(name)
+
+    def _run(
+        self,
+        ds: Dataset,
+        mode: SyncMode,
+        trigger: SyncTrigger,
+        progress: Callable[[SyncCounters], None] | None,
+    ) -> SyncRun:
         run = SyncRun(
             run_id=f"{utc_now():%Y%m%dT%H%M%S%f}-{uuid.uuid4().hex[:6]}",
             dataset=ds.name,
@@ -176,10 +196,29 @@ class SyncManager:
             self._sample(run, secrets, f"{type(exc).__name__}: {exc}")
         finally:
             run.finished = utc_now().isoformat()
-            with self._guard:
-                self._running.discard(ds.name)
             self.jobs.save_run(run)
         return run
+
+    def delete_dataset(self, name: str) -> bool:
+        """Delete dataset ``name`` from the store, with its job, history and checkpoint.
+
+        The index and the source are left alone: they belong to the caller. The
+        history is kept when the job store has no ``delete_runs``.
+
+        Returns:
+            Whether the dataset existed.
+
+        Raises:
+            SyncError: If the dataset is being synchronized.
+        """
+        with self._exclusive(name):
+            existed = self._datasets.delete(name)
+            self.jobs.delete_job(name)
+            self.checkpoints.delete(name)
+            delete_runs = getattr(self.jobs, "delete_runs", None)
+            if delete_runs is not None:
+                delete_runs(name)
+        return existed
 
     def _resolve(self, dataset: Dataset | str) -> Dataset:
         if isinstance(dataset, Dataset):

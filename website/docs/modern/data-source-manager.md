@@ -495,6 +495,7 @@ manager = SyncManager(
 run = manager.run("books", "full")          # or "incremental" (default)
 run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # latest runs, newest first
+manager.delete_dataset("books")             # definition, job, history, checkpoint; not the index
 ```
 
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
