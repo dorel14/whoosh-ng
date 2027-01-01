@@ -533,6 +533,32 @@ ou sans rôle `id`, des cibles en double, etc., avant toute création.
 `version + 1` ; sauvegarder depuis une version périmée lève `DatasetConflictError` : rechargez et
 recommencez.
 
+### D'une source à un dataset
+
+Les connecteurs sont stricts par défaut : un fichier CSV est en UTF-8 et séparé par des virgules,
+sauf indication contraire. `whoosh_modern.datasets.propose` contient les réglages qui lisent la
+plupart des fichiers réels, et propose un mapping. Search Studio s'en sert, et il fonctionne sans
+Studio :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("commandes", file_ref("commandes.csv"))  # un Dataset, à relire puis indexer
+found = preview_source(file_ref("commandes.csv"))                  # rapport, lignes et mapping
+```
+
+| Fonction | Résultat |
+|---|---|
+| `file_ref(path, **settings)` | Séparateur, encodage, virgule décimale et types détectés ; une valeur fausse ne rejette pas sa ligne |
+| `table_ref(connection, table, schema)` | Une minute au plus par page de lignes |
+| `api_ref(api, path, **settings)` | Un chemin qui ne peut pas sortir de l'URL de l'API |
+| `preview_source(ref)` | 1 000 lignes, leurs champs et un mapping avec identifiant |
+| `set_role(field, role, kind)` | Le même champ pour un autre usage, avec sa conversion |
+| `keep_choices(proposed, kept)` | Les choix d'un dataset appliqués à une source plus récente |
+
+`encoding="auto"` fonctionne aussi sur les connecteurs CSV et JSON seuls : UTF-8, UTF-16, sinon
+Windows-1252.
+
 ## Synchronisation
 
 `whoosh_modern.sync` exécute la source d'un dataset vers son index et conserve l'historique. Un

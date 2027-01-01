@@ -30,6 +30,7 @@ from whoosh_modern.data_sources.capabilities import Capability, derive_capabilit
 from whoosh_modern.data_sources.checkpoint import Checkpoint, CheckpointStore
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields, check_file
 from whoosh_modern.data_sources.csv_options import CSVOptions
+from whoosh_modern.data_sources.encoding import resolve_encoding
 from whoosh_modern.data_sources.errors import ConnectorConfigError
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -281,7 +282,8 @@ class FastCSVSource:
             ``,`` ``;`` tab or ``|`` from the first lines (see
             :meth:`delimiter_info`). Default: a comma, or tab for a ``.tsv``
             or ``.tab`` file.
-        encoding: File encoding (default ``"utf-8"``).
+        encoding: File encoding (default ``"utf-8"``), or ``"auto"`` to detect
+            UTF-8, UTF-16 and Windows-1252.
         incremental_field: Optional field name for incremental syncs.
         id_field: Optional field name that uniquely identifies a
             document.
@@ -316,7 +318,7 @@ class FastCSVSource:
             )
         self.delimiter = delimiter
         self._detected: tuple[tuple[int, int], str, str] | None = None
-        self.encoding = encoding
+        self.encoding = resolve_encoding(path, encoding)
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size

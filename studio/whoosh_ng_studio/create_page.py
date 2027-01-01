@@ -20,6 +20,7 @@ from nicegui import events, run, ui
 
 from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec, SourceRef
 from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS, composed_id
+from whoosh_modern.datasets.propose import SourcePreview, keep_choices, set_role
 from whoosh_modern.discovery import FieldReport, check_key
 from whoosh_modern.sync import SyncCounters, SyncRun
 from whoosh_ng_studio import theme
@@ -27,7 +28,6 @@ from whoosh_ng_studio.api_choice import ApiChoice
 from whoosh_ng_studio.backend import StudioBackend
 from whoosh_ng_studio.components import LANGUAGES, cell, show_error, url
 from whoosh_ng_studio.query import fold_accents
-from whoosh_ng_studio.workspace import SourcePreview, keep_choices, set_role
 
 __all__ = ["create_page", "edit_page", "slug"]
 

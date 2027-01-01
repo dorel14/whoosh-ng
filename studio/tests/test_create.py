@@ -11,13 +11,15 @@ import pytest
 from nicegui import ui
 from nicegui.testing import user_simulation
 
+from whoosh_modern.data_sources.encoding import detect_encoding
 from whoosh_modern.datasets import Dataset, DatasetError, FieldMapping
+from whoosh_modern.datasets.propose import set_role
 from whoosh_modern.searching.hub import SearchHub
 from whoosh_ng_studio import LocalBackend, OperationUnavailableError, Workspace, build_root
 from whoosh_ng_studio.__main__ import main
 from whoosh_ng_studio.create_page import slug
 from whoosh_ng_studio.query import QueryRequest
-from whoosh_ng_studio.workspace import DatasetCreationError, detect_encoding, set_role
+from whoosh_ng_studio.workspace import DatasetCreationError
 
 ROWS = [
     "Réf;Désignation;Prix;Famille;Créé le",
