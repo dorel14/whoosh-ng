@@ -105,10 +105,12 @@ async def test_hit_detail_opens_with_a_summary(facet_dir: Path) -> None:
     async with user_simulation(build_root(backend)) as user:
         await user.open("/query/shop")
         await _search(user)
-        user.find(marker="detail-select").elements.pop().value = 1
+        user.find(marker="hits").trigger("open", {"rank": 1})
         await user.should_see(marker="summary-lines")
         await user.should_see("Trouvé dans « title » : python")
         await user.should_see("Rang 1 de la recherche lexicale.")
+        with user.scope(marker="stored-fields"):
+            await user.should_see("python book")
         await user.should_see(marker="explanation")
         tree = user.find(marker="score-tree").elements.pop()
         assert "bm25 term title:'python'" in str(tree.props["nodes"])

@@ -26,9 +26,14 @@ The **Datasets** section (`/datasets`) lists the dataset definitions of a
 found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
 secret references only, never values), the problems and the field mapping.
 
-The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
-searches. Its header link is "Requête", and each index page has an "Interroger
-cet index" link. Three modes are offered:
+The side menu groups the pages: **Explorer** (Index, Datasets), **Rechercher**
+(Requête, Comparer, Évaluer) and **Administrer** (Opérations). From the page of
+an index, the three search pages open on that same index.
+
+The **Query Studio** page (`/query`, or `/query/<name>` for one index; menu
+entry "Requête") runs searches. Add `?q=text` to the address to run a query at
+once. Less used settings are folded under **Options**, whose label counts those
+you changed. Three modes are offered:
 
 - **Lexical** (BM25): options for the fields searched, all terms or any term,
   and a sort by a sortable field, ascending or descending.
@@ -37,13 +42,17 @@ cet index" link. Three modes are offered:
   Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
   optional reranking. On a plain index these modes are disabled.
 
-Each page shows 10 hits: rank, id, the scores the engine returned (fused,
-lexical, vector, sparse, rerank) and the stored fields, with previous and next
-buttons. For lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
-fused score, and the lexical, vector, sparse and rerank scores when present.
-A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
-leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
-costly query shows a message instead of running.
+Each page shows 10 hits. The table starts with the rank, the id, up to three
+telling stored fields (the title first, then short values), the score that ranks
+the hits and where the query matched. **Colonnes** shows or hides any other
+stored field or score, and your choice holds from page to page. The id is the
+`id` field, else the only unique stored field (`product_id`...), else the
+document number. For lexical search the total is shown; **Requête analysée**
+unfolds the query as the engine parsed it. In hybrid mode, a stage that did not
+find the document shows an empty cell, not 0. Typed queries are bounded by
+`STUDIO_LIMITS` (`QueryLimits()`: no leading wildcard, bounded clauses and
+nesting) and by 100 hits per page; a costly query shows a message instead of
+running.
 
 Lexical and hybrid results have a **Trouvé dans** column: for each field, the
 query terms found in it (`title : python`). It comes from the engine's matched
@@ -52,32 +61,36 @@ by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 
-The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
-and `BOOLEAN` fields, with the number of matching documents counted by the
+The facet panel (left of the results) lists the values of the `KEYWORD` and
+`BOOLEAN` fields, and of the `ID` fields whose values several documents share
+(a class, a category path: at most 1000 values), with the number of matching documents counted by the
 engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
 whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
 top 5, without a new search. A click on a value
 filters the results. Values of one field are alternatives, and different fields
-must all match. Active filters appear as removable chips above the results.
+must all match. Active filters appear as removable chips above the results, with **Tout effacer**.
 Facets apply to lexical and hybrid search only (vector search takes none), and
 the counts follow the active filters. A field's counts apply the filters of
 the other fields but not its own, so after picking one value of a field its
 other values stay listed, with the number of documents each would add.
 
-Sources and evaluation pages are planned. The index and dataset values come
+The index and dataset values come
 from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
 ## Hit detail and comparison
 
-Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+Click a row, or its id, to open the sheet of the hit beside the table. Its arrows
+go to the previous and next hits. On screens narrower than 1600 px the facets
+give way while the sheet is open. It holds:
 
-- a plain-French summary: the fields where the query matched and each field's
-  share of the score, whether the terms are rare or common in their field, the
+- a plain-French summary: for each field, the terms found and their share of the
+  score, the terms that stand out as rare or very common, the
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
-- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
-  for a lexical or vector stage that did not find the document in hybrid mode;
+- a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
+  for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
+- every stored field, in full;
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
@@ -95,8 +108,8 @@ Studio computes no score: every value comes from the engine.
 
 ## Operations
 
-The **Opérations** page (`/operations`, header link "Opérations") runs the
-services given to `LocalBackend`. Each section appears only if its service was
+The **Opérations** page (`/operations`, menu entry
+"Opérations") runs the services given to `LocalBackend`, one tab each. A tab appears only if its service was
 given; with none, the page says so:
 
 - **Synchronisation** (needs `sync=SyncManager`): pick a dataset and run an
@@ -109,7 +122,7 @@ given; with none, the page says so:
   it is paused or active. Pause or resume a queue, or refresh the list.
 - **Sauvegardes** (needs `backups=<directory>`, one subdirectory per index): back
   up an index now (a `SearchApplication` backs up its state too), list its
-  backups (id, date, generation, files, signed), and verify one end to end.
+  backups (date, generation, files, signed, id), and verify any of them end to end.
 
 Studio never restores or deletes anything: use `SearchApplication.restore` or the
 backup CLI for that. Sync, backup and verify run off the UI event loop.
@@ -133,11 +146,13 @@ backend = LocalBackend(
 )
 ```
 
+See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer** page.
+
 ## Install and run
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -145,6 +160,8 @@ whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
+| `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
 | `--no-browser` | Do not open a browser tab. |
 
 ## Security

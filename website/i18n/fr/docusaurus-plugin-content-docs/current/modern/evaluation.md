@@ -35,6 +35,8 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `compare(systems, queries, judgments, *, k=10)` | `systems` associe nom -> fonction de recherche. Renvoie nom -> `EvaluationReport`, dans l'ordre de `systems`. |
 | `format_comparison(reports)` | Tableau texte, une ligne par système : les cinq métriques moyennes, puis la latence moyenne et p95 en ms. |
 | `load_qrels(path)` | Lit un fichier qrels TREC en id de requête -> id de document -> note. |
+| `load_queries(path)` | Lit des requêtes en id de requête -> texte : un fichier `.jsonl` est au format BEIR (`_id`, `text`), tout autre fichier est un TSV `id<TAB>texte`. Les lignes vides sont ignorées ; une ligne mal formée lève `ValueError` avec son numéro de ligne. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compare deux rapports requête par requête, voir plus bas. |
 
 ### EvaluationReport
 
@@ -46,7 +48,22 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `means` | Nom de métrique -> moyenne sur les requêtes évaluées (0.0 s'il n'y en a pas). |
 | `latency` | Temps de recherche `mean`, `p50`, `p95` et `max` en millisecondes (percentiles par interpolation linéaire). |
 | `to_dict()` | Données simples (`k`, `means`, `latency`, `skipped`, `queries`), prêtes pour `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Méthode de classe, inverse exact de `to_dict()` (`means` et `latency` sont dérivés et ignorés). |
 | `str(report)` | Métriques moyennes sur une ligne, latence sur la suivante. |
+
+## Progression
+
+`evaluate(..., progress=callback)` appelle `callback(done, total)` après chaque requête, y compris celles ignorées (`total` vaut `len(queries)`). Utile pour une barre de progression.
+
+## Comparaison appariée
+
+`paired_comparison(a, b, metric="ndcg")` indique si le rapport `b` bat vraiment le rapport `a`, ou seulement par hasard. Sur les requêtes évaluées dans les deux rapports, elle renvoie un `PairedComparison` figé : `metric`, `queries` (nombre de requêtes communes), `mean_delta` (moyenne de `b - a`), `ci_low` / `ci_high` (intervalle bootstrap par percentiles de cette moyenne), `p_value` (test de randomisation apparié bilatéral : les signes des écarts sont inversés au hasard, `p = (extrêmes + 1) / (samples + 1)`), `wins`, `ties`, `losses` (du point de vue de `b`), `deltas` (id de requête -> écart) et `to_dict()`. Le résultat est reproductible pour un `seed` donné. Elle lève `ValueError` pour une métrique inconnue, des rapports de `k` différents, aucune requête commune, `samples` inférieur à 1 ou `confidence` hors de `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Exemple : deux systèmes sur un petit index
 
