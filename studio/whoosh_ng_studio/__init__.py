@@ -17,6 +17,7 @@ from whoosh_ng_studio.backend import (
     UnknownDatasetError,
     UnknownIndexError,
 )
+from whoosh_ng_studio.query import Scenario
 
 __all__ = [
     "AuthMiddleware",
@@ -24,6 +25,7 @@ __all__ = [
     "LocalBackend",
     "OperationUnavailableError",
     "Operations",
+    "Scenario",
     "StudioBackend",
     "UnknownDatasetError",
     "UnknownIndexError",

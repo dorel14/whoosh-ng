@@ -933,6 +933,19 @@ class SearchApplication:
         """
         return None
 
+    @property
+    def languages(self) -> tuple[str, ...]:
+        """Language codes that :meth:`language_scope` accepts (none by default)."""
+        return ()
+
+    def language_scope(self, language: str) -> tuple[list[str], Any]:
+        """Return the fields to search for ``language`` and the filter that goes with them.
+
+        Raises:
+            ValueError: If the application does not offer ``language``.
+        """
+        raise ValueError(f"this application does not search by language ({language!r})")
+
     def prepare_query(self, text: str) -> Any:
         """Return what to search for ``text``: a rewritten string, or a query object.
 

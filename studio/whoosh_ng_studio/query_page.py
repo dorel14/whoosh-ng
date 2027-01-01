@@ -7,7 +7,7 @@ and, next to it, the sheet of the picked result with everything else.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
@@ -34,7 +34,7 @@ from whoosh_ng_studio.components import (
     url,
     weight_slider,
 )
-from whoosh_ng_studio.query import QueryHit, QueryRequest, QueryResults
+from whoosh_ng_studio.query import Capabilities, QueryHit, QueryRequest, QueryResults, Scenario
 from whoosh_ng_studio.summary import matched_label, summarize
 
 __all__ = ["compare_page", "default_fields", "query_page"]
@@ -47,6 +47,19 @@ SHORT_TEXT = 48
 _NAMES = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet")
 #: Facet values shown before "Afficher plus".
 _FACET_SHOWN = 5
+#: Language codes with a name; another code is shown as it is.
+_LANGUAGES = {
+    "ar": "Arabe",
+    "de": "Allemand",
+    "en": "Anglais",
+    "es": "Espagnol",
+    "fr": "Français",
+    "it": "Italien",
+    "nl": "Néerlandais",
+    "pl": "Polonais",
+    "pt": "Portugais",
+    "sv": "Suédois",
+}
 
 
 def default_fields(hits: list[QueryHit]) -> list[str]:
@@ -114,9 +127,16 @@ class _QueryStudio:
     """State and widgets of one open Query Studio page."""
 
     def __init__(
-        self, backend: StudioBackend, names: list[str], index: str, text: str, images: bool
+        self,
+        backend: StudioBackend,
+        names: list[str],
+        index: str,
+        text: str,
+        images: bool,
+        scenarios: Sequence[Scenario],
     ) -> None:
         self.backend = backend
+        self.scenarios = scenarios
         self.images = images
         self.index = index
         self.offset = 0
@@ -137,7 +157,10 @@ class _QueryStudio:
             self.side = ui.element("div").classes("wng-split__side")
         self.side.set_visibility(False)
         with self.main:
-            theme.empty("Saisissez une requête, puis Entrée.").mark("start")
+            if self.scenarios:
+                self._start()
+            else:
+                theme.empty("Saisissez une requête, puis Entrée.").mark("start")
         if text.strip():
             self.run()
 
@@ -148,6 +171,7 @@ class _QueryStudio:
         fields = load("Impossible de lire le schéma", lambda: self.backend.schema(self.index))
         if caps is None or fields is None:
             return False
+        self.scenarios = [s for s in self.scenarios if _can_run(s, caps)]
         with ui.column().classes("w-full gap-3"):
             with ui.element("div").classes("wng-bar"):
                 index_select(names, self.index, self._switch)
@@ -161,11 +185,31 @@ class _QueryStudio:
                 theme.primary_button("Rechercher", on_click=self.run).mark("run")
             with ui.element("div").classes("wng-bar"):
                 self.mode = theme.segmented(MODES, "lexical").mark("mode")
+                self.language = (
+                    theme.select(
+                        {
+                            "": "Toutes les langues",
+                            **{code: _LANGUAGES.get(code, code) for code in caps.languages},
+                        },
+                        "Langue",
+                        value="",
+                    )
+                    .classes("min-w-44")
+                    .mark("language")
+                )
+                if caps.languages:  # vector search covers every language
+                    self.language.bind_visibility_from(
+                        self.mode, "value", backward=lambda mode: mode != "vector"
+                    )
+                else:
+                    self.language.set_visibility(False)
                 toggle = (
                     ui.button("Options", icon="o_tune")
                     .props("flat no-caps color=secondary aria-expanded=false")
                     .mark("options")
                 )
+                if self.scenarios:
+                    self._examples()
                 if not caps.semantic:
                     self.mode.props("disable")
                     ui.label(
@@ -198,6 +242,48 @@ class _QueryStudio:
             ):
                 widget.on_value_change(count)
         return True
+
+    # -- ready-made searches --------------------------------------------------------
+
+    def _start(self) -> None:
+        """List the scenarios before the first search."""
+        with ui.column().classes("w-full gap-3").mark("start"):
+            ui.label("Saisissez une requête, ou partez d'un exemple.").classes("body text-muted")
+            with ui.element("div").classes("wng-examples"):
+                for number, scenario in enumerate(self.scenarios):
+                    card = ui.element("button").classes("wng-example").mark(f"scenario-{number}")
+                    card.props("type=button")
+                    card.on("click", lambda _, s=scenario: self._play(s))
+                    with card:
+                        ui.label(scenario.name).classes("label")
+                        ui.label(scenario.query).classes("body-sm")
+                        ui.label(_scenario_note(scenario)).classes("caption text-muted")
+
+    def _examples(self) -> None:
+        """Keep the scenarios at hand once results replaced their list."""
+        button = ui.button("Exemples", icon="o_lightbulb")
+        button.props("flat no-caps color=secondary").mark("examples")
+        button.set_visibility(False)
+        self.examples = button
+        with button, ui.menu():
+            for number, scenario in enumerate(self.scenarios):
+                ui.menu_item(
+                    f"{scenario.name} : {scenario.query}",
+                    on_click=lambda _, s=scenario: self._play(s),
+                ).mark(f"example-{number}")
+
+    def _play(self, scenario: Scenario) -> None:
+        """Run ``scenario`` with its own settings: what was set before would change its results."""
+        self.box.value = scenario.query
+        self.mode.value = scenario.mode
+        self.language.value = scenario.language or ""
+        self.group.value = scenario.group
+        self.fields.value = []
+        self.sort.value = ""
+        self.method.value = "rrf"
+        self.rerank.value = False
+        self.filters.clear()
+        self.run()
 
     def _options(self, caps: Any, fields: list[Any]) -> None:
         text_fields = [f.name for f in fields if f.kind == "text" and f.indexed]
@@ -251,6 +337,8 @@ class _QueryStudio:
 
     def run(self) -> None:
         """Start a new search from the form."""
+        if self.scenarios:
+            self.examples.set_visibility(True)
         self.offset = 0
         self.settings = {
             "text": self.box.value or "",
@@ -262,6 +350,7 @@ class _QueryStudio:
             "method": self.method.value,
             "alpha": float(self.alpha.value if self.alpha.value is not None else 0.5),
             "rerank": bool(self.rerank.value),
+            "language": (self.language.value or None) if self.mode.value != "vector" else None,
         }
         self._search()
 
@@ -349,6 +438,8 @@ class _QueryStudio:
                 "Aucun résultat. Retirez un filtre, ou choisissez « Au moins un terme » "
                 "dans les options."
                 if request.group == "and" or request.filters
+                else "Aucun résultat dans cette langue."
+                if request.language
                 else "Aucun résultat."
             ).mark("no-hits")
             return
@@ -466,18 +557,40 @@ class _QueryStudio:
 
 
 def query_page(
-    backend: StudioBackend, name: str | None = None, q: str | None = None, *, images: bool = False
+    backend: StudioBackend,
+    name: str | None = None,
+    q: str | None = None,
+    *,
+    images: bool = False,
+    scenarios: Mapping[str, Sequence[Scenario]] | None = None,
 ) -> None:
     """Query Studio: run lexical, vector or hybrid searches on one index.
 
     ``q`` is a query to run at once. ``images`` shows the picture at a stored
-    ``image_url`` in the sheet of a result.
+    ``image_url`` in the sheet of a result. ``scenarios`` are the ready-made
+    searches of each index, by index name.
     """
     with theme.page():
         theme.page_head("Requête")
         picked = pick_index(backend, name)
         if picked is not None:
-            _QueryStudio(backend, *picked, q or "", images)
+            examples = (scenarios or {}).get(picked[1], ())
+            _QueryStudio(backend, *picked, q or "", images, examples)
+
+
+def _can_run(scenario: Scenario, caps: Capabilities) -> bool:
+    """Tell whether the index has what ``scenario`` needs (vectors, language)."""
+    return (scenario.mode == "lexical" or caps.semantic) and (
+        scenario.language is None or scenario.language in caps.languages
+    )
+
+
+def _scenario_note(scenario: Scenario) -> str:
+    """Say how ``scenario`` searches, then what it shows."""
+    how = MODES[scenario.mode]
+    if scenario.language is not None:
+        how += f", {_LANGUAGES.get(scenario.language, scenario.language).lower()}"
+    return f"{how}. {scenario.hint}" if scenario.hint else how
 
 
 def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: QueryHit) -> None:

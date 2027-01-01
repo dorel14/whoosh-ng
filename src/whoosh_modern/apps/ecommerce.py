@@ -106,6 +106,19 @@ class EcommerceSearchApplication(SearchApplication):
         """Return the text fields of the product schema (``None`` for the default schema)."""
         return None if self._languages is None else search_fields(self.index.schema)
 
+    @property
+    def languages(self) -> tuple[str, ...]:
+        """Languages with their own name field (none for the default schema)."""
+        return tuple(self._languages or ())
+
+    def language_scope(self, language: str) -> tuple[list[str], Any]:
+        """Return the fields of ``language`` and the filter on the products that have it.
+
+        Raises:
+            ValueError: If the index has no field for ``language``.
+        """
+        return search_fields(self.index.schema, language), Term("languages", language)
+
     def search(self, query: Any, *, language: str | None = None, **kwargs: Any) -> Any:
         """Search like :meth:`SearchApplication.search`, with the synonyms applied.
 
@@ -128,8 +141,7 @@ class EcommerceSearchApplication(SearchApplication):
         if language is not None:
             if kwargs.get("fields") is not None or kwargs.get("filter") is not None:
                 raise ValueError("language cannot be combined with fields or filter")
-            kwargs["fields"] = search_fields(self.index.schema, language)
-            kwargs["filter"] = Term("languages", language)
+            kwargs["fields"], kwargs["filter"] = self.language_scope(language)
         return super().search(query, **kwargs)
 
     def suggest(self, prefix: str, limit: int = 10) -> list[str]:

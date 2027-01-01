@@ -134,9 +134,14 @@ def build_application(
     return app.open() if any(index.glob("*.toc")) else app.build()
 
 
+def scenarios() -> list[dict[str, Any]]:
+    """Read the demo scenarios."""
+    return yaml.safe_load((HERE / "scenarios.yaml").read_text(encoding="utf-8"))
+
+
 def show_scenarios(app: EcommerceSearchApplication) -> None:
     """Run the demo scenarios of ``scenarios.yaml`` and print their first results."""
-    for scenario in yaml.safe_load((HERE / "scenarios.yaml").read_text(encoding="utf-8")):
+    for scenario in scenarios():
         mode, query = scenario["mode"], scenario["query"]
         print(f"\n{scenario['name']}: {query!r} ({mode})  [{scenario['shows']}]")
         if mode == "lexical":
@@ -149,7 +154,9 @@ def show_scenarios(app: EcommerceSearchApplication) -> None:
         elif mode == "vector":
             found = [hit.fields for hit in app.vector_search(query, limit=5)]
         else:
-            found = [hit.fields for hit in app.hybrid_search(query, limit=5, group="or")]
+            found = [
+                hit.fields for hit in app.hybrid_search(query, limit=5, group=scenario["group"])
+            ]
         for doc in found:
             brand = f" ({doc['brands']})" if doc.get("brands") else ""
             print(f"  {doc['product_id']:<22} {doc['product_name']}{brand}")
@@ -174,8 +181,18 @@ def main() -> None:
         app.close()
         return
     from whoosh_modern.searching.hub import SearchHub
-    from whoosh_ng_studio import LocalBackend, run
+    from whoosh_ng_studio import LocalBackend, Scenario, run
 
+    examples = [
+        Scenario(
+            query=item["query"],
+            mode=item["mode"],
+            language=item.get("language"),
+            group=item.get("group", "and"),
+            **item["studio"],
+        )
+        for item in scenarios()
+    ]
     hub = SearchHub()
     hub.register("open-facts", app)
     run(
@@ -184,6 +201,7 @@ def main() -> None:
         show=not args.no_browser,
         data_dir=args.cache / "studio-data",
         images=True,
+        scenarios={"open-facts": examples},
     )
 
 
