@@ -21511,6 +21511,28 @@ You can also register in code: `get_registry().register(info)`.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
 
+## REST APIs
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # or basic, or api_key with an optional "header"
+    pagination="page",            # page, offset, cursor, next, or None
+    page_param="p",               # the names this API uses
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} becomes "brand.name"
+)
+source.probe()                    # lists of documents, pagination and total of the first response
+```
+
+- `document_path` is found when it is not given: the response itself, `results`, `data`, `items`..., else its likeliest list of objects. A response without any list is an error.
+- `next` follows the link of the response (`next`, `@odata.nextLink`, the `Link` header, or `next_path`).
+- A read is complete or fails. It does not stop because a page is shorter than asked, since a server may cap the size; `max_pages` stops it on purpose.
+- A busy server (429, 502, 503, 504) is asked again, after the delay it gives, four times at most.
+- Redirections and next pages stay on the same server, so credentials go nowhere else. Responses are limited to 50 MB. Only `GET` is supported.
+
 ## SQL safety
 
 > **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
@@ -29143,6 +29165,22 @@ Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobod
 - Views are not offered.
 - **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
 
+### Index a web API
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Each `--api NAME=URL` gives Studio the address of an API. In **Nouveau dataset > API web**, choose the name, then type a path under this address, such as `products?active=1`. A path that leaves the address is refused, and so is a redirection or a next page on another server: the key is sent nowhere else. `--api-auth` takes `NAME=bearer:env:TOKEN`, `NAME=basic:USER:env:PASSWORD` or `NAME=header:X-API-Key:env:KEY`; a key in clear is refused.
+
+Studio reads the first response with a `GET` request, then shows:
+
+- **Liste de documents**, when the response holds several lists of objects.
+- **Pagination**: a link to the next page or a cursor is recognised. A page number or an offset cannot be guessed: choose it, and give the names that the API uses (`page`, `size`, `offset`, `limit`...). Studio warns when the API announces more documents than what is read.
+
+Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
+
 ### Change or delete a dataset
 
 On the page of a dataset created in this workspace:
@@ -29200,7 +29238,7 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -29210,6 +29248,8 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection 
 | `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
 | `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
 | `--connection NAME=URL` | Database whose tables may be indexed (repeatable, with `--workspace`). No password in clear. |
+| `--api NAME=URL` | Web API whose JSON documents may be indexed (repeatable, with `--workspace`). |
+| `--api-auth NAME=AUTH` | How to sign in to this API. No key in clear. |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
@@ -49417,6 +49457,28 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
 
+## API REST
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # ou basic, ou api_key avec un "header" facultatif
+    pagination="page",            # page, offset, cursor, next, ou None
+    page_param="p",               # les noms que cette API utilise
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} devient "brand.name"
+)
+source.probe()                    # listes de documents, pagination et total de la première réponse
+```
+
+- `document_path` est trouvé s'il n'est pas donné : la réponse elle-même, `results`, `data`, `items`..., sinon la liste d'objets la plus probable. Une réponse sans aucune liste est une erreur.
+- `next` suit le lien de la réponse (`next`, `@odata.nextLink`, l'en-tête `Link`, ou `next_path`).
+- Une lecture est complète ou échoue. Elle ne s'arrête pas parce qu'une page est plus courte que demandé, car un serveur peut limiter la taille ; `max_pages` l'arrête volontairement.
+- Un serveur occupé (429, 502, 503, 504) est rappelé, après le délai qu'il indique, quatre fois au plus.
+- Les redirections et les pages suivantes restent sur le même serveur : les identifiants ne partent nulle part ailleurs. Les réponses sont limitées à 50 Mo. Seul `GET` est pris en charge.
+
 ## Sécurité SQL
 
 > **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)
@@ -57095,6 +57157,22 @@ Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlch
 - Les vues ne sont pas proposées.
 - **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
+### Indexer une API web
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Chaque `--api NOM=URL` donne à Studio l'adresse d'une API. Dans **Nouveau dataset > API web**, choisissez le nom, puis tapez un chemin sous cette adresse, comme `products?active=1`. Un chemin qui sort de l'adresse est refusé, tout comme une redirection ou une page suivante sur un autre serveur : la clé n'est envoyée nulle part ailleurs. `--api-auth` accepte `NOM=bearer:env:TOKEN`, `NOM=basic:UTILISATEUR:env:PASSWORD` ou `NOM=header:X-API-Key:env:KEY` ; une clé en clair est refusée.
+
+Studio lit la première réponse avec une requête `GET`, puis affiche :
+
+- **Liste de documents**, quand la réponse contient plusieurs listes d'objets.
+- **Pagination** : un lien vers la page suivante ou un curseur est reconnu. Un numéro de page ou un décalage ne se devine pas : choisissez-le, et donnez les noms que l'API utilise (`page`, `size`, `offset`, `limit`...). Studio prévient quand l'API annonce plus de documents que ce qui est lu.
+
+Les objets imbriqués deviennent des champs (`brand.name` s'appelle `brand_name`). L'API est lue en entier à chaque synchronisation ; les documents qui en ont disparu restent dans l'index jusqu'à **Enregistrer et réindexer**.
+
 ### Modifier ou supprimer un dataset
 
 Sur la page d'un dataset créé dans ce dossier de travail :
@@ -57157,7 +57235,7 @@ Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la 
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
@@ -57167,6 +57245,8 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection 
 | `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
 | `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
 | `--connection NAME=URL` | Base dont les tables peuvent être indexées (répétable, avec `--workspace`). Aucun mot de passe en clair. |
+| `--api NAME=URL` | API web dont les documents JSON peuvent être indexés (répétable, avec `--workspace`). |
+| `--api-auth NAME=AUTH` | Comment se connecter à cette API. Aucune clé en clair. |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
 | `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |
