@@ -23089,6 +23089,8 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `compare(systems, queries, judgments, *, k=10)` | `systems` maps name -> search function. Returns name -> `EvaluationReport`, in `systems` order. |
 | `format_comparison(reports)` | Text table, one row per system: the five mean metrics, then mean and p95 latency in ms. |
 | `load_qrels(path)` | Reads a TREC qrels file into query id -> doc id -> grade. |
+| `load_queries(path)` | Reads queries into query id -> text: a `.jsonl` file is BEIR (`_id`, `text`), any other file is TSV `id<TAB>text`. Blank lines are skipped; a malformed line raises `ValueError` with its line number. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compares two reports query by query, see below. |
 
 ### EvaluationReport
 
@@ -23100,7 +23102,22 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `means` | Metric name -> mean over the evaluated queries (0.0 if there are none). |
 | `latency` | `mean`, `p50`, `p95` and `max` search time in milliseconds (percentiles use linear interpolation). |
 | `to_dict()` | Plain data (`k`, `means`, `latency`, `skipped`, `queries`), ready for `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Class method, the exact inverse of `to_dict()` (`means` and `latency` are derived and ignored). |
 | `str(report)` | Mean metrics on one line, latency on the next. |
+
+## Progress
+
+`evaluate(..., progress=callback)` calls `callback(done, total)` after each query, skipped ones included (`total` is `len(queries)`). Use it to drive a progress bar.
+
+## Paired comparison
+
+`paired_comparison(a, b, metric="ndcg")` tells whether report `b` really beats report `a`, or only by chance. On the queries evaluated in both reports it returns a frozen `PairedComparison`: `metric`, `queries` (number of common queries), `mean_delta` (mean of `b - a`), `ci_low` / `ci_high` (bootstrap percentile interval of that mean), `p_value` (two-sided paired randomization test: signs of the deltas are flipped at random, `p = (extreme + 1) / (samples + 1)`), `wins`, `ties`, `losses` (from the point of view of `b`), `deltas` (query id -> delta) and `to_dict()`. The result is reproducible for a given `seed`. It raises `ValueError` for an unknown metric, reports with different `k`, no common query, `samples` below 1 or `confidence` outside `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Example: two systems on a tiny index
 
@@ -28784,6 +28801,63 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 - [Middleware Guide](middleware-pipeline.md) — Pipeline hooks and provider adapters
 
 
+## DOCUMENT: Studio Evaluation
+
+# Evaluating search quality in Studio
+
+The **Évaluer** page (`/evaluate`, or `/evaluate/<index>`) measures how well
+one to four search strategies answer a set of judged queries. Every number
+comes from [`whoosh_modern.evaluation`](evaluation): the page formats it and
+never computes a metric.
+
+## Query set
+
+Give a queries file (BEIR `.jsonl` with `_id` and `text`, or TSV
+`id<TAB>text`) and a qrels file (TREC or BEIR), then press **Charger le jeu**.
+
+- **Upload**: each file up to 20 MB.
+- **Server paths**: only when Studio starts with `--eval-root DIR` (repeatable).
+  A path is resolved first, then must lie inside one root: `..` and symbolic
+  links pointing out of a root are refused.
+
+The summary gives the number of queries, how many are judged (at least one
+relevant document), how many are ignored, and how many qrels document ids
+are missing from the index (up to 2000 ids are checked, by looking each one
+up in the indexed id field, `id` or the only unique stored field; without one the check is skipped and
+the page says so). A large share of missing ids usually means ids mapped
+differently in the index and in the qrels.
+
+## Strategies and run
+
+Define one to four strategies with the same controls as the comparison page
+(mode, term grouping, hybrid fusion, reranking) and pick K (1 to 100, default
+10). The run goes on in the background with a progress bar. Each strategy
+searches with `max(K, its limit)` hits and the hit ids are `QueryHit.doc_id`.
+
+## Results
+
+- A table of the means of precision, recall, MRR, MAP and nDCG at K, with the
+  mean and p95 latency of each strategy.
+- With two strategies or more, a paired comparison of each against strategy A
+  on a chosen metric (default nDCG): mean difference, bootstrap 95 % interval,
+  randomization-test p-value, wins, ties and losses
+  ([`paired_comparison`](evaluation#paired-comparison)).
+- A per-query table for one strategy against A, regressions first. Click a
+  query to open `/compare` with that query and both strategies already set.
+
+**Exporter en JSON** gives the metadata, every report (`to_dict()`) and the
+paired comparisons; **Exporter en CSV** gives one row per strategy and query
+with every metric.
+
+## Saved runs
+
+Every run is saved as `<data-dir>/evaluations/<timestamp>-<index>.json`
+(`--data-dir`, default `./.whoosh-ng-studio`). The **Historique** tab lists the date,
+index and the nDCG of each strategy; **Ouvrir** reloads a run
+(`EvaluationReport.from_dict`) and **Supprimer** deletes it. Studio never
+writes outside the data directory.
+
+
 ## DOCUMENT: Studio
 
 # Search Studio
@@ -28809,9 +28883,14 @@ The **Datasets** section (`/datasets`) lists the dataset definitions of a
 found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
 secret references only, never values), the problems and the field mapping.
 
-The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
-searches. Its header link is "Requête", and each index page has an "Interroger
-cet index" link. Three modes are offered:
+The side menu groups the pages: **Explorer** (Index, Datasets), **Rechercher**
+(Requête, Comparer, Évaluer) and **Administrer** (Opérations). From the page of
+an index, the three search pages open on that same index.
+
+The **Query Studio** page (`/query`, or `/query/<name>` for one index; menu
+entry "Requête") runs searches. Add `?q=text` to the address to run a query at
+once. Less used settings are folded under **Options**, whose label counts those
+you changed. Three modes are offered:
 
 - **Lexical** (BM25): options for the fields searched, all terms or any term,
   and a sort by a sortable field, ascending or descending.
@@ -28820,13 +28899,17 @@ cet index" link. Three modes are offered:
   Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
   optional reranking. On a plain index these modes are disabled.
 
-Each page shows 10 hits: rank, id, the scores the engine returned (fused,
-lexical, vector, sparse, rerank) and the stored fields, with previous and next
-buttons. For lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
-fused score, and the lexical, vector, sparse and rerank scores when present.
-A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
-leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
-costly query shows a message instead of running.
+Each page shows 10 hits. The table starts with the rank, the id, up to three
+telling stored fields (the title first, then short values), the score that ranks
+the hits and where the query matched. **Colonnes** shows or hides any other
+stored field or score, and your choice holds from page to page. The id is the
+`id` field, else the only unique stored field (`product_id`...), else the
+document number. For lexical search the total is shown; **Requête analysée**
+unfolds the query as the engine parsed it. In hybrid mode, a stage that did not
+find the document shows an empty cell, not 0. Typed queries are bounded by
+`STUDIO_LIMITS` (`QueryLimits()`: no leading wildcard, bounded clauses and
+nesting) and by 100 hits per page; a costly query shows a message instead of
+running.
 
 Lexical and hybrid results have a **Trouvé dans** column: for each field, the
 query terms found in it (`title : python`). It comes from the engine's matched
@@ -28835,32 +28918,36 @@ by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 
-The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
-and `BOOLEAN` fields, with the number of matching documents counted by the
+The facet panel (left of the results) lists the values of the `KEYWORD` and
+`BOOLEAN` fields, and of the `ID` fields whose values several documents share
+(a class, a category path: at most 1000 values), with the number of matching documents counted by the
 engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
 whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
 top 5, without a new search. A click on a value
 filters the results. Values of one field are alternatives, and different fields
-must all match. Active filters appear as removable chips above the results.
+must all match. Active filters appear as removable chips above the results, with **Tout effacer**.
 Facets apply to lexical and hybrid search only (vector search takes none), and
 the counts follow the active filters. A field's counts apply the filters of
 the other fields but not its own, so after picking one value of a field its
 other values stay listed, with the number of documents each would add.
 
-Sources and evaluation pages are planned. The index and dataset values come
+The index and dataset values come
 from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
 ## Hit detail and comparison
 
-Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+Click a row, or its id, to open the sheet of the hit beside the table. Its arrows
+go to the previous and next hits. On screens narrower than 1600 px the facets
+give way while the sheet is open. It holds:
 
-- a plain-French summary: the fields where the query matched and each field's
-  share of the score, whether the terms are rare or common in their field, the
+- a plain-French summary: for each field, the terms found and their share of the
+  score, the terms that stand out as rare or very common, the
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
-- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
-  for a lexical or vector stage that did not find the document in hybrid mode;
+- a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
+  for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
+- every stored field, in full;
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
@@ -28878,8 +28965,8 @@ Studio computes no score: every value comes from the engine.
 
 ## Operations
 
-The **Opérations** page (`/operations`, header link "Opérations") runs the
-services given to `LocalBackend`. Each section appears only if its service was
+The **Opérations** page (`/operations`, menu entry
+"Opérations") runs the services given to `LocalBackend`, one tab each. A tab appears only if its service was
 given; with none, the page says so:
 
 - **Synchronisation** (needs `sync=SyncManager`): pick a dataset and run an
@@ -28892,7 +28979,7 @@ given; with none, the page says so:
   it is paused or active. Pause or resume a queue, or refresh the list.
 - **Sauvegardes** (needs `backups=<directory>`, one subdirectory per index): back
   up an index now (a `SearchApplication` backs up its state too), list its
-  backups (id, date, generation, files, signed), and verify one end to end.
+  backups (date, generation, files, signed, id), and verify any of them end to end.
 
 Studio never restores or deletes anything: use `SearchApplication.restore` or the
 backup CLI for that. Sync, backup and verify run off the UI event loop.
@@ -28916,11 +29003,13 @@ backend = LocalBackend(
 )
 ```
 
+See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer** page.
+
 ## Install and run
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -28928,6 +29017,8 @@ whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
+| `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
 | `--no-browser` | Do not open a browser tab. |
 
 ## Security
@@ -50724,6 +50815,8 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `compare(systems, queries, judgments, *, k=10)` | `systems` associe nom -> fonction de recherche. Renvoie nom -> `EvaluationReport`, dans l'ordre de `systems`. |
 | `format_comparison(reports)` | Tableau texte, une ligne par système : les cinq métriques moyennes, puis la latence moyenne et p95 en ms. |
 | `load_qrels(path)` | Lit un fichier qrels TREC en id de requête -> id de document -> note. |
+| `load_queries(path)` | Lit des requêtes en id de requête -> texte : un fichier `.jsonl` est au format BEIR (`_id`, `text`), tout autre fichier est un TSV `id<TAB>texte`. Les lignes vides sont ignorées ; une ligne mal formée lève `ValueError` avec son numéro de ligne. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compare deux rapports requête par requête, voir plus bas. |
 
 ### EvaluationReport
 
@@ -50735,7 +50828,22 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `means` | Nom de métrique -> moyenne sur les requêtes évaluées (0.0 s'il n'y en a pas). |
 | `latency` | Temps de recherche `mean`, `p50`, `p95` et `max` en millisecondes (percentiles par interpolation linéaire). |
 | `to_dict()` | Données simples (`k`, `means`, `latency`, `skipped`, `queries`), prêtes pour `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Méthode de classe, inverse exact de `to_dict()` (`means` et `latency` sont dérivés et ignorés). |
 | `str(report)` | Métriques moyennes sur une ligne, latence sur la suivante. |
+
+## Progression
+
+`evaluate(..., progress=callback)` appelle `callback(done, total)` après chaque requête, y compris celles ignorées (`total` vaut `len(queries)`). Utile pour une barre de progression.
+
+## Comparaison appariée
+
+`paired_comparison(a, b, metric="ndcg")` indique si le rapport `b` bat vraiment le rapport `a`, ou seulement par hasard. Sur les requêtes évaluées dans les deux rapports, elle renvoie un `PairedComparison` figé : `metric`, `queries` (nombre de requêtes communes), `mean_delta` (moyenne de `b - a`), `ci_low` / `ci_high` (intervalle bootstrap par percentiles de cette moyenne), `p_value` (test de randomisation apparié bilatéral : les signes des écarts sont inversés au hasard, `p = (extrêmes + 1) / (samples + 1)`), `wins`, `ties`, `losses` (du point de vue de `b`), `deltas` (id de requête -> écart) et `to_dict()`. Le résultat est reproductible pour un `seed` donné. Elle lève `ValueError` pour une métrique inconnue, des rapports de `k` différents, aucune requête commune, `samples` inférieur à 1 ou `confidence` hors de `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Exemple : deux systèmes sur un petit index
 
@@ -56433,6 +56541,66 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 - [Guide Middleware](middleware-pipeline.md) — Pipeline hooks et adaptateurs de providers
 
 
+## DOCUMENT (FR): Studio Evaluation
+
+# Évaluer la qualité de recherche dans Studio
+
+La page **Évaluer** (`/evaluate`, ou `/evaluate/<index>`) mesure la qualité de
+une à quatre stratégies de recherche sur un jeu de requêtes jugées. Tous les
+chiffres viennent de [`whoosh_modern.evaluation`](evaluation) : la page les
+met en forme, elle ne calcule jamais de métrique.
+
+## Jeu de requêtes
+
+Donnez un fichier de requêtes (`.jsonl` BEIR avec `_id` et `text`, ou TSV
+`id<TAB>texte`) et un fichier de qrels (TREC ou BEIR), puis appuyez sur
+**Charger le jeu**.
+
+- **Téléversement** : chaque fichier jusqu'à 20 Mo.
+- **Chemins serveur** : seulement si Studio démarre avec `--eval-root DIR`
+  (répétable). Le chemin est d'abord résolu, puis doit se trouver dans une
+  racine : `..` et les liens symboliques qui sortent d'une racine sont refusés.
+
+Le résumé donne le nombre de requêtes, combien sont jugées (au moins un
+document pertinent), combien sont ignorées, et combien d'ids de documents des
+qrels manquent dans l'index (jusqu'à 2000 ids vérifiés, chacun cherché dans le
+champ identifiant indexé (`id`, sinon le seul champ stocké unique) ; sans ce champ la vérification est omise et la page le
+dit). Beaucoup d'ids absents indiquent en général un mapping d'ids différent
+entre l'index et les qrels.
+
+## Stratégies et lancement
+
+Définissez de une à quatre stratégies avec les mêmes contrôles que la page de
+comparaison (mode, groupement des termes, fusion hybride, reranking) et
+choisissez K (1 à 100, 10 par défaut). Le calcul tourne en tâche de fond avec
+une barre d'avancement. Chaque stratégie cherche `max(K, sa limite)` résultats
+et les ids sont les `QueryHit.doc_id`.
+
+## Résultats
+
+- Un tableau des moyennes de précision, rappel, MRR, MAP et nDCG à K, avec la
+  latence moyenne et p95 de chaque stratégie.
+- À partir de deux stratégies, une comparaison appariée de chacune avec la
+  stratégie A sur une métrique au choix (nDCG par défaut) : écart moyen,
+  intervalle bootstrap à 95 %, p-value du test de randomisation, gains,
+  égalités et pertes ([`paired_comparison`](evaluation#paired-comparison)).
+- Un tableau par requête pour une stratégie contre A, régressions d'abord. Un
+  clic sur une requête ouvre `/compare` avec cette requête et les deux
+  stratégies déjà réglées.
+
+**Exporter en JSON** donne les métadonnées, chaque rapport (`to_dict()`) et les
+comparaisons appariées ; **Exporter en CSV** donne une ligne par stratégie et
+par requête avec toutes les métriques.
+
+## Runs enregistrés
+
+Chaque run est enregistré dans
+`<data-dir>/evaluations/<horodatage>-<index>.json` (`--data-dir`, défaut
+`./.whoosh-ng-studio`). L'onglet **Historique** liste la date, l'index et le nDCG de
+chaque stratégie ; **Ouvrir** recharge un run (`EvaluationReport.from_dict`) et
+**Supprimer** l'efface. Studio n'écrit jamais hors du dossier de données.
+
+
 ## DOCUMENT (FR): Studio
 
 # Search Studio
@@ -56460,9 +56628,16 @@ et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
 source (les options ne contiennent que des références de secrets, jamais leur
 valeur), les problèmes et le mapping des champs.
 
-La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
-recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
-propose un lien « Interroger cet index ». Trois modes sont proposés :
+Le menu latéral regroupe les pages : **Explorer** (Index, Datasets),
+**Rechercher** (Requête, Comparer, Évaluer) et **Administrer** (Opérations).
+Depuis la page d'un index, les trois pages de recherche s'ouvrent sur ce même
+index.
+
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index ; entrée
+« Requête » du menu) lance des recherches. Ajoutez `?q=texte` à l'adresse pour
+lancer une requête tout de suite. Les réglages moins courants sont repliés sous
+**Options**, dont le libellé compte ceux que vous avez modifiés. Trois modes sont
+proposés :
 
 - **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
   au moins un terme, et un tri par un champ triable, croissant ou décroissant.
@@ -56472,16 +56647,18 @@ propose un lien « Interroger cet index ». Trois modes sont proposés :
   par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
   index simple, ces modes sont désactivés.
 
-Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
-moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
-avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
-analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
-trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
-sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
-cellule vide, et non 0. Les requêtes saisies
-sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
-de clauses et imbrication bornés) et par 100 résultats par page ; une requête
-trop coûteuse affiche un message au lieu de s'exécuter.
+Chaque page affiche 10 résultats. Le tableau montre d'abord le rang,
+l'identifiant, jusqu'à trois champs stockés parlants (le titre, puis les valeurs
+courtes), le score qui classe les résultats et l'endroit où la requête a été
+trouvée. **Colonnes** affiche ou masque tout autre champ stocké ou score, et votre
+choix est conservé d'une page à l'autre. L'identifiant est le champ `id`, sinon le
+seul champ stocké unique (`product_id`...), sinon le numéro de document. En
+recherche lexicale, le total est affiché ; **Requête analysée** déplie la requête
+telle que le moteur l'a comprise. En mode hybride, une étape qui n'a pas trouvé le
+document affiche une cellule vide, et non 0. Les requêtes saisies sont bornées par
+`STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre de clauses et
+imbrication bornés) et par 100 résultats par page ; une requête trop coûteuse
+affiche un message au lieu de s'exécuter.
 
 Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
 champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
@@ -56492,37 +56669,40 @@ note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
 alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
 le sont.
 
-Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
-`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+Le panneau de facettes (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, et des champs `ID` dont plusieurs documents partagent les
+valeurs (une classe, un chemin de catégorie : 1000 valeurs au plus), avec le nombre de documents correspondants compté par le
 moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
 ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
 moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
 valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
 et des champs différents doivent tous correspondre. Les filtres actifs
-apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+apparaissent sous forme de puces supprimables au-dessus des résultats, avec **Tout effacer**. Les
 facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
 vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
 Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
 sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
 avec le nombre de documents que chacune ajouterait.
 
-Les pages sources et évaluation sont prévues. Les valeurs des index et des
+Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
 ## Détail du résultat et comparaison
 
-Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
-pour ouvrir sa fiche :
+Cliquez sur une ligne, ou sur son identifiant, pour ouvrir la fiche du résultat à
+côté du tableau. Ses flèches mènent au résultat précédent et au suivant. Sur un
+écran de moins de 1600 px, les facettes s'effacent tant que la fiche est ouverte.
+Elle contient :
 
-- un résumé en français courant : les champs où la requête a été trouvée et la
-  part de chacun dans le score, si les termes sont rares ou courants dans leur
-  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+- un résumé en français courant : pour chaque champ, les termes trouvés et leur part
+  du score, les termes qui se distinguent parce que rares ou très courants, les étapes d'une recherche hybride, et le déplacement dû au reranking
   lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
-  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
-  document en mode hybride ;
+  `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
+  fusionne, ne contiennent pas le document ;
+- tous les champs stockés, en entier ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
@@ -56542,9 +56722,9 @@ Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
 ## Opérations
 
-La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
-services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
-été fourni ; sans aucun, la page le signale :
+La page **Opérations** (`/operations`, entrée « Opérations » du menu) pilote les
+services donnés à `LocalBackend`, un onglet chacun. Un onglet n'apparaît que si son
+service a été fourni ; sans aucun, la page le signale :
 
 - **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
   lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
@@ -56558,8 +56738,8 @@ services donnés à `LocalBackend`. Chaque section n'apparaît que si son servic
   pause ou reprenez-la, ou actualisez la liste.
 - **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
   sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
-  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
-  et vérifiez-en une de bout en bout.
+  état), listez ses sauvegardes (date, génération, fichiers, signée,
+  identifiant) et vérifiez n'importe laquelle de bout en bout.
 
 Studio ne restaure et ne supprime jamais rien : utilisez pour cela
 `SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
@@ -56585,11 +56765,13 @@ backend = LocalBackend(
 )
 ```
 
+Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la page **Évaluer**.
+
 ## Installation et lancement
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
@@ -56597,6 +56779,8 @@ whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
 | `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
 | `--port N` | Port TCP (`8080` par défaut). |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
+| `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
+| `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |
 | `--no-browser` | N'ouvre pas d'onglet de navigateur. |
 
 ## Sécurité
