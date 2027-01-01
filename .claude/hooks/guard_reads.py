@@ -13,8 +13,7 @@ for key in ("file_path", "path", "pattern"):
     value = str(inp.get(key) or "")
     if value and BLOCKED.search(value):
         print(
-            f"Blocked: '{value}' is a large generated file. "
-            "Read the sources instead.",
+            f"Blocked: '{value}' is a large generated file. Read the sources instead.",
             file=sys.stderr,
         )
         sys.exit(2)
