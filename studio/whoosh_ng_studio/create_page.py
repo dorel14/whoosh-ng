@@ -1,6 +1,6 @@
-"""Search Studio pages that create a dataset from a file, or change one.
+"""Search Studio pages that create a dataset from a file or a table, or change one.
 
-One page, three steps that appear in turn: the file, its fields, the name.
+One page, three steps that appear in turn: the data, its fields, the name.
 Every step stays on the page, so going back loses nothing. The
 :class:`~whoosh_ng_studio.workspace.Workspace` reads the file and proposes the
 fields; the page only lets the user change them. ``/dataset/NAME/edit`` is the
@@ -20,7 +20,7 @@ from nicegui import events, run, ui
 
 from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec, SourceRef
 from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS
-from whoosh_modern.discovery import FieldReport
+from whoosh_modern.discovery import FieldReport, Provenance
 from whoosh_modern.sync import SyncCounters, SyncRun
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
@@ -90,6 +90,10 @@ def slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:64].strip("-")
 
 
+def _table_name(schema: str | None, table: str) -> str:
+    return f"{schema}.{table}" if schema else table
+
+
 def _count(number: int, what: str) -> str:
     """Return ``"1 ligne refusée"`` or ``"2 lignes refusées"``: what comes before ":" agrees."""
     if number > 1:
@@ -105,7 +109,7 @@ def _count(number: int, what: str) -> str:
 
 
 def create_page(backend: StudioBackend) -> None:
-    """Create a dataset and its index from a file."""
+    """Create a dataset and its index from a file or a database table."""
     with theme.page():
         theme.page_head("Nouveau dataset", back=("Tous les datasets", "/datasets"))
         if backend.workspace is None:
@@ -140,12 +144,24 @@ class _DatasetForm:
         self.workspace = workspace
         self.dataset = dataset
         self.path: Path | None = None
+        self.label = ""  # what is being read: a file or a table
         self.source: SourcePreview | None = None
         self.fields: list[FieldMapping] = []
         self.counters: SyncCounters | None = None
         self.busy = False
-        with theme.section("1. Fichier"):
-            self._file()
+        database = dataset is not None and "table" in dataset.source_ref.options
+        with theme.section("1. Données"):
+            if dataset is None and workspace.connections:
+                theme.segmented(
+                    {"file": "Fichier", "table": "Base de données"},
+                    "file",
+                    on_change=lambda e: self._origin(e.value),
+                ).mark("origin")
+            self.origin = ui.column().classes("w-full gap-3")
+            with self.origin:
+                if not database:
+                    self._file()
+            self.origin.set_visibility(not database)
             self.settings = ui.element("div").classes("wng-bar").mark("settings")
             self.feedback = ui.column().classes("w-full gap-2")
         self.fields_box = ui.column().classes("w-full gap-6 items-stretch")
@@ -153,9 +169,68 @@ class _DatasetForm:
             ref = dataset.source_ref
             if ref.options.get("path"):
                 self.path = Path(ref.options["path"])
+                self.label = self.path.name
+            elif database:
+                self.label = _table_name(ref.options.get("schema"), ref.options["table"])
             ui.timer(0, lambda: self._show(lambda: ref, ref.options), once=True)
 
-    # -- 1. file -------------------------------------------------------------------------
+    # -- 1. data -------------------------------------------------------------------------
+
+    async def _origin(self, kind: str) -> None:
+        """Show how to choose a file, or a table; forget what was chosen before."""
+        if self.path is not None:
+            self.workspace.discard(self.path)
+        self.path = self.source = None
+        for box in (self.origin, self.settings, self.feedback, self.fields_box):
+            box.clear()
+        with self.origin:
+            if kind == "file":
+                self._file()
+            else:
+                await self._database()
+
+    async def _database(self) -> None:
+        names = list(self.workspace.connections)
+        ui.label("Une table, lue sans jamais y écrire.").classes("body-sm text-muted")
+        with ui.element("div").classes("wng-bar"):
+            picker = theme.select(
+                names, "Base", value=names[0], on_change=lambda: self._tables(picker.value, tables)
+            )
+            picker.classes("min-w-48").mark("connection")
+            tables = theme.select({}, "Table", with_input=True)
+            tables.classes("min-w-72").mark("table")
+
+            async def chosen() -> None:
+                if tables.value is None:
+                    return
+                schema, _, table = tables.value.rpartition(".")
+                self.label = tables.value
+                await self._show(
+                    lambda: self.workspace.table_ref(picker.value, table, schema or None), None
+                )
+
+            tables.on_value_change(chosen)
+        await self._tables(picker.value, tables)
+
+    async def _tables(self, connection: str, tables: ui.select) -> None:
+        """Offer the tables of ``connection``."""
+        self.source = None
+        self.feedback.clear()
+        self.fields_box.clear()
+        tables.set_options({}, value=None)
+        tables.props("loading")
+        try:
+            found = await run.io_bound(self.workspace.tables, connection)
+        except Exception as exc:  # no driver, no server, no such variable
+            self._fail("Impossible de lire cette base", exc)
+            return
+        finally:
+            tables.props(remove="loading")
+        names = [_table_name(schema, table) for schema, table in found]
+        tables.set_options({name: name for name in names}, value=None)
+        if not names:
+            with self.feedback:
+                theme.empty("Aucune table dans cette base.").mark("no-tables")
 
     def _file(self) -> None:
         suffixes = [s for info in self.workspace.file_connectors() for s in info.suffixes]
@@ -208,7 +283,7 @@ class _DatasetForm:
 
     async def _read(self, path: Path, **settings: Any) -> None:
         """Read a sample of the file and show its fields."""
-        self.path = path
+        self.path, self.label = path, path.name
         kept: dict[str, Any] = {}
         if self.dataset is not None:  # options that do not depend on the file itself
             own = ("path", "encoding", "delimiter")
@@ -239,7 +314,7 @@ class _DatasetForm:
                 self._reading_options(ref, settings)
             source = await run.io_bound(self.workspace.preview, ref)
         except Exception as exc:  # whatever an unreadable file raises
-            self._fail("Impossible de lire ce fichier", exc)
+            self._fail("Lecture impossible", exc)
             return
         self.source = source
         mapping = source.mapping
@@ -249,7 +324,7 @@ class _DatasetForm:
         self.feedback.clear()
         with self.feedback:
             ui.label(
-                f"{self.path.name if self.path else ref.connector} : {len(self.fields)} champs, "
+                f"{self.label} : {len(self.fields)} champs, "
                 f"décrits à partir de {theme.fr_count(source.report.rows_seen)} lignes."
             ).classes("body-sm").mark("file-read")
             self._differences()
@@ -267,7 +342,7 @@ class _DatasetForm:
         before = {f.source for f in self.dataset.mapping.fields}
         now = {f.source for f in self.fields}
         for names, text, marker in (
-            (before - now, "Absents de ce fichier, ces champs seront supprimés", "lost"),
+            (before - now, "Absents de la source, ces champs seront supprimés", "lost"),
             (now - before, "Nouveaux champs", "gained"),
         ):
             if names:
@@ -312,7 +387,13 @@ class _DatasetForm:
         assert self.source is not None
         names = [field.name for field in self.source.report.fields]
         rows = [
-            {"row": i, **{f"c{n}": cell(row.get(name, "")) for n, name in enumerate(names)}}
+            {
+                "row": i,
+                **{
+                    f"c{n}": cell("" if row.get(name) is None else row[name])
+                    for n, name in enumerate(names)
+                },
+            }
             for i, row in enumerate(self.source.rows)
         ]
         theme.table([(f"c{n}", name) for n, name in enumerate(names)], rows, "row").mark("preview")
@@ -324,7 +405,7 @@ class _DatasetForm:
             "séparent par des virgules. L'identifiant doit être unique."
         ).classes("body-sm text-muted")
         with ui.element("div").classes("wng-fields").mark("fields"):
-            for title in ("Champ du fichier", "Exemples", "Utilisation", "Nom dans l'index"):
+            for title in ("Champ d'origine", "Exemples", "Utilisation", "Nom dans l'index"):
                 ui.label(title).classes("label")
             for position, report in enumerate(self.source.report.fields):
                 self._field_row(position, report)
@@ -373,6 +454,14 @@ class _DatasetForm:
                     f"« {chosen[0]} » n'est pas unique, ou parfois vide : pour un même "
                     "identifiant, seule la dernière ligne sera gardée."
                 )
+            elif (
+                "table" in self.source.source_ref.options
+                and report.provenance.get("is_id_candidate") is not Provenance.GUARANTEED
+            ):
+                text = (
+                    f"« {chosen[0]} » n'est pas une clé de la table : si deux lignes ont la même "
+                    "valeur, seule la dernière sera gardée."
+                )
         elif not chosen:
             text = _ISSUES["id_not_in_mapping"]
         self.duplicates.set_text(text)
@@ -391,9 +480,9 @@ class _DatasetForm:
             languages = {_KEEP: "Inchangée"} | languages
         with ui.element("div").classes("wng-bar"):
             if self.dataset is None:
-                assert self.path is not None
+                stem = self.path.stem if self.path is not None else self.label.rpartition(".")[2]
                 self.name = (
-                    ui.input("Nom du dataset", value=slug(self.path.stem))
+                    ui.input("Nom du dataset", value=slug(stem))
                     .props("outlined dense stack-label")
                     .classes("min-w-64")
                     .mark("name")
@@ -403,6 +492,7 @@ class _DatasetForm:
                 .classes("min-w-48")
                 .mark("language")
             )
+            self._changes_field()
             label = "Créer et indexer" if self.dataset is None else "Enregistrer et réindexer"
             self.button = theme.primary_button(label, on_click=self._save)
             self.button.mark("create" if self.dataset is None else "save")
@@ -411,6 +501,42 @@ class _DatasetForm:
             + ("" if self.dataset is None else " La recherche reste possible pendant l'indexation.")
         ).classes("caption text-muted")
         self.result = ui.column().classes("w-full gap-2")
+
+    def _changes_field(self) -> None:
+        """For a table, offer the column that tells which rows changed."""
+        assert self.source is not None
+        self.changes = None
+        if "table" not in self.source.source_ref.options:
+            return
+        names = {
+            f.name: f.name
+            for f in self.source.report.fields
+            if f.normalized_type in ("date", "datetime", "int")
+        }
+        current = self.source.source_ref.options.get("incremental_field", "")
+        self.changes = (
+            theme.select(
+                {"": "Aucune"} | names,
+                "Date de modification",
+                value=current if current in names else "",
+            )
+            .classes("min-w-48")
+            .mark("changes")
+        )
+        self.changes.tooltip(
+            "Colonne qui augmente à chaque modification d'une ligne : la synchronisation "
+            "incrémentale ne lit alors que les nouveautés."
+        )
+
+    def _source_ref(self) -> SourceRef:
+        assert self.source is not None
+        ref = self.source.source_ref
+        if self.changes is None:
+            return ref
+        options = {k: v for k, v in ref.options.items() if k != "incremental_field"}
+        if self.changes.value:
+            options["incremental_field"] = self.changes.value
+        return replace(ref, options=options)
 
     def _dataset(self) -> Dataset:
         """Build the dataset from the page.
@@ -432,7 +558,7 @@ class _DatasetForm:
         ids = [f.target for f in fields if f.role == "id"]
         dataset = replace(
             self.dataset or Dataset(name, self.source.source_ref, ""),
-            source_ref=self.source.source_ref,
+            source_ref=self._source_ref(),
             id_field=ids[0] if ids else "",
             mapping=MappingSpec(tuple(fields)),
         )

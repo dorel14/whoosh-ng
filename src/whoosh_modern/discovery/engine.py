@@ -14,6 +14,7 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from itertools import islice
 from typing import Any, cast
 
@@ -55,10 +56,16 @@ _SQL_TYPES: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
+#: ``NUMERIC(10)``, ``DECIMAL(10, 0)``, ``NUMBER(10,0)``: whole numbers, often the key of a table.
+_WHOLE_RE = re.compile(r"(NUMERIC|DECIMAL|NUMBER)\s*\(\s*\d+\s*(,\s*0\s*)?\)")
+
+
 def _sql_to_normalized(source_type: str | None) -> str | None:
     """Map a declared SQL type (``VARCHAR(50)``) to a normalized type, if known."""
     if not source_type:
         return None
+    if _WHOLE_RE.match(source_type.strip().upper()):
+        return "int"
     head = re.split(r"[\s(]", source_type.strip().upper(), maxsplit=1)[0]
     for names, normalized in _SQL_TYPES:
         if head in names:
@@ -79,6 +86,9 @@ def _kind(value: Any) -> str:
         return "int"
     if isinstance(value, float):
         return "float"
+    if isinstance(value, Decimal):
+        exponent = value.as_tuple().exponent
+        return "int" if isinstance(exponent, int) and exponent >= 0 else "float"
     if isinstance(value, datetime):
         return "datetime"
     if isinstance(value, date):
@@ -128,7 +138,7 @@ class _Stats:
         kind = _kind(value)
         self.kinds.add(kind)
         if kind == "string":
-            self.text_chars += len(value)
+            self.text_chars += len(str(value))  # also a UUID, a time...
             self.text_count += 1
         # Scalars hash directly (no copy of long strings); containers and
         # other values go through repr(), which is always hashable.
@@ -300,7 +310,7 @@ def _field_report(
         and st.text_chars / st.text_count >= _TEXT_MEAN_LENGTH
     )
     id_ok = normalized in ("string", "int") and not is_text
-    if is_key and id_ok:
+    if is_key and normalized in ("string", "int"):  # however long: a UUID has 36 characters
         is_id, prov["is_id_candidate"] = True, Provenance.GUARANTEED
     elif unique and id_ok:
         is_id, prov["is_id_candidate"] = True, Provenance.ESTIMATED

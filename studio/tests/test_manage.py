@@ -238,7 +238,7 @@ async def test_a_missing_file_can_be_replaced(backend: LocalBackend, tmp_path: P
     (tmp_path / "files" / "stock.csv").unlink()
     async with user_simulation(build_root(backend)) as user:
         await user.open("/dataset/stock/edit")
-        await user.should_see("Impossible de lire ce fichier", retries=20)
+        await user.should_see("Lecture impossible", retries=20)
         user.find(marker="server-path").type("new.csv")
         user.find(marker="use-path").click()
         await user.should_see(marker="save", retries=20)

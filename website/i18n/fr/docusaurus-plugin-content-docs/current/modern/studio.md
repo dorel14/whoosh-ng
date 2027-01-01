@@ -187,7 +187,21 @@ whoosh-ng-studio --workspace mes-donnees
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
 
-Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Les sources SQL ne sont pas encore dans Studio.
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées.
+
+### Indexer une table de base de données
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # et le pilote de votre base
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlchemy. Personne ne tape d'URL ni de requête dans le navigateur : **Nouveau dataset > Base de données** propose ces noms, puis leurs tables. Un mot de passe en clair est refusé : mettez l'URL entière dans une variable d'environnement (`env:ERP_URL`), ou seulement le mot de passe (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, entre apostrophes pour que le shell n'y touche pas). Le dataset garde la référence, jamais la valeur.
+
+- La session est en lecture seule et chaque page de lignes dispose d'une minute au plus. Utilisez un compte qui ne peut lire que les tables à indexer : Studio propose toutes les tables que ce compte voit.
+- La table doit avoir une clé primaire, ou une colonne unique toujours remplie. Les vues n'en ont pas : elles ne sont pas proposées.
+- L'identifiant d'un document est une seule colonne. Pour une table dont la clé a plusieurs colonnes, comme des lignes de commande, Studio prévient si la colonne choisie n'est pas une clé : les lignes de même valeur seraient fusionnées.
+- **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
 ### Modifier ou supprimer un dataset
 
@@ -251,7 +265,7 @@ Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la 
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
@@ -260,6 +274,7 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DI
 | `--port N` | Port TCP (`8080` par défaut). |
 | `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
 | `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
+| `--connection NAME=URL` | Base dont les tables peuvent être indexées (répétable, avec `--workspace`). Aucun mot de passe en clair. |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
 | `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |

@@ -30,6 +30,7 @@ __all__ = [
     "MASK",
     "RedactedDict",
     "SecretRef",
+    "holds_secret",
     "is_secret_ref",
     "is_sensitive_key",
     "redact",
@@ -208,6 +209,21 @@ def is_secret_ref(value: Any) -> bool:
     return isinstance(value, str) and bool(
         _ENV_REF.fullmatch(value) or _KEYRING_REF.fullmatch(value)
     )
+
+
+def holds_secret(value: str) -> bool:
+    """Return whether ``value`` holds a credential written in clear.
+
+    References are not credentials, alone (``env:DB_URL``) or inside a longer
+    string (``postgresql://app:${env:DB_PASSWORD}@db/shop``).
+
+    Args:
+        value: A URL, DSN or free text.
+    """
+    if is_secret_ref(value):
+        return False
+    masked = _INLINE_REF.sub(MASK, value)
+    return redact_url(masked) != masked
 
 
 def resolve_secret(ref: str | SecretRef) -> str:

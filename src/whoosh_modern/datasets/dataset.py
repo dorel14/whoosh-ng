@@ -13,7 +13,7 @@ from typing import Any
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources.registry import ConnectorRegistry, get_registry
-from whoosh_modern.data_sources.secrets import is_secret_ref, is_sensitive_key, redact
+from whoosh_modern.data_sources.secrets import holds_secret, is_secret_ref, is_sensitive_key
 from whoosh_modern.datasets.mapping import MappingSpec
 
 __all__ = ["Dataset", "DatasetError", "DatasetIssue", "SourceRef", "validate_name"]
@@ -49,7 +49,7 @@ def _check_no_secret(value: Any, path: str) -> None:
     elif isinstance(value, list | tuple):
         for i, item in enumerate(value):
             _check_no_secret(item, f"{path}[{i}]")
-    elif isinstance(value, str) and not is_secret_ref(value) and redact(value) != value:
+    elif isinstance(value, str) and holds_secret(value):
         raise DatasetError(f"{path}: value looks like an inline credential; use a secret reference")
 
 

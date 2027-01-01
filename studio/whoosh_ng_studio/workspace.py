@@ -19,7 +19,7 @@ import contextlib
 import re
 import shutil
 import uuid
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
@@ -28,7 +28,9 @@ from typing import Any
 from whoosh.index import Index, create_in, exists_in, open_dir
 from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
 from whoosh_modern.data_sources.contract import close_source
+from whoosh_modern.data_sources.errors import NoUsableKeyError
 from whoosh_modern.data_sources.registry import ConnectorInfo, get_registry
+from whoosh_modern.data_sources.sql_table import source_tables
 from whoosh_modern.datasets import (
     Dataset,
     DatasetError,
@@ -54,6 +56,9 @@ __all__ = [
 SAMPLE_ROWS = 1000
 #: Rows shown as a preview.
 PREVIEW_ROWS = 5
+_TABLE = "sql_table"
+#: Longest time one page of a table may take to read.
+_STATEMENT_TIMEOUT_MS = 60_000
 #: Settings given to a connector that declares them, so that common files read well.
 _READING = {
     "delimiter": "auto",
@@ -177,12 +182,16 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
 
 
 class Workspace:
-    """Create datasets from files, change or delete them, and keep their indexes.
+    """Create datasets from files or tables, change or delete them, and keep their indexes.
 
     Args:
         directory: Where everything is stored; created if needed.
         source_roots: Directories whose files may be indexed in place; with
             none, only uploaded files are.
+        connections: Databases whose tables may be indexed, by name: a
+            SQLAlchemy URL without any password in clear (``env:ERP_URL``,
+            ``postgresql://app:${env:DB_PASSWORD}@db/shop``). Users choose
+            among these names; they never type a URL or a query.
         max_upload: Largest file accepted from the browser, in bytes.
     """
 
@@ -191,8 +200,12 @@ class Workspace:
         directory: str | Path,
         *,
         source_roots: Iterable[str | Path] = (),
+        connections: Mapping[str, str] | None = None,
         max_upload: int = 500 * 1024 * 1024,
     ) -> None:
+        self.connections = dict(connections or {})
+        for url in self.connections.values():
+            SourceRef(_TABLE, {"connection": url})  # refuse a password now, not at the first use
         self.directory = Path(directory).resolve()
         self.source_roots = tuple(Path(root) for root in source_roots)
         self.max_upload = max_upload
@@ -300,6 +313,29 @@ class Workspace:
         kept = {k: v for k, v in options.items() if k in declared and v is not None}
         return SourceRef(info.id, {"path": str(path), **kept})
 
+    def tables(self, connection: str) -> list[tuple[str | None, str]]:
+        """List the ``(schema, table)`` pairs of ``connection``, by its name.
+
+        Raises:
+            KeyError: If no connection has that name.
+            DataSourceError: If the database cannot be read.
+        """
+        return list(source_tables(self.connections[connection]))
+
+    def table_ref(self, connection: str, table: str, schema: str | None = None) -> SourceRef:
+        """Return the reference that reads a table of ``connection``, by its name.
+
+        Raises:
+            KeyError: If no connection has that name.
+        """
+        options = {
+            "connection": self.connections[connection],
+            "table": table,
+            "schema": schema,
+            "statement_timeout_ms": _STATEMENT_TIMEOUT_MS,
+        }
+        return SourceRef(_TABLE, {k: v for k, v in options.items() if v is not None})
+
     def preview(self, ref: SourceRef) -> SourcePreview:
         """Read a sample of ``ref`` and propose a mapping.
 
@@ -312,7 +348,12 @@ class Workspace:
         strict = {k: v for k, v in ref.options.items() if k != "on_bad_value"}
         source = self.sync.open_source(replace(ref, options=strict))
         try:
-            report = analyze(source, SAMPLE_ROWS)
+            try:
+                report = analyze(source, SAMPLE_ROWS)
+            except NoUsableKeyError:
+                raise ValueError(
+                    "cette table n'a ni clé primaire ni colonne unique toujours remplie"
+                ) from None
             rows = list(islice(source.iter_documents(), PREVIEW_ROWS))
         finally:
             close_source(source)
