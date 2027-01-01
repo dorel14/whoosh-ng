@@ -196,7 +196,7 @@ async def test_hybrid_detail_lists_missing_stage_as_not_found(
         user.find(marker="hits").trigger("open", {"rank": by_rank["doc2"]})
         await user.should_see(marker="channels")
         rows = user.find(marker="channels").elements.pop().rows
-        assert {r["stage"]: r["score"] for r in rows}["Score lexical"] == "non trouvé"
+        assert {r["stage"]: r["score"] for r in rows}["Score lexical"] == "hors des premiers"
 
 
 # -- compare page ---------------------------------------------------------------------

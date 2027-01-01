@@ -100,8 +100,8 @@ Elle contient :
   du score, les termes qui se distinguent parce que rares ou très courants, les étapes d'une recherche hybride, et le déplacement dû au reranking
   lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
-  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
-  document en mode hybride ;
+  `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
+  fusionne, ne contiennent pas le document ;
 - tous les champs stockés, en entier ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,

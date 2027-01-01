@@ -88,8 +88,8 @@ give way while the sheet is open. It holds:
 - a plain-French summary: for each field, the terms found and their share of the
   score, the terms that stand out as rare or very common, the
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
-- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
-  for a lexical or vector stage that did not find the document in hybrid mode;
+- a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
+  for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
 - every stored field, in full;
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score

@@ -93,7 +93,7 @@ def _stages(explanation: SearchExplanation) -> list[str]:
         ("vectorielle", explanation.vector, "similarité"),
     ):
         if stage is None or stage.rank is None:
-            lines.append(f"Recherche {label} : n'a pas trouvé ce document.")
+            lines.append(f"Recherche {label} : pas parmi ses premiers résultats.")
         else:
             lines.append(f"Recherche {label} : rang {stage.rank + 1} ({what} {stage.score:.4f}).")
     fusion = explanation.fusion

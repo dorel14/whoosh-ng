@@ -78,7 +78,7 @@ def test_hybrid_rrf_with_rerank() -> None:
     explanation.rank = 1
     lines = summarize(explanation)
     assert lines[0] == "Recherche lexicale : rang 1 (score BM25 3.0000)."
-    assert lines[1] == "Recherche vectorielle : n'a pas trouvé ce document."
+    assert lines[1] == "Recherche vectorielle : pas parmi ses premiers résultats."
     assert lines[2].startswith("Fusion RRF")
     assert lines[3] == "Reranking : le modèle l'a déplacé du rang 5 au rang 2."
 

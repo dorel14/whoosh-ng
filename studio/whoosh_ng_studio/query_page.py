@@ -483,7 +483,7 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
         [
             {
                 "stage": SCORE_LABELS[k],
-                "score": score(hit.scores[k]) if k in hit.scores else "non trouvé",
+                "score": score(hit.scores[k]) if k in hit.scores else "hors des premiers",
                 "rank": hit.ranks[k] + 1 if k in hit.ranks else "",
             }
             for k in stages
