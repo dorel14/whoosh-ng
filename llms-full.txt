@@ -27411,6 +27411,20 @@ Measured on WANDS (42,994 products, 457 judged queries, one artificial typo in t
 
 The 0.7 weight was chosen on these same queries. The search reads more of the index, so it is slower, above all with many text fields and long queries: that is why it is off by default.
 
+### Completing and correcting a query
+
+Two functions read the words of the index, without anything to build:
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Both use the `TEXT` fields that are not stemmed, since stems are not words to show. `before=` keeps only the completions found together with the words already typed. For phrases or n-grams, see the [autocomplete providers](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python
@@ -29011,6 +29025,12 @@ list is hidden there. Your own application can offer it with the `languages` pro
 
 **Accepter les fautes**, under Options, also finds the close spellings of each word
 (see [typo tolerance](search-application#typo-tolerance)).
+
+The search bar helps while you type, from two letters: up to 4 completions of the last word,
+taken from the fields that name a document (`title`, `product_name`...), and the first 3
+documents. ↑ ↓ and Enter choose one; a document opens in its sheet. An empty bar shows the last
+5 searches of the tab on this index. When a search finds nothing because of an unknown word,
+**Essayez avec** offers the corrected query, only if it finds something.
 
 ### Ready-made searches
 
@@ -55271,6 +55291,20 @@ Mesuré sur WANDS (42 994 produits, 457 requêtes jugées, une faute artificiell
 
 Le poids de 0,7 a été choisi sur ces mêmes requêtes. La recherche lit une plus grande part de l'index, elle est donc plus lente, surtout avec beaucoup de champs texte et de longues requêtes : c'est pourquoi elle est désactivée par défaut.
 
+### Compléter et corriger une requête
+
+Deux fonctions lisent les mots de l'index, sans rien à construire :
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Les deux utilisent les champs `TEXT` sans racinisation, car une racine n'est pas un mot à montrer. `before=` ne garde que les complétions trouvées avec les mots déjà saisis. Pour des phrases ou des n-grammes, voir les [fournisseurs d'autocomplétion](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python
@@ -56868,6 +56902,13 @@ propriété `languages` et `language_scope()`.
 
 **Accepter les fautes**, dans les Options, trouve aussi les orthographes proches de chaque
 mot (voir la [tolérance aux fautes](search-application#tolérance-aux-fautes)).
+
+La barre de recherche aide pendant la frappe, dès deux lettres : jusqu'à 4 complétions du
+dernier mot, prises dans les champs qui nomment un document (`title`, `product_name`...), et les
+3 premiers documents. ↑ ↓ et Entrée en choisissent une ; un document s'ouvre dans sa fiche. La
+barre vide montre les 5 dernières recherches de l'onglet sur cet index. Quand une recherche ne
+trouve rien à cause d'un mot inconnu, **Essayez avec** propose la requête corrigée, seulement si
+elle trouve quelque chose.
 
 ### Recherches prêtes à l'emploi
 
