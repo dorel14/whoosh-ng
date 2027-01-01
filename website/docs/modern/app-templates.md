@@ -151,7 +151,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Log search
 
-`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
+`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
 
 ```python
 from datetime import datetime
@@ -165,19 +165,24 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
 
-**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` reads OTLP JSON lines, as the `file` exporter of the OpenTelemetry Collector writes them. `service` is `service.name`, `host` is `host.name` (else `service.instance.id`), `component` is the scope name, `level` comes from the severity number (`trace` to `fatal`), `exception` joins the `exception.*` attributes, and times are UTC. `attributes` holds the other attributes as `key=value` lines, searched like the message; decimal numbers (timings) are left out. A message sent as a template (`user {id}`) gets its values, and `log_template` keeps the template. `raw` keeps the whole record as JSON. A line that is not OTLP raises `ValueError` with its number. `parse_otlp(lines)` gives the documents alone.
 
-### LogHub baseline (research and academic data)
-
-> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to [https://github.com/logpai/loghub](https://github.com/logpai/loghub) and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
-
-The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
-
-```bash
-python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```python
+app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
+app.search("service:checkout level:error charge")
 ```
 
-**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x.properties x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. Hosts, file names and codes inside a longer token are kept whole too: `net::ERR_CONNECTION_REFUSED` is found by `ERR_CONNECTION_REFUSED`. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+
+### OpenTelemetry Demo logs
+
+`examples/datasets/otel_demo` indexes the logs of the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo), an online shop made of a dozen services. The demo ships no log file: its README explains how to run it with Docker and have its collector write the logs to `logs.json`, with the `otelcol-logs-to-file.yml` given there.
+
+```bash
+python examples/datasets/otel_demo/index_otel_logs.py --logs logs.json --out otel-index --studio
+```
+
+The script prints the services, the levels and, for a few queries we wrote, the precision and recall against a regex. `--studio` then opens [Search Studio](studio) on the index. Each capture is different, so there is no reference baseline.
 
 ## Attribution
 
@@ -187,7 +192,7 @@ Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright 
 
 Documentation data: [MDN Web Docs](https://developer.mozilla.org/) content by [Mozilla Contributors](https://github.com/mdn/content/graphs/contributors), prose under [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), code examples CC0 (MIT before 2010-08-20). An index built from these pages is a derivative work: share it under CC-BY-SA with this credit.
 
-LogHub data: [LogHub](https://github.com/logpai/loghub), for research or academic use under its own terms (see above). Please cite Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics", ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+OpenTelemetry Demo: [open-telemetry/opentelemetry-demo](https://github.com/open-telemetry/opentelemetry-demo), Apache-2.0, The OpenTelemetry Authors.
 
 Amazon data: [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, no license stated (see above). Please cite Hou et al., "Bridging Language and Items for Retrieval and Recommendation", arXiv:2403.03952 (2024).
 
