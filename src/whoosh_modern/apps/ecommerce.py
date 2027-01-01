@@ -117,6 +117,8 @@ class EcommerceSearchApplication(SearchApplication):
         Raises:
             ValueError: If the index has no field for ``language``.
         """
+        if language not in self.languages:
+            raise ValueError(f"no field for language {language!r} in this application")
         return search_fields(self.index.schema, language), Term("languages", language)
 
     def search(self, query: Any, *, language: str | None = None, **kwargs: Any) -> Any:

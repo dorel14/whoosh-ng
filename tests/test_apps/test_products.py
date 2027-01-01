@@ -294,6 +294,8 @@ def test_an_application_declares_its_languages(shop: Any, tmp_path: Path) -> Non
     )
     with EcommerceSearchApplication(source=source, storage=FileStorage(str(tmp_path / "d"))) as app:
         assert app.languages == ()
+        with pytest.raises(ValueError, match="no field for language"):
+            app.language_scope("fr")
     plain = SearchApplication(source=source, storage=FileStorage(str(tmp_path / "p")))
     assert plain.languages == ()
     with pytest.raises(ValueError, match="does not search by language"):

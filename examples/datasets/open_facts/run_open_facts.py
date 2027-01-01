@@ -155,7 +155,8 @@ def show_scenarios(app: EcommerceSearchApplication) -> None:
             found = [hit.fields for hit in app.vector_search(query, limit=5)]
         else:
             found = [
-                hit.fields for hit in app.hybrid_search(query, limit=5, group=scenario["group"])
+                hit.fields
+                for hit in app.hybrid_search(query, limit=5, group=scenario.get("group", "and"))
             ]
         for doc in found:
             brand = f" ({doc['brands']})" if doc.get("brands") else ""
