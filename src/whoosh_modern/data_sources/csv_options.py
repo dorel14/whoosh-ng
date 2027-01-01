@@ -45,12 +45,19 @@ class CSVOptions:
             It counts them in the bad-line report; ``"error"`` raises; ``"skip"`` drops the row;
             ``"report"`` drops it and records it. Prefer ``"report"`` or
             ``"error"`` for new pipelines.
+        on_bad_value: What to do with a value that does not match the type of
+            its column (``infer_types``). ``"reject"`` (default) treats the
+            row as a bad line, never kept; ``"keep"`` leaves the value as
+            text and keeps the row: the reader of the documents decides.
         decimal_separator: Decimal mark of numbers: ``"."`` (default),
             ``","`` (``"3,14"`` is 3.14) or ``"auto"``, which reads ``","``
             when the delimiter is ``";"`` and ``"."`` otherwise. With ``","``
             a cell containing a dot is not a number.
         infer_types: Detect bool, int, float, date and datetime columns and
             convert their values. Off by default: every value stays a string.
+        type_tolerance: Share of the sampled values of a column that may not
+            match its type, from 0 (default: one odd value makes the column
+            text) to below 1. Meant for ``on_bad_value="keep"``.
         discovery_sample_size: Rows sampled to discover the schema and the
             column types; ``None`` uses the source's ``sample_size``.
     """
@@ -61,8 +68,10 @@ class CSVOptions:
     null_values: tuple[str, ...] = ()
     date_format: str | None = None
     on_bad_line: OnBadLine = "lenient"
+    on_bad_value: Literal["reject", "keep"] = "reject"
     decimal_separator: str = "."
     infer_types: bool = False
+    type_tolerance: float = 0.0
     discovery_sample_size: int | None = None
 
     def __post_init__(self) -> None:
@@ -79,6 +88,18 @@ class CSVOptions:
                 f"on_bad_line must be one of {_BAD_LINE_MODES}, got {self.on_bad_line!r}",
                 source="csv",
                 field="on_bad_line",
+            )
+        if not 0.0 <= self.type_tolerance < 1.0:
+            raise ConnectorConfigError(
+                f"type_tolerance must be from 0 to below 1, got {self.type_tolerance!r}",
+                source="csv",
+                field="type_tolerance",
+            )
+        if self.on_bad_value not in ("reject", "keep"):
+            raise ConnectorConfigError(
+                f"on_bad_value must be 'reject' or 'keep', got {self.on_bad_value!r}",
+                source="csv",
+                field="on_bad_value",
             )
         if self.decimal_separator not in (".", ",", "auto"):
             raise ConnectorConfigError(

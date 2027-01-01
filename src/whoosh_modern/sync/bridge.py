@@ -15,6 +15,7 @@ from whoosh_modern.data_sources.changes import Change as SourceChange
 from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec
 from whoosh_modern.indexing.changes import Change as IndexChange
 from whoosh_modern.schema_contract import FieldSpec
+from whoosh_modern.sync.jobs import MAX_ERROR_SAMPLES
 
 __all__ = ["DocumentMapper", "RowRejectedError", "to_index_change"]
 
@@ -31,10 +32,16 @@ class DocumentMapper:
     Args:
         mapping: The dataset mapping.
         id_field: Target field that identifies a document.
+
+    Attributes:
+        unreadable: Values left out so far (``on_error="null"``).
+        samples: The first of them, as messages.
     """
 
     def __init__(self, mapping: MappingSpec, id_field: str) -> None:
         self._id_field = id_field
+        self.unreadable = 0
+        self.samples: list[str] = []
         self._items: list[tuple[FieldMapping, FieldSpec]] = []
         for fm in mapping.fields:
             if fm.role in _NO_INDEX_ROLES:
@@ -52,6 +59,9 @@ class DocumentMapper:
             if fm.on_error == "default":
                 return True, fm.default
             if fm.on_error == "null":
+                self.unreadable += 1
+                if len(self.samples) < MAX_ERROR_SAMPLES:
+                    self.samples.append(f"field {fm.source!r}: value left out ({exc})")
                 return False, None
             raise RowRejectedError(f"field {fm.source!r}: cannot convert value ({exc})") from None
 

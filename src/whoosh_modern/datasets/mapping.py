@@ -24,7 +24,15 @@ from whoosh_modern.schema_contract import COERCIONS, FieldSpec
 if TYPE_CHECKING:
     from whoosh_modern.discovery.report import SchemaReport
 
-__all__ = ["ANALYZERS", "ON_ERROR", "ROLES", "FieldMapping", "MappingError", "MappingSpec"]
+__all__ = [
+    "ANALYZERS",
+    "LANGUAGE_ANALYZERS",
+    "ON_ERROR",
+    "ROLES",
+    "FieldMapping",
+    "MappingError",
+    "MappingSpec",
+]
 
 ROLES: tuple[str, ...] = (
     "id",
@@ -43,8 +51,18 @@ ROLES: tuple[str, ...] = (
 ON_ERROR: tuple[str, ...] = ("null", "default", "skip_document", "raise")
 """Policies for a value that cannot be converted (see ``FieldSpec``)."""
 
-ANALYZERS: tuple[str, ...] = ("standard", "simple", "keyword", "stemming", "fancy")
-"""Analyzer names accepted in ``FieldMapping.analyzer``."""
+LANGUAGE_ANALYZERS: tuple[str, ...] = ("de", "en", "es", "fr", "it")
+"""Analyzer names that are a language: its stop words and stemmer, accents folded."""
+
+ANALYZERS: tuple[str, ...] = (
+    "standard",
+    "simple",
+    "keyword",
+    "stemming",
+    "fancy",
+    *LANGUAGE_ANALYZERS,
+)
+"""Analyzer names accepted in ``FieldMapping.analyzer`` (``stemming`` is English)."""
 
 _ROLE_OPTION_KEYS: dict[str, frozenset[str]] = {
     # Keys each Whoosh field constructor accepts, so a mapping that loads
@@ -67,6 +85,10 @@ class MappingError(ValueError):
 def _analyzer(name: str) -> Any:
     from whoosh import analysis
 
+    if name in LANGUAGE_ANALYZERS:
+        from whoosh_modern.apps.products import product_analyzer
+
+        return product_analyzer(name, languages=(name,))
     factories = {
         "standard": analysis.StandardAnalyzer,
         "simple": analysis.SimpleAnalyzer,

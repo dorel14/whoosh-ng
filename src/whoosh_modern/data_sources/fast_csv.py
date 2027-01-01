@@ -706,20 +706,26 @@ class FastCSVSource:
         Returns:
             Column name -> ``bool``, ``int``, ``float``, ``date``,
             ``datetime`` or ``str``. A column without any value is ``str``.
+            The kind that reads the most values wins, if it leaves out no
+            more than ``type_tolerance`` of them.
         """
-        candidates: dict[str, set[str]] = {}
-        seen: set[str] = set()
+        matches: dict[str, dict[str, int]] = {}
+        seen: dict[str, int] = {}
         for doc in docs:
             for name, value in doc.items():
-                candidates.setdefault(name, set(_KIND_ORDER))
+                counts = matches.setdefault(name, {})
                 if value is None or value == "":
                     continue
-                seen.add(name)
-                candidates[name] &= self._kinds_of(value)
-        return {
-            name: next((k for k in _KIND_ORDER if k in kinds), "str") if name in seen else "str"
-            for name, kinds in candidates.items()
-        }
+                seen[name] = seen.get(name, 0) + 1
+                for kind in self._kinds_of(value):
+                    counts[kind] = counts.get(kind, 0) + 1
+        kinds = {}
+        for name, counts in matches.items():
+            # max() keeps the first of equals: the most precise kind.
+            best = max(_KIND_ORDER, key=lambda kind: counts.get(kind, 0))
+            needed = seen.get(name, 0) * (1 - self.options.type_tolerance)
+            kinds[name] = best if counts.get(best, 0) >= max(needed, 1) else "str"
+        return kinds
 
     def _column_types(self) -> dict[str, str]:
         """Return the converted columns (kind other than str, not overridden), cached."""
@@ -736,7 +742,8 @@ class FastCSVSource:
         """Convert the typed columns of a row.
 
         Raises:
-            ValueError: If a value does not fit its column type.
+            ValueError: If a value does not fit its column type, unless
+                ``on_bad_value="keep"``.
         """
         doc = dict(raw)
         for name, kind in types.items():
@@ -758,6 +765,8 @@ class FastCSVSource:
                 else:
                     doc[name] = self._parse_time(value)[0]
             except ValueError as e:
+                if self.options.on_bad_value == "keep":
+                    continue  # the text stays
                 raise ValueError(f"column {name!r}: cannot read {value!r} as {kind}") from e
         return doc
 

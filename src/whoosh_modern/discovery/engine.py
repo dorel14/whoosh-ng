@@ -351,4 +351,8 @@ def _suggested_schema(head: list[Mapping[str, Any]]) -> Schema:
     """Build the Whoosh schema suggested by the first rows (empty-safe)."""
     if not head:
         return Schema()
-    return SchemaDiscovery.from_sample(head, sample_size=len(head))
+    # Names a schema refuses ("_id", "full name") are legal in a source: a mapping renames them.
+    legal = [
+        {k.lstrip("_").replace(" ", "_") or "field": v for k, v in row.items()} for row in head
+    ]
+    return SchemaDiscovery.from_sample(legal, sample_size=len(legal))

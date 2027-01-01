@@ -1,0 +1,436 @@
+"""Search Studio page that creates a dataset from a file (``/datasets/new``).
+
+One page, three steps that appear in turn: the file, its fields, the name.
+Every step stays on the page, so going back loses nothing. The
+:class:`~whoosh_ng_studio.workspace.Workspace` reads the file and proposes the
+fields; the page only lets the user change them.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from nicegui import events, run, ui
+
+from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec
+from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS
+from whoosh_modern.discovery import FieldReport
+from whoosh_modern.sync import SyncCounters, SyncRun
+from whoosh_ng_studio import theme
+from whoosh_ng_studio.backend import StudioBackend
+from whoosh_ng_studio.components import LANGUAGES, cell, show_error, url
+from whoosh_ng_studio.query import fold_accents
+from whoosh_ng_studio.workspace import SourcePreview, set_role
+
+__all__ = ["create_page", "slug"]
+
+logger = logging.getLogger(__name__)
+
+#: What a field is used for, in the order offered.
+ROLES = {
+    "id": "Identifiant",
+    "text": "Texte",
+    "keyword": "Valeurs (facette)",
+    "numeric": "Nombre",
+    "date": "Date",
+    "boolean": "Vrai / faux",
+    "stored": "Affiché seulement",
+    "exclude": "Ignoré",
+}
+_KINDS = {
+    "string": "texte",
+    "int": "nombre entier",
+    "float": "nombre",
+    "bool": "vrai / faux",
+    "date": "date",
+    "datetime": "date et heure",
+    "json": "données imbriquées",
+    "mixed": "types mélangés",
+    "binary": "données binaires",
+    "null": "toujours vide",
+}
+_DELIMITERS = {
+    "auto": "Automatique",
+    ",": "Virgule",
+    ";": "Point-virgule",
+    "\t": "Tabulation",
+    "|": "Barre",
+}
+_ENCODINGS = {
+    "": "Automatique",
+    "utf-8": "UTF-8",
+    "cp1252": "Windows (1252)",
+    "iso-8859-15": "ISO 8859-15",
+}
+_DATES = {
+    "": "AAAA-MM-JJ",
+    "%d/%m/%Y": "JJ/MM/AAAA",
+    "%m/%d/%Y": "MM/JJ/AAAA",
+    "%d.%m.%Y": "JJ.MM.AAAA",
+}
+_ISSUES = {
+    "empty_mapping": "Gardez au moins un champ.",
+    "duplicate_target": "Deux champs ont le même nom.",
+    "id_not_in_mapping": "Choisissez le champ « Identifiant ».",
+    "multiple_ids": "Un seul champ peut être l'identifiant.",
+}
+
+
+def slug(text: str) -> str:
+    """Return ``text`` as a dataset name: lowercase letters, digits and dashes."""
+    plain = fold_accents(text).lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain).strip("-")[:64].strip("-")
+
+
+def _count(number: int, what: str) -> str:
+    """Return ``"1 ligne refusée"`` or ``"2 lignes refusées"``: what comes before ":" agrees."""
+    if number > 1:
+        head, colon, tail = what.partition(" :")
+        words = [
+            word + "s"
+            if word in ("document", "ligne", "valeur", "refusée", "illisible", "laissée")
+            else word
+            for word in head.split(" ")
+        ]
+        what = " ".join(words) + colon + tail
+    return f"{theme.fr_count(number)} {what}"
+
+
+def create_page(backend: StudioBackend) -> None:
+    """Create a dataset and its index from a file."""
+    with theme.page():
+        theme.page_head("Nouveau dataset", back=("Tous les datasets", "/datasets"))
+        if backend.workspace is None:
+            theme.empty(
+                "La création est désactivée. Lancez « whoosh-ng-studio --workspace DOSSIER » : "
+                "Studio y rangera les fichiers et les index."
+            ).mark("create-off")
+            return
+        _NewDataset(backend, backend.workspace)
+
+
+class _NewDataset:
+    """State and widgets of one open creation page."""
+
+    def __init__(self, backend: StudioBackend, workspace: Any) -> None:
+        self.backend = backend
+        self.workspace = workspace
+        self.path: Path | None = None
+        self.source: SourcePreview | None = None
+        self.fields: list[FieldMapping] = []
+        self.counters: SyncCounters | None = None
+        self.busy = False
+        with theme.section("1. Fichier"):
+            self._file()
+            self.settings = ui.element("div").classes("wng-bar").mark("settings")
+            self.feedback = ui.column().classes("w-full gap-2")
+        self.fields_box = ui.column().classes("w-full gap-6 items-stretch")
+
+    # -- 1. file -------------------------------------------------------------------------
+
+    def _file(self) -> None:
+        suffixes = [s for info in self.workspace.file_connectors() for s in info.suffixes]
+        ui.label(f"Un tableau de données : {', '.join(suffixes)}.").classes("body-sm text-muted")
+        ui.upload(
+            label="Déposez un fichier ici, ou cliquez sur +",
+            max_files=1,
+            max_file_size=self.workspace.max_upload,
+            auto_upload=True,
+            on_upload=self._uploaded,
+            on_rejected=lambda: ui.notify("Fichier refusé : type ou taille.", type="warning"),
+        ).props(f'flat accept="{",".join(suffixes)}"').classes("wng-upload").mark("upload")
+        if self.workspace.source_roots:
+            with ui.element("div").classes("wng-bar"):
+                box = (
+                    theme.search_field("ou le chemin d'un fichier du serveur")
+                    .classes("wng-bar__query")
+                    .mark("server-path")
+                )
+
+                async def use() -> None:
+                    try:
+                        path = self.workspace.server_path(box.value or "")
+                    except ValueError as exc:
+                        self._fail("Fichier refusé", exc)
+                        return
+                    await self._read(path)
+
+                box.on("keydown.enter", use)
+                theme.secondary_button("Lire", on_click=use).mark("use-path")
+
+    async def _uploaded(self, event: events.UploadEventArguments) -> None:
+        try:
+            path = self.workspace.upload_path(event.file.name)
+        except ValueError as exc:
+            self._fail("Fichier refusé", exc)
+            return
+        await event.file.save(path)
+        previous = self.path
+        await self._read(path)
+        if previous is not None:
+            self.workspace.discard(previous)
+
+    def _fail(self, message: str, exc: Exception) -> None:
+        self.feedback.clear()
+        with self.feedback:
+            show_error(message, exc)
+
+    async def _read(self, path: Path, **settings: Any) -> None:
+        """Read a sample of the file and show its fields."""
+        self.path, self.source = path, None
+        self.feedback.clear()
+        self.fields_box.clear()
+        with self.feedback:
+            ui.spinner()
+        try:
+            ref = await run.io_bound(lambda: self.workspace.source_ref(path, **settings))
+            if not settings:
+                self._reading_options(ref)
+            source = await run.io_bound(self.workspace.preview, ref)
+        except Exception as exc:  # whatever an unreadable file raises
+            self._fail("Impossible de lire ce fichier", exc)
+            return
+        self.source = source
+        self.fields = list(source.mapping.fields)
+        self.feedback.clear()
+        with self.feedback:
+            ui.label(
+                f"{path.name} : {len(self.fields)} champs, décrits à partir de "
+                f"{theme.fr_count(source.report.rows_seen)} lignes."
+            ).classes("body-sm").mark("file-read")
+        with self.fields_box:
+            with theme.section("2. Champs"):
+                self._preview()
+                self._mapping()
+            with theme.section("3. Nom et création"):
+                self._creation()
+
+    def _reading_options(self, ref: Any) -> None:
+        """Offer the settings that a file may need, when its connector has them."""
+        self.settings.clear()
+        with self.settings:
+            choices: dict[str, Any] = {}
+            for key, options, label in (
+                ("delimiter", _DELIMITERS, "Séparateur"),
+                ("encoding", _ENCODINGS, "Encodage"),
+                ("date_format", _DATES, "Dates"),
+            ):
+                if key == "date_format" and "infer_types" not in ref.options:
+                    continue
+                if key != "date_format" and key not in ref.options:
+                    continue
+                choices[key] = (
+                    theme.select(options, label, value="auto" if key == "delimiter" else "")
+                    .classes("min-w-40")
+                    .mark(f"setting-{key}")
+                )
+
+            async def again() -> None:
+                assert self.path is not None
+                chosen = {key: widget.value or None for key, widget in choices.items()}
+                await self._read(self.path, **chosen)
+
+            for widget in choices.values():
+                widget.on_value_change(again)
+
+    # -- 2. fields -----------------------------------------------------------------------
+
+    def _preview(self) -> None:
+        assert self.source is not None
+        names = [field.name for field in self.source.report.fields]
+        rows = [
+            {"row": i, **{f"c{n}": cell(row.get(name, "")) for n, name in enumerate(names)}}
+            for i, row in enumerate(self.source.rows)
+        ]
+        theme.table([(f"c{n}", name) for n, name in enumerate(names)], rows, "row").mark("preview")
+
+    def _mapping(self) -> None:
+        assert self.source is not None
+        ui.label(
+            "« Texte » se cherche mot à mot. « Valeurs » sert de filtre ; plusieurs valeurs se "
+            "séparent par des virgules. L'identifiant doit être unique."
+        ).classes("body-sm text-muted")
+        with ui.element("div").classes("wng-fields").mark("fields"):
+            for title in ("Champ du fichier", "Exemples", "Utilisation", "Nom dans l'index"):
+                ui.label(title).classes("label")
+            for position, report in enumerate(self.source.report.fields):
+                self._field_row(position, report)
+        self.duplicates = ui.label().classes("body-sm text-warning").mark("duplicates")
+        self._check_id()
+
+    def _field_row(self, position: int, report: FieldReport) -> None:
+        field = self.fields[position]
+        with ui.column().classes("gap-0 min-w-0"):
+            ui.label(report.name).classes("body-sm break-all")
+            empty = f", vide {report.null_rate:.0%}" if report.null_rate else ""
+            kind = _KINDS.get(report.normalized_type, report.normalized_type)
+            ui.label(f"{kind}{empty}").classes("caption text-muted")
+        ui.label(" · ".join(report.examples[:3])).classes("caption text-muted wng-clip")
+
+        def change_role(event: Any) -> None:
+            self.fields[position] = set_role(
+                self.fields[position], event.value, report.normalized_type
+            )
+            self._check_id()
+
+        def rename(event: Any) -> None:
+            name = (event.value or "").strip() or field.target
+            self.fields[position] = replace(self.fields[position], target=name)
+
+        role = ui.select(ROLES, value=field.role, on_change=change_role).props(
+            "outlined dense options-dense"
+        )
+        role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
+        target = ui.input(value=field.target, on_change=rename).props("outlined dense")
+        target.mark(f"target-{report.name}").props["aria-label"] = f"Nom de {report.name}"
+
+    def _check_id(self) -> None:
+        """Warn when the identifier is not unique in the sample: its rows would be merged."""
+        assert self.source is not None
+        chosen = [field.source for field in self.fields if field.role == "id"]
+        text = ""
+        if len(chosen) == 1:
+            report = self.source.report.field(chosen[0])
+            if (
+                not report.distinct_bounded
+                and report.distinct_estimate < self.source.report.rows_seen
+            ):
+                text = (
+                    f"« {chosen[0]} » n'est pas unique, ou parfois vide : pour un même "
+                    "identifiant, seule la dernière ligne sera gardée."
+                )
+        elif not chosen:
+            text = _ISSUES["id_not_in_mapping"]
+        self.duplicates.set_text(text)
+        self.duplicates.set_visibility(bool(text))
+
+    # -- 3. creation ---------------------------------------------------------------------
+
+    def _creation(self) -> None:
+        assert self.path is not None
+        with ui.element("div").classes("wng-bar"):
+            self.name = (
+                ui.input("Nom du dataset", value=slug(self.path.stem))
+                .props("outlined dense stack-label")
+                .classes("min-w-64")
+                .mark("name")
+            )
+            self.language = (
+                theme.select(
+                    {"": "Aucune (mots exacts)"}
+                    | {code: LANGUAGES[code] for code in LANGUAGE_ANALYZERS},
+                    "Langue des textes",
+                    value="",
+                )
+                .classes("min-w-48")
+                .mark("language")
+            )
+            self.button = theme.primary_button("Créer et indexer", on_click=self._create)
+            self.button.mark("create")
+        ui.label(
+            "Avec une langue, « chaises » trouve aussi « chaise », et les accents sont facultatifs."
+        ).classes("caption text-muted")
+        self.result = ui.column().classes("w-full gap-2")
+
+    def _dataset(self) -> Dataset:
+        """Build the dataset from the page.
+
+        Raises:
+            ValueError: With a message for the user, if something is missing.
+        """
+        assert self.source is not None
+        name = (self.name.value or "").strip()
+        if not name or slug(name) != name.replace("_", "-").strip("-"):
+            raise ValueError("le nom n'accepte que des minuscules sans accent, chiffres et tirets")
+        bad = [f.target for f in self.fields if not re.fullmatch(r"[^\W_]\w*", f.target)]
+        if bad:
+            raise ValueError(f"nom de champ refusé : {', '.join(bad)} (lettres, chiffres et _)")
+        language = self.language.value or None
+        fields = [replace(f, analyzer=language) if f.role == "text" else f for f in self.fields]
+        ids = [f.target for f in fields if f.role == "id"]
+        dataset = Dataset(
+            name=name,
+            source_ref=self.source.source_ref,
+            id_field=ids[0] if ids else "",
+            mapping=MappingSpec(tuple(fields)),
+        )
+        issues = dataset.validate()
+        if issues:
+            messages = dict.fromkeys(_ISSUES.get(i.code, i.message) for i in issues)
+            raise ValueError(" ".join(messages))
+        return dataset
+
+    async def _create(self) -> None:
+        if self.busy:
+            return
+        self.result.clear()
+        try:
+            dataset = self._dataset()
+        except ValueError as exc:
+            with self.result:
+                show_error("À corriger", exc)
+            return
+        self.busy, self.counters = True, None
+        self.button.props("loading")
+        with self.result:
+            status = ui.label("Indexation…").classes("body-sm").mark("progress")
+            timer = ui.timer(0.5, lambda: self._show_progress(status))
+        try:
+            done = await run.io_bound(self.backend.create_dataset, dataset, self._progress)
+        except Exception as exc:  # the file or the index may fail in any way
+            self.result.clear()
+            with self.result:
+                show_error("Création impossible, rien n'a été gardé", exc)
+            return
+        finally:
+            timer.cancel()
+            self.busy = False
+            self.button.props(remove="loading")
+        self.button.disable()  # created: the same form would only be refused
+        self.result.clear()
+        with self.result:
+            self._created(dataset.name, done)
+
+    def _progress(self, counters: SyncCounters) -> None:
+        self.counters = counters  # called from the indexing thread; the timer shows it
+
+    def _show_progress(self, status: ui.label) -> None:
+        if self.counters is not None:
+            status.set_text(f"Indexation… {theme.fr_count(self.counters.read)} lignes lues")
+
+    def _created(self, name: str, done: SyncRun) -> None:
+        counters = done.counters
+        # Not ``counters.created``: two rows of a batch may share an identifier.
+        kept = next((s.doc_count for s in self.backend.indexes() if s.name == name), 0)
+        ui.label(f"{_count(kept, 'document')} dans l'index « {name} ».").classes(
+            "body text-positive"
+        ).mark("created")
+        for number, what, marker in (
+            (
+                counters.read - counters.errors - kept,
+                "ligne de même identifiant qu'une autre : la dernière est gardée",
+                "merged",
+            ),
+            (counters.errors, "ligne refusée", "rejected"),
+            (counters.unreadable, "valeur illisible laissée de côté", "unreadable"),
+        ):
+            if number > 0:
+                ui.label(f"{_count(number, what)}.").classes("body-sm text-warning").mark(marker)
+        if counters.unreadable:
+            ui.label("Les lignes de ces valeurs sont bien indexées.").classes("body-sm")
+        samples = list(dict.fromkeys(done.error_samples))[:5]
+        if samples:
+            with ui.expansion("Détail (messages du moteur)").classes("w-full"):
+                for message in samples:
+                    ui.label(message).classes("caption text-muted")
+        with ui.row().classes("items-center gap-3"):
+            theme.primary_button(
+                "Rechercher", on_click=lambda: ui.navigate.to(url("query", name))
+            ).mark("go-query")
+            theme.secondary_button(
+                "Voir l'index", on_click=lambda: ui.navigate.to(url("index", name))
+            )

@@ -21,6 +21,7 @@ from whoosh_ng_studio.query import QueryRequest
 
 __all__ = [
     "GROUPS",
+    "LANGUAGES",
     "METHODS",
     "MODES",
     "SCORE_LABELS",
@@ -47,6 +48,19 @@ PRESET_MAX = 1000
 MODES = {"lexical": "Lexicale", "vector": "Vectorielle", "hybrid": "Hybride"}
 GROUPS = {"and": "Tous les termes", "or": "Au moins un terme"}
 METHODS = {"rrf": "RRF", "weighted": "Pondérée"}
+#: Language codes with a name; another code is shown as it is.
+LANGUAGES = {
+    "ar": "Arabe",
+    "de": "Allemand",
+    "en": "Anglais",
+    "es": "Espagnol",
+    "fr": "Français",
+    "it": "Italien",
+    "nl": "Néerlandais",
+    "pl": "Polonais",
+    "pt": "Portugais",
+    "sv": "Suédois",
+}
 #: Score names, the one that ranks the hits first.
 SCORE_LABELS = {
     "rerank": "Score de reranking",

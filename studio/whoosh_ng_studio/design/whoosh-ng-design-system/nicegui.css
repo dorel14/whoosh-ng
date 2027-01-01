@@ -166,3 +166,11 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 .wng-example { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); text-align: left; color: inherit; background: var(--surface); border: 1px solid var(--slate-700); border-radius: var(--radius-lg); cursor: pointer; }
 .wng-example:hover { border-color: var(--slate-500); }
 .wng-example:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+
+/* Champs d'un nouveau dataset : champ, exemples, utilisation, nom */
+.wng-fields { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(0, 1.4fr) 190px minmax(140px, 1fr); gap: var(--space-2) var(--space-4); align-items: center; width: 100%; }
+@media (max-width: 1023px) {
+  .wng-fields { grid-template-columns: 1fr; }
+  .wng-fields > .label { display: none; }
+  .wng-fields > :nth-child(4n) { padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+}

@@ -45,7 +45,7 @@ from whoosh_modern.introspection import (
 )
 from whoosh_modern.searching.explanation import SearchExplanation
 from whoosh_modern.searching.hub import SearchHub
-from whoosh_modern.sync import SyncManager, SyncRun
+from whoosh_modern.sync import SyncCounters, SyncManager, SyncRun
 from whoosh_ng_studio.query import (
     MAX_LIMIT,
     Capabilities,
@@ -59,6 +59,7 @@ from whoosh_ng_studio.query import (
     run_query,
     suggest,
 )
+from whoosh_ng_studio.workspace import Workspace
 
 __all__ = [
     "IndexSummary",
@@ -100,6 +101,9 @@ class IndexSummary:
 
 class StudioBackend(Protocol):
     """The engine operations Search Studio uses."""
+
+    #: Where datasets are created; ``None`` turns the creation off.
+    workspace: Workspace | None
 
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index, in registration order."""
@@ -173,6 +177,12 @@ class StudioBackend(Protocol):
         """Return the latest sync runs of ``dataset``, newest first."""
         ...
 
+    def create_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Create ``dataset``, index its source and open the index."""
+        ...
+
     def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
         """Synchronize ``dataset`` once and return the run."""
         ...
@@ -210,11 +220,13 @@ class Operations:
         sync: Dataset synchronization (a ``SyncManager`` is set).
         enrichment: Enrichment queue status and pause/resume.
         backups: Index backups (a backup directory is set).
+        create: Datasets created from files (a workspace is set).
     """
 
     sync: bool = False
     enrichment: bool = False
     backups: bool = False
+    create: bool = False
 
 
 class LocalBackend:
@@ -227,6 +239,8 @@ class LocalBackend:
         enrichment: Enrichment outbox; turns on the queue status and pause/resume.
         backups: Directory of the backups, one subdirectory per index; turns
             on the backup operations.
+        workspace: Where Studio creates datasets and their indexes; gives the
+            dataset store and the synchronization when they are not given.
     """
 
     def __init__(
@@ -237,8 +251,15 @@ class LocalBackend:
         sync: SyncManager | None = None,
         enrichment: SqliteEnrichmentStore | None = None,
         backups: str | Path | None = None,
+        workspace: Workspace | None = None,
     ) -> None:
         self.hub = hub
+        self.workspace = workspace
+        if workspace is not None:
+            datasets = datasets if datasets is not None else workspace.datasets
+            sync = sync if sync is not None else workspace.sync
+            for name, index in workspace.indexes():
+                hub.register(name, index)
         self.dataset_store = datasets
         self.sync_manager = sync
         self.enrichment_store = enrichment
@@ -246,7 +267,11 @@ class LocalBackend:
 
     @classmethod
     def from_paths(
-        cls, paths: Iterable[str | Path], datasets: str | Path | None = None
+        cls,
+        paths: Iterable[str | Path],
+        datasets: str | Path | None = None,
+        *,
+        workspace: Workspace | None = None,
     ) -> LocalBackend:
         """Open the indexes found at ``paths``.
 
@@ -257,6 +282,7 @@ class LocalBackend:
         Args:
             paths: Index directories or parents of index directories.
             datasets: Directory of a :class:`FileDatasetStore`, if any.
+            workspace: Where datasets are created, if they can be.
 
         Returns:
             A backend over the indexes found.
@@ -275,7 +301,8 @@ class LocalBackend:
         except BaseException:
             hub.close()  # do not leak the indexes opened so far
             raise
-        return cls(hub, FileDatasetStore(datasets) if datasets is not None else None)
+        store = FileDatasetStore(datasets) if datasets is not None else None
+        return cls(hub, store, workspace=workspace)
 
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index of the hub.
@@ -481,7 +508,26 @@ class LocalBackend:
             sync=self.sync_manager is not None,
             enrichment=self.enrichment_store is not None,
             backups=self.backup_root is not None,
+            create=self.workspace is not None,
         )
+
+    def create_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Create ``dataset``, index its source and open the index.
+
+        Raises:
+            OperationUnavailableError: Without a workspace.
+            DatasetError: If the dataset is not valid or its name is taken.
+            DatasetCreationError: If the indexing failed; nothing is kept.
+        """
+        if self.workspace is None:
+            raise OperationUnavailableError("no workspace was given to the backend")
+        if dataset.name in self.hub.names() or self.workspace.datasets.get(dataset.name):
+            raise DatasetError(f"le nom « {dataset.name} » est déjà pris")
+        index, run = self.workspace.create(dataset, progress)
+        self.hub.register(dataset.name, index)
+        return run
 
     def _sync(self) -> SyncManager:
         if self.sync_manager is None:
