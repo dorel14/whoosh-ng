@@ -75,3 +75,8 @@ website/static/api_docs/
 
 # Serena MCP (local cache/config)
 /.serena/
+
+# Claude Code local files
+/.claude/settings.local.json
+/.claude/worktrees/
+/CLAUDE.local.md
