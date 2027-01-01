@@ -382,13 +382,13 @@ def _text(value: Any) -> str:
 def id_field(index: Index) -> str | None:
     """Return the field that identifies the documents of ``index``.
 
-    ``id`` when the schema has it, else the only unique stored field
-    (``product_id``...); ``None`` when neither exists: hits are then named by
-    their document number.
+    ``id`` when the schema has it, unless another field is the unique one
+    (``product_id``...), else the only unique stored field; ``None`` when
+    neither exists: hits are then named by their document number.
     """
-    if "id" in index.schema.names():
-        return "id"
     unique = [name for name, ftype in index.schema.items() if ftype.unique and ftype.stored]
+    if "id" in index.schema.names() and ("id" in unique or not unique):
+        return "id"
     return unique[0] if len(unique) == 1 else None
 
 

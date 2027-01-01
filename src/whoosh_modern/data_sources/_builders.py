@@ -216,6 +216,7 @@ def build_sql_table(cfg: Any) -> Any:
         schema=options.get("schema"),
         columns=options.get("columns"),
         id_field=cfg.id_field,
+        key_columns=options.get("key_columns"),
         incremental_field=cfg.incremental_field,
         safety=SQLSafety.from_options(options),
         **kwargs,

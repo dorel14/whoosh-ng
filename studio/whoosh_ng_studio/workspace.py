@@ -39,6 +39,7 @@ from whoosh_modern.datasets import (
     MappingSpec,
     SourceRef,
 )
+from whoosh_modern.datasets.mapping import composed_id
 from whoosh_modern.discovery import SchemaReport, analyze
 from whoosh_modern.sync import FileJobStore, RunStatus, SyncCounters, SyncManager, SyncRun
 from whoosh_ng_studio.evaluate import resolve_eval_path
@@ -54,8 +55,6 @@ __all__ = [
 
 #: Rows read to describe the fields of a source.
 SAMPLE_ROWS = 1000
-#: Rows shown as a preview.
-PREVIEW_ROWS = 5
 _TABLE = "sql_table"
 #: Longest time one page of a table may take to read.
 _STATEMENT_TIMEOUT_MS = 60_000
@@ -90,7 +89,7 @@ class SourcePreview:
     Attributes:
         source_ref: The connector and the options that read it.
         report: The fields, described from a sample.
-        rows: The first rows.
+        rows: The rows of the sample.
         mapping: A first proposal: one entry per field of ``report``.
     """
 
@@ -164,11 +163,15 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
         proposed: The mapping proposed for a source, maybe a newer one.
         kept: The mapping of a dataset.
     """
-    known = {field.source: field for field in kept.fields}
-    taken = {known[f.source].target for f in proposed.fields if f.source in known}
-    has_id = any(known[f.source].role == "id" for f in proposed.fields if f.source in known)
+    found = {field.source for field in proposed.fields if not field.parts}
+    known = {f.source: f for f in kept.fields if not f.parts or found.issuperset(f.parts)}
+    composed = [f for f in known.values() if f.parts]
+    taken = {f.target for f in known.values() if f.parts or f.source in found}
+    has_id = any(f.role == "id" for f in known.values() if f.parts or f.source in found)
     fields = []
     for field in proposed.fields:
+        if field.parts and has_id:
+            continue
         old = known.get(field.source)
         if old is None:
             if field.role == "id" and has_id:
@@ -178,7 +181,7 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
             # The file now holds decimals: an integer field would lose them.
             old = replace(old, convert="float", options={**old.options, "numtype": "float"})
         fields.append(old or field)
-    return MappingSpec(tuple(fields))
+    return MappingSpec((*fields, *(f for f in composed if f not in fields)))
 
 
 class Workspace:
@@ -348,26 +351,26 @@ class Workspace:
         strict = {k: v for k, v in ref.options.items() if k != "on_bad_value"}
         source = self.sync.open_source(replace(ref, options=strict))
         try:
-            try:
-                report = analyze(source, SAMPLE_ROWS)
-            except NoUsableKeyError:
-                raise ValueError(
-                    "cette table n'a ni clé primaire ni colonne unique toujours remplie"
-                ) from None
-            rows = list(islice(source.iter_documents(), PREVIEW_ROWS))
+            report = analyze(source, SAMPLE_ROWS)
+            read = getattr(source, "sample", None)
+            found = read(SAMPLE_ROWS) if callable(read) else source.iter_documents()
+            rows = [dict(row) for row in islice(found, SAMPLE_ROWS)]
         finally:
             close_source(source)
         if not rows:
             raise ValueError("aucune ligne de données")
         taken: set[str] = set()
+        key = report.key_candidates[0] if report.key_candidates else ()
         fields = [
             replace(
                 set_role(field, field.role, report.field(field.source).normalized_type),
                 target=_field_name(field.source, taken),
             )
-            for field in MappingSpec.from_report(report).fields
+            for field in MappingSpec.from_report(report, key if len(key) == 1 else ()).fields
         ]
-        return SourcePreview(ref, report, [dict(row) for row in rows], MappingSpec(tuple(fields)))
+        if len(key) > 1:
+            fields.append(composed_id(key, taken))
+        return SourcePreview(ref, report, rows, MappingSpec(tuple(fields)))
 
     # -- creation ------------------------------------------------------------------
 
@@ -408,6 +411,11 @@ class Workspace:
         run = self.sync.run(dataset, "full", progress=progress)
         if run.status is RunStatus.FAILED or not run.counters.created:
             reason = "; ".join(run.error_samples[:3]) or "aucune ligne indexée"
+            if reason.startswith(NoUsableKeyError.__name__):
+                reason = (
+                    "l'identifiant choisi ne convient pas à toute la table : des lignes ont "
+                    "la même valeur, ou une valeur vide. Ajoutez ou changez une colonne."
+                )
             raise DatasetCreationError(reason)
         return self._index(dataset), run
 

@@ -273,6 +273,7 @@ def _builtins() -> list[ConnectorInfo]:
                 p("table", True, "Table name (in options)"),
                 p("schema", description="Schema name (in options)"),
                 p("columns", description="Columns to read (in options); default all"),
+                p("key_columns", description="Columns identifying a row, if no key (in options)"),
                 p("batch_size", description="Rows per page (in options)"),
                 p("statement_timeout_ms", description="Statement time limit (in options)"),
                 *inc,
@@ -281,7 +282,7 @@ def _builtins() -> list[ConnectorInfo]:
             "Rows of one table, scanned with keyset pagination from generated SQL.",
             extra="sql",
             limitations=(
-                "Needs a primary key or a unique non-null column.",
+                "Needs a key: declared by the table, or given as key_columns.",
                 "Incremental reads skip rows whose incremental field is NULL.",
             ),
         ),

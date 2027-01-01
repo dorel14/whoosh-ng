@@ -9,6 +9,7 @@ source guarantees from what was only observed on a sample.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -148,6 +149,10 @@ class SchemaReport:
             (see :func:`~whoosh_modern.schema_discovery.schema_fingerprint`).
         id_candidates: Identifier candidates, best first: guaranteed keys,
             then sampled-unique fields, then name-only guesses.
+        key_candidates: Groups of fields that identify a row, best first: the
+            keys the source declares, then the smallest groups found unique in
+            the sample. A group of one field is an identifier on its own.
+        declared_keys: How many of the first ``key_candidates`` are declared.
     """
 
     source: str
@@ -156,6 +161,13 @@ class SchemaReport:
     rows_seen: int
     fingerprint: str
     id_candidates: tuple[str, ...] = ()
+    key_candidates: tuple[tuple[str, ...], ...] = ()
+    declared_keys: int = 0
+
+    def is_declared_key(self, columns: Iterable[str]) -> bool:
+        """Tell whether the source declares that ``columns`` identify a row."""
+        wanted = set(columns)
+        return any(set(key) == wanted for key in self.key_candidates[: self.declared_keys])
 
     def field(self, name: str) -> FieldReport:
         """Return the report of one field.
@@ -183,6 +195,8 @@ class SchemaReport:
             "rows_seen": self.rows_seen,
             "fingerprint": self.fingerprint,
             "id_candidates": list(self.id_candidates),
+            "key_candidates": [list(key) for key in self.key_candidates],
+            "declared_keys": self.declared_keys,
         }
 
     @classmethod
@@ -202,4 +216,6 @@ class SchemaReport:
             rows_seen=int(data["rows_seen"]),
             fingerprint=data["fingerprint"],
             id_candidates=tuple(data.get("id_candidates", ())),
+            key_candidates=tuple(tuple(key) for key in data.get("key_candidates", ())),
+            declared_keys=int(data.get("declared_keys", 0)),
         )

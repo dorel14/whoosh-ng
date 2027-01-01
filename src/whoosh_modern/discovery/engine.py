@@ -20,6 +20,7 @@ from typing import Any, cast
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources.sql_introspection import ColumnInfo, TableInfo
+from whoosh_modern.discovery.keys import find_keys
 from whoosh_modern.discovery.report import FieldReport, Provenance, SchemaReport
 from whoosh_modern.schema_discovery import SchemaDiscovery, schema_fingerprint
 
@@ -34,6 +35,7 @@ MAX_DISTINCT = 10_000
 MAX_EXAMPLES = 3
 MAX_EXAMPLE_LENGTH = 40
 _SCHEMA_ROWS = 100  # rows kept to build the suggested Whoosh schema
+_KEY_ROWS = 1000  # rows kept to look for a key of several fields
 _TEXT_MEAN_LENGTH = 30  # mean length from which a string is free text
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -198,7 +200,8 @@ def analyze(
         source: An iterable of dicts, or a data source exposing
             ``iter_documents()``. A source that also exposes ``table_info()``
             (SQL tables) contributes its declared types, nullability and keys
-            as ``GUARANTEED`` facts.
+            as ``GUARANTEED`` facts; one that exposes ``sample(limit)`` is read
+            through it, which needs no key.
         sample_size: Maximum rows to read. Defaults to the source's
             ``options.discovery_sample_size`` when set, else 1000.
 
@@ -221,7 +224,8 @@ def analyze(
     info: TableInfo | None = None
     if hasattr(source, "iter_documents"):
         name = str(getattr(source, "name", type(source).__name__))
-        documents: Iterable[Any] = source.iter_documents()
+        sample = getattr(source, "sample", None)
+        documents: Iterable[Any] = sample(limit) if callable(sample) else source.iter_documents()
         table_info = getattr(source, "table_info", None)
         if callable(table_info):
             info = cast("TableInfo", table_info())
@@ -231,6 +235,7 @@ def analyze(
 
     stats: dict[str, _Stats] = {}
     head: list[Mapping[str, Any]] = []
+    kept: list[Mapping[str, Any]] = []
     rows = 0
     try:
         for doc in _read(documents, limit):
@@ -240,6 +245,8 @@ def analyze(
             row = {str(k): v for k, v in doc.items()}
             if len(head) < _SCHEMA_ROWS:
                 head.append(row)
+            if len(kept) < _KEY_ROWS:
+                kept.append(row)
             for key in row:
                 if key not in stats:
                     # first seen late: every earlier row lacked it
@@ -266,6 +273,7 @@ def analyze(
 
     ids = _order_ids(fields)
     schema = _suggested_schema(head)
+    declared = info.row_keys() if info is not None else ()
     return SchemaReport(
         source=name,
         fields=tuple(fields),
@@ -273,6 +281,8 @@ def analyze(
         rows_seen=rows,
         fingerprint=schema_fingerprint(schema),
         id_candidates=ids,
+        key_candidates=declared or _sampled_keys(fields, kept),
+        declared_keys=len(declared),
     )
 
 
@@ -347,6 +357,27 @@ def _field_report(
         suggested_type=_suggest(normalized, role_t, is_id),
         provenance=prov,
     )
+
+
+def _sampled_keys(
+    fields: list[FieldReport], rows: list[Mapping[str, Any]]
+) -> tuple[tuple[str, ...], ...]:
+    """Return the smallest groups of fields unique in ``rows``, likeliest first."""
+    usable = [
+        f
+        for f in fields
+        if f.normalized_type in ("string", "int", "date", "datetime")
+        and f.roles[:1] != ("text",)
+        and not f.null_rate
+    ]
+    single = [f.name for f in usable if f.is_id_candidate]
+    # A date or a quantity may be unique by chance: names that look like an
+    # identifier first, dates last, else the order of the source.
+    usable.sort(
+        key=lambda f: (f.normalized_type in ("date", "datetime"), not _looks_like_id(f.name))
+    )
+    names = single + [f.name for f in usable if f.name not in single]
+    return find_keys(rows, names)
 
 
 def _order_ids(fields: list[FieldReport]) -> tuple[str, ...]:
