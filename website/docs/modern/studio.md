@@ -83,6 +83,12 @@ list is hidden there. Your own application can offer it with the `languages` pro
 **Accepter les fautes**, under Options, also finds the close spellings of each word
 (see [typo tolerance](search-application#typo-tolerance)).
 
+The search bar helps while you type, from two letters: up to 4 completions of the last word,
+taken from the fields that name a document (`title`, `product_name`...), and the first 3
+documents. ↑ ↓ and Enter choose one; a document opens in its sheet. An empty bar shows the last
+5 searches of the tab on this index. When a search finds nothing because of an unknown word,
+**Essayez avec** offers the corrected query, only if it finds something.
+
 ### Ready-made searches
 
 Give `run()` the searches to offer on each index. They are listed on the page before the

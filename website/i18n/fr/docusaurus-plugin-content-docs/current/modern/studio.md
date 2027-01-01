@@ -93,6 +93,13 @@ propriété `languages` et `language_scope()`.
 **Accepter les fautes**, dans les Options, trouve aussi les orthographes proches de chaque
 mot (voir la [tolérance aux fautes](search-application#tolérance-aux-fautes)).
 
+La barre de recherche aide pendant la frappe, dès deux lettres : jusqu'à 4 complétions du
+dernier mot, prises dans les champs qui nomment un document (`title`, `product_name`...), et les
+3 premiers documents. ↑ ↓ et Entrée en choisissent une ; un document s'ouvre dans sa fiche. La
+barre vide montre les 5 dernières recherches de l'onglet sur cet index. Quand une recherche ne
+trouve rien à cause d'un mot inconnu, **Essayez avec** propose la requête corrigée, seulement si
+elle trouve quelque chose.
+
 ### Recherches prêtes à l'emploi
 
 Donnez à `run()` les recherches à proposer pour chaque index. Elles sont listées sur la page

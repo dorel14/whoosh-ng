@@ -52,10 +52,12 @@ from whoosh_ng_studio.query import (
     QueryHit,
     QueryRequest,
     QueryResults,
+    Suggestions,
     capabilities,
     explain_hit,
     id_field,
     run_query,
+    suggest,
 )
 
 __all__ = [
@@ -125,6 +127,10 @@ class StudioBackend(Protocol):
 
     def query(self, name: str, request: QueryRequest) -> QueryResults:
         """Run a search on index ``name``."""
+        ...
+
+    def suggest(self, name: str, request: QueryRequest) -> Suggestions:
+        """Propose queries and documents of index ``name`` for the text being typed."""
         ...
 
     def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
@@ -310,6 +316,14 @@ class LocalBackend:
             ValueError: If the mode or the sort field is not available.
         """
         return run_query(self._target(name), request)
+
+    def suggest(self, name: str, request: QueryRequest) -> Suggestions:
+        """Propose queries and documents of index ``name`` for the text being typed.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return suggest(self._target(name), request)
 
     def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
         """Explain why ``hit`` of ``request`` ranks where it does on index ``name``.

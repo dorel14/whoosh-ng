@@ -205,6 +205,20 @@ Mesuré sur WANDS (42 994 produits, 457 requêtes jugées, une faute artificiell
 
 Le poids de 0,7 a été choisi sur ces mêmes requêtes. La recherche lit une plus grande part de l'index, elle est donc plus lente, surtout avec beaucoup de champs texte et de longues requêtes : c'est pourquoi elle est désactivée par défaut.
 
+### Compléter et corriger une requête
+
+Deux fonctions lisent les mots de l'index, sans rien à construire :
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Les deux utilisent les champs `TEXT` sans racinisation, car une racine n'est pas un mot à montrer. `before=` ne garde que les complétions trouvées avec les mots déjà saisis. Pour des phrases ou des n-grammes, voir les [fournisseurs d'autocomplétion](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python
