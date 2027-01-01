@@ -79,8 +79,9 @@ class FuzzyConfig(BaseModel):
     """Fuzzy search configuration.
 
     Attributes:
-        enabled: Whether fuzzy search is enabled.
-        distance: Maximum Levenshtein distance for fuzzy matching.
+        enabled: Whether :meth:`SearchApplication.search` and ``hybrid_search``
+            accept typos when the call does not say (``fuzzy=``).
+        distance: Most typos accepted in a word: 1, or 2 in a long word (more counts as 2).
     """
 
     enabled: bool = False

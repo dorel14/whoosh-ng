@@ -10,6 +10,12 @@
   mode: lexical
   shows: accent folding
   studio: {name: Sans accents, hint: Trouve « crème »}
+- name: Typos
+  query: creme hydratente visgae
+  mode: lexical
+  fuzzy: true
+  shows: close spellings
+  studio: {name: Avec des fautes, hint: Deux mots mal écrits}
 - name: French names only
   query: shampooings cheveux secs
   mode: lexical

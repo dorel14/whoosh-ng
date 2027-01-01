@@ -239,6 +239,7 @@ class _QueryStudio:
                 self.method,
                 self.alpha,
                 self.rerank,
+                self.fuzzy,
             ):
                 widget.on_value_change(count)
         return True
@@ -282,6 +283,7 @@ class _QueryStudio:
         self.sort.value = ""
         self.method.value = "rrf"
         self.rerank.value = False
+        self.fuzzy.value = scenario.fuzzy
         self.filters.clear()
         self.run()
 
@@ -293,6 +295,11 @@ class _QueryStudio:
             theme.select(text_fields, "Champs (tous par défaut)", multiple=True)
             .classes("min-w-56")
             .mark("fields")
+        )
+        self.fuzzy = (
+            ui.checkbox("Accepter les fautes")
+            .mark("fuzzy")
+            .bind_visibility_from(self.mode, "value", backward=lambda mode: mode != "vector")
         )
         with (
             ui.row()
@@ -320,7 +327,7 @@ class _QueryStudio:
 
     def _changed_options(self) -> int:
         """Count the settings that change the search of the current mode."""
-        changed = [bool(self.fields.value), self.group.value != "and"]
+        changed = [bool(self.fields.value), self.group.value != "and", bool(self.fuzzy.value)]
         if self.mode.value == "lexical":
             changed.append(bool(self.sort.value))
         elif self.mode.value == "hybrid":
@@ -350,6 +357,7 @@ class _QueryStudio:
             "method": self.method.value,
             "alpha": float(self.alpha.value if self.alpha.value is not None else 0.5),
             "rerank": bool(self.rerank.value),
+            "fuzzy": bool(self.fuzzy.value) and self.mode.value != "vector",
             "language": (self.language.value or None) if self.mode.value != "vector" else None,
         }
         self._search()
@@ -435,8 +443,8 @@ class _QueryStudio:
     def _hits(self, request: QueryRequest, page: QueryResults) -> None:
         if not page.hits:
             theme.empty(
-                "Aucun résultat. Retirez un filtre, ou choisissez « Au moins un terme » "
-                "dans les options."
+                "Aucun résultat. Retirez un filtre, ou cochez « Accepter les fautes » ou "
+                "« Au moins un terme » dans les options."
                 if request.group == "and" or request.filters
                 else "Aucun résultat dans cette langue."
                 if request.language

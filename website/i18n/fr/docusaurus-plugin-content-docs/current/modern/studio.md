@@ -90,6 +90,9 @@ Elle s'applique à la recherche lexicale et hybride ; la recherche vectorielle c
 les langues, la liste y est donc masquée. Votre propre application peut la proposer avec la
 propriété `languages` et `language_scope()`.
 
+**Accepter les fautes**, dans les Options, trouve aussi les orthographes proches de chaque
+mot (voir la [tolérance aux fautes](search-application#tolérance-aux-fautes)).
+
 ### Recherches prêtes à l'emploi
 
 Donnez à `run()` les recherches à proposer pour chaque index. Elles sont listées sur la page

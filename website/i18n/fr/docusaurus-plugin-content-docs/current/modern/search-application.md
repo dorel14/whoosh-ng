@@ -178,6 +178,33 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### Tolérance aux fautes
+
+`fuzzy=True` trouve aussi les orthographes proches de chaque mot, parmi les mots de l'index :
+
+```python
+app.search("nivae")                                      # rien
+app.search("nivae", fuzzy=True)                          # les produits nommés « nivea »
+app.hybrid_search("nivae soap", fuzzy=True)              # côté textuel seulement
+app.search("nivae", fuzzy=FuzzyOptions(min_length=5))    # from whoosh_modern.searching.fuzzy
+```
+
+- **Une faute** à partir de 4 lettres, deux à partir de 8 : une lettre oubliée, ajoutée ou remplacée, ou deux voisines inversées. La première lettre doit être juste.
+- **Le mot tel que saisi reste devant** : une orthographe proche pèse 0,7 par faute, et une orthographe rare ne gagne rien à être rare.
+- **Restent exacts** : les mots avec un chiffre (références, codes-barres), les expressions, les jokers, les mots exclus et les champs qui ne sont pas `TEXT`.
+- `search.fuzzy.enabled: true` dans la configuration l'active pour toutes les recherches ; `fuzzy=False` la coupe pour une seule. `distance` est le nombre maximal de fautes par mot, 1 ou 2.
+
+Mesuré sur WANDS (42 994 produits, 457 requêtes jugées, une faute artificielle dans le mot le plus long), nDCG@10 :
+
+| Mots exigés | Requête | Exacte | `fuzzy=True` |
+|---|---|---|---|
+| au moins un | telle quelle | 0,652 | 0,681 |
+| au moins un | avec une faute | 0,469 | 0,662 |
+| tous (défaut) | telle quelle | 0,428 | 0,487 |
+| tous (défaut) | avec une faute | 0,007 | 0,474 |
+
+Le poids de 0,7 a été choisi sur ces mêmes requêtes. La recherche lit une plus grande part de l'index, elle est donc plus lente, surtout avec beaucoup de champs texte et de longues requêtes : c'est pourquoi elle est désactivée par défaut.
+
 ### `vector_search()`
 
 ```python

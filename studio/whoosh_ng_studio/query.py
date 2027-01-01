@@ -78,6 +78,8 @@ class QueryRequest:
             :attr:`Capabilities.languages`; ``None`` for every language.
             With ``fields``, those fields are searched, among the documents
             in this language. Lexical and hybrid search only.
+        fuzzy: Also find the close spellings of each word. Lexical and hybrid
+            search only.
     """
 
     text: str
@@ -93,6 +95,7 @@ class QueryRequest:
     rerank: bool = False
     filters: tuple[tuple[str, str], ...] = ()
     language: str | None = None
+    fuzzy: bool = False
 
     def __post_init__(self) -> None:
         """Check the ranges.
@@ -125,6 +128,7 @@ class Scenario:
         language: Language to search in (see :attr:`QueryRequest.language`).
         group: ``and`` (every term) or ``or`` (any term).
         hint: What the search shows, in a few words.
+        fuzzy: Accept typos.
     """
 
     name: str
@@ -133,6 +137,7 @@ class Scenario:
     language: str | None = None
     group: Literal["and", "or"] = "and"
     hint: str = ""
+    fuzzy: bool = False
 
     def __post_init__(self) -> None:
         """Check the settings when Studio starts, not when the scenario is clicked.
@@ -387,6 +392,8 @@ def _hybrid_options(target: Any, request: QueryRequest, rerank: bool) -> dict[st
         "fields": _fields(target, request) or None,
         "group": request.group,
     }
+    if request.fuzzy:
+        options["fuzzy"] = True
     if rerank:
         options["rerank"] = request.rerank
     elif request.rerank:
@@ -399,13 +406,20 @@ def _hybrid_options(target: Any, request: QueryRequest, rerank: bool) -> dict[st
 
 def _parse(target: Any, request: QueryRequest) -> Any:
     prepare = None if request.fields else getattr(target, "prepare_query", None)
-    return parse_query(
+    index = target if isinstance(target, Index) else target.index
+    parsed = parse_query(
         request.text if prepare is None else prepare(request.text),
-        (target if isinstance(target, Index) else target.index).schema,
+        index.schema,
         fields=_fields(target, request) or None,
         group=request.group,
         limits=STUDIO_LIMITS,
     )
+    if not request.fuzzy:
+        return parsed
+    from whoosh_modern.searching.fuzzy import fuzzy_query  # whoosh-ng 8.3
+
+    with index.searcher() as searcher:
+        return fuzzy_query(parsed, searcher)
 
 
 def run_query(target: Any, request: QueryRequest) -> QueryResults:
