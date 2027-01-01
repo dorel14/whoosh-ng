@@ -93,6 +93,8 @@ def test_language_errors(shop: EcommerceSearchApplication, tmp_path: Path) -> No
 def test_a_scenario_is_checked_at_once() -> None:
     with pytest.raises(ValueError, match="no query"):
         Scenario("Vide", " ")
+    with pytest.raises(ValueError, match="must be text"):
+        Scenario("Code-barres", 3564700701058)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="unknown mode"):
         Scenario("Mode", "savon", mode="fuzzy")  # type: ignore[arg-type]
 

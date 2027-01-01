@@ -140,6 +140,8 @@ class Scenario:
         Raises:
             ValueError: If the query is empty or a setting is not valid.
         """
+        if not isinstance(self.query, str):  # an unquoted barcode in a YAML file
+            raise ValueError(f"the query of scenario {self.name!r} must be text")
         if not self.query.strip():
             raise ValueError(f"scenario {self.name!r} has no query")
         QueryRequest(self.query, mode=self.mode, group=self.group, language=self.language)

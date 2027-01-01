@@ -76,7 +76,7 @@ class EcommerceSearchApplication(SearchApplication):
     ) -> None:
         defaults = DEFAULT_FIELDS if languages is None else product_fields(languages)
         kwargs["fields"] = {**defaults, **(kwargs.get("fields") or {})}
-        self._languages = languages
+        self._languages = None if languages is None else tuple(languages)
         super().__init__(**kwargs)
         self._synonyms = {k.lower(): [s.lower() for s in v] for k, v in (synonyms or {}).items()}
         self._title_field = title_field
@@ -109,7 +109,7 @@ class EcommerceSearchApplication(SearchApplication):
     @property
     def languages(self) -> tuple[str, ...]:
         """Languages with their own name field (none for the default schema)."""
-        return tuple(self._languages or ())
+        return self._languages or ()
 
     def language_scope(self, language: str) -> tuple[list[str], Any]:
         """Return the fields of ``language`` and the filter on the products that have it.
