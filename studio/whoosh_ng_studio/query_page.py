@@ -66,6 +66,7 @@ def default_fields(hits: list[QueryHit]) -> list[str]:
         for known in _NAMES
         for name in sorted(values)
         if (name.lower() == known if exact else name.lower().endswith(f"_{known}"))
+        and not name.lower().startswith("generic")
     ]
     others = [
         name
@@ -75,7 +76,16 @@ def default_fields(hits: list[QueryHit]) -> list[str]:
         and (len(hits) == 1 or len(values[name]) < len(hits) or len(set(values[name])) > 1)
         and sum(map(len, values[name])) <= SHORT_TEXT * len(values[name])
     ]
+    others.sort(key=lambda name: _rank(values[name], len(hits)))  # stable: then by name
     return (titles + others)[:DEFAULT_FIELDS]
+
+
+def _rank(values: list[str], hits: int) -> tuple[bool, bool, bool]:
+    """Sort key of a column: filled in most hits, then words before numbers and codes."""
+    text = "".join(values)
+    letters = sum(char.isalpha() for char in text)
+    machine = all(value.startswith(("http", "{", "[")) for value in values)
+    return machine, 2 * len(values) < hits, 2 * letters < len(text)
 
 
 def _too_costly(exc: QueryTooCostlyError) -> None:
@@ -103,8 +113,11 @@ def _pager(offset: int, limit: int, shown: int, total: int | None, move: Any) ->
 class _QueryStudio:
     """State and widgets of one open Query Studio page."""
 
-    def __init__(self, backend: StudioBackend, names: list[str], index: str, text: str) -> None:
+    def __init__(
+        self, backend: StudioBackend, names: list[str], index: str, text: str, images: bool
+    ) -> None:
         self.backend = backend
+        self.images = images
         self.index = index
         self.offset = 0
         self.settings: dict[str, Any] | None = None
@@ -433,6 +446,8 @@ class _QueryStudio:
                     close = ui.button(icon="close", on_click=self._close)
                     close.props("flat dense round color=white").mark("detail-close")
                     close.props["aria-label"] = "Fermer la fiche"
+            if self.images:
+                _picture(hit)
             _hit_detail(self.backend, self.index, self.request, hit)
 
     def _close(self) -> None:
@@ -450,16 +465,19 @@ class _QueryStudio:
             self.hits_table.update()
 
 
-def query_page(backend: StudioBackend, name: str | None = None, q: str | None = None) -> None:
+def query_page(
+    backend: StudioBackend, name: str | None = None, q: str | None = None, *, images: bool = False
+) -> None:
     """Query Studio: run lexical, vector or hybrid searches on one index.
 
-    ``q`` is a query to run at once.
+    ``q`` is a query to run at once. ``images`` shows the picture at a stored
+    ``image_url`` in the sheet of a result.
     """
     with theme.page():
         theme.page_head("Requête")
         picked = pick_index(backend, name)
         if picked is not None:
-            _QueryStudio(backend, *picked, q or "")
+            _QueryStudio(backend, *picked, q or "", images)
 
 
 def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: QueryHit) -> None:
@@ -494,7 +512,12 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
         with ui.element("div").classes("wng-kv").mark("stored-fields"):
             for name, value in hit.fields.items():
                 ui.label(name)
-                ui.label(str(value))
+                if _is_web_address(value):
+                    ui.link(value, value, new_tab=True).classes("wng-link").props(
+                        'rel="noopener noreferrer"'
+                    )
+                else:
+                    ui.label(str(value))
     if explanation is None:
         return
     with ui.expansion("Détail technique (arbre de score du moteur)").classes("w-full"):
@@ -506,6 +529,21 @@ def _hit_detail(backend: StudioBackend, index: str, request: QueryRequest, hit: 
             ui.label(str(explanation)).classes("code-sm whitespace-pre-wrap break-all").mark(
                 "explanation"
             )
+
+
+def _is_web_address(value: Any) -> bool:
+    return isinstance(value, str) and value.startswith("https://") and " " not in value
+
+
+def _picture(hit: QueryHit) -> None:
+    """Show the picture of a document that stores its address in ``image_url``."""
+    address = hit.fields.get("image_url")
+    if _is_web_address(address):
+        picture = ui.element("img").classes("wng-picture").mark("picture")
+        picture.props["src"] = address
+        picture.props["alt"] = ""  # the name is right above
+        picture.props["referrerpolicy"] = "no-referrer"
+        picture.on("error", js_handler="(e) => e.target.remove()")
 
 
 def _tree_node(node: Any, key: str) -> dict[str, Any]:

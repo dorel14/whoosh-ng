@@ -20,10 +20,10 @@ import json
 from pathlib import Path
 from typing import Any
 
-import numpy as np
 from run_wands import GRADES, HERE, read_tsv
 
 from whoosh_modern.appdata import fetch_file, load_manifest, sample_documents
+from whoosh_modern.appdata.vectors import cached_vectors
 from whoosh_modern.apps import EcommerceSearchApplication
 from whoosh_modern.data_sources.fast_csv import FastCSVSource
 from whoosh_modern.data_sources.json import JSONSource
@@ -34,34 +34,12 @@ from whoosh_modern.vector.numpy_provider import NumpyProvider
 
 MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 MAX_TOKENS = 128
-BATCH = 1024
 
 
 def embedding_text(doc: dict[str, Any]) -> str:
     """Return the text embedded for a product: name, class, start of the description."""
     name, kind = doc.get("product_name") or "", doc.get("product_class") or ""
     return f"{name}. {kind}. {str(doc.get('product_description') or '')[:400]}"
-
-
-def product_vectors(docs: list[dict[str, Any]], embedder: Any, path: Path) -> dict[str, Any]:
-    """Return product id -> vector, computing and saving the ones missing from ``path``."""
-    vectors: dict[str, Any] = {}
-    if path.exists():
-        with np.load(path) as saved:
-            vectors = dict(zip(saved["ids"].tolist(), saved["vectors"], strict=True))
-    missing = [d for d in docs if str(d["product_id"]) not in vectors]
-    for start in range(0, len(missing), BATCH):
-        batch = missing[start : start + BATCH]
-        found = embedder.embed_batch([embedding_text(d) for d in batch])
-        for doc, vector in zip(batch, found, strict=True):
-            vectors[str(doc["product_id"])] = np.asarray(vector, dtype=np.float16)
-        print(f"embedded {start + len(batch)} / {len(missing)}", flush=True)
-    if missing:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(
-            path, ids=np.array(list(vectors)), vectors=np.stack([*vectors.values()])
-        )
-    return vectors
 
 
 def build_application(cache: Path, tier: str, vectors_path: Path | None = None) -> Any:
@@ -77,10 +55,17 @@ def build_application(cache: Path, tier: str, vectors_path: Path | None = None) 
     docs = [{k: v for k, v in d.items() if v not in ("", None)} for d in docs]
 
     embedder = LibEmbeddingProvider(MODEL, max_length=MAX_TOKENS)
-    vectors = product_vectors(docs, embedder, vectors_path or cache / "wands-minilm-l6-v2.npz")
     provider = NumpyProvider()
-    keys = [str(d["product_id"]) for d in docs]
-    provider.add([(k, vectors[k].astype(np.float32).tolist()) for k in keys])
+    provider.add(
+        cached_vectors(
+            docs,
+            manifest.id_field,
+            embedding_text,
+            embedder,
+            vectors_path or cache / "wands-minilm-l6-v2.npz",
+            progress=lambda done, total: print(f"embedded {done} / {total}", flush=True),
+        )
+    )
 
     work = cache / f"studio-{tier}"
     work.mkdir(parents=True, exist_ok=True)
@@ -99,7 +84,7 @@ def build_application(cache: Path, tier: str, vectors_path: Path | None = None) 
     queries = read_tsv(paths["query.tsv"])
     text = "\n".join(f"{r['query_id']}\t{r['query']}" for r in queries)
     (work / "queries.tsv").write_text(text, encoding="utf-8")
-    known = set(keys)
+    known = {str(d["product_id"]) for d in docs}
     qrels = (
         f"{r['query_id']} 0 {r['product_id']} {int(GRADES[r['label']])}"
         for r in read_tsv(paths["label.tsv"])

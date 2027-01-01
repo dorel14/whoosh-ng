@@ -139,6 +139,7 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 
 .wng-chip.q-chip { max-width: 100%; border-color: var(--accent-2); color: var(--accent-2); }
 
+.wng-picture { display: block; max-width: 100%; max-height: 260px; margin: 0 auto; border-radius: var(--radius-lg); background: var(--white); }
 /* Fiche clé / valeur */
 .wng-kv { display: grid; grid-template-columns: minmax(80px, max-content) minmax(0, 1fr); gap: var(--space-2) var(--space-4); width: 100%; font: 400 14px/20px var(--font-sans); }
 .wng-kv > :nth-child(odd) { color: var(--text-muted); }

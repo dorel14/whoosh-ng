@@ -90,7 +90,7 @@ give way while the sheet is open. It holds:
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
 - a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
   for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
-- every stored field, in full;
+- every stored field, in full, with links for https addresses; with `run(..., images=True)`, the picture at the stored `image_url` (off by default: the browser then asks it to the site that holds it);
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits

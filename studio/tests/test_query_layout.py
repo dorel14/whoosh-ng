@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
+from nicegui import ui
 from nicegui.testing import user_simulation
 
-from whoosh.fields import ID, KEYWORD, TEXT, Schema
+from whoosh.fields import ID, KEYWORD, STORED, TEXT, Schema
 from whoosh.index import create_in
+from whoosh.query import Term
 from whoosh_ng_studio import LocalBackend, build_root, theme
 from whoosh_ng_studio.components import preset
-from whoosh_ng_studio.query import QueryHit, QueryRequest, facet_fields, id_field
+from whoosh_ng_studio.query import QueryHit, QueryRequest, facet_fields, id_field, run_query
 from whoosh_ng_studio.query_page import default_fields
 
 DOCS = 30
@@ -186,3 +189,82 @@ def test_fr_datetime() -> None:
 def test_oversized_settings_in_the_address_are_ignored() -> None:
     assert preset("[" * 200_000) == {}
     assert preset('{"mode": "hybrid"}') == {"mode": "hybrid", "alpha": 0.5}
+
+
+@pytest.mark.parametrize("images", [True, False])
+async def test_picture_and_links_of_a_result(tmp_path: Path, images: bool) -> None:
+    fields = ("product_url", "image_url", "note")
+    schema = Schema(id=ID(stored=True), title=TEXT(stored=True), **{f: STORED() for f in fields})
+    (tmp_path / "shop").mkdir()
+    ix = create_in(tmp_path / "shop", schema)
+    with ix.writer() as writer:
+        writer.add_document(
+            id="1",
+            title="chair",
+            product_url="https://example.org/1",
+            image_url="https://example.org/1.jpg",
+            note="javascript:alert(1)",
+        )
+        writer.add_document(id="2", title="stool", image_url="http://example.org/2.jpg")
+    ix.close()
+    backend = LocalBackend.from_paths([tmp_path])
+    async with user_simulation(build_root(backend, images=images)) as user:
+        await user.open("/query/shop?q=chair")
+        user.find(marker="hits").trigger("open", {"rank": 1})
+        await user.should_see(marker="stored-fields")
+        targets = {e.props.get("href") for e in user.find(ui.link).elements}
+        assert "https://example.org/1" in targets
+        assert "javascript:alert(1)" not in targets
+        if images:
+            picture = user.find(marker="picture").elements.pop()
+            assert picture.props["src"] == "https://example.org/1.jpg"
+        else:
+            await user.should_not_see(marker="picture")
+        await user.open("/query/shop?q=stool")
+        user.find(marker="hits").trigger("open", {"rank": 1})
+        await user.should_see(marker="stored-fields")
+        await user.should_not_see(marker="picture")  # not https
+    backend.close()
+
+
+def test_default_fields_prefer_words_to_codes_and_addresses() -> None:
+    hits = [
+        _hit(
+            str(i),
+            barcode=f"30176204220{i:02}",
+            brands=f"Brand {chr(65 + i)}",
+            generic_name=f"cream {i}",
+            product_name=f"cream {chr(65 + i)}",
+            url=f"https://example.org/{i}",
+            **({"award": f"Gold {i}"} if i == 0 else {}),
+        )
+        for i in range(4)
+    ]
+    assert default_fields(hits) == ["product_name", "brands", "generic_name"]
+
+
+def test_an_application_chooses_its_fields_and_queries(catalog: LocalBackend) -> None:
+    class Shop:
+        """Minimal stand-in for a SearchApplication subclass."""
+
+        vector_provider = reranker = None
+        can_embed = False
+
+        def __init__(self, index: Any) -> None:
+            self.index = index
+
+        def search_fields(self) -> list[str]:
+            return ["product_name"]
+
+        def prepare_query(self, text: str) -> Any:
+            return Term("product_id", "P7") if text == "seven" else text
+
+        def search(self, query: Any, **kwargs: Any) -> Any:
+            return self.index.searcher().search(query, **kwargs)
+
+    shop = Shop(catalog.hub.get("shop"))
+    assert [h.doc_id for h in run_query(shop, QueryRequest("seven")).hits] == ["P7"]
+    found = run_query(shop, QueryRequest("chair"))
+    assert (found.total, found.parsed) == (DOCS, "product_name:chair")
+    assert run_query(shop, QueryRequest("seven", fields=("sku",))).total == 0
+    catalog.close()
