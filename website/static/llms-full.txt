@@ -21136,6 +21136,8 @@ source = FastCSVSource(
 | `null_values` | `()` | Cells equal to one of these strings become `None`. |
 | `date_format` | `None` | `strptime` format of dates; `None` means ISO 8601. |
 | `on_bad_line` | `"lenient"` | `"lenient"` keeps uneven rows (extra cells as `extra_N`) and lists them; `"error"` raises; `"skip"` drops the row; `"report"` drops it and lists it. |
+| `on_bad_value` | `"reject"` | With `infer_types`, a value of the wrong type drops its row (`"reject"`) or stays as text in a row that is kept (`"keep"`). |
+| `type_tolerance` | `0.0` | Share of the sampled values that may not match the type of their column. `0.1` keeps a column of numbers with a few `n/a`. |
 | `infer_types` | `False` | Detect bool, int, float, date and datetime columns and convert them. |
 | `discovery_sample_size` | `None` | Rows used for discovery; `None` uses `sample_size` (5 by default). |
 
@@ -21784,7 +21786,7 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # or "incremental" (default)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # latest runs, newest first
 ```
 
@@ -29101,6 +29103,24 @@ embedder, both strategies are lexical, so you compare all terms with any term.
 
 Studio computes no score: every value comes from the engine.
 
+## Create a dataset from a file
+
+```bash
+whoosh-ng-studio --workspace my-data
+```
+
+**Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
+
+1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: identifier, text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. One field must identify each row.
+3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
+
+What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
+
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. An uploaded file is a copy: a new version is a new dataset. SQL sources and the deletion of a dataset are not in Studio yet.
+
+From Python: `LocalBackend(hub, workspace=Workspace("my-data", source_roots=[...]))`.
+
 ## Operations
 
 The **Opérations** page (`/operations`, menu entry
@@ -29147,13 +29167,15 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
 |---|---|
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
+| `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
+| `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
@@ -48958,6 +48980,8 @@ source = FastCSVSource(
 | `null_values` | `()` | Les cellules égales à l'une de ces chaînes deviennent `None`. |
 | `date_format` | `None` | Format `strptime` des dates ; `None` signifie ISO 8601. |
 | `on_bad_line` | `"lenient"` | `"lenient"` garde les lignes irrégulières (cellules en trop en `extra_N`) et les liste ; `"error"` lève une erreur ; `"skip"` ignore la ligne ; `"report"` l'ignore et la liste. |
+| `on_bad_value` | `"reject"` | Avec `infer_types`, une valeur du mauvais type fait ignorer sa ligne (`"reject"`) ou reste du texte dans une ligne gardée (`"keep"`). |
+| `type_tolerance` | `0.0` | Part des valeurs échantillonnées qui peuvent ne pas correspondre au type de leur colonne. `0.1` garde une colonne de nombres malgré quelques `n/a`. |
 | `infer_types` | `False` | Détecte les colonnes bool, int, float, date et datetime et les convertit. |
 | `discovery_sample_size` | `None` | Lignes utilisées pour la découverte ; `None` reprend `sample_size` (5 par défaut). |
 
@@ -49645,7 +49669,7 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # ou "incremental" (défaut)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # dernières exécutions, la plus récente d'abord
 ```
 
@@ -56997,6 +57021,24 @@ lexicales : on compare alors tous les termes et au moins un terme.
 
 Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
+## Créer un dataset à partir d'un fichier
+
+```bash
+whoosh-ng-studio --workspace mes-donnees
+```
+
+**Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
+
+1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : identifiant, texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Un champ doit identifier chaque ligne.
+3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
+
+Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
+
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Un fichier déposé est une copie : une nouvelle version est un nouveau dataset. Les sources SQL et la suppression d'un dataset ne sont pas encore dans Studio.
+
+Depuis Python : `LocalBackend(hub, workspace=Workspace("mes-donnees", source_roots=[...]))`.
+
 ## Opérations
 
 La page **Opérations** (`/operations`, entrée « Opérations » du menu) pilote les
@@ -57048,13 +57090,15 @@ Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la 
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
 |---|---|
 | `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
 | `--port N` | Port TCP (`8080` par défaut). |
+| `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
+| `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
 | `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
 | `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |
