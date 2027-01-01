@@ -24,12 +24,14 @@ from dataclasses import dataclass, replace
 from itertools import islice
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, unquote, urlsplit
 
 from whoosh.index import Index, create_in, exists_in, open_dir
 from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
 from whoosh_modern.data_sources.contract import close_source
 from whoosh_modern.data_sources.errors import NoUsableKeyError
 from whoosh_modern.data_sources.registry import ConnectorInfo, get_registry
+from whoosh_modern.data_sources.rest import RESTProbe
 from whoosh_modern.data_sources.sql_table import source_tables
 from whoosh_modern.datasets import (
     Dataset,
@@ -56,6 +58,7 @@ __all__ = [
 #: Rows read to describe the fields of a source.
 SAMPLE_ROWS = 1000
 _TABLE = "sql_table"
+_API = "rest"
 #: Longest time one page of a table may take to read.
 _STATEMENT_TIMEOUT_MS = 60_000
 #: Settings given to a connector that declares them, so that common files read well.
@@ -185,7 +188,7 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
 
 
 class Workspace:
-    """Create datasets from files or tables, change or delete them, and keep their indexes.
+    """Create datasets from files, tables or web APIs, change, delete and index them.
 
     Args:
         directory: Where everything is stored; created if needed.
@@ -195,6 +198,10 @@ class Workspace:
             SQLAlchemy URL without any password in clear (``env:ERP_URL``,
             ``postgresql://app:${env:DB_PASSWORD}@db/shop``). Users choose
             among these names; they never type a URL or a query.
+        apis: Web APIs whose documents may be indexed, by name: the base
+            ``url``, and ``auth`` as for the ``rest`` connector, with
+            references only (``{"type": "bearer", "token": "env:TOKEN"}``).
+            Users type a path under this URL; they never choose the server.
         max_upload: Largest file accepted from the browser, in bytes.
     """
 
@@ -204,11 +211,17 @@ class Workspace:
         *,
         source_roots: Iterable[str | Path] = (),
         connections: Mapping[str, str] | None = None,
+        apis: Mapping[str, Mapping[str, Any]] | None = None,
         max_upload: int = 500 * 1024 * 1024,
     ) -> None:
         self.connections = dict(connections or {})
         for url in self.connections.values():
             SourceRef(_TABLE, {"connection": url})  # refuse a password now, not at the first use
+        self.apis = {name: dict(api) for name, api in (apis or {}).items()}
+        for api in self.apis.values():
+            SourceRef(_API, api)
+            if urlsplit(api["url"]).scheme not in ("http", "https"):
+                raise ValueError("the URL of an API must start with http:// or https://")
         self.directory = Path(directory).resolve()
         self.source_roots = tuple(Path(root) for root in source_roots)
         self.max_upload = max_upload
@@ -339,6 +352,47 @@ class Workspace:
         }
         return SourceRef(_TABLE, {k: v for k, v in options.items() if v is not None})
 
+    def api_ref(self, api: str, path: str, **settings: Any) -> SourceRef:
+        """Return the reference that reads ``path`` of ``api``, by its name.
+
+        Args:
+            api: Name of the API.
+            path: Path under the URL of the API, with its query string if any.
+            **settings: Options of the ``rest`` connector (``pagination``,
+                ``document_path``...); ``None`` is left out.
+
+        Raises:
+            KeyError: If no API has that name.
+            ValueError: If ``path`` leaves the URL of the API.
+        """
+        known = self.apis[api]
+        asked, mark, query = path.strip().partition("?")
+        segments = unquote(unquote(asked)).split("/")
+        if (
+            ".." in segments
+            or any(c in unquote(unquote(path)) for c in "\\#\r\n\t")
+            or "://" in asked
+            or asked.startswith("//")
+        ):
+            raise ValueError("donnez un chemin sous l'adresse de l'API, comme « produits?actif=1 »")
+        asked = quote(asked.lstrip("/"), safe="/%:@!$&'()*+,;=-._~")
+        url = known["url"].rstrip("/") + (f"/{asked}" if asked else "")
+        query = quote(query, safe="/%:@!$&'()*+,;=-._~?[]")
+        options = {**known, **settings, "url": f"{url}{mark}{query}", "flatten": True}
+        return SourceRef(_API, {k: v for k, v in options.items() if v is not None})
+
+    def probe(self, ref: SourceRef) -> RESTProbe:
+        """Look at the first response of an API.
+
+        Raises:
+            DataSourceError: If the request fails.
+        """
+        source = self.sync.open_source(ref)
+        try:
+            return source.probe()  # type: ignore[no-any-return]
+        finally:
+            close_source(source)
+
     def preview(self, ref: SourceRef) -> SourcePreview:
         """Read a sample of ``ref`` and propose a mapping.
 
@@ -351,10 +405,11 @@ class Workspace:
         strict = {k: v for k, v in ref.options.items() if k != "on_bad_value"}
         source = self.sync.open_source(replace(ref, options=strict))
         try:
-            report = analyze(source, SAMPLE_ROWS)
             read = getattr(source, "sample", None)
             found = read(SAMPLE_ROWS) if callable(read) else source.iter_documents()
             rows = [dict(row) for row in islice(found, SAMPLE_ROWS)]
+            # Only a table knows more than its rows: read any other source once.
+            report = analyze(source if hasattr(source, "table_info") else rows, SAMPLE_ROWS)
         finally:
             close_source(source)
         if not rows:

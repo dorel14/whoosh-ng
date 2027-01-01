@@ -231,6 +231,28 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
 
+## API REST
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # ou basic, ou api_key avec un "header" facultatif
+    pagination="page",            # page, offset, cursor, next, ou None
+    page_param="p",               # les noms que cette API utilise
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} devient "brand.name"
+)
+source.probe()                    # listes de documents, pagination et total de la première réponse
+```
+
+- `document_path` est trouvé s'il n'est pas donné : la réponse elle-même, `results`, `data`, `items`..., sinon la liste d'objets la plus probable. Une réponse sans aucune liste est une erreur.
+- `next` suit le lien de la réponse (`next`, `@odata.nextLink`, l'en-tête `Link`, ou `next_path`).
+- Une lecture est complète ou échoue. Elle ne s'arrête pas parce qu'une page est plus courte que demandé, car un serveur peut limiter la taille ; `max_pages` l'arrête volontairement.
+- Un serveur occupé (429, 502, 503, 504) est rappelé, après le délai qu'il indique, quatre fois au plus.
+- Les redirections et les pages suivantes restent sur le même serveur : les identifiants ne partent nulle part ailleurs. Les réponses sont limitées à 50 Mo. Seul `GET` est pris en charge.
+
 ## Sécurité SQL
 
 > **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)

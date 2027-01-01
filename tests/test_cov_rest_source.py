@@ -76,11 +76,14 @@ def test_name_and_metadata() -> None:
 
 def test_extract_results_variants() -> None:
     src = RESTSource("http://x")
-    assert src._extract_results({"results": [1, 2]}) == [1, 2]
-    assert src._extract_results({"data": [3]}) == [3]
-    assert src._extract_results({"results": [], "data": [3]}) == [3]
-    assert src._extract_results({"results": "nope"}) == []
-    assert src._extract_results([1, 2]) == []  # type: ignore[arg-type]
+    for data, found in (
+        ({"results": [1, 2]}, [1, 2]),
+        ({"data": [3]}, [3]),
+        ({"results": [], "data": [3]}, [3]),
+        ({"results": "nope"}, []),
+    ):
+        assert RESTSource("http://x")._extract_results(data) == found
+    assert src._extract_results([1, 2]) == [1, 2]  # the response itself is the list
     assert src._extract_results({}) == []
 
     nested = RESTSource("http://x", document_path="a.b.items")
@@ -172,17 +175,16 @@ def test_iter_documents_document_path() -> None:
     assert list(src.iter_documents()) == [{"id": 9}]
 
 
-def test_iter_documents_max_pages_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_too_many_pages_is_an_error_not_a_partial_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    def endless(url: str, headers: dict[str, str]) -> Any:
+        return {"results": [{"id": url}]}
+
+    stopped = _source(FakeClient(endless), pagination="page", page_size=1, max_pages=3)
+    assert len(list(stopped.stream_batches())) == 3
     monkeypatch.setattr(rest, "MAX_PAGES", 3)
-    client = FakeClient(lambda url, headers: {"results": [{"id": 1}, {"id": 2}]})
-    src = _source(client, pagination="page", page_size=2)
-    assert len(list(src.iter_documents())) == 6
-    assert len(client.calls) == 3
-    paged = _source(
-        FakeClient(lambda u, h: {"results": [{"id": 1}]}), pagination="page", page_size=1
-    )
-    batches = list(paged.stream_batches())
-    assert len(batches) == 3
+    src = _source(FakeClient(endless), pagination="page", page_size=1)
+    with pytest.raises(DataSourceError, match="not complete"):
+        list(src.iter_documents())
 
 
 @pytest.mark.parametrize("method", ["iter_documents", "stream_batches"])
@@ -190,7 +192,7 @@ def test_error_wrapping(method: str) -> None:
     for exc, text in [
         (_http_error(500), "REST API error"),
         (URLError("down"), "REST API error"),
-        (_http_error(429), "REST API error"),  # 429 without Retry-After is an error
+        (_http_error(429, "3600"), "REST API error"),  # too long to wait
         (RuntimeError("boom"), "Connection error"),
     ]:
         src = _source(FakeClient([exc]))
@@ -222,16 +224,9 @@ def test_total_cached_and_document_count() -> None:
     assert len(client.calls) == 1
 
 
-def test_document_count_by_iteration_and_cap(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_document_count_by_iteration() -> None:
     src = _source(FakeClient([{"results": [{"id": i} for i in range(5)]}]))
     assert src.document_count() == 5
-    monkeypatch.setattr(rest, "MAX_PAGES", 2)
-    capped = _source(
-        FakeClient(lambda u, h: {"results": [{"id": i} for i in range(3)]}),
-        pagination="page",
-        page_size=3,
-    )
-    assert capped.document_count() == 6  # MAX_PAGES * page_size
 
 
 def test_non_int_total_ignored() -> None:
@@ -312,79 +307,3 @@ def test_async_wrappers() -> None:
     docs, schema = asyncio.run(run())
     assert docs == [{"id": 1}, {"id": 2}]
     assert "id" in schema
-
-
-# ---------------------------------------------------------------- HTTP clients
-
-
-def test_get_http_client_prefers_requests_then_urllib(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Dummy:
-        def __init__(self, timeout: int) -> None:
-            self.timeout = timeout
-
-    monkeypatch.setattr(rest, "_HTTPClient", Dummy)
-    assert isinstance(rest._get_http_client(5), Dummy)
-    monkeypatch.setattr(rest, "_HTTPClient", None)
-    client = rest._get_http_client(7)
-    assert isinstance(client, rest._UrllibHttpClient)
-    assert client._timeout == 7
-
-
-def test_urllib_client_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-
-    class FakeResponse:
-        def __enter__(self) -> FakeResponse:
-            return self
-
-        def __exit__(self, *a: object) -> None:
-            return None
-
-        def read(self) -> bytes:
-            return json.dumps({"results": [1]}).encode()
-
-    def fake_urlopen(request: Any, timeout: float) -> FakeResponse:
-        seen["url"] = request.full_url
-        seen["headers"] = dict(request.header_items())
-        seen["timeout"] = timeout
-        return FakeResponse()
-
-    monkeypatch.setattr(rest.urllib.request, "urlopen", fake_urlopen)
-    out = rest._UrllibHttpClient(timeout=4).fetch("http://h/x", {"X-A": "b"})
-    assert out == {"results": [1]}
-    assert seen["url"] == "http://h/x"
-    assert seen["headers"] == {"X-a": "b"}
-    assert seen["timeout"] == 4
-
-
-def test_requests_client_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
-    if rest._HTTPClient is None:
-        pytest.skip("requests not installed")
-
-    class FakeResp:
-        status = 200
-
-        def raise_for_status(self) -> None:
-            if self.status >= 400:
-                raise RuntimeError("bad status")
-
-        def json(self) -> dict[str, Any]:
-            return {"ok": True}
-
-    class FakeSession:
-        def __init__(self) -> None:
-            self.args: tuple[Any, ...] = ()
-            self.resp = FakeResp()
-
-        def get(self, url: str, headers: dict[str, str], timeout: float) -> FakeResp:
-            self.args = (url, headers, timeout)
-            return self.resp
-
-    client = rest._HTTPClient(timeout=9)
-    session = FakeSession()
-    client._session = session
-    assert client.fetch("http://h", {"A": "b"}) == {"ok": True}
-    assert session.args == ("http://h", {"A": "b"}, 9)
-    session.resp.status = 500
-    with pytest.raises(RuntimeError):
-        client.fetch("http://h", {})

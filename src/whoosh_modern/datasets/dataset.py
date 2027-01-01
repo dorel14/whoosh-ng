@@ -36,11 +36,25 @@ def validate_name(name: str) -> str:
     return name
 
 
+#: Keys of an authentication (``auth``) whose value may be in clear.
+_AUTH_PLAIN = frozenset({"type", "username", "header"})
+
+
 def _check_no_secret(value: Any, path: str) -> None:
     """Reject inline secrets anywhere in ``value``."""
     if isinstance(value, dict):
         for key, item in value.items():
             where = f"{path}.{key}"
+            if key == "auth" and isinstance(item, dict):
+                wrong = [
+                    k for k, v in item.items() if k not in _AUTH_PLAIN and not is_secret_ref(v)
+                ]
+                if wrong:
+                    raise DatasetError(
+                        f"{where}.{wrong[0]}: secrets must be env:/keyring: references, "
+                        "not inline values"
+                    )
+                continue
             if is_sensitive_key(key) and item not in (None, "") and not is_secret_ref(item):
                 raise DatasetError(
                     f"{where}: secrets must be env:/keyring: references, not inline values"

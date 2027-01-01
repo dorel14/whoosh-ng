@@ -66,20 +66,8 @@ class TestAsyncRESTSource:
             def fetch(self, url, headers):
                 return {"results": [{"id": 1, "name": "alpha"}]}
 
-        source = RESTSource.__new__(RESTSource)
-        source.url = "http://fake.test"
-        source.method = "GET"
-        source.params = {}
-        source.headers = {}
-        source.auth = None
-        source.pagination = None
-        source.page_size = 100
-        source.document_path = None
-        source.incremental_field = None
-        source.timeout = 30
-        source._schema = None
+        source = RESTSource("http://fake.test")
         source._http_client = _FakeClient()
-        source._total_count = None
         return source
 
     async def test_aiter_documents(self, rest_source) -> None:
