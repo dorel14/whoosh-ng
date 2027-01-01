@@ -8,7 +8,7 @@ Outside the loopback interface an ``auth`` check is required.
 from __future__ import annotations
 
 import ipaddress
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from nicegui import app, ui
@@ -27,6 +27,7 @@ from whoosh_ng_studio.pages import (
     index_page,
     operations_page,
 )
+from whoosh_ng_studio.query import Scenario
 from whoosh_ng_studio.query_page import compare_page, query_page
 
 __all__ = ["AuthMiddleware", "build_root", "is_loopback", "run"]
@@ -80,7 +81,11 @@ def is_loopback(host: str) -> bool:
 
 
 def build_root(
-    backend: StudioBackend, settings: EvalSettings | None = None, *, images: bool = False
+    backend: StudioBackend,
+    settings: EvalSettings | None = None,
+    *,
+    images: bool = False,
+    scenarios: Mapping[str, Sequence[Scenario]] | None = None,
 ) -> Callable[[], None]:
     """Return the NiceGUI root function of Search Studio.
 
@@ -89,6 +94,7 @@ def build_root(
         settings: Evaluation roots and data directory (defaults: no root,
             ``./.whoosh-ng-studio``).
         images: Show the pictures of the documents (see :func:`run`).
+        scenarios: Ready-made searches by index name (see :func:`run`).
 
     Returns:
         The root function, for ``ui.run(root)`` or ``user_simulation(root)``.
@@ -102,7 +108,7 @@ def build_root(
         compare_page(backend, name, q, a, b)
 
     def query_route(name: str | None = None, q: str | None = None) -> None:
-        query_page(backend, name, q, images=images)
+        query_page(backend, name, q, images=images, scenarios=scenarios)
 
     def root() -> None:
         router = ui.context.client.sub_pages_router
@@ -148,6 +154,7 @@ def run(
     eval_roots: Iterable[str | Path] = (),
     data_dir: str | Path = ".whoosh-ng-studio",
     images: bool = False,
+    scenarios: Mapping[str, Sequence[Scenario]] | None = None,
 ) -> None:
     """Start Search Studio (blocks until the server stops).
 
@@ -164,6 +171,9 @@ def run(
         images: Show the picture of a result whose stored ``image_url`` is an
             https address. Off by default: the browser then asks the picture
             to the site that holds it, which learns what is looked at.
+        scenarios: Ready-made searches offered on the query page, by index
+            name. Those an index cannot run (no vectors, unknown language)
+            are left out.
 
     Raises:
         ValueError: If ``host`` is not loopback and ``auth`` is ``None``.
@@ -182,6 +192,7 @@ def run(
             backend,
             EvalSettings(tuple(Path(r) for r in eval_roots), Path(data_dir)),
             images=images,
+            scenarios=scenarios,
         ),
         host=host,
         port=port,

@@ -7,7 +7,7 @@ pip install whoosh-ng whoosh-ng-studio pyarrow huggingface_hub numpy libembeddin
 python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
 ```
 
-Without `--studio`, the script prints the scenarios of `scenarios.yaml`. `--tier tiny` takes 5,000 products; `--no-vectors` skips the embedding model. The first run takes a few minutes: about 290 products per second to embed on 2 CPU cores, then 70 seconds to index.
+Without `--studio`, the script prints the scenarios of `scenarios.yaml`; Studio offers the same ones on its query page. `--tier tiny` takes 5,000 products; `--no-vectors` skips the embedding model. The first run takes a few minutes: about 290 products per second to embed on 2 CPU cores, then 70 seconds to index.
 
 - **Source**: [openfoodfacts/product-database](https://huggingface.co/datasets/openfoodfacts/product-database), pinned in `manifest.yaml`. The beauty and pet food files are checked with their sha256. The food file (7.9 GB) is read in ranges, 60 row groups of 4,872: only the revision is pinned, not a checksum.
 - **Sample**: named products with a brand or a category, one per barcode, spread over sources, languages and categories. The same manifest always gives the same products.

@@ -19,6 +19,7 @@ from whoosh_modern.appdata.open_facts import (
     read_parquet,
     stratified_sample,
 )
+from whoosh_modern.application import SearchApplication
 from whoosh_modern.apps import EcommerceSearchApplication
 from whoosh_modern.apps.products import (
     COMMERCE_FIELDS,
@@ -281,6 +282,25 @@ def test_search_in_one_language(shop: Any) -> None:
     with pytest.raises(ValueError, match="cannot be combined"):
         shop.search("amande", language="fr", fields=["brands_text"])
     assert "product_name_en" in search_fields(shop.index.schema)
+
+
+def test_an_application_declares_its_languages(shop: Any, tmp_path: Path) -> None:
+    assert "fr" in shop.languages
+    fields, only = shop.language_scope("fr")
+    assert fields[0] == "product_name_fr"
+    assert _codes(shop.search("amande", fields=fields, filter=only)) == ["3017620422003"]
+    source = IterableSource(
+        lambda: [{"product_id": "1", "product_name": "sofa"}], id_field="product_id"
+    )
+    with EcommerceSearchApplication(source=source, storage=FileStorage(str(tmp_path / "d"))) as app:
+        assert app.languages == ()
+        with pytest.raises(ValueError, match="no field for language"):
+            app.language_scope("fr")
+    plain = SearchApplication(source=source, storage=FileStorage(str(tmp_path / "p")))
+    assert plain.languages == ()
+    with pytest.raises(ValueError, match="does not search by language"):
+        plain.language_scope("fr")
+    plain.close()
 
 
 def test_facets_and_price_field(shop: Any) -> None:

@@ -157,3 +157,9 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 .q-tab-panels, .q-tab-panel { background: transparent; padding-left: 0; padding-right: 0; }
 .q-tab { text-transform: none; }
 .q-tab__indicator { background: var(--accent-2); }
+
+/* Recherches d'exemple, avant la première recherche */
+.wng-examples { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: var(--space-3); width: 100%; }
+.wng-example { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); text-align: left; color: inherit; background: var(--surface); border: 1px solid var(--slate-700); border-radius: var(--radius-lg); cursor: pointer; }
+.wng-example:hover { border-color: var(--slate-500); }
+.wng-example:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
