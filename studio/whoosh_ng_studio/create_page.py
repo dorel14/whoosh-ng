@@ -19,8 +19,8 @@ from typing import Any
 from nicegui import events, run, ui
 
 from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec, SourceRef
-from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS
-from whoosh_modern.discovery import FieldReport, Provenance
+from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS, composed_id
+from whoosh_modern.discovery import FieldReport, check_key
 from whoosh_modern.sync import SyncCounters, SyncRun
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
@@ -34,7 +34,6 @@ logger = logging.getLogger(__name__)
 
 #: What a field is used for, in the order offered.
 ROLES = {
-    "id": "Identifiant",
     "text": "Texte",
     "keyword": "Valeurs (facette)",
     "numeric": "Nombre",
@@ -76,10 +75,12 @@ _DATES = {
 }
 #: Language of texts that do not share one: each field keeps its analyzer.
 _KEEP = "="
+#: Rows shown as a preview.
+PREVIEW_ROWS = 5
 _ISSUES = {
     "empty_mapping": "Gardez au moins un champ.",
     "duplicate_target": "Deux champs ont le même nom.",
-    "id_not_in_mapping": "Choisissez le champ « Identifiant ».",
+    "id_not_in_mapping": "Choisissez l'identifiant de chaque ligne.",
     "multiple_ids": "Un seul champ peut être l'identifiant.",
 }
 
@@ -320,7 +321,7 @@ class _DatasetForm:
         mapping = source.mapping
         if self.dataset is not None:
             mapping = keep_choices(mapping, self.dataset.mapping)
-        self.fields = list(mapping.fields)
+        self._split_id(mapping)
         self.feedback.clear()
         with self.feedback:
             ui.label(
@@ -335,11 +336,42 @@ class _DatasetForm:
             with theme.section("3. Nom et création" if self.dataset is None else "3. Enregistrer"):
                 self._creation()
 
+    def _split_id(self, mapping: MappingSpec) -> None:
+        """Keep the identifier of ``mapping`` apart: it may be made of several fields."""
+        assert self.source is not None
+        plain = MappingSpec.from_report(self.source.report, ()).fields
+        roles = {field.source: field.role for field in plain}
+        self.fields, self.id_columns, self.id_target = [], [], "id"
+        for field in mapping.fields:
+            if field.parts:
+                self.id_columns, self.id_target = list(field.parts), field.target
+                continue
+            if field.role == "id":
+                self.id_columns = [field.source]
+                kind = self.source.report.field(field.source).normalized_type
+                field = set_role(field, roles[field.source], kind)
+            self.fields.append(field)
+
+    def _with_id(self) -> list[FieldMapping]:
+        """Return the fields with the chosen identifier."""
+        assert self.source is not None
+        if len(self.id_columns) > 1:
+            composed = composed_id(self.id_columns, [f.target for f in self.fields])
+            if self.id_target not in {f.target for f in self.fields}:
+                composed = replace(composed, target=self.id_target)
+            return [*self.fields, composed]
+        return [
+            set_role(f, "id", self.source.report.field(f.source).normalized_type)
+            if f.source in self.id_columns
+            else f
+            for f in self.fields
+        ]
+
     def _differences(self) -> None:
         """Say which columns the dataset gains and loses with this file."""
         if self.dataset is None:
             return
-        before = {f.source for f in self.dataset.mapping.fields}
+        before = {f.source for f in self.dataset.mapping.fields if not f.parts}
         now = {f.source for f in self.fields}
         for names, text, marker in (
             (before - now, "Absents de la source, ces champs seront supprimés", "lost"),
@@ -394,22 +426,23 @@ class _DatasetForm:
                     for n, name in enumerate(names)
                 },
             }
-            for i, row in enumerate(self.source.rows)
+            for i, row in enumerate(self.source.rows[:PREVIEW_ROWS])
         ]
         theme.table([(f"c{n}", name) for n, name in enumerate(names)], rows, "row").mark("preview")
 
     def _mapping(self) -> None:
         assert self.source is not None
+        self._identifier()
+        self.role_widgets: dict[str, tuple[ui.select, ui.label]] = {}
         ui.label(
             "« Texte » se cherche mot à mot. « Valeurs » sert de filtre ; plusieurs valeurs se "
-            "séparent par des virgules. L'identifiant doit être unique."
+            "séparent par des virgules."
         ).classes("body-sm text-muted")
         with ui.element("div").classes("wng-fields").mark("fields"):
             for title in ("Champ d'origine", "Exemples", "Utilisation", "Nom dans l'index"):
                 ui.label(title).classes("label")
             for position, report in enumerate(self.source.report.fields):
                 self._field_row(position, report)
-        self.duplicates = ui.label().classes("body-sm text-warning").mark("duplicates")
         self._check_id()
 
     def _field_row(self, position: int, report: FieldReport) -> None:
@@ -425,47 +458,92 @@ class _DatasetForm:
             self.fields[position] = set_role(
                 self.fields[position], event.value, report.normalized_type
             )
-            self._check_id()
 
         def rename(event: Any) -> None:
             name = (event.value or "").strip() or field.target
             self.fields[position] = replace(self.fields[position], target=name)
 
         roles = ROLES | ({} if field.role in ROLES else {field.role: field.role})
-        role = ui.select(roles, value=field.role, on_change=change_role).props(
-            "outlined dense options-dense"
-        )
+        with ui.element("div"):  # one cell: the role, or what replaces it
+            role = ui.select(roles, value=field.role, on_change=change_role).props(
+                "outlined dense options-dense"
+            )
+            fixed = ui.label("Identifiant").classes("body-sm")
+        self.role_widgets[report.name] = (role, fixed)
         role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
         target = ui.input(value=field.target, on_change=rename).props("outlined dense")
         target.mark(f"target-{report.name}").props["aria-label"] = f"Nom de {report.name}"
 
-    def _check_id(self) -> None:
-        """Warn when the identifier is not unique in the sample: its rows would be merged."""
+    def _identifier(self) -> None:
+        """Let the user choose the columns that tell the rows apart."""
         assert self.source is not None
-        chosen = [field.source for field in self.fields if field.role == "id"]
-        text = ""
-        if len(chosen) == 1:
-            report = self.source.report.field(chosen[0])
-            if (
-                not report.distinct_bounded
-                and report.distinct_estimate < self.source.report.rows_seen
-            ):
-                text = (
-                    f"« {chosen[0]} » n'est pas unique, ou parfois vide : pour un même "
-                    "identifiant, seule la dernière ligne sera gardée."
-                )
-            elif (
-                "table" in self.source.source_ref.options
-                and report.provenance.get("is_id_candidate") is not Provenance.GUARANTEED
-            ):
-                text = (
-                    f"« {chosen[0]} » n'est pas une clé de la table : si deux lignes ont la même "
-                    "valeur, seule la dernière sera gardée."
-                )
-        elif not chosen:
-            text = _ISSUES["id_not_in_mapping"]
-        self.duplicates.set_text(text)
-        self.duplicates.set_visibility(bool(text))
+        names = [field.name for field in self.source.report.fields]
+
+        def changed(event: Any) -> None:
+            self.id_columns = [name for name in event.value or () if name in names]
+            self._check_id()
+
+        ui.label("Identifiant de chaque ligne").classes("label")
+        with ui.element("div").classes("wng-bar"):
+            theme.select(
+                names,
+                "Une colonne, ou plusieurs ensemble",
+                value=self.id_columns,
+                multiple=True,
+                on_change=changed,
+            ).props("use-chips").classes("min-w-72").mark("id-columns")
+        self.id_state = ui.label().classes("body-sm").mark("id-state")
+
+    def _check_id(self) -> None:
+        """Say how well the chosen columns identify the rows of the sample."""
+        assert self.source is not None
+        single = self.id_columns[0] if len(self.id_columns) == 1 else None
+        for name, (role, fixed) in self.role_widgets.items():
+            role.set_visibility(name != single)
+            fixed.set_visibility(name == single)
+        text, good = self._id_message()
+        self.id_state.set_text(text)
+        self.id_state.classes(
+            add="text-positive" if good else "text-warning",
+            remove="text-warning" if good else "text-positive",
+        )
+
+    def _id_message(self) -> tuple[str, bool]:
+        assert self.source is not None
+        report, columns = self.source.report, self.id_columns
+        if not columns:
+            return (
+                "Studio n'a pas trouvé d'identifiant. Choisissez les colonnes qui, ensemble, "
+                "distinguent deux lignes."
+                if not report.key_candidates
+                else _ISSUES["id_not_in_mapping"]
+            ), False
+        if report.is_declared_key(columns):
+            return "C'est une clé de la table : deux lignes n'ont jamais la même valeur.", True
+        check = check_key(self.source.rows, columns)
+        total = theme.fr_count(len(self.source.rows))
+        problems = []
+        if check.repeated:
+            problems.append(
+                f"{_count(check.repeated, 'ligne')} sur {total} "
+                f"{'ont' if check.repeated > 1 else 'a'} un identifiant déjà vu : seule la "
+                "dernière ligne sera gardée."
+            )
+        if check.empty:
+            problems.append(f"{_count(check.empty, 'ligne')} sans identifiant : refusée(s).")
+        if problems:
+            return " ".join([*problems, "Ajoutez ou changez une colonne."]), False
+        sure = (
+            "Toutes les lignes seront vérifiées avant l'indexation."
+            if self._needs_key()
+            else "Vérifiez que c'est bien ce qui distingue deux lignes."
+        )
+        return f"Unique sur les {total} lignes lues. {sure}", True
+
+    def _needs_key(self) -> bool:
+        """Tell whether the source is a table that declares no key."""
+        assert self.source is not None
+        return "table" in self.source.source_ref.options and not self.source.report.declared_keys
 
     # -- 3. creation ---------------------------------------------------------------------
 
@@ -533,9 +611,12 @@ class _DatasetForm:
         ref = self.source.source_ref
         if self.changes is None:
             return ref
-        options = {k: v for k, v in ref.options.items() if k != "incremental_field"}
+        own = ("incremental_field", "key_columns")
+        options = {k: v for k, v in ref.options.items() if k not in own}
         if self.changes.value:
             options["incremental_field"] = self.changes.value
+        if self._needs_key():
+            options["key_columns"] = list(self.id_columns)
         return replace(ref, options=options)
 
     def _dataset(self) -> Dataset:
@@ -551,7 +632,7 @@ class _DatasetForm:
         bad = [f.target for f in self.fields if not re.fullmatch(r"[^\W_]\w*", f.target)]
         if bad:
             raise ValueError(f"nom de champ refusé : {', '.join(bad)} (lettres, chiffres et _)")
-        fields = self.fields
+        fields = self._with_id()
         if self.language.value != _KEEP:
             language = self.language.value or None
             fields = [replace(f, analyzer=language) if f.role == "text" else f for f in fields]

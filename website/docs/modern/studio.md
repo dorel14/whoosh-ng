@@ -167,7 +167,7 @@ whoosh-ng-studio --workspace my-data
 **Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
 
 1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
-2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: identifier, text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. One field must identify each row.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
 3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
@@ -184,8 +184,8 @@ whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
 Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobody types a URL or a query in the browser: **Nouveau dataset > Base de données** offers these names, then their tables. A password in clear is refused: put the whole URL in an environment variable (`env:ERP_URL`), or only the password (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, with quotes so that the shell leaves it alone). The dataset keeps the reference, never the value.
 
 - The session is read-only and each page of rows may take one minute at most. Use an account that may only read the tables to index: Studio offers every table that the account sees.
-- The table needs a primary key or a unique column that is never empty. Views have none, so they are not offered.
-- The identifier of a document is one column. For a table whose key has several columns, such as order lines, Studio warns when the chosen column is not a key: rows with the same value would be merged.
+- The key of the table is the identifier, even when it has several columns. If the table declares none, choose the columns that tell two rows apart: the database checks them on every row before the indexing, which is refused if some are empty or repeated. An index on these columns makes the reading faster.
+- Views are not offered.
 - **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
 
 ### Change or delete a dataset

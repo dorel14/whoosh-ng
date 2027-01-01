@@ -29,6 +29,9 @@ def db(tmp_path: Path) -> Path:
             create table lignes(commande int, ligne int, article text,
                                 primary key(commande, ligne));
             insert into lignes values (1, 1, 'A1'), (1, 2, 'A2');
+            create table tarifs(client text, article text, prix numeric(10, 2));
+            insert into tarifs values ('C1', 'A1', 10), ('C1', 'A2', 20), ('C2', 'A1', 11),
+                                      ('C2', 'A2', 20);
             """
         )
     con.close()
@@ -53,7 +56,7 @@ def _add(db: Path) -> None:
 def test_a_table_becomes_a_dataset(backend: LocalBackend, db: Path) -> None:
     workspace = backend.workspace
     assert workspace is not None
-    assert workspace.tables("erp") == [(None, "articles"), (None, "lignes")]
+    assert workspace.tables("erp") == [(None, "articles"), (None, "lignes"), (None, "tarifs")]
     found = workspace.preview(workspace.table_ref("erp", "articles"))
     assert {f.target: f.role for f in found.mapping.fields}["ref"] == "id"
     options = {**found.source_ref.options, "incremental_field": "modifie"}
@@ -88,7 +91,7 @@ async def test_create_from_the_page(backend: LocalBackend) -> None:
             if table.options:
                 break
         table.value = "lignes"
-        await user.should_see("« ligne » n'est pas une clé de la table", retries=20)
+        await user.should_see("C'est une clé de la table", retries=20)
         table.value = "articles"
         await user.should_see("articles : 4 champs", retries=20)
         assert next(iter(user.find(marker="name").elements)).value == "articles"
@@ -125,3 +128,55 @@ def test_command_line(
         with pytest.raises(SystemExit):
             main(wrong)
     assert "hunter2" not in capsys.readouterr().err
+
+
+async def _choose(user, table: str) -> None:
+    await user.open("/datasets/new")
+    next(iter(user.find(marker="origin").elements)).value = "table"
+    await user.should_see(marker="table")
+    widget = next(iter(user.find(marker="table").elements))
+    for _ in range(20):
+        await user.should_see(marker="table")
+        if widget.options:
+            break
+    widget.value = table
+    await user.should_see(f"{table} : ", retries=20)
+
+
+async def test_a_key_of_several_columns(backend: LocalBackend, db: Path) -> None:
+    async with user_simulation(build_root(backend)) as user:
+        await _choose(user, "lignes")
+        assert next(iter(user.find(marker="id-columns").elements)).value == ["commande", "ligne"]
+        user.find(marker="create").click()
+        await user.should_see("2 documents dans l'index « lignes ».", retries=50)
+    dataset = backend.dataset("lignes")
+    assert "key_columns" not in dataset.source_ref.options  # the table declares its key
+    page = backend.query("lignes", QueryRequest("A2"))
+    assert [hit.doc_id for hit in page.hits] == ["1|2"]
+    assert page.hits[0].fields["commande"] == 1  # the columns stay fields of their own
+    with sqlite3.connect(db) as con:
+        con.execute("update lignes set article = 'A9' where ligne = 2")
+    con.close()
+    assert backend.sync("lignes", "full").counters.updated == 2
+    assert backend.query("lignes", QueryRequest("A9")).total == 1
+
+
+async def test_a_table_without_any_key(backend: LocalBackend, db: Path) -> None:
+    async with user_simulation(build_root(backend)) as user:
+        await _choose(user, "tarifs")
+        columns = next(iter(user.find(marker="id-columns").elements))
+        assert columns.value == ["client", "article"]
+        await user.should_see("Unique sur les 4 lignes lues.")
+        columns.value = ["client"]
+        await user.should_see("2 lignes sur 4 ont un identifiant déjà vu")
+        user.find(marker="create").click()  # the database is asked, whatever the sample says
+        await user.should_see("ne convient pas à toute la table", retries=50)
+        assert backend.datasets() == []
+        columns.value = ["client", "article"]
+        user.find(marker="create").click()
+        await user.should_see("4 documents dans l'index « tarifs ».", retries=50)
+        await user.open("/dataset/tarifs/edit")
+        await user.should_see("tarifs : 3 champs", retries=20)
+        assert next(iter(user.find(marker="id-columns").elements)).value == ["client", "article"]
+        await user.should_not_see(marker="lost")
+    assert backend.dataset("tarifs").source_ref.options["key_columns"] == ["client", "article"]

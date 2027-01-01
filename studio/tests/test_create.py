@@ -226,11 +226,11 @@ async def test_the_page_says_what_to_fix(backend: LocalBackend) -> None:
         def pick(marker: str, value: str) -> None:
             next(iter(user.find(marker=marker).elements)).value = value
 
-        pick("role-Réf", "text")
-        await user.should_see("Choisissez le champ « Identifiant ».")
+        pick("id-columns", [])
+        await user.should_see("Choisissez l'identifiant de chaque ligne.")
         user.find(marker="create").click()
         await user.should_see("À corriger")
-        pick("role-Famille", "id")
+        pick("id-columns", ["Famille"])
         await user.should_see("seule la dernière ligne sera gardée")
         pick("name", "Mon stock")
         user.find(marker="create").click()
@@ -267,3 +267,18 @@ def test_command_line(tmp_path: Path, files: Path, monkeypatch: pytest.MonkeyPat
     assert seen[0].workspace.source_roots == (files,)
     with pytest.raises(SystemExit):
         main(["--source-root", str(files)])
+
+
+async def test_order_lines_get_a_composed_identifier(backend: LocalBackend, files: Path) -> None:
+    lines = [f"{n // 3};{n % 3};Article {n % 4};{n % 2}" for n in range(30)]
+    (files / "lignes.csv").write_text("\n".join(["id;ligne;libelle;qte", *lines]))
+    async with user_simulation(build_root(backend)) as user:
+        await _read(user, "lignes.csv")
+        await user.should_see("Unique sur les 30 lignes lues.", retries=20)
+        assert next(iter(user.find(marker="id-columns").elements)).value == ["id", "ligne"]
+        user.find(marker="create").click()
+        await user.should_see("30 documents dans l'index « lignes ».", retries=50)
+    dataset = backend.dataset("lignes")
+    assert dataset.id_field == "id_2"  # the file already has an "id" column
+    hits = backend.query("lignes", QueryRequest("*", limit=50)).hits
+    assert {hit.doc_id for hit in hits} == {f"{n // 3}|{n % 3}" for n in range(30)}

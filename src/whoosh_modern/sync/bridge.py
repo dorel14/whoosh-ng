@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from whoosh_modern.data_sources.changes import Change as SourceChange
-from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec
+from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec, compose_id
 from whoosh_modern.indexing.changes import Change as IndexChange
 from whoosh_modern.schema_contract import FieldSpec
 from whoosh_modern.sync.jobs import MAX_ERROR_SAMPLES
@@ -74,7 +74,7 @@ class DocumentMapper:
         """
         doc: dict[str, Any] = {}
         for fm, spec in self._items:
-            value = row.get(fm.source)
+            value = self._composed(fm, row) if fm.parts else row.get(fm.source)
             if value is None:
                 if fm.required:
                     raise RowRejectedError(f"missing required field {fm.source!r}")
@@ -88,8 +88,22 @@ class DocumentMapper:
             raise RowRejectedError(f"document has no value for id field {self._id_field!r}")
         return doc
 
+    @staticmethod
+    def _composed(fm: FieldMapping, row: Mapping[str, Any]) -> str:
+        """Return the identifier made of the parts of ``fm``."""
+        values = [row.get(part) for part in fm.parts]
+        for part, value in zip(fm.parts, values, strict=True):
+            if value is None or value == "":
+                raise RowRejectedError(f"field {part!r} is empty: it is part of the identifier")
+        return compose_id(values)
+
     def map_id(self, doc_id: Any) -> str:
-        """Return the index id for a source identifier (converted, as a string)."""
+        """Return the index id for a source identifier (converted, as a string).
+
+        A tuple or a list holds the parts of a composed identifier, in order.
+        """
+        if isinstance(doc_id, tuple | list):
+            return compose_id(doc_id)
         value = doc_id
         for _fm, spec in self._id_items:
             try:

@@ -364,10 +364,12 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
 LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
-`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
-acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
-refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
-`id_field` unique.
+`id_field` (clé primaire ou colonne unique non nulle), `key_columns`, la clé primaire (une clé
+composite est acceptée), ou la première clé unique sans colonne nulle. Une table sans aucune de
+ces clés est refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé, ou
+donnez `key_columns=["client", "article"]`. Ces colonnes sont vérifiées sur toute la table avant la
+première page, et refusées si une valeur est vide ou répétée. `sample(limit)` lit quelques lignes
+sans avoir besoin de clé.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
 `Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
@@ -464,6 +466,11 @@ clés garanties, puis les champs uniques et sans null dans l'échantillon, puis 
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
 
+`key_candidates` répond à une autre question : quels champs, ensemble, identifient une ligne. Il
+contient les clés déclarées par la source (`is_declared_key(...)`), sinon les plus petits groupes,
+de trois champs au plus, uniques dans l'échantillon : `(("commande", "ligne"),)`. `check_key(rows,
+columns)` compte les lignes dont l'identifiant est vide ou répété.
+
 ## Datasets et mapping de champs
 
 `whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
@@ -490,7 +497,9 @@ Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`
 `numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
 `COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
 des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
-La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+Un identifiant peut réunir plusieurs champs : `MappingSpec.from_report(report,
+report.key_candidates[0])` ajoute un champ `id` avec `parts=("commande", "ligne")`, de valeur
+`1001|2`. Les autres concaténations et l'extraction ne sont pas gérées ; le rôle `vector` enregistre seulement
 `dimension` et `model` et ne crée aucun champ d'index.
 
 Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références

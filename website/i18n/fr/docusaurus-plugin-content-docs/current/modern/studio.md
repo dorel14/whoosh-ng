@@ -182,7 +182,7 @@ whoosh-ng-studio --workspace mes-donnees
 **Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
 
 1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
-2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : identifiant, texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Un champ doit identifier chaque ligne.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
 3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
@@ -199,8 +199,8 @@ whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
 Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlchemy. Personne ne tape d'URL ni de requête dans le navigateur : **Nouveau dataset > Base de données** propose ces noms, puis leurs tables. Un mot de passe en clair est refusé : mettez l'URL entière dans une variable d'environnement (`env:ERP_URL`), ou seulement le mot de passe (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, entre apostrophes pour que le shell n'y touche pas). Le dataset garde la référence, jamais la valeur.
 
 - La session est en lecture seule et chaque page de lignes dispose d'une minute au plus. Utilisez un compte qui ne peut lire que les tables à indexer : Studio propose toutes les tables que ce compte voit.
-- La table doit avoir une clé primaire, ou une colonne unique toujours remplie. Les vues n'en ont pas : elles ne sont pas proposées.
-- L'identifiant d'un document est une seule colonne. Pour une table dont la clé a plusieurs colonnes, comme des lignes de commande, Studio prévient si la colonne choisie n'est pas une clé : les lignes de même valeur seraient fusionnées.
+- La clé de la table sert d'identifiant, même quand elle a plusieurs colonnes. Si la table n'en déclare pas, choisissez les colonnes qui distinguent deux lignes : la base les vérifie sur toutes les lignes avant l'indexation, qui est refusée si certaines sont vides ou répétées. Un index sur ces colonnes accélère la lecture.
+- Les vues ne sont pas proposées.
 - **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
 ### Modifier ou supprimer un dataset

@@ -346,9 +346,11 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
 cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
-primary key or a non-null unique column), the primary key (a composite key is fine), or the
-first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
-(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+primary key or a non-null unique column), `key_columns`, the primary key (a composite key is
+fine), or the first unique key without null. A table with none of them is refused with
+`NoUsableKeyError` (`code = "no_usable_key"`); add a key, or give
+`key_columns=["client", "article"]`. These columns are checked on the whole table before the first
+page, and refused if a value is empty or repeated. `sample(limit)` reads a few rows without a key.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
 `Checkpoint` (the key of the last finished row). With a store, progress is saved every
@@ -442,6 +444,11 @@ then fields unique without nulls in the sample, then name-only guesses. The samp
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
 
+`key_candidates` answers another question: which fields, together, identify a row. It holds the
+keys the source declares (`is_declared_key(...)`), else the smallest groups, of three fields at
+most, unique in the sample: `(("order", "line"),)`. `check_key(rows, columns)` counts the rows
+whose identifier is empty or repeated.
+
 ## Datasets and field mapping
 
 `whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
@@ -468,7 +475,9 @@ Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyw
 `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
 `COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
 JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
-Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+An identifier may join several fields: `MappingSpec.from_report(report, report.key_candidates[0])`
+adds a field `id` with `parts=("order", "line")`, whose value is `1001|2`. Other concatenations and
+extraction are not supported; the `vector` role only records `dimension`
 and `model` and creates no index field.
 
 A dataset never holds a secret: connector options may only contain `env:` / `keyring:`

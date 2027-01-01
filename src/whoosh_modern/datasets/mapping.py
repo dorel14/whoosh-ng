@@ -6,8 +6,9 @@ referenced by the name of an entry of :data:`whoosh_modern.schema_contract.COERC
 and analyzers by a short name, so a mapping can be stored, diffed and reloaded
 without pickling callables or Whoosh instances.
 
-Out of scope here: concatenating several source fields and extracting a part of
-a value (regex, JSON path). The ``vector`` role is declarative metadata only
+An identifier may be made of several source fields (``FieldMapping.parts``). Out
+of scope here: any other concatenation, and extracting a part of a value
+(regex, JSON path). The ``vector`` role is declarative metadata only
 (``options["dimension"]``, ``options["model"]``); it is not wired to any
 embedding pipeline and produces no Whoosh field.
 """
@@ -15,6 +16,7 @@ embedding pipeline and produces no Whoosh field.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, cast
 
@@ -32,6 +34,8 @@ __all__ = [
     "FieldMapping",
     "MappingError",
     "MappingSpec",
+    "compose_id",
+    "composed_id",
 ]
 
 ROLES: tuple[str, ...] = (
@@ -78,6 +82,15 @@ _ROLE_OPTION_KEYS: dict[str, frozenset[str]] = {
 """Options accepted per role; other roles (metadata, stored, exclude) take none."""
 
 
+def compose_id(values: Iterable[Any]) -> str:
+    r"""Return one identifier made of several values, such as ``1001|2``.
+
+    ``|`` and ``\`` inside a value are escaped, so different values never make
+    the same identifier.
+    """
+    return "|".join(str(v).replace("\\", "\\\\").replace("|", "\\|") for v in values)
+
+
 class MappingError(ValueError):
     """A mapping is malformed (unknown role, conversion, option...)."""
 
@@ -116,6 +129,10 @@ class FieldMapping:
         options: Plain JSON options: Whoosh field options (``sortable``,
             ``unique``, ``field_boost``, ``commas``, ``lowercase``...) or, for
             the ``vector`` role, ``dimension`` and ``model``.
+        parts: Source fields that make the identifier together
+            (:func:`compose_id`), for rows that no single field identifies.
+            Only for the ``id`` role; ``source`` is then a mere label. The
+            fields may also be mapped on their own.
     """
 
     source: str
@@ -128,6 +145,7 @@ class FieldMapping:
     required: bool = False
     analyzer: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
+    parts: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Default the target to the source and validate every attribute.
@@ -150,6 +168,9 @@ class FieldMapping:
             raise MappingError(f"on_error must be one of {list(ON_ERROR)}, got {self.on_error!r}")
         if self.analyzer is not None and self.analyzer not in ANALYZERS:
             raise MappingError(f"unknown analyzer {self.analyzer!r}; use one of {list(ANALYZERS)}")
+        object.__setattr__(self, "parts", tuple(self.parts))
+        if self.parts and (self.role != "id" or len(set(self.parts)) < 2):
+            raise MappingError("parts need the role 'id' and at least two different fields")
         allowed = _ROLE_OPTION_KEYS.get(self.role, frozenset())
         for key in self.options:
             if key not in allowed:
@@ -161,7 +182,7 @@ class FieldMapping:
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable view of the mapping."""
-        return {
+        data: dict[str, Any] = {
             "source": self.source,
             "target": self.target,
             "role": self.role,
@@ -173,6 +194,9 @@ class FieldMapping:
             "analyzer": self.analyzer,
             "options": dict(self.options),
         }
+        if self.parts:  # left out otherwise: older versions refuse unknown keys
+            data["parts"] = list(self.parts)
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> FieldMapping:
@@ -238,6 +262,28 @@ class FieldMapping:
             default=self.default,
             required=self.required,
         )
+
+
+def composed_id(columns: Sequence[str], taken: Iterable[str]) -> FieldMapping:
+    """Return the mapping of an identifier made of several source fields.
+
+    Args:
+        columns: The source fields, in order.
+        taken: Target names already used; the field is called ``id``, else
+            ``id_2``, ``id_3``...
+    """
+    used = set(taken)
+    target, number = "id", 2
+    while target in used:
+        target, number = f"id_{number}", number + 1
+    return FieldMapping(
+        source="+".join(columns),
+        target=target,
+        role="id",
+        required=True,
+        options={"unique": True},
+        parts=tuple(columns),
+    )
 
 
 @dataclass(frozen=True)
@@ -308,7 +354,9 @@ class MappingSpec:
         return Schema(**{name: spec.field for name, spec in self.compile().items()})
 
     @classmethod
-    def from_report(cls, report: SchemaReport) -> MappingSpec:
+    def from_report(
+        cls, report: SchemaReport, id_columns: Sequence[str] | None = None
+    ) -> MappingSpec:
         """Propose a default mapping from a discovery report.
 
         The first id candidate gets the ``id`` role; other fields follow their
@@ -319,11 +367,18 @@ class MappingSpec:
 
         Args:
             report: A :class:`SchemaReport` from ``whoosh_modern.discovery``.
+            id_columns: Fields that identify a row, for example one of
+                ``report.key_candidates``. Several fields keep the role of
+                their type and make a composed identifier called ``id``; none
+                (``()``) leaves the mapping without identifier. By default the
+                first id candidate is used.
 
         Returns:
             The proposed mapping, to be reviewed by the user.
         """
-        id_name = report.id_candidates[0] if report.id_candidates else None
+        if id_columns is None:
+            id_columns = report.id_candidates[:1]
+        id_name = id_columns[0] if len(id_columns) == 1 else None
         mappings: list[FieldMapping] = []
         for fr in report.fields:
             kind = fr.normalized_type
@@ -350,4 +405,6 @@ class MappingSpec:
                     options=options,
                 )
             )
+        if len(id_columns) > 1:
+            mappings.append(composed_id(id_columns, [m.target for m in mappings]))
         return cls(tuple(mappings))
