@@ -21,6 +21,7 @@ from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOve
 from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
 from whoosh_modern.middleware.storage import FileStorageProvider
+from whoosh_modern.searching.fuzzy import FuzzyOptions, fuzzy_query
 from whoosh_modern.views import SearchView
 
 logger = logging.getLogger(__name__)
@@ -707,6 +708,7 @@ class SearchApplication:
                 (``limit``, ``alpha``, ``method``, ...). ``offset=n`` skips the
                 ``n`` best fused results (paging; ranks stay global). ``expand=True`` expands
                 the text query when a ``query_expansion`` block is configured.
+                ``fuzzy`` applies to the text side, as for :meth:`search`.
                 ``timelimit=seconds`` gives the search a time budget: the text
                 search stops with ``whoosh.searching.TimeLimit`` once it is spent.
                 With a reranker, ``rerank=False`` skips it for this call,
@@ -823,6 +825,7 @@ class SearchApplication:
 
         kwargs = dict(kwargs)
         reranker = self._resolve_reranker(kwargs)
+        fuzzy = self._fuzzy_options(kwargs.pop("fuzzy", None))
         timelimit = kwargs.pop("timelimit", None)
         searcher: Any = self._current_searcher()
         if timelimit is not None:
@@ -853,6 +856,18 @@ class SearchApplication:
             if prepared is not query and kwargs.get("rerank_query") is None:
                 kwargs["rerank_query"] = query  # the model reads what was typed
             query = prepared
+        if fuzzy is not None:
+            from whoosh_modern.searching.parsing import parse_query
+
+            parsed = parse_query(
+                query,
+                self._index.schema,
+                fields=kwargs.pop("fields", None),
+                group=kwargs.pop("group", "and"),
+            )
+            if isinstance(query, str) and kwargs.get("rerank_query") is None:
+                kwargs["rerank_query"] = query
+            query = fuzzy_query(parsed, self._current_searcher(), fuzzy)
         return hybrid, query, query_vector, kwargs
 
     def _reranking_config(self) -> Any | None:
@@ -962,6 +977,7 @@ class SearchApplication:
         *,
         fields: Sequence[str] | None = None,
         group: Literal["and", "or"] = "and",
+        fuzzy: bool | FuzzyOptions | None = None,
         **kwargs: Any,
     ) -> Any:
         """Search the index.
@@ -974,6 +990,9 @@ class SearchApplication:
             group: ``"and"`` (default, every term must match) or ``"or"``
                 (any term matches) for a query string. Ignored for Query
                 objects.
+            fuzzy: ``True`` also finds the close spellings of each word (see
+                :func:`~whoosh_modern.searching.fuzzy.fuzzy_query`), or the
+                options to do so; default the ``search.fuzzy`` configuration.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``. With a ``query_expansion`` config
                 block, ``expand=True`` (or ``False``) turns the query
@@ -999,11 +1018,26 @@ class SearchApplication:
             )
 
         searcher = self._current_searcher()
+        options = self._fuzzy_options(fuzzy)
+        if options is not None:
+            query = fuzzy_query(query, searcher, options)
         if self._expansion is not None:
             from whoosh.middleware.integration import apply_middleware_to_searcher
 
             searcher = apply_middleware_to_searcher(searcher, [self._expansion])
         return searcher.search(query, **kwargs)
+
+    def _fuzzy_options(self, fuzzy: bool | FuzzyOptions | None) -> FuzzyOptions | None:
+        """Return the typo tolerance of one search, ``None`` for an exact search."""
+        if isinstance(fuzzy, FuzzyOptions):
+            return fuzzy
+        settings = self._config.search.fuzzy if self._config is not None else None
+        if fuzzy is None:
+            fuzzy = settings is not None and settings.enabled
+        if not fuzzy:
+            return None
+        distance = settings.distance if settings is not None else 2
+        return FuzzyOptions(max_edits=min(max(distance, 1), 2))
 
     def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
         """Explain how a document scores and ranks for a query.

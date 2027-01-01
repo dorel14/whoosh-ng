@@ -178,6 +178,33 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### Typo tolerance
+
+`fuzzy=True` also finds the close spellings of each word, among the words of the index:
+
+```python
+app.search("nivae")                                      # nothing
+app.search("nivae", fuzzy=True)                          # the products named "nivea"
+app.hybrid_search("nivae soap", fuzzy=True)              # the text side only
+app.search("nivae", fuzzy=FuzzyOptions(min_length=5))    # from whoosh_modern.searching.fuzzy
+```
+
+- **One typo** from 4 letters, two from 8: a letter dropped, added or replaced, or two neighbours swapped. The first letter must be right.
+- **The word as typed stays first**: a close spelling weighs 0.7 per typo, and a rare one gets no bonus for being rare.
+- **Kept exact**: words with a digit (references, barcodes), phrases, wildcards, excluded words and fields that are not `TEXT`.
+- `search.fuzzy.enabled: true` in the configuration turns it on for every search; `fuzzy=False` turns it off for one. `distance` is the most typos per word, 1 or 2.
+
+Measured on WANDS (42,994 products, 457 judged queries, one artificial typo in the longest word), nDCG@10:
+
+| Words required | Query | Exact | `fuzzy=True` |
+|---|---|---|---|
+| any | as written | 0.652 | 0.681 |
+| any | with a typo | 0.469 | 0.662 |
+| all (default) | as written | 0.428 | 0.487 |
+| all (default) | with a typo | 0.007 | 0.474 |
+
+The 0.7 weight was chosen on these same queries. The search reads more of the index, so it is slower, above all with many text fields and long queries: that is why it is off by default.
+
 ### `vector_search()`
 
 ```python

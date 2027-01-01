@@ -80,6 +80,9 @@ It applies to lexical and hybrid search; vector search covers every language, so
 list is hidden there. Your own application can offer it with the `languages` property and
 `language_scope()`.
 
+**Accepter les fautes**, under Options, also finds the close spellings of each word
+(see [typo tolerance](search-application#typo-tolerance)).
+
 ### Ready-made searches
 
 Give `run()` the searches to offer on each index. They are listed on the page before the

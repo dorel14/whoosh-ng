@@ -161,3 +161,29 @@ async def test_scenarios_that_need_vectors_are_left_out(indexes_dir: Path) -> No
         await user.should_see("Saisissez une requête, puis Entrée.")
         await user.should_not_see("Par le sens")
     backend.close()
+
+
+async def test_accept_typos(shop: EcommerceSearchApplication) -> None:
+    assert run_query(shop, QueryRequest("savno")).total == 0
+    found = QueryRequest("savno", fuzzy=True)
+    page = run_query(shop, found)
+    assert _ids(page) == {"1", "2", "3"}
+    assert "savon" in {term for terms in page.hits[0].matched.values() for term in terms}
+    assert explain_hit(shop, found, page.hits[0]) is not None
+    hybrid = QueryRequest("savno", mode="hybrid", fuzzy=True, language="fr")
+    hits = run_query(shop, hybrid).hits
+    assert all("lexical" in hit.scores for hit in hits)
+    assert explain_hit(shop, hybrid, hits[0]) is not None
+
+    scenarios = {"shop": [Scenario("Avec une faute", "savno", fuzzy=True)]}
+    async with user_simulation(build_root(_backend(shop), scenarios=scenarios)) as user:
+        await user.open("/query/shop?q=savno")
+        await user.should_see("Accepter les fautes")  # said where there is no result
+        user.find(marker="options").click()
+        user.find(marker="fuzzy").click()
+        user.find(marker="run").click()
+        await user.should_see("3 résultats")
+        await user.should_see("Options (1)")
+        await user.open("/query/shop")
+        user.find(marker="scenario-0").click()
+        await user.should_see("3 résultats")

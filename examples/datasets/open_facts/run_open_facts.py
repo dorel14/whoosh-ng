@@ -145,7 +145,12 @@ def show_scenarios(app: EcommerceSearchApplication) -> None:
         mode, query = scenario["mode"], scenario["query"]
         print(f"\n{scenario['name']}: {query!r} ({mode})  [{scenario['shows']}]")
         if mode == "lexical":
-            hits = app.search(query, language=scenario.get("language"), limit=5)
+            hits = app.search(
+                query,
+                language=scenario.get("language"),
+                fuzzy=scenario.get("fuzzy", False),
+                limit=5,
+            )
             found = [hit.fields() for hit in hits]
             print(f"  {len(hits)} products")
         elif not app.can_embed:
@@ -190,6 +195,7 @@ def main() -> None:
             mode=item["mode"],
             language=item.get("language"),
             group=item.get("group", "and"),
+            fuzzy=item.get("fuzzy", False),
             **item["studio"],
         )
         for item in scenarios()
