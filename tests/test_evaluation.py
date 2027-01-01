@@ -13,12 +13,16 @@ from whoosh.filedb.filestore import RamStorage
 from whoosh.qparser import OrGroup, QueryParser
 from whoosh_modern.evaluation import (
     METRICS,
+    EvaluationReport,
+    QueryResult,
     average_precision,
     compare,
     evaluate,
     format_comparison,
     load_qrels,
+    load_queries,
     ndcg_at_k,
+    paired_comparison,
     precision_at_k,
     recall_at_k,
     reciprocal_rank,
@@ -158,3 +162,107 @@ def test_load_qrels_bad_first_grade_is_not_a_header(tmp_path: Path) -> None:
     path.write_text("q1 d1 high\nq1 d2 1\n", encoding="utf-8")
     with pytest.raises(ValueError, match="grade 'high' is not a number"):
         load_qrels(path)
+
+
+# --- load_queries, from_dict, progress, paired_comparison -------------------
+
+
+def test_load_queries_jsonl_and_tsv(tmp_path: Path) -> None:
+    jl = tmp_path / "q.jsonl"
+    jl.write_text('{"_id": 1, "text": "a b"}\n\n{"_id": "2", "text": "c"}\n', encoding="utf-8")
+    assert load_queries(jl) == {"1": "a b", "2": "c"}
+    tsv = tmp_path / "q.tsv"
+    tsv.write_text("q1\tdocker deploy\n\nq2\tpython\tx\n", encoding="utf-8")
+    assert load_queries(str(tsv)) == {"q1": "docker deploy", "q2": "python\tx"}
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "line"),
+    [
+        ("q.tsv", "q1\tok\nbroken\n", ":2:"),
+        ("q.jsonl", '{"_id": "a", "text": "t"}\n{"_id": "b"}\n', ":2:"),
+        ("q.jsonl", "not json\n", ":1:"),
+    ],
+)
+def test_load_queries_malformed(tmp_path: Path, name: str, content: str, line: str) -> None:
+    path = tmp_path / name
+    path.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError, match=line):
+        load_queries(path)
+
+
+def _report(values: dict[str, float], k: int = 10) -> EvaluationReport:
+    return EvaluationReport(
+        k=k,
+        queries=[
+            QueryResult(qid, [qid], {name: v for name in METRICS}, 1.0) for qid, v in values.items()
+        ],
+        skipped=["s"],
+    )
+
+
+def test_from_dict_round_trip() -> None:
+    report = _report({"q1": 0.5, "q2": 1.0})
+    again = EvaluationReport.from_dict(json.loads(json.dumps(report.to_dict())))
+    assert again == report
+    assert again.to_dict() == report.to_dict()
+    assert EvaluationReport.from_dict({"k": 3}) == EvaluationReport(k=3)
+
+
+def test_evaluate_progress() -> None:
+    calls: list[tuple[int, int]] = []
+    evaluate(
+        lambda q: [q],
+        {"q1": "a", "q2": "b", "q3": "c"},
+        {"q1": ["a"], "q3": ["c"]},
+        progress=lambda done, total: calls.append((done, total)),
+    )
+    assert calls == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_paired_known_values() -> None:
+    a = _report({"q1": 0.0, "q2": 0.5, "q3": 1.0, "q4": 0.2})
+    b = _report({"q1": 1.0, "q2": 0.5, "q3": 0.5, "q4": 0.8, "only_b": 1.0})
+    result = paired_comparison(a, b, "mrr", samples=200)
+    assert result.queries == 4
+    assert (result.wins, result.ties, result.losses) == (2, 1, 1)
+    assert result.deltas == pytest.approx({"q1": 1.0, "q2": 0.0, "q3": -0.5, "q4": 0.6})
+    assert result.mean_delta == pytest.approx(0.275)
+    assert result.ci_low <= result.mean_delta <= result.ci_high
+    assert 0 < result.p_value <= 1
+    assert paired_comparison(a, b, "mrr", samples=200) == result  # seeded
+    assert result.to_dict()["wins"] == 2
+    json.dumps(result.to_dict())
+
+
+def test_paired_identical_reports() -> None:
+    a = _report({"q1": 0.3, "q2": 0.9})
+    result = paired_comparison(a, a)
+    assert (result.mean_delta, result.ci_low, result.ci_high) == (0.0, 0.0, 0.0)
+    assert result.p_value == 1.0
+    assert (result.wins, result.ties, result.losses) == (0, 2, 0)
+
+
+def test_paired_clearly_better() -> None:
+    ids = [f"q{i}" for i in range(30)]
+    a = _report({q: 0.2 for q in ids})
+    b = _report({q: 0.6 + 0.01 * i for i, q in enumerate(ids)})
+    result = paired_comparison(a, b)
+    assert result.p_value < 0.01
+    assert result.ci_low > 0
+    assert result.wins == 30
+
+
+def test_paired_errors() -> None:
+    a = _report({"q1": 0.1})
+    with pytest.raises(ValueError, match="unknown metric"):
+        paired_comparison(a, a, "nope")
+    with pytest.raises(ValueError, match="different k"):
+        paired_comparison(a, _report({"q1": 0.1}, k=5))
+    with pytest.raises(ValueError, match="in common"):
+        paired_comparison(a, _report({"q2": 0.1}))
+    with pytest.raises(ValueError, match="samples"):
+        paired_comparison(a, a, samples=0)
+    for bad in (0.0, 1.0, 1.5):
+        with pytest.raises(ValueError, match="confidence"):
+            paired_comparison(a, a, confidence=bad)
