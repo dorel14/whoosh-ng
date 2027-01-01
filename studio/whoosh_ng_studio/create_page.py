@@ -1,4 +1,4 @@
-"""Search Studio pages that create a dataset from a file or a table, or change one.
+"""Search Studio pages that create a dataset from a file, a table or an API, or change one.
 
 One page, three steps that appear in turn: the data, its fields, the name.
 Every step stays on the page, so going back loses nothing. The
@@ -23,6 +23,7 @@ from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS, composed_id
 from whoosh_modern.discovery import FieldReport, check_key
 from whoosh_modern.sync import SyncCounters, SyncRun
 from whoosh_ng_studio import theme
+from whoosh_ng_studio.api_choice import ApiChoice
 from whoosh_ng_studio.backend import StudioBackend
 from whoosh_ng_studio.components import LANGUAGES, cell, show_error, url
 from whoosh_ng_studio.query import fold_accents
@@ -110,7 +111,7 @@ def _count(number: int, what: str) -> str:
 
 
 def create_page(backend: StudioBackend) -> None:
-    """Create a dataset and its index from a file or a database table."""
+    """Create a dataset and its index from a file, a database table or a web API."""
     with theme.page():
         theme.page_head("Nouveau dataset", back=("Tous les datasets", "/datasets"))
         if backend.workspace is None:
@@ -150,19 +151,24 @@ class _DatasetForm:
         self.fields: list[FieldMapping] = []
         self.counters: SyncCounters | None = None
         self.busy = False
-        database = dataset is not None and "table" in dataset.source_ref.options
+        remote = dataset is not None and "path" not in dataset.source_ref.options
         with theme.section("1. Données"):
-            if dataset is None and workspace.connections:
+            kinds = {"file": "Fichier"}
+            if workspace.connections:
+                kinds["table"] = "Base de données"
+            if workspace.apis:
+                kinds["api"] = "API web"
+            if dataset is None and len(kinds) > 1:
                 theme.segmented(
-                    {"file": "Fichier", "table": "Base de données"},
+                    kinds,
                     "file",
                     on_change=lambda e: self._origin(e.value),
                 ).mark("origin")
             self.origin = ui.column().classes("w-full gap-3")
             with self.origin:
-                if not database:
+                if not remote:
                     self._file()
-            self.origin.set_visibility(not database)
+            self.origin.set_visibility(not remote)
             self.settings = ui.element("div").classes("wng-bar").mark("settings")
             self.feedback = ui.column().classes("w-full gap-2")
         self.fields_box = ui.column().classes("w-full gap-6 items-stretch")
@@ -171,8 +177,10 @@ class _DatasetForm:
             if ref.options.get("path"):
                 self.path = Path(ref.options["path"])
                 self.label = self.path.name
-            elif database:
+            elif "table" in ref.options:
                 self.label = _table_name(ref.options.get("schema"), ref.options["table"])
+            else:
+                self.label = str(ref.options.get("url", ref.connector)).rpartition("/")[2]
             ui.timer(0, lambda: self._show(lambda: ref, ref.options), once=True)
 
     # -- 1. data -------------------------------------------------------------------------
@@ -187,8 +195,10 @@ class _DatasetForm:
         with self.origin:
             if kind == "file":
                 self._file()
-            else:
+            elif kind == "table":
                 await self._database()
+            else:
+                ApiChoice(self)
 
     async def _database(self) -> None:
         names = list(self.workspace.connections)
@@ -282,6 +292,14 @@ class _DatasetForm:
         with self.feedback:
             show_error(message, exc)
 
+    def _busy(self) -> None:
+        """Forget what was read, and show that something is being read."""
+        self.source = None
+        self.feedback.clear()
+        self.fields_box.clear()
+        with self.feedback:
+            ui.spinner()
+
     async def _read(self, path: Path, **settings: Any) -> None:
         """Read a sample of the file and show its fields."""
         self.path, self.label = path, path.name
@@ -304,11 +322,7 @@ class _DatasetForm:
             settings: Values of the reading settings to offer, or ``None`` to
                 leave those on the page.
         """
-        self.source = None
-        self.feedback.clear()
-        self.fields_box.clear()
-        with self.feedback:
-            ui.spinner()
+        self._busy()
         try:
             ref = await run.io_bound(make_ref)
             if settings is not None:
@@ -559,6 +573,7 @@ class _DatasetForm:
         with ui.element("div").classes("wng-bar"):
             if self.dataset is None:
                 stem = self.path.stem if self.path is not None else self.label.rpartition(".")[2]
+                stem = stem.partition("?")[0]
                 self.name = (
                     ui.input("Nom du dataset", value=slug(stem))
                     .props("outlined dense stack-label")

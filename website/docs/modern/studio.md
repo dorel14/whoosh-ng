@@ -188,6 +188,22 @@ Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobod
 - Views are not offered.
 - **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
 
+### Index a web API
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Each `--api NAME=URL` gives Studio the address of an API. In **Nouveau dataset > API web**, choose the name, then type a path under this address, such as `products?active=1`. A path that leaves the address is refused, and so is a redirection or a next page on another server: the key is sent nowhere else. `--api-auth` takes `NAME=bearer:env:TOKEN`, `NAME=basic:USER:env:PASSWORD` or `NAME=header:X-API-Key:env:KEY`; a key in clear is refused.
+
+Studio reads the first response with a `GET` request, then shows:
+
+- **Liste de documents**, when the response holds several lists of objects.
+- **Pagination**: a link to the next page or a cursor is recognised. A page number or an offset cannot be guessed: choose it, and give the names that the API uses (`page`, `size`, `offset`, `limit`...). Studio warns when the API announces more documents than what is read.
+
+Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
+
 ### Change or delete a dataset
 
 On the page of a dataset created in this workspace:
@@ -245,7 +261,7 @@ See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer*
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
@@ -255,6 +271,8 @@ whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection 
 | `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
 | `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
 | `--connection NAME=URL` | Database whose tables may be indexed (repeatable, with `--workspace`). No password in clear. |
+| `--api NAME=URL` | Web API whose JSON documents may be indexed (repeatable, with `--workspace`). |
+| `--api-auth NAME=AUTH` | How to sign in to this API. No key in clear. |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
 | `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
 | `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
