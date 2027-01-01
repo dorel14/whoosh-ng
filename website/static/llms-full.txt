@@ -21639,9 +21639,11 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
 cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
-primary key or a non-null unique column), the primary key (a composite key is fine), or the
-first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
-(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+primary key or a non-null unique column), `key_columns`, the primary key (a composite key is
+fine), or the first unique key without null. A table with none of them is refused with
+`NoUsableKeyError` (`code = "no_usable_key"`); add a key, or give
+`key_columns=["client", "article"]`. These columns are checked on the whole table before the first
+page, and refused if a value is empty or repeated. `sample(limit)` reads a few rows without a key.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
 `Checkpoint` (the key of the last finished row). With a store, progress is saved every
@@ -21735,6 +21737,11 @@ then fields unique without nulls in the sample, then name-only guesses. The samp
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
 
+`key_candidates` answers another question: which fields, together, identify a row. It holds the
+keys the source declares (`is_declared_key(...)`), else the smallest groups, of three fields at
+most, unique in the sample: `(("order", "line"),)`. `check_key(rows, columns)` counts the rows
+whose identifier is empty or repeated.
+
 ## Datasets and field mapping
 
 `whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
@@ -21761,7 +21768,9 @@ Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyw
 `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
 `COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
 JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
-Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+An identifier may join several fields: `MappingSpec.from_report(report, report.key_candidates[0])`
+adds a field `id` with `parts=("order", "line")`, whose value is `1001|2`. Other concatenations and
+extraction are not supported; the `vector` role only records `dimension`
 and `model` and creates no index field.
 
 A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
@@ -29113,7 +29122,7 @@ whoosh-ng-studio --workspace my-data
 **Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
 
 1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
-2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: identifier, text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. One field must identify each row.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
 3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
@@ -29130,8 +29139,8 @@ whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
 Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobody types a URL or a query in the browser: **Nouveau dataset > Base de données** offers these names, then their tables. A password in clear is refused: put the whole URL in an environment variable (`env:ERP_URL`), or only the password (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, with quotes so that the shell leaves it alone). The dataset keeps the reference, never the value.
 
 - The session is read-only and each page of rows may take one minute at most. Use an account that may only read the tables to index: Studio offers every table that the account sees.
-- The table needs a primary key or a unique column that is never empty. Views have none, so they are not offered.
-- The identifier of a document is one column. For a table whose key has several columns, such as order lines, Studio warns when the chosen column is not a key: rows with the same value would be merged.
+- The key of the table is the identifier, even when it has several columns. If the table declares none, choose the columns that tell two rows apart: the database checks them on every row before the indexing, which is refused if some are empty or repeated. An index on these columns makes the reading faster.
+- Views are not offered.
 - **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
 
 ### Change or delete a dataset
@@ -49541,10 +49550,12 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
 LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
-`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
-acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
-refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
-`id_field` unique.
+`id_field` (clé primaire ou colonne unique non nulle), `key_columns`, la clé primaire (une clé
+composite est acceptée), ou la première clé unique sans colonne nulle. Une table sans aucune de
+ces clés est refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé, ou
+donnez `key_columns=["client", "article"]`. Ces colonnes sont vérifiées sur toute la table avant la
+première page, et refusées si une valeur est vide ou répétée. `sample(limit)` lit quelques lignes
+sans avoir besoin de clé.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
 `Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
@@ -49641,6 +49652,11 @@ clés garanties, puis les champs uniques et sans null dans l'échantillon, puis 
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
 
+`key_candidates` répond à une autre question : quels champs, ensemble, identifient une ligne. Il
+contient les clés déclarées par la source (`is_declared_key(...)`), sinon les plus petits groupes,
+de trois champs au plus, uniques dans l'échantillon : `(("commande", "ligne"),)`. `check_key(rows,
+columns)` compte les lignes dont l'identifiant est vide ou répété.
+
 ## Datasets et mapping de champs
 
 `whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
@@ -49667,7 +49683,9 @@ Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`
 `numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
 `COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
 des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
-La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+Un identifiant peut réunir plusieurs champs : `MappingSpec.from_report(report,
+report.key_candidates[0])` ajoute un champ `id` avec `parts=("commande", "ligne")`, de valeur
+`1001|2`. Les autres concaténations et l'extraction ne sont pas gérées ; le rôle `vector` enregistre seulement
 `dimension` et `model` et ne crée aucun champ d'index.
 
 Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références
@@ -57056,7 +57074,7 @@ whoosh-ng-studio --workspace mes-donnees
 **Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
 
 1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
-2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : identifiant, texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Un champ doit identifier chaque ligne.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
 3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
@@ -57073,8 +57091,8 @@ whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
 Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlchemy. Personne ne tape d'URL ni de requête dans le navigateur : **Nouveau dataset > Base de données** propose ces noms, puis leurs tables. Un mot de passe en clair est refusé : mettez l'URL entière dans une variable d'environnement (`env:ERP_URL`), ou seulement le mot de passe (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, entre apostrophes pour que le shell n'y touche pas). Le dataset garde la référence, jamais la valeur.
 
 - La session est en lecture seule et chaque page de lignes dispose d'une minute au plus. Utilisez un compte qui ne peut lire que les tables à indexer : Studio propose toutes les tables que ce compte voit.
-- La table doit avoir une clé primaire, ou une colonne unique toujours remplie. Les vues n'en ont pas : elles ne sont pas proposées.
-- L'identifiant d'un document est une seule colonne. Pour une table dont la clé a plusieurs colonnes, comme des lignes de commande, Studio prévient si la colonne choisie n'est pas une clé : les lignes de même valeur seraient fusionnées.
+- La clé de la table sert d'identifiant, même quand elle a plusieurs colonnes. Si la table n'en déclare pas, choisissez les colonnes qui distinguent deux lignes : la base les vérifie sur toutes les lignes avant l'indexation, qui est refusée si certaines sont vides ou répétées. Un index sur ces colonnes accélère la lecture.
+- Les vues ne sont pas proposées.
 - **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
 ### Modifier ou supprimer un dataset
