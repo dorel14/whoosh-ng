@@ -235,6 +235,10 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
 def preview_source(ref: SourceRef, *, registry: ConnectorRegistry | None = None) -> SourcePreview:
     """Read a sample of ``ref``, describe its fields and propose a mapping.
 
+    The sample leaves out the rows that hold a value of the wrong type: one odd
+    value must not turn a column of numbers into text. Indexing keeps these
+    rows, without that value, so it may read more rows than ``rows`` holds.
+
     Args:
         ref: The source, for example from :func:`file_ref`.
         registry: Connector registry; the default one if omitted.
