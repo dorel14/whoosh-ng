@@ -86,6 +86,7 @@ def build_root(
     *,
     images: bool = False,
     scenarios: Mapping[str, Sequence[Scenario]] | None = None,
+    labels: Mapping[str, Mapping[str, str]] | None = None,
 ) -> Callable[[], None]:
     """Return the NiceGUI root function of Search Studio.
 
@@ -95,6 +96,7 @@ def build_root(
             ``./.whoosh-ng-studio``).
         images: Show the pictures of the documents (see :func:`run`).
         scenarios: Ready-made searches by index name (see :func:`run`).
+        labels: Names to show for the fields, by index name (see :func:`run`).
 
     Returns:
         The root function, for ``ui.run(root)`` or ``user_simulation(root)``.
@@ -108,7 +110,7 @@ def build_root(
         compare_page(backend, name, q, a, b)
 
     def query_route(name: str | None = None, q: str | None = None) -> None:
-        query_page(backend, name, q, images=images, scenarios=scenarios)
+        query_page(backend, name, q, images=images, scenarios=scenarios, labels=labels)
 
     def root() -> None:
         router = ui.context.client.sub_pages_router
@@ -155,6 +157,7 @@ def run(
     data_dir: str | Path = ".whoosh-ng-studio",
     images: bool = False,
     scenarios: Mapping[str, Sequence[Scenario]] | None = None,
+    labels: Mapping[str, Mapping[str, str]] | None = None,
 ) -> None:
     """Start Search Studio (blocks until the server stops).
 
@@ -174,6 +177,9 @@ def run(
         scenarios: Ready-made searches offered on the query page, by index
             name. Those an index cannot run (no vectors, unknown language)
             are left out.
+        labels: Names shown on the query page in place of the field names, by
+            index name, then field name. Labelled fields come first, in the
+            order given; the others keep their name.
 
     Raises:
         ValueError: If ``host`` is not loopback and ``auth`` is ``None``.
@@ -193,6 +199,7 @@ def run(
             EvalSettings(tuple(Path(r) for r in eval_roots), Path(data_dir)),
             images=images,
             scenarios=scenarios,
+            labels=labels,
         ),
         host=host,
         port=port,

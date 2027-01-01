@@ -117,6 +117,21 @@ from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
+### Names of the fields
+
+Give `run()` the names to show in place of the field names, by index:
+
+```python
+run(
+    LocalBackend(hub),
+    labels={"open-facts": {"product_name": "Nom", "brands": "Marque", "brands_text": "Marque"}},
+)
+```
+
+They appear in the table, the facets, the options and the sheet of a result. Labelled fields
+come first, in the order given; fields that share a name are one entry in **Trouvé dans**. A
+typed prefix (`brands:`) still uses the field name.
+
 ## Hit detail and comparison
 
 Click a row, or its id, to open the sheet of the hit beside the table. Its arrows

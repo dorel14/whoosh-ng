@@ -79,7 +79,25 @@ def main() -> None:
                 Scenario("Les requêtes SQL", "SELECT", hint="Seulement dans les attributs"),
                 Scenario("Les commandes", "Order placed", hint="Une étape de l'achat"),
             ]
-            run(LocalBackend(hub), port=args.port, scenarios={"otel-demo-logs": examples})
+            labels = {
+                "message": "Message",
+                "timestamp": "Date",
+                "level": "Niveau",
+                "service": "Service",
+                "component": "Composant",
+                "host": "Machine",
+                "attributes": "Attributs",
+                "exception": "Exception",
+                "log_template": "Modèle de message",
+                "trace_id": "Trace",
+                "raw": "Enregistrement brut",
+            }
+            run(
+                LocalBackend(hub),
+                port=args.port,
+                scenarios={"otel-demo-logs": examples},
+                labels={"otel-demo-logs": labels},
+            )
         app.close()
 
 

@@ -128,6 +128,21 @@ datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
+### Noms des champs
+
+Donnez à `run()` les noms à afficher à la place de ceux des champs, pour chaque index :
+
+```python
+run(
+    LocalBackend(hub),
+    labels={"open-facts": {"product_name": "Nom", "brands": "Marque", "brands_text": "Marque"}},
+)
+```
+
+Ils apparaissent dans le tableau, les facettes, les options et la fiche d'un résultat. Les champs
+nommés viennent d'abord, dans l'ordre donné ; ceux qui partagent un nom font une seule entrée dans
+**Trouvé dans**. Un préfixe saisi (`brands:`) utilise toujours le nom du champ.
+
 ## Détail du résultat et comparaison
 
 Cliquez sur une ligne, ou sur son identifiant, pour ouvrir la fiche du résultat à

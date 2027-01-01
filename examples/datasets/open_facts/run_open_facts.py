@@ -209,6 +209,7 @@ def main() -> None:
         data_dir=args.cache / "studio-data",
         images=True,
         scenarios={"open-facts": examples},
+        labels={"open-facts": yaml.safe_load((HERE / "labels.yaml").read_text(encoding="utf-8"))},
     )
 
 

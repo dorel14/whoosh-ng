@@ -13,6 +13,7 @@ from whoosh.fields import ID, KEYWORD, TEXT, Schema
 from whoosh.index import create_in
 from whoosh_ng_studio import LocalBackend, build_root
 from whoosh_ng_studio.query import QueryRequest, naming_fields
+from whoosh_ng_studio.summary import label_order, matched_label
 
 DOCS = [
     ("1", "nivea cream", "Body", "a soft cream with chamomile"),
@@ -129,3 +130,29 @@ async def test_use_the_correction(shop: LocalBackend) -> None:
         user.find(marker="use-correction").click()
         await user.should_see("2 résultats")
         assert user.find(marker="query-input").elements.pop().value == "nivea"
+
+
+def test_labels_order_and_merge_fields() -> None:
+    labels = {"title": "Nom", "brand": "Marque", "brand_text": "Marque"}
+    assert label_order(["body", "brand", "title"], labels) == ["title", "brand", "body"]
+    matched = {"body": ["x"], "brand_text": ["nivea"], "brand": ["nivea"], "title": ["cream"]}
+    assert matched_label(matched, labels) == "Nom : cream · Marque : nivea · body : x"
+
+
+async def test_labels_replace_the_field_names(shop: LocalBackend) -> None:
+    labels = {"shop": {"title": "Nom", "category": "Rayon"}}
+    async with user_simulation(build_root(shop, labels=labels)) as user:
+        await user.open("/query/shop?q=nivea")
+        table = user.find(marker="hits").elements.pop()
+        shown = [column["label"] for column in table.columns]
+        assert shown[:3] == ["Rang", "Id", "Nom"]
+        assert "title" not in shown
+        assert "Nom : nivea" in {row["matched"] for row in table.rows}
+        user.find(marker="options").click()
+        fields = next(iter(user.find(marker="fields").elements))
+        assert list(fields.options) == ["title", "body", "category", "id"]
+        assert fields.options["title"] == "Nom"
+        user.find(marker="hits").trigger("open", {"rank": 1})
+        await user.should_see("Trouvé dans « Nom »")
+        user.find(marker="facet-value").click()
+        await user.should_see("Rayon : Body")  # the active filter

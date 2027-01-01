@@ -8,27 +8,46 @@ engine computed; nothing is scored here.
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from whoosh_modern.searching.explanation import SearchExplanation
 
-__all__ = ["matched_label", "summarize"]
+__all__ = ["label_order", "matched_label", "summarize"]
+
+#: No label: fields keep their own name.
+_PLAIN: Mapping[str, str] = {}
 
 #: ``idf`` thresholds of the rarity words (BM25 idf, natural log).
 _RARE = 6.0
 _COMMON = 3.0
 
 
-def matched_label(matched: dict[str, list[str]]) -> str:
-    """One-line "where it matched" text: ``"Website : novak.com · Email : x"``."""
-    return " · ".join(f"{name} : {', '.join(terms)}" for name, terms in matched.items())
+def label_order(names: Iterable[str], labels: Mapping[str, str]) -> list[str]:
+    """Return ``names`` with the labelled fields first, in the order of ``labels``."""
+    rank = {name: position for position, name in enumerate(labels)}
+    return sorted(names, key=lambda name: rank.get(name, len(rank)))  # stable
 
 
-def summarize(explanation: SearchExplanation) -> list[str]:
+def matched_label(matched: dict[str, list[str]], labels: Mapping[str, str] = _PLAIN) -> str:
+    """One-line "where it matched" text: ``"Website : novak.com · Email : x"``.
+
+    Fields that share a label are one entry.
+    """
+    merged: dict[str, list[str]] = {}
+    for name in label_order(matched, labels):
+        merged.setdefault(labels.get(name, name), []).extend(matched[name])
+    return " · ".join(
+        f"{name} : {', '.join(dict.fromkeys(terms))}" for name, terms in merged.items()
+    )
+
+
+def summarize(explanation: SearchExplanation, labels: Mapping[str, str] = _PLAIN) -> list[str]:
     """Return the sentences that explain one hit, most telling first.
 
     Args:
         explanation: The engine's explanation of the hit.
+        labels: Field name -> name to show; a field without one keeps its name.
 
     Returns:
         Sentences in French; empty when the explanation holds nothing to say.
@@ -38,7 +57,8 @@ def summarize(explanation: SearchExplanation) -> list[str]:
     if hybrid:
         lines += _stages(explanation)
     if explanation.lexical_tree is not None:
-        lines += _lexical(explanation.lexical_tree, None if hybrid else explanation.lexical)
+        stage = None if hybrid else explanation.lexical
+        lines += _lexical(explanation.lexical_tree, stage, labels)
     return lines
 
 
@@ -46,11 +66,15 @@ def _percent(share: float) -> str:
     return f"{share * 100:.0f}\u202f%"
 
 
-def _lexical(tree: Any, stage: Any) -> list[str]:
+def _lexical(tree: Any, stage: Any, labels: Mapping[str, str]) -> list[str]:
     """Sentences of the BM25 tree; ``stage`` adds the rank (plain lexical search).
 
     One sentence per field, heaviest first, then the terms whose rarity stands out.
     """
+
+    def shown(name: str) -> str:
+        return labels.get(name, name)
+
     terms = [node for node in tree.walk() if node.term is not None]
     found = sorted((node for node in terms if node.matched), key=lambda n: -n.score)
     missing = [node for node in terms if not node.matched]
@@ -58,7 +82,7 @@ def _lexical(tree: Any, stage: Any) -> list[str]:
     total = tree.score or 0.0
     by_field: dict[str, list[Any]] = {}
     for node in found:
-        by_field.setdefault(node.term[0], []).append(node)
+        by_field.setdefault(shown(node.term[0]), []).append(node)
     for name, nodes in sorted(by_field.items(), key=lambda kv: -sum(n.score for n in kv[1])):
         words = ", ".join(
             f"{n.term[1]} ({_percent(n.score / total)})" if total > 0 else n.term[1] for n in nodes
@@ -67,17 +91,19 @@ def _lexical(tree: Any, stage: Any) -> list[str]:
     if total > 0 and lines:
         lines[0] = lines[0].replace("%)", "% du score)", 1)  # say once what the figures are
     idfs = [(node.term, node.details.get("idf")) for node in found]
-    rare = [f"{text} (« {name} »)" for (name, text), idf in idfs if idf and idf >= _RARE]
+    rare = [f"{text} (« {shown(name)} »)" for (name, text), idf in idfs if idf and idf >= _RARE]
     common = [
-        f"{text} (« {name} »)" for (name, text), idf in idfs if idf is not None and idf < _COMMON
+        f"{text} (« {shown(name)} »)"
+        for (name, text), idf in idfs
+        if idf is not None and idf < _COMMON
     ]
     # Only what stands out: when every term is rare (or common), rarity explains nothing.
     if 0 < len(rare) < len(found):
-        lines.append(f"Rare, donc pèse lourd : {', '.join(rare)}.")
+        lines.append(f"Rare, donc pèse lourd : {', '.join(dict.fromkeys(rare))}.")
     if 0 < len(common) < len(found):
-        lines.append(f"Très courant, donc pèse peu : {', '.join(common)}.")
-    matched_fields = {n.term[0] for n in found}
-    absent = sorted({n.term[0] for n in missing} - matched_fields)
+        lines.append(f"Très courant, donc pèse peu : {', '.join(dict.fromkeys(common))}.")
+    matched_fields = {shown(n.term[0]) for n in found}
+    absent = sorted({shown(n.term[0]) for n in missing} - matched_fields)
     if absent:
         lines.append(f"Absent de {len(absent)} autre(s) champ(s) : {', '.join(absent)}.")
     if not found:
