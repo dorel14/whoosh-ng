@@ -38,7 +38,6 @@ __all__ = [
 _SEPARATORS = tuple(re.compile(pattern) for pattern in (r"[=@]", r"[/\\:?&|]+", r"\W+", r"_+"))
 
 
-@lru_cache(maxsize=65536)  # log lines repeat the same hosts, paths and keys
 def _pieces(text: str, level: int = 0) -> tuple[str, ...]:
     """Return the parts of ``text`` at every level, largest first, without ``text`` itself."""
     for number, separator in enumerate(_SEPARATORS[level:], start=level + 1):
@@ -48,6 +47,11 @@ def _pieces(text: str, level: int = 0) -> tuple[str, ...]:
     return ()
 
 
+#: Log lines repeat the same hosts, paths and keys; longer tokens (encoded data) are not kept.
+_cached_pieces = lru_cache(maxsize=65536)(_pieces)
+_CACHED_LENGTH = 200
+
+
 class _PartsFilter(Filter):
     """After each token, emit its parts: ``rhost=10.0.0.1`` -> ``10.0.0.1 rhost 10 0 0 1``."""
 
@@ -55,7 +59,7 @@ class _PartsFilter(Filter):
         for token in tokens:
             text = token.text
             yield token
-            for part in _pieces(text):
+            for part in _cached_pieces(text) if len(text) <= _CACHED_LENGTH else _pieces(text):
                 token.text = part  # same token object, as the other filters do
                 yield token
 

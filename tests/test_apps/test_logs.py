@@ -101,6 +101,7 @@ def test_tokenisation() -> None:
     uuid = "123e4567-e89b-12d3-a456-426614174000"
     assert tokens(uuid)[0] == uuid
     assert "e89b" in tokens(uuid)
+    assert tokens("x" * 300 + "=root")[-1] == "root"  # too long for the cache
     assert tokens("user=root") == ["user=root", "user", "root"]
     assert tokens("sshd[24200]:") == ["sshd", "24200"]
 
