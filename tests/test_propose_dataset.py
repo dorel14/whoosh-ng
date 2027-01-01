@@ -24,7 +24,10 @@ from whoosh_modern.datasets.propose import (
 )
 from whoosh_modern.sync import FileJobStore, SyncManager
 
-ROWS = [f"{n // 3};{n % 3};Chaise n°{n % 5};{n},50;{n % 28 + 1:02}/04/2026" for n in range(40)]
+ROWS = [
+    f"{n // 3};{n % 3};Chaise pliante en bois de hêtre n°{n % 5};{n},50;{n % 28 + 1:02}/04/2026"
+    for n in range(40)
+]
 LINES = ["Commande;Ligne;Désignation;Prix;Créé le", *ROWS, "99;0;Béton;abc;01/05/2026"]
 
 
