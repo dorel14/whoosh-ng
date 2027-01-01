@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from typing import Any
 
 from nicegui import run, ui
@@ -286,10 +287,40 @@ def datasets_page(backend: StudioBackend) -> None:
                     ).classes("caption text-muted")
 
 
+async def _delete(backend: StudioBackend, name: str) -> None:
+    """Delete dataset ``name`` once the user confirmed it."""
+    documents = next((s.doc_count for s in backend.indexes() if s.name == name), 0)
+    path = backend.dataset(name).source_ref.options.get("path")
+    uploaded = bool(path) and backend.workspace.uploaded(Path(path))  # type: ignore[union-attr]
+    with ui.dialog() as dialog, ui.card().classes("gap-4 max-w-md").mark("confirm-delete"):
+        ui.label(f"Supprimer « {name} » ?").classes("h4")
+        count = f"{theme.fr_count(documents)} document{'s' if documents > 1 else ''}"
+        ui.label(
+            f"Son index ({count}) et son historique seront effacés"
+            + (", ainsi que le fichier déposé." if uploaded else ". Vos données d'origine restent.")
+            + " Cette action est définitive."
+        ).classes("body-sm")
+        with ui.row().classes("w-full justify-end gap-3"):
+            theme.secondary_button("Annuler", on_click=lambda: dialog.submit(False)).mark("cancel")
+            theme.danger_button("Supprimer", on_click=lambda: dialog.submit(True)).mark("confirm")
+    confirmed = await dialog
+    dialog.delete()
+    if not confirmed:
+        return
+    try:
+        await run.io_bound(backend.delete_dataset, name)
+    except Exception as exc:
+        logger.warning("Search Studio: dataset deletion failed", exc_info=True)
+        ui.notify(f"Suppression impossible : {exc}", type="negative")
+        return
+    ui.notify(f"« {name} » est supprimé.", type="positive")
+    ui.navigate.to("/datasets")
+
+
 def dataset_page(backend: StudioBackend, name: str) -> None:
     """One dataset: source, problems and field mapping."""
     with theme.page():
-        theme.page_head(name, back=("Tous les datasets", "/datasets"))
+        actions = theme.page_head(name, back=("Tous les datasets", "/datasets"))
         try:
             dataset = backend.dataset(name)
             issues = backend.dataset_issues(name)
@@ -299,6 +330,14 @@ def dataset_page(backend: StudioBackend, name: str) -> None:
         except Exception as exc:
             show_error("Impossible de lire le dataset", exc)
             return
+        if backend.can_change(name):
+            with actions:
+                theme.secondary_button("Supprimer", on_click=lambda: _delete(backend, name)).mark(
+                    "delete"
+                )
+                theme.primary_button(
+                    "Modifier", on_click=lambda: ui.navigate.to(f"{url('dataset', name)}/edit")
+                ).mark("edit")
         if issues:
             with ui.column().classes("gap-1").mark("issues"):
                 for issue in issues:

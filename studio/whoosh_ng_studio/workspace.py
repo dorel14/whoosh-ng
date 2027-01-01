@@ -7,7 +7,7 @@ things are stored::
 
     workspace/
       datasets/      one JSON definition per dataset
-      indexes/NAME/  the index of dataset NAME
+      indexes/NAME/  the index of dataset NAME, one directory per version
       files/         uploaded files, one directory each
       jobs/  checkpoints/  state of the synchronizations
 """
@@ -15,6 +15,7 @@ things are stored::
 from __future__ import annotations
 
 import codecs
+import contextlib
 import re
 import shutil
 import uuid
@@ -30,6 +31,7 @@ from whoosh_modern.data_sources.contract import close_source
 from whoosh_modern.data_sources.registry import ConnectorInfo, get_registry
 from whoosh_modern.datasets import (
     Dataset,
+    DatasetError,
     FieldMapping,
     FileDatasetStore,
     MappingSpec,
@@ -39,7 +41,14 @@ from whoosh_modern.discovery import SchemaReport, analyze
 from whoosh_modern.sync import FileJobStore, RunStatus, SyncCounters, SyncManager, SyncRun
 from whoosh_ng_studio.evaluate import resolve_eval_path
 
-__all__ = ["DatasetCreationError", "SourcePreview", "Workspace", "detect_encoding", "set_role"]
+__all__ = [
+    "DatasetCreationError",
+    "SourcePreview",
+    "Workspace",
+    "detect_encoding",
+    "keep_choices",
+    "set_role",
+]
 
 #: Rows read to describe the fields of a source.
 SAMPLE_ROWS = 1000
@@ -66,7 +75,7 @@ _CONVERT = {
 
 
 class DatasetCreationError(RuntimeError):
-    """The first indexing failed: nothing was kept, the dataset can be created again."""
+    """The indexing of a new or changed dataset failed: nothing of it was kept."""
 
 
 @dataclass(frozen=True)
@@ -143,8 +152,32 @@ def _field_name(name: str, taken: set[str]) -> str:
     return found
 
 
+def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
+    """Return ``proposed`` with the choices of ``kept`` for the source fields they share.
+
+    Args:
+        proposed: The mapping proposed for a source, maybe a newer one.
+        kept: The mapping of a dataset.
+    """
+    known = {field.source: field for field in kept.fields}
+    taken = {known[f.source].target for f in proposed.fields if f.source in known}
+    has_id = any(known[f.source].role == "id" for f in proposed.fields if f.source in known)
+    fields = []
+    for field in proposed.fields:
+        old = known.get(field.source)
+        if old is None:
+            if field.role == "id" and has_id:
+                field = set_role(field, "keyword", "string")
+            field = replace(field, target=_field_name(field.target, taken))
+        elif old.options.get("numtype") == "int" and field.options.get("numtype") == "float":
+            # The file now holds decimals: an integer field would lose them.
+            old = replace(old, convert="float", options={**old.options, "numtype": "float"})
+        fields.append(old or field)
+    return MappingSpec(tuple(fields))
+
+
 class Workspace:
-    """Create datasets from files, and keep their indexes.
+    """Create datasets from files, change or delete them, and keep their indexes.
 
     Args:
         directory: Where everything is stored; created if needed.
@@ -164,7 +197,7 @@ class Workspace:
         self.source_roots = tuple(Path(root) for root in source_roots)
         self.max_upload = max_upload
         self.datasets = FileDatasetStore(self.directory / "datasets")
-        self._open: dict[str, Index] = {}
+        self._open: dict[Path, Index] = {}
         self.sync = SyncManager(
             self.datasets,
             self._index,
@@ -172,24 +205,32 @@ class Workspace:
             FileCheckpointStore(self.directory / "checkpoints"),
         )
 
-    def _index_dir(self, name: str) -> Path:
-        return self.directory / "indexes" / name  # a dataset name is a checked slug
+    def _index_dir(self, dataset: Dataset) -> Path:
+        """Return where the index of this very version of ``dataset`` is.
+
+        A change builds its index next to the current one: the definition saved
+        afterwards is what switches from one to the other. The creation date
+        keeps a dataset apart from a deleted one of the same name, whose files
+        may still be open (Windows then refuses to delete them).
+        """
+        build = f"{dataset.version}-{re.sub(r'[^0-9]', '', dataset.created)}"
+        return self.directory / "indexes" / dataset.name / build  # the name is a checked slug
 
     def _index(self, dataset: Dataset) -> Index:
         """Return the index of ``dataset``, created on first use."""
-        if dataset.name not in self._open:
-            path = self._index_dir(dataset.name)
+        path = self._index_dir(dataset)
+        if path not in self._open:
             if exists_in(path):
-                self._open[dataset.name] = open_dir(path)
+                self._open[path] = open_dir(path)
             else:
                 path.mkdir(parents=True, exist_ok=True)
-                self._open[dataset.name] = create_in(path, dataset.build_schema())
-        return self._open[dataset.name]
+                self._open[path] = create_in(path, dataset.build_schema())
+        return self._open[path]
 
     def indexes(self) -> Iterator[tuple[str, Index]]:
         """Yield the name and the index of each dataset already indexed."""
         for dataset in self.datasets.list():
-            if exists_in(self._index_dir(dataset.name)):
+            if exists_in(self._index_dir(dataset)):
                 yield dataset.name, self._index(dataset)
 
     # -- files ---------------------------------------------------------------------
@@ -219,12 +260,15 @@ class Workspace:
         """
         return resolve_eval_path(raw, self.source_roots)
 
+    def uploaded(self, path: Path) -> bool:
+        """Tell whether ``path`` was uploaded, and so belongs to this workspace."""
+        return path.parent.parent == self.directory / "files"
+
     def discard(self, path: Path) -> None:
         """Delete an uploaded file that no dataset uses; any other file is left alone."""
-        folder = path.parent
         used = {d.source_ref.options.get("path") for d in self.datasets.list()}
-        if folder.parent == self.directory / "files" and str(path) not in used:
-            shutil.rmtree(folder, ignore_errors=True)
+        if self.uploaded(path) and str(path) not in used:
+            shutil.rmtree(path.parent, ignore_errors=True)
 
     @staticmethod
     def _connector(name: str) -> ConnectorInfo:
@@ -306,19 +350,99 @@ class Workspace:
         dataset.build_schema()  # refuse a bad mapping before writing anything
         saved = self.datasets.save(replace(dataset, version=0))
         try:
-            run = self.sync.run(saved, "full", progress=progress)
-            if run.status is RunStatus.FAILED or not run.counters.created:
-                reason = "; ".join(run.error_samples[:3]) or "aucune ligne indexée"
-                raise DatasetCreationError(reason)
-            return self._index(saved), run
+            return self._fill(saved, progress)
         except BaseException:
-            self._forget(saved.name)
+            self.delete(saved.name)
             raise
 
-    def _forget(self, name: str) -> None:
-        """Undo a creation that failed."""
-        index = self._open.pop(name, None)
+    def _fill(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None
+    ) -> tuple[Index, SyncRun]:
+        """Index the whole source of ``dataset`` into a new index.
+
+        Raises:
+            DatasetCreationError: If the source or the index failed, or if
+                every row was rejected.
+        """
+        run = self.sync.run(dataset, "full", progress=progress)
+        if run.status is RunStatus.FAILED or not run.counters.created:
+            reason = "; ".join(run.error_samples[:3]) or "aucune ligne indexée"
+            raise DatasetCreationError(reason)
+        return self._index(dataset), run
+
+    # -- changes -------------------------------------------------------------------
+
+    def update(
+        self,
+        dataset: Dataset,
+        progress: Callable[[SyncCounters], None] | None = None,
+        *,
+        switch: Callable[[Index], None] | None = None,
+    ) -> SyncRun:
+        """Replace the stored definition of ``dataset`` and index its source again.
+
+        The current index answers until the new one is complete, then goes
+        away, with the uploaded file that the dataset no longer reads.
+
+        Args:
+            dataset: The changed dataset, carrying the version that was read.
+            progress: Called with the counters after each batch of rows.
+            switch: Called with the new index before the old one is deleted.
+
+        Returns:
+            The run, which may hold rejected rows.
+
+        Raises:
+            DatasetError: If the dataset is not valid, unknown, or changed
+                since it was read.
+            DatasetCreationError: If the indexing failed. The dataset and its
+                index are then as before.
+            SyncError: If the dataset is being synchronized.
+        """
+        dataset.build_schema()
+        current = self.datasets.get(dataset.name)
+        if current is None:
+            raise DatasetError(f"le dataset « {dataset.name} » n'existe plus")
+        if current.version != dataset.version:
+            raise DatasetError("le dataset a changé entre-temps : rechargez la page")
+        new = replace(dataset, version=current.version + 1, created=current.created)
+        self._drop(self._index_dir(new))  # left by a change that was interrupted
+        try:
+            index, run = self._fill(new, progress)
+            self.datasets.save(replace(new, version=current.version))
+        except BaseException:
+            self._drop(self._index_dir(new))
+            raise
+        if switch is not None:
+            switch(index)
+        self._drop(self._index_dir(current))
+        self._discard_source(current)
+        return run
+
+    def delete(self, name: str) -> None:
+        """Delete dataset ``name``, its index, its history and its uploaded file.
+
+        A file of ``source_roots`` is left alone.
+
+        Raises:
+            SyncError: If the dataset is being synchronized.
+        """
+        found = self.datasets.get(name)
+        self.sync.delete_dataset(name)
+        if found is not None:
+            self._drop(self._index_dir(found))
+            self._discard_source(found)
+
+    def _discard_source(self, dataset: Dataset) -> None:
+        path = dataset.source_ref.options.get("path")
+        if path:
+            self.discard(Path(path))
+
+    def _drop(self, path: Path) -> None:
+        """Delete one index, and the directory of its dataset once empty."""
+        index = self._open.pop(path, None)
         if index is not None:
             index.close()
-        shutil.rmtree(self._index_dir(name), ignore_errors=True)
-        self.datasets.delete(name)
+        shutil.rmtree(path, ignore_errors=True)
+        with contextlib.suppress(OSError):  # it holds another version
+            path.parent.rmdir()

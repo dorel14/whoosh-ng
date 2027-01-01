@@ -187,7 +187,16 @@ whoosh-ng-studio --workspace mes-donnees
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
 
-Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Un fichier déposé est une copie : une nouvelle version est un nouveau dataset. Les sources SQL et la suppression d'un dataset ne sont pas encore dans Studio.
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées. Les sources SQL ne sont pas encore dans Studio.
+
+### Modifier ou supprimer un dataset
+
+Sur la page d'un dataset créé dans ce dossier de travail :
+
+- **Modifier** ouvre la même page avec ses choix actuels. Changez l'utilisation, le nom ou la langue d'un champ, ou donnez un autre fichier : les champs présents dans les deux gardent leurs réglages, et la page cite ceux qui apparaissent ou disparaissent. **Enregistrer et réindexer** construit un nouvel index à côté de l'actuel, qui répond aux recherches jusqu'à ce que le nouveau soit complet. Si l'indexation échoue, le dataset reste comme avant. Le nouvel index contient les lignes du fichier et rien d'autre : c'est aussi le moyen de faire sortir de l'index les lignes retirées d'un fichier.
+- **Supprimer** demande une confirmation, puis efface la définition, l'index, l'historique et le fichier déposé, définitivement. Un fichier d'un dossier `--source-root` et les sauvegardes de l'index sont conservés.
+
+Ni l'un ni l'autre n'est possible pendant une synchronisation du dataset, ni pour les datasets donnés avec `--datasets`.
 
 Depuis Python : `LocalBackend(hub, workspace=Workspace("mes-donnees", source_roots=[...]))`.
 
@@ -212,7 +221,7 @@ service a été fourni ; sans aucun, la page le signale :
   état), listez ses sauvegardes (date, génération, fichiers, signée,
   identifiant) et vérifiez n'importe laquelle de bout en bout.
 
-Studio ne restaure et ne supprime jamais rien : utilisez pour cela
+Studio ne restaure et ne supprime jamais de sauvegarde : utilisez pour cela
 `SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
 sauvegarde et la vérification s'exécutent hors de la boucle d'événements de
 l'interface.

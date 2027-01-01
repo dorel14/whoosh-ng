@@ -519,6 +519,7 @@ manager = SyncManager(
 run = manager.run("books", "full")          # ou "incremental" (défaut)
 run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # dernières exécutions, la plus récente d'abord
+manager.delete_dataset("books")             # définition, tâche, historique, checkpoint ; pas l'index
 ```
 
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis

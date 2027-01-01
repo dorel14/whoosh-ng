@@ -172,7 +172,16 @@ whoosh-ng-studio --workspace my-data
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
 
-The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. An uploaded file is a copy: a new version is a new dataset. SQL sources and the deletion of a dataset are not in Studio yet.
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted. SQL sources are not in Studio yet.
+
+### Change or delete a dataset
+
+On the page of a dataset created in this workspace:
+
+- **Modifier** opens the same page with its current choices. Change the use, the name or the language of a field, or give another file: the fields found in both keep their settings, and the page lists those that appear or disappear. **Enregistrer et réindexer** builds a new index next to the current one, which answers searches until the new one is complete. If the indexing fails, the dataset stays as it was. The new index holds the rows of the file and nothing else, so this is also how rows removed from a file leave the index.
+- **Supprimer** asks for a confirmation, then erases the definition, the index, the history and the uploaded file, for good. A file of a `--source-root` directory and the backups of the index are kept.
+
+Neither is possible while the dataset is being synchronized, nor for datasets given with `--datasets`.
 
 From Python: `LocalBackend(hub, workspace=Workspace("my-data", source_roots=[...]))`.
 
@@ -194,7 +203,7 @@ given; with none, the page says so:
   up an index now (a `SearchApplication` backs up its state too), list its
   backups (date, generation, files, signed, id), and verify any of them end to end.
 
-Studio never restores or deletes anything: use `SearchApplication.restore` or the
+Studio never restores or deletes a backup: use `SearchApplication.restore` or the
 backup CLI for that. Sync, backup and verify run off the UI event loop.
 
 These are write operations. As for the whole Studio, `auth` is required outside

@@ -219,6 +219,13 @@ def secondary_button(text: str, on_click=None, **kwargs) -> ui.button:
     return ui.button(text, on_click=on_click, **kwargs).props("outline no-caps color=white")
 
 
+def danger_button(text: str, on_click=None, **kwargs) -> ui.button:
+    """Action sans retour (supprimer), dans la fenêtre qui la confirme seulement."""
+    return ui.button(text, on_click=on_click, color="negative", **kwargs).props(
+        "unelevated no-caps"
+    )
+
+
 def search_field(placeholder: str = "Rechercher…", **kwargs) -> ui.input:
     field = ui.input(placeholder=placeholder, **kwargs).props("outlined dense dark")
     with field.add_slot("prepend"):
