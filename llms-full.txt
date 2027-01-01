@@ -28971,6 +28971,35 @@ the counts follow the active filters. A field's counts apply the filters of
 the other fields but not its own, so after picking one value of a field its
 other values stay listed, with the number of documents each would add.
 
+When the application declares languages (`EcommerceSearchApplication(languages=...)`),
+a **Langue** list searches the names of one language, among the documents that have it.
+It applies to lexical and hybrid search; vector search covers every language, so the
+list is hidden there. Your own application can offer it with the `languages` property and
+`language_scope()`.
+
+### Ready-made searches
+
+Give `run()` the searches to offer on each index. They are listed on the page before the
+first search, then stay under **Exemples**:
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+A scenario resets the options and the filters, then runs with its own settings. Those that the
+index cannot run (no vectors, unknown language) are left out.
+
 The index and dataset values come
 from `whoosh_modern.introspection`.
 
@@ -56763,6 +56792,35 @@ vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
 Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
 sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
 avec le nombre de documents que chacune ajouterait.
+
+Quand l'application déclare des langues (`EcommerceSearchApplication(languages=...)`),
+une liste **Langue** cherche dans les noms d'une seule langue, parmi les documents qui l'ont.
+Elle s'applique à la recherche lexicale et hybride ; la recherche vectorielle couvre toutes
+les langues, la liste y est donc masquée. Votre propre application peut la proposer avec la
+propriété `languages` et `language_scope()`.
+
+### Recherches prêtes à l'emploi
+
+Donnez à `run()` les recherches à proposer pour chaque index. Elles sont listées sur la page
+avant la première recherche, puis restent sous **Exemples** :
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+Un scénario remet les options et les filtres à zéro, puis se lance avec ses propres réglages.
+Ceux que l'index ne peut pas lancer (pas de vecteurs, langue inconnue) ne sont pas proposés.
 
 Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
