@@ -11,7 +11,8 @@ bounded size and nesting) and :data:`MAX_LIMIT` hits per page.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Iterable
+from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import Any, Literal
 
@@ -20,7 +21,7 @@ from whoosh.index import Index
 from whoosh.sorting import Count, FieldFacet
 from whoosh_modern.introspection import describe_schema
 from whoosh_modern.searching.explanation import SearchExplanation, explain_lexical
-from whoosh_modern.searching.parsing import QueryLimits, parse_query
+from whoosh_modern.searching.parsing import QueryLimits, QueryTooCostlyError, parse_query
 
 __all__ = [
     "MAX_LIMIT",
@@ -30,11 +31,14 @@ __all__ = [
     "QueryRequest",
     "QueryResults",
     "Scenario",
+    "Suggestions",
     "capabilities",
     "explain_hit",
     "facet_fields",
     "id_field",
+    "naming_fields",
     "run_query",
+    "suggest",
 ]
 
 QueryMode = Literal["lexical", "vector", "hybrid"]
@@ -52,6 +56,8 @@ _FACET_TYPES = frozenset({"KEYWORD", "BOOLEAN"})
 #: category path...); beyond, or when most documents have their own value, the
 #: field is an identifier.
 MAX_ID_VALUES = 1000
+#: Names of the fields that say what a document is (also as an ending: ``product_name``).
+_NAMING = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet", "message")
 
 
 @dataclass(frozen=True)
@@ -214,12 +220,44 @@ class QueryResults:
             Counts are disjunctive: a field's counts apply the filters of the
             other fields but not its own, so its other values stay offered.
             Empty for vector search.
+        correction: The query with its unknown words corrected, when the
+            search finds nothing and the corrected one does (lexical only).
     """
 
     hits: list[QueryHit]
     total: int | None
     parsed: str
     facets: dict[str, list[tuple[str, int]]] = field(default_factory=dict)
+    correction: str | None = None
+
+
+@dataclass(frozen=True)
+class Suggestions:
+    """What to propose while a query is typed.
+
+    Attributes:
+        queries: The typed text with its last word completed.
+        hits: The first documents for ``text``.
+        text: The typed text if it finds something, else its first completion,
+            else the text with its last word open (``niv*``).
+    """
+
+    queries: list[str] = field(default_factory=list)
+    hits: list[QueryHit] = field(default_factory=list)
+    text: str = ""
+
+
+def naming_fields(names: Iterable[str]) -> list[str]:
+    """Return the fields of ``names`` that say what a document is, the best first."""
+    names = sorted(names)
+    return [
+        name  # "title" before "product_name"
+        for exact in (True, False)
+        for known in _NAMING
+        for name in names
+        if (name.lower() == known if exact else name.lower().endswith(f"_{known}"))
+        and not name.lower().startswith("generic")
+    ]
 
 
 def capabilities(target: Any) -> Capabilities:
@@ -440,7 +478,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
     index = target if isinstance(target, Index) else target.index
     parsed = _parse(target, request)
     if request.mode == "lexical":
-        return _lexical(
+        page = _lexical(
             target,
             parsed,
             request,
@@ -448,6 +486,7 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
             terms=True,
             **_sort(index, request),
         )
+        return page if page.total else replace(page, correction=_correction(target, request))
     if not capabilities(target).semantic:
         raise ValueError(
             f"{request.mode} search needs a SearchApplication with a vector provider "
@@ -478,6 +517,73 @@ def run_query(target: Any, request: QueryRequest) -> QueryResults:
         for r in fused
     ]
     return QueryResults(hits, None, str(parsed), facets)
+
+
+def _correction(target: Any, request: QueryRequest) -> str | None:
+    """Return the corrected text of ``request`` if it finds something."""
+    try:
+        from whoosh_modern.searching.completion import correct_query
+    except ImportError:  # whoosh-ng before 8.3
+        return None
+    index = target if isinstance(target, Index) else target.index
+    with index.searcher() as searcher:
+        text = correct_query(request.text, searcher, _fields(target, request))
+        if text is None:
+            return None
+        try:
+            parsed = _parse(target, replace(request, text=text))
+        except QueryTooCostlyError:
+            return None
+        found = searcher.search(parsed, limit=1, filter=_filter(target, request))
+        return None if found.is_empty() else text
+
+
+def suggest(target: Any, request: QueryRequest, limit: int = 3) -> Suggestions:
+    """Propose queries and documents for the text being typed.
+
+    Args:
+        target: The index, or the application that holds it.
+        request: The search of the page, with the text typed so far. Its
+            fields, language and filters apply; paging, sort and typo
+            tolerance do not.
+        limit: Most documents returned (none in vector mode, which does not
+            search words).
+
+    Returns:
+        The proposals; empty when the text cannot be searched as it is.
+    """
+    try:
+        from whoosh_modern.searching.completion import complete_query
+    except ImportError:  # whoosh-ng before 8.3
+        return Suggestions()
+    index = target if isinstance(target, Index) else target.index
+    text = request.text.strip()
+    request = replace(request, text=text, limit=limit, offset=0, fuzzy=False, sort_field=None)
+    words = text.rpartition(" ")[0]
+    fields = _fields(target, request)
+    naming = [name for name in naming_fields(index.schema.names()) if name in fields]
+    try:
+        # A completion must go with the words before it, the filters and the language.
+        together = [_parse(target, replace(request, text=words)) if words else None]
+        together = [q for q in (*together, _filter(target, request)) if q is not None]
+    except QueryTooCostlyError:
+        return Suggestions()
+    before = wq.And(together) if together else None
+    with index.searcher() as searcher:
+        queries = complete_query(text, searcher, naming or fields, before=before, limit=4)
+        if request.mode == "vector":
+            return Suggestions(queries)
+        for candidate in (text, *queries[:1], f"{text}*" if text[-1:].isalnum() else ""):
+            try:
+                parsed = _parse(target, replace(request, text=candidate))
+            except QueryTooCostlyError:
+                continue
+            found = searcher.search(parsed, limit=limit, filter=_filter(target, request))
+            if not found.is_empty():
+                return Suggestions(
+                    queries, _lexical_hits(found, 0, limit, id_field(index)), candidate
+                )
+    return Suggestions(queries)
 
 
 def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> QueryResults:

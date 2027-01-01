@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
 
-from nicegui import ui
+from nicegui import app, run, ui
 
 from whoosh_modern.searching.parsing import QueryTooCostlyError
 from whoosh_ng_studio import theme
@@ -34,7 +34,14 @@ from whoosh_ng_studio.components import (
     url,
     weight_slider,
 )
-from whoosh_ng_studio.query import Capabilities, QueryHit, QueryRequest, QueryResults, Scenario
+from whoosh_ng_studio.query import (
+    Capabilities,
+    QueryHit,
+    QueryRequest,
+    QueryResults,
+    Scenario,
+    naming_fields,
+)
 from whoosh_ng_studio.summary import matched_label, summarize
 
 __all__ = ["compare_page", "default_fields", "query_page"]
@@ -43,10 +50,10 @@ __all__ = ["compare_page", "default_fields", "query_page"]
 DEFAULT_FIELDS = 3
 #: A field whose values are longer than this (on average) starts hidden.
 SHORT_TEXT = 48
-#: Stored fields that name a document, shown first.
-_NAMES = ("title", "titre", "name", "nom", "label", "libelle", "subject", "sujet", "message")
 #: Facet values shown before "Afficher plus".
 _FACET_SHOWN = 5
+#: Searches remembered per index while the browser tab stays open.
+_RECENT = 5
 #: Language codes with a name; another code is shown as it is.
 _LANGUAGES = {
     "ar": "Arabe",
@@ -73,14 +80,7 @@ def default_fields(hits: list[QueryHit]) -> list[str]:
         for name, value in hit.fields.items():
             values.setdefault(name, []).append(str(value))
     ids = {hit.doc_id for hit in hits}
-    titles = [
-        name  # "title" before "product_name"
-        for exact in (True, False)
-        for known in _NAMES
-        for name in sorted(values)
-        if (name.lower() == known if exact else name.lower().endswith(f"_{known}"))
-        and not name.lower().startswith("generic")
-    ]
+    titles = naming_fields(values)
     others = [
         name
         for name in sorted(values)
@@ -148,6 +148,7 @@ class _QueryStudio:
         self.page: QueryResults | None = None
         self.picked: int | None = None  # position of the open hit in the page
         self.hits_table: ui.table | None = None
+        self.recent: list[str] = app.storage.client.setdefault(f"recent-{index}", [])
         if not self._form(names, text):
             return
         self.split = ui.element("div").classes("wng-split")
@@ -175,13 +176,17 @@ class _QueryStudio:
         with ui.column().classes("w-full gap-3"):
             with ui.element("div").classes("wng-bar"):
                 index_select(names, self.index, self._switch)
-                self.box = (
-                    theme.search_field("Votre requête", value=text)
-                    .classes("wng-bar__query")
-                    .mark("query-input")
-                )
+                with ui.element("div").classes("wng-bar__query"):
+                    self.box = theme.search_suggest(
+                        self._propose,
+                        on_search=lambda _: self.run(),
+                        on_open=self._open_proposal,
+                        recent=self.recent,
+                        on_forget=self.recent.remove,
+                        placeholder="Votre requête",
+                        value=text,
+                    ).mark("query-input")
                 self.box.props["aria-label"] = "Votre requête"
-                self.box.on("keydown.enter", self.run)
                 theme.primary_button("Rechercher", on_click=self.run).mark("run")
             with ui.element("div").classes("wng-bar"):
                 self.mode = theme.segmented(MODES, "lexical").mark("mode")
@@ -347,7 +352,15 @@ class _QueryStudio:
         if self.scenarios:
             self.examples.set_visibility(True)
         self.offset = 0
-        self.settings = {
+        text = (self.box.value or "").strip()
+        if text:
+            self.recent[:] = [text, *(t for t in self.recent if t != text)][:_RECENT]
+        self.settings = self._settings()
+        self._search()
+
+    def _settings(self) -> dict[str, Any]:
+        """Read the form."""
+        return {
             "text": self.box.value or "",
             "mode": self.mode.value,
             "fields": tuple(self.fields.value) or None,
@@ -360,7 +373,35 @@ class _QueryStudio:
             "fuzzy": bool(self.fuzzy.value) and self.mode.value != "vector",
             "language": (self.language.value or None) if self.mode.value != "vector" else None,
         }
-        self._search()
+
+    async def _propose(self, text: str) -> dict[str, Any]:
+        """Return the proposals for ``text``, in the shape ``search_suggest`` shows."""
+        filters = () if self.mode.value == "vector" else tuple(self.filters)
+        request = QueryRequest(**{**self._settings(), "text": text}, filters=filters)
+        try:
+            found = await run.io_bound(self.backend.suggest, self.index, request)
+        except Exception:  # a half-typed query may not parse; the search itself will say so
+            return {}
+        results = []
+        for hit in found.hits:
+            named = [str(hit.fields[name]) for name in default_fields([hit])]
+            title, meta = (named + [hit.doc_id, ""])[:2] if named else (hit.doc_id, "")
+            results.append({"id": hit.doc_id, "title": title, "meta": meta, "query": found.text})
+        return {"queries": found.queries, "results": results}
+
+    def _open_proposal(self, result: dict[str, Any]) -> None:
+        """Run the search that found ``result`` and open its sheet."""
+        if self.mode.value != "lexical":
+            self.mode.value = "lexical"
+        self._replace_text(result["query"])
+        hits = self.page.hits if self.page is not None else []
+        for position, hit in enumerate(hits):
+            if hit.doc_id == result["id"]:
+                self.open(position)
+
+    def _replace_text(self, text: str) -> None:
+        self.box.value = text
+        self.run()
 
     def _move(self, step: int) -> None:
         self.offset = max(0, self.offset + step)
@@ -441,6 +482,14 @@ class _QueryStudio:
                 ).mark("clear-filters")
 
     def _hits(self, request: QueryRequest, page: QueryResults) -> None:
+        if not page.hits and page.correction is not None:
+            with ui.row().classes("items-center gap-2").mark("correction"):
+                ui.label("Aucun résultat. Essayez avec").classes("body")
+                corrected = page.correction
+                ui.button(corrected, on_click=lambda: self._replace_text(corrected)).props(
+                    "flat dense no-caps color=secondary"
+                ).mark("use-correction")
+            return
         if not page.hits:
             theme.empty(
                 "Aucun résultat. Retirez un filtre, ou cochez « Accepter les fautes » ou "

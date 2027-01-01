@@ -205,6 +205,20 @@ Measured on WANDS (42,994 products, 457 judged queries, one artificial typo in t
 
 The 0.7 weight was chosen on these same queries. The search reads more of the index, so it is slower, above all with many text fields and long queries: that is why it is off by default.
 
+### Completing and correcting a query
+
+Two functions read the words of the index, without anything to build:
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Both use the `TEXT` fields that are not stemmed, since stems are not words to show. `before=` keeps only the completions found together with the words already typed. For phrases or n-grams, see the [autocomplete providers](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python

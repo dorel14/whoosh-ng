@@ -19,7 +19,7 @@ from typing import Any
 from whoosh.fields import TEXT
 from whoosh.query import AndNot, DisjunctionMax, Not, Term
 
-__all__ = ["FuzzyOptions", "fuzzy_query"]
+__all__ = ["FuzzyOptions", "close_spellings", "fuzzy_query"]
 
 
 @dataclass(frozen=True)
@@ -71,10 +71,15 @@ def _swapped(text: str, prefix: int) -> list[str]:
     ]
 
 
-def _variants(
+def close_spellings(
     searcher: Any, name: str, text: str, options: FuzzyOptions
 ) -> list[tuple[int, int, str]]:
-    """Return ``(edits, -documents, spelling)`` of the spellings near ``text``, best first."""
+    """Return ``(edits, -documents, word)`` of the words of field ``name`` near ``text``.
+
+    Best first. Empty when ``text`` is too short or has a digit.
+    """
+    if len(text) < options.min_length or any(char.isdigit() for char in text):
+        return []
     reader = searcher.reader()
     furthest = options.max_edits if len(text) >= options.two_edits_length else 1
     found = dict.fromkeys(_swapped(text, options.prefix), 1)
@@ -89,15 +94,9 @@ def _variants(
 def _widen(searcher: Any, term: Any, options: FuzzyOptions) -> Any:
     name, text = term.fieldname, term.text
     schema = searcher.schema
-    if (
-        not isinstance(text, str)
-        or len(text) < options.min_length
-        or any(char.isdigit() for char in text)
-        or name not in schema
-        or not isinstance(schema[name], TEXT)
-    ):
+    if not isinstance(text, str) or name not in schema or not isinstance(schema[name], TEXT):
         return term
-    variants = _variants(searcher, name, text, options)
+    variants = close_spellings(searcher, name, text, options)
     if not variants:
         return term
     words = [text] if searcher.doc_frequency(name, text) else [v[2] for v in variants]

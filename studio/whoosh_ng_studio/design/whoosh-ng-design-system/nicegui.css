@@ -71,6 +71,7 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 .wng-histo + .wng-range { margin-top: 0; }
 /* Recherche à la frappe (search_suggest) */
 .wng-suggest { max-width: 560px; }
+.wng-bar__query .wng-suggest { max-width: none; }
 .wng-suggest .q-field--outlined .q-field__control { background: var(--bg); }
 .wng-suggest__item .nicegui-html { display: contents; }
 .wng-suggest__item > svg, .wng-suggest__item .nicegui-html > svg { width: 16px; height: 16px; }

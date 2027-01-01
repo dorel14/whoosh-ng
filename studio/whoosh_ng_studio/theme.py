@@ -580,6 +580,7 @@ def search_suggest(
     delay: float = 0.2,
     max_queries: int = 4,
     max_results: int = 3,
+    value: str = "",
 ) -> ui.input:
     """Barre de recherche avec propositions à la frappe.
 
@@ -587,7 +588,14 @@ def search_suggest(
     on_search(texte) : lancer la recherche ; on_open(résultat) : ouvrir un résultat ;
     recent : recherches récentes, montrées quand le champ est vide ; on_forget(texte) : en oublier une.
     """
-    state = {"q": "", "data": {"queries": [], "results": []}, "active": -1, "open": False, "seq": 0}
+    state = {
+        "q": value.strip(),
+        "data": {"queries": [], "results": []},
+        "active": -1,
+        "open": False,
+        "seq": 0,
+        "sent": value.strip(),  # texte déjà cherché : ne rouvre pas le panneau
+    }
     recent = recent if recent is not None else []
 
     def items():  # liste à plat des propositions visibles, dans l'ordre d'affichage
@@ -600,17 +608,18 @@ def search_suggest(
 
     def choose(kind, value):
         state["open"] = False
+        state["seq"] += 1  # oublie les propositions encore attendues
         if kind == "r":
             on_open and on_open(value)
         else:
             inp.value = value
-            state["q"] = value
+            state["q"] = state["sent"] = value
             on_search(value)
         panel.refresh()
 
     with ui.element("div").classes("wng-suggest w-full"):
         inp = (
-            ui.input(placeholder=placeholder)
+            ui.input(placeholder=placeholder, value=value)
             .props("outlined dense dark clearable autocomplete=off")
             .props("role=combobox aria-autocomplete=list")
             .classes("w-full")
@@ -714,7 +723,9 @@ def search_suggest(
 
     async def typed(e):
         q = (e.args or "").strip() if isinstance(e.args, str) else (inp.value or "").strip()
-        state.update(q=q, active=-1, open=True)
+        if q == state["sent"]:
+            return
+        state.update(q=q, active=-1, open=True, sent=None)
         state["seq"] += 1
         seq = state["seq"]
         if len(q) >= min_chars:
@@ -739,11 +750,12 @@ def search_suggest(
         rows = items()
         if 0 <= state["active"] < len(rows):
             choose(*rows[state["active"]])
-        elif state["q"]:
-            choose("q", state["q"])
+        else:  # le texte du champ : la dernière frappe n'est peut-être pas encore traitée
+            choose("q", (inp.value or "").strip())
 
     def close():
         state["open"] = False
+        state["seq"] += 1
         panel.refresh()
 
     inp.on("update:model-value", typed, throttle=delay, leading_events=False)
