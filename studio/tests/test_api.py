@@ -24,17 +24,21 @@ PRODUCTS = [
 
 
 class _Handler(BaseHTTPRequestHandler):
-    def do_GET(self) -> None:
+    def do_GET(self) -> None:  # noqa: N802
         parts = urlsplit(self.path)
         query = {k: v[0] for k, v in parse_qs(parts.query).items()}
         body: object = {"error": "clé refusée"}
         status = 401
         if self.headers.get("X-Key") == "s3cret":
             status, size = 200, int(query.get("par_page", 50))
+            if parts.path.endswith("/gros"):
+                size = 1200
             start = (int(query.get("p", 1)) - 1) * size
             body = {
-                "total": len(PRODUCTS),
-                "produits": PRODUCTS[start : start + size],
+                "total": 5000 if size == 1200 else len(PRODUCTS),
+                "produits": [{"ref": n} for n in range(1200)]
+                if size == 1200
+                else PRODUCTS[start : start + size],
                 "rayons": [{"x": 1}],
             }
         raw = json.dumps(body).encode()
@@ -99,6 +103,16 @@ def test_keys_in_clear_are_refused(tmp_path: Path) -> None:
         )
     with pytest.raises(ValueError, match="http"):
         Workspace(tmp_path, apis={"a": {"url": "file:///etc"}})
+
+
+async def test_a_large_response_may_still_be_partial(backend: LocalBackend) -> None:
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/datasets/new")
+        next(iter(user.find(marker="origin").elements)).value = "api"
+        await user.should_see(marker="api-path")
+        user.find(marker="api-path").type("gros")
+        user.find(marker="read-api").click()
+        await user.should_see("5\u202f000 documents, et 1\u202f200 seulement sont lus", retries=20)
 
 
 async def test_create_from_the_page(backend: LocalBackend, tmp_path: Path) -> None:

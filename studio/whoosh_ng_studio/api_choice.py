@@ -116,15 +116,18 @@ class ApiChoice:
         kind.on_value_change(changed)
         with self.form.settings:
             self.more = ui.label().classes("body-sm w-full").mark("api-more")
-        self.total = probe.total
+        self.total, self.lengths = probe.total, dict(probe.lists)
 
     def _check_total(self) -> None:
         """Say when the read seems to hold only a part of the documents."""
-        if self.form.source is None:
-            return
-        found = len(self.form.source.rows)
-        count, paged = theme.fr_count(found), bool(self.options.get("pagination"))
-        partial = self.total is not None and found < min(self.total, SAMPLE_ROWS)
+        paged = bool(self.options.get("pagination"))
+        if paged:  # what was not read, past the sample, is found when indexing
+            found = len(self.form.source.rows) if self.form.source is not None else 0
+            partial = self.total is not None and found < min(self.total, SAMPLE_ROWS)
+        else:
+            found = self.lengths.get(self.options.get("document_path") or "", 0)
+            partial = self.total is not None and found < self.total
+        count = theme.fr_count(found)
         text = ""
         if partial:
             text = (

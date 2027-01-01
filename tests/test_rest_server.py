@@ -31,7 +31,7 @@ class Api:
         api = self
 
         class Handler(BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
+            def do_GET(self) -> None:  # noqa: N802
                 api.calls.append(self.path)
                 parts = urlsplit(self.path)
                 query = {k: v[0] for k, v in parse_qs(parts.query).items()}
@@ -101,6 +101,9 @@ def test_the_end_said_with_a_404(api: Api) -> None:
 def test_a_server_that_ignores_the_page(api: Api) -> None:
     api.routes["/docs"] = lambda q, h: (200, {}, DOCS)
     assert _ids(RESTSource(f"{api.url}/docs", pagination="page", page_size=25)) == list(range(25))
+    api.routes["/docs"] = lambda q, h: (200, {}, {"total": 80, "data": DOCS})
+    with pytest.raises(DataSourceError, match="same page again"):
+        _ids(RESTSource(f"{api.url}/docs", pagination="page", page_size=25))
 
 
 @pytest.mark.parametrize("way", ["header", "body", "odata"])

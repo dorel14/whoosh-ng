@@ -529,7 +529,16 @@ class RESTSource:
                     + (f" (keys: {keys})" if keys else ""),
                     source="rest",
                 )
-            if not found or found == previous:  # the end, or a server that ignores the page
+            if not found:
+                return
+            if found == previous:  # the server ignores what asks for the next page
+                if self._total_count is not None and self._total_count > seen:
+                    raise DataSourceError(
+                        "REST API error: the API sends the same page again, and announces "
+                        f"{self._total_count} documents: check the names of the pagination "
+                        "parameters",
+                        source="rest",
+                    )
                 return
             self._note_total(data)
             yield [_flatten(item) for item in found] if self.flatten else found
