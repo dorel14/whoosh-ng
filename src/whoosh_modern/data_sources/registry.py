@@ -304,16 +304,32 @@ def _builtins() -> list[ConnectorInfo]:
             "api",
             (
                 p("url", True, "Endpoint URL"),
-                p("method"),
+                p("params", description="Query parameters (in options)"),
                 p("headers"),
-                p("auth"),
-                p("pagination", description="page, offset or cursor"),
+                p("auth", description="type bearer, basic or api_key, and its values"),
+                p("pagination", description="page, offset, cursor or next"),
                 p("page_size"),
-                p("document_path"),
+                p("document_path", description="Dotted path of the list; found by default"),
                 p("timeout"),
+                p("flatten", description="Nested objects as parent.child fields (in options)"),
+                p("max_pages", description="Stop after this many pages (in options)"),
+                *(
+                    p(name, description="Name used by the API (in options)")
+                    for name in (
+                        "page_param",
+                        "size_param",
+                        "offset_param",
+                        "limit_param",
+                        "cursor_param",
+                        "cursor_path",
+                        "next_path",
+                        "first_page",
+                    )
+                ),
             ),
             (*_FILE, "async", "validate"),
-            "Paginated JSON REST endpoint.",
+            "Paginated JSON REST endpoint, read with GET requests on one server only.",
+            limitations=("No incremental reads: the API is read in full.",),
         ),
         info(
             "graphql",

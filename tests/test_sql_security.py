@@ -184,11 +184,8 @@ def test_rest_and_graphql_do_not_leak() -> None:
     assert rest._get_headers()["Authorization"] == f"Bearer {PASSWORD}"  # pyright: ignore[reportPrivateUsage]
 
 
-def test_rest_log_does_not_leak(caplog: pytest.LogCaptureFixture, monkeypatch: Any) -> None:
-    import whoosh_modern.data_sources.rest as rest_mod
-
-    monkeypatch.setattr(rest_mod, "MAX_PAGES", 0)
-    source = RESTSource(url=f"https://u:{PASSWORD}@h/x", pagination="page")
+def test_rest_log_does_not_leak(caplog: pytest.LogCaptureFixture) -> None:
+    source = RESTSource(url=f"https://u:{PASSWORD}@h/x", pagination="page", max_pages=0)
     with caplog.at_level(logging.WARNING):
         list(source.iter_documents())
     assert "max_pages" in caplog.text

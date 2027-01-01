@@ -1,16 +1,27 @@
-"""REST DataSource implementation with pagination and authentication.
+"""REST DataSource: JSON documents read page by page from an HTTP API.
+
+The connector sends ``GET`` requests only. It follows the usual paginations
+(page number, offset, cursor, link to the next page), waits when the server
+asks to, and never leaves the host of the configured URL: a redirection or a
+next link to another host is refused, so credentials are not sent elsewhere.
 
 Author: dorel14
-Version: 3.1.0
+Version: 4.0.0
 """
 
 import asyncio
+import email.utils
 import json
 import logging
+import time
 import urllib.request
 from collections.abc import AsyncIterator, Iterable, Iterator, Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from itertools import islice
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode, urljoin, urlsplit
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources._async_bridge import iter_in_thread
@@ -21,119 +32,233 @@ from whoosh_modern.schema_discovery import SchemaDiscovery
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["PAGINATIONS", "RESTProbe", "RESTSource", "find_document_lists"]
+
 DEFAULT_TIMEOUT = 30
-MAX_PAGES = 1000
-_HTTP_METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"})
+#: Pages after which a read is stopped with an error: no real API needs as many.
+MAX_PAGES = 100_000
+#: Largest response accepted, in bytes.
+MAX_RESPONSE_SIZE = 50 * 1024 * 1024
+#: Attempts of one request when the server is busy, and longest wait between two.
+MAX_ATTEMPTS = 4
+MAX_WAIT = 60.0
+#: Documents read to discover the schema.
+SCHEMA_SAMPLE = 1000
+PAGINATIONS = ("page", "offset", "cursor", "next")
+"""Paginations of :class:`RESTSource`; ``None`` means that one response holds everything."""
+
+_BUSY = frozenset({429, 502, 503, 504})
+_LIST_NAMES = ("results", "data", "items", "value", "records", "rows", "hits")
+_NEXT_PATHS = ("next", "@odata.nextLink", "links.next", "_links.next.href", "paging.next")
+_TOTAL_PATHS = ("total", "count", "total_count", "totalCount", "@odata.count", "meta.total")
 
 Document = Mapping[str, Any]
 
-try:
-    import requests as _requests
 
-    class _HTTPClient:
-        """HTTP client using the requests library.
-
-        Args:
-            timeout: Request timeout in seconds.
-        """
-
-        def __init__(self, timeout: int = DEFAULT_TIMEOUT) -> None:
-            self._session = _requests.Session()
-            self._timeout = timeout
-
-        def fetch(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
-            """Fetch a URL and return parsed JSON.
-
-            Args:
-                url: The fully-qualified URL to request.
-                headers: HTTP headers to include in the request.
-
-            Returns:
-                The parsed JSON response body as a dictionary.
-
-            Raises:
-                requests.HTTPError: If the server returns an error
-                    status code.
-            """
-            response = self._session.get(url, headers=headers, timeout=self._timeout)
-            response.raise_for_status()
-            result: dict[str, Any] = response.json()
-            return result
-
-except ImportError:
-    _HTTPClient = None  # type: ignore[assignment,misc]
+def _origin(url: str) -> tuple[str, str, int | None]:
+    parts = urlsplit(url)
+    default = {"http": 80, "https": 443}.get(parts.scheme)
+    return parts.scheme, (parts.hostname or "").lower(), parts.port or default
 
 
-class _UrllibHttpClient:
-    """HTTP client using urllib.request as fallback.
+def _same_host(source: str, target: str) -> bool:
+    """Tell whether ``target`` stays on the server of ``source`` (``http`` may become ``https``)."""
+    old, new = _origin(source), _origin(target)
+    return old == new or (
+        old[0] == "http"
+        and new[0] == "https"
+        and old[1] == new[1]
+        and (old[2], new[2]) == (80, 443)
+    )
 
-    Used when the ``requests`` library is not installed.
+
+class _StayOnHost(urllib.request.HTTPRedirectHandler):
+    """Follow a redirection on the same server only."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> Any:
+        if not _same_host(req.full_url, newurl):
+            raise DataSourceError(
+                f"REST API error: redirection to another server refused "
+                f"({urlsplit(newurl).hostname})",
+                source="rest",
+            )
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class _HttpClient:
+    """Reads JSON over HTTP with the standard library.
 
     Args:
         timeout: Request timeout in seconds.
+
+    Attributes:
+        headers: Headers of the last response.
     """
 
-    def __init__(self, timeout: int = DEFAULT_TIMEOUT) -> None:
+    def __init__(self, timeout: float = DEFAULT_TIMEOUT) -> None:
         self._timeout = timeout
+        self._opener = urllib.request.build_opener(_StayOnHost())
+        self.headers: Mapping[str, str] = {}
 
-    def fetch(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
-        """Fetch a URL and return parsed JSON.
+    def fetch(self, url: str, headers: dict[str, str]) -> Any:
+        """Fetch a URL and return the parsed JSON.
 
         Args:
-            url: The fully-qualified URL to request.
-            headers: HTTP headers to include in the request.
-
-        Returns:
-            The parsed JSON response body as a dictionary.
+            url: The absolute http(s) URL.
+            headers: HTTP headers of the request.
 
         Raises:
             urllib.error.URLError: If the request fails.
+            DataSourceError: If the URL is not http(s), or the response is
+                too large or not JSON.
         """
-        request = urllib.request.Request(url, headers=headers)
-        with urllib.request.urlopen(request, timeout=self._timeout) as response:
-            result: dict[str, Any] = json.loads(response.read().decode("utf-8"))
-            return result
+        if urlsplit(url).scheme not in ("http", "https"):
+            raise DataSourceError("REST API error: the URL must be http(s)", source="rest")
+        request = urllib.request.Request(url, headers={"Accept": "application/json", **headers})
+        with self._opener.open(request, timeout=self._timeout) as response:
+            raw = response.read(MAX_RESPONSE_SIZE + 1)
+            self.headers = response.headers
+        if len(raw) > MAX_RESPONSE_SIZE:
+            raise DataSourceError(
+                f"REST API error: response larger than {MAX_RESPONSE_SIZE // 2**20} MB, "
+                "ask for smaller pages",
+                source="rest",
+            )
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise DataSourceError(
+                "REST API error: the response is not JSON", source="rest"
+            ) from exc
 
 
-def _get_http_client(timeout: int) -> Any:
-    """Return the best available HTTP client.
+def _dig(data: Any, path: str) -> Any:
+    """Return the value at a dotted ``path``, or ``None``.
 
-    Prefers ``requests`` if installed, falls back to ``urllib``.
+    A key holding dots (``@odata.nextLink``) is tried as it is first.
+    """
+    if isinstance(data, Mapping) and path in data:
+        return data[path]
+    for part in path.split("."):
+        if not isinstance(data, Mapping):
+            return None
+        data = data.get(part)
+    return data
+
+
+def find_document_lists(data: Any, *, depth: int = 3) -> list[tuple[str, int]]:
+    """Find the lists of objects in a JSON response.
 
     Args:
-        timeout: Request timeout in seconds.
+        data: The parsed response.
+        depth: How deep to look into nested objects.
 
     Returns:
-        An HTTP client instance with a matching ``fetch`` method.
+        ``(path, length)`` pairs, the likeliest list of documents first. The
+        path suits ``document_path``; it is empty when the response itself is
+        the list.
     """
-    if _HTTPClient is not None:
-        return _HTTPClient(timeout)
-    return _UrllibHttpClient(timeout)
+    found: list[tuple[str, int]] = []
+
+    def look(value: Any, path: str, left: int) -> None:
+        if isinstance(value, list):
+            if value and all(isinstance(item, Mapping) for item in value):
+                found.append((path, len(value)))
+        elif isinstance(value, Mapping) and left:
+            for key, item in value.items():
+                look(item, f"{path}.{key}" if path else str(key), left - 1)
+
+    look(data, "", depth)
+
+    def rank(item: tuple[str, int]) -> tuple[int, int, int]:
+        path, length = item
+        name = path.rpartition(".")[2]
+        known = _LIST_NAMES.index(name) if name in _LIST_NAMES else len(_LIST_NAMES)
+        return path.count("."), known, -length
+
+    return sorted(found, key=rank)
+
+
+def _flatten(document: Any, prefix: str = "") -> Any:
+    """Return ``document`` with the fields of nested objects as ``parent.child``."""
+    if not isinstance(document, Mapping):
+        return document
+    flat: dict[str, Any] = {}
+    for key, value in document.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, Mapping) and value:
+            flat.update(_flatten(value, f"{name}."))
+        else:
+            flat[name] = value
+    return flat
+
+
+def _wait(headers: Any, attempt: int) -> float:
+    """Return how long to wait before trying again: what the server says, else 1, 2, 4 s."""
+    said = headers.get("Retry-After") if headers is not None else None
+    if said:
+        try:
+            return float(said)
+        except ValueError:
+            try:
+                when = email.utils.parsedate_to_datetime(said)
+                return max(0.0, (when - datetime.now(UTC)).total_seconds())
+            except (TypeError, ValueError):
+                pass
+    return float(2**attempt)
+
+
+@dataclass(frozen=True)
+class RESTProbe:
+    """What the first response of an API shows.
+
+    Attributes:
+        lists: ``(path, length)`` of each list of objects, likeliest first.
+        pagination: ``"next"`` or ``"cursor"`` when the response holds what
+            leads to the next page. ``None`` says nothing: an API may number
+            its pages without telling it.
+        total: Number of documents the API announces, if it does.
+    """
+
+    lists: list[tuple[str, int]] = field(default_factory=list)
+    pagination: str | None = None
+    total: int | None = None
 
 
 class RESTSource:
     """REST API data source implementing the DataSource protocol.
 
-    Fetches documents from a REST endpoint, supporting page-based,
-    offset-based, or cursor-based pagination, plus bearer/basic/API-key
-    authentication.
-
     Args:
-        url: Base URL of the REST endpoint.
-        method: HTTP method (default ``"GET"``).
-        params: Optional query parameters sent with every request.
-        headers: Optional static HTTP headers.
-        auth: Optional authentication configuration. May be a dict
-            with ``type`` set to ``"bearer"`` and ``token``,
-            ``"basic"`` and ``username``/``password``, or
-            ``"api_key"`` and an ``api_key`` value.
-        pagination: Pagination strategy — ``"page"``, ``"offset"``,
-            ``"cursor"``, or ``None`` (no pagination).
+        url: URL of the endpoint; it may hold a query string.
+        method: Only ``"GET"``.
+        params: Query parameters sent with every request.
+        headers: Static HTTP headers.
+        auth: Authentication: ``{"type": "bearer", "token": ...}``,
+            ``{"type": "basic", "username": ..., "password": ...}`` or
+            ``{"type": "api_key", "api_key": ..., "header": "X-API-Key"}``.
+        pagination: One of :data:`PAGINATIONS`, or ``None`` when one response
+            holds everything. ``"next"`` follows the link to the next page: the
+            value at ``next_path``, else the ``Link`` header or the usual names.
         page_size: Number of items requested per page.
-        document_path: Dotted path within the JSON response that
-            points to the list of documents.
-        incremental_field: Optional field name for incremental syncs.
+        document_path: Dotted path of the list of documents in the response.
+            By default the response itself, or its likeliest list.
+        incremental_field: Kept for information; incremental reads are not
+            supported.
         timeout: Request timeout in seconds.
+        overrides: Field name -> Whoosh field type for :meth:`discover_schema`.
+        exclude: Field names dropped from the discovered schema.
+        page_param: Parameter of the page number.
+        size_param: Parameter of the page size (``page``, ``cursor``).
+        offset_param: Parameter of the offset.
+        limit_param: Parameter of the page size (``offset``).
+        cursor_param: Parameter of the cursor.
+        cursor_path: Dotted path of the next cursor in the response.
+        next_path: Dotted path of the next link in the response.
+        first_page: Number of the first page.
+        max_pages: Stop after this many pages, on purpose.
+        flatten: Turn nested objects into fields called ``parent.child``.
     """
 
     def __init__(
@@ -150,6 +275,17 @@ class RESTSource:
         timeout: int = DEFAULT_TIMEOUT,
         overrides: Mapping[str, Any] | None = None,
         exclude: Iterable[str] | None = None,
+        *,
+        page_param: str = "page",
+        size_param: str = "size",
+        offset_param: str = "offset",
+        limit_param: str = "limit",
+        cursor_param: str = "cursor",
+        cursor_path: str = "next_cursor",
+        next_path: str | None = None,
+        first_page: int = 1,
+        max_pages: int | None = None,
+        flatten: bool = False,
     ) -> None:
         self.url = url
         self.method = method
@@ -164,9 +300,20 @@ class RESTSource:
         self.timeout = timeout
         self.overrides: dict[str, Any] = dict(overrides or {})
         self.exclude: tuple[str, ...] = tuple(exclude or ())
+        self.page_param = page_param
+        self.size_param = size_param
+        self.offset_param = offset_param
+        self.limit_param = limit_param
+        self.cursor_param = cursor_param
+        self.cursor_path = cursor_path
+        self.next_path = next_path
+        self.first_page = first_page
+        self.max_pages = max_pages
+        self.flatten = flatten
         self._schema: Schema | None = None
-        self._http_client = _get_http_client(timeout)
+        self._http_client: Any = _HttpClient(timeout)
         self._total_count: int | None = None
+        self._found_path: str | None = None
 
     @property
     def name(self) -> str:
@@ -187,7 +334,7 @@ class RESTSource:
             A Whoosh :class:`~whoosh.fields.Schema` derived from
             sample documents.
         """
-        documents = list(self.iter_documents())
+        documents = list(islice(self.iter_documents(), SCHEMA_SAMPLE))
         if not documents:
             return Schema()
         self._schema = SchemaDiscovery.from_sample(
@@ -195,73 +342,57 @@ class RESTSource:
         )
         return self._schema
 
-    def _extract_results(self, data: dict[str, Any]) -> list[Any]:
-        """Extract results list from API response.
+    def _extract_results(self, data: Any) -> list[Any]:
+        """Return the documents of a response, empty when it holds no list."""
+        return self._documents(data) or []
 
-        If ``document_path`` is set, navigates the response using the
-        dotted path. Otherwise looks for ``"results"`` or ``"data"``
-        keys.
-
-        Args:
-            data: The parsed JSON response body.
-
-        Returns:
-            A list of result items (may contain non-dict entries).
-        """
-        if not isinstance(data, dict):
-            return []
-
+    def _documents(self, data: Any) -> list[Any] | None:
+        """Return the list of documents of a response, ``None`` when there is none."""
         if self.document_path:
-            result: Any = data
-            for part in self.document_path.split("."):
-                if isinstance(result, dict):
-                    result = result.get(part, [])
-                else:
-                    return []
-            return result if isinstance(result, list) else []
-
-        raw_results = data.get("results") or data.get("data")
-        if isinstance(raw_results, list):
-            return raw_results
-        return []
+            found = _dig(data, self.document_path)
+            return found if isinstance(found, list) else None
+        if isinstance(data, list):
+            return data
+        if not isinstance(data, Mapping):
+            return None
+        if self._found_path is None:
+            # Chosen once: on an empty page, another list must not take its place.
+            named = [name for name in _LIST_NAMES if isinstance(data.get(name), list)]
+            lists = find_document_lists(data)
+            self._found_path = next(
+                (name for name in named if data[name]),
+                named[0] if named else lists[0][0] if lists else None,
+            )
+        found = None if self._found_path is None else _dig(data, self._found_path)
+        return found if isinstance(found, list) else None
 
     def _build_url(
         self,
-        page: int = 1,
+        page: int | None = None,
         offset: int = 0,
         cursor: str | None = None,
     ) -> str:
-        """Build URL with pagination parameters.
+        """Return the URL of a page.
 
         Args:
-            page: Page number (used when ``pagination`` is
-                ``"page"``).
-            offset: Offset value (used when ``pagination`` is
-                ``"offset"``).
-            cursor: Cursor string (used when ``pagination`` is
-                ``"cursor"``).
-
-        Returns:
-            The full URL with query parameters appended.
+            page: Page number (``first_page`` by default).
+            offset: Offset.
+            cursor: Cursor of the page; ``None`` for the first one.
         """
-        from urllib.parse import urlencode
-
-        url = self.url
-        params: dict[str, Any] = {}
-
+        params: dict[str, Any] = dict(self.params)
         if self.pagination == "page":
-            params["page"] = page
-            params["size"] = self.page_size
+            params[self.page_param] = self.first_page if page is None else page
+            params[self.size_param] = self.page_size
         elif self.pagination == "offset":
-            params["offset"] = offset
-            params["limit"] = self.page_size
+            params[self.offset_param] = offset
+            params[self.limit_param] = self.page_size
         elif self.pagination == "cursor" and cursor is not None:
-            params["cursor"] = cursor
-            params["size"] = self.page_size
-
-        if params:
-            url = f"{url}?{urlencode(params)}"
-        return url
+            params[self.cursor_param] = cursor
+            params[self.size_param] = self.page_size
+        if not params:
+            return self.url
+        mark = "&" if "?" in self.url else "?"
+        return f"{self.url}{mark}{urlencode(params, doseq=True)}"
 
     def _get_headers(self) -> dict[str, str]:
         """Build headers including auth.
@@ -283,183 +414,200 @@ class RESTSource:
                 creds = f"{self.auth.get('username')}:{self.auth.get('password')}"
                 result["Authorization"] = f"Basic {base64.b64encode(creds.encode()).decode()}"
             elif self.auth.get("api_key"):
-                result["X-API-Key"] = self.auth["api_key"]
+                result[self.auth.get("header") or "X-API-Key"] = self.auth["api_key"]
 
         return result
 
-    def iter_documents(self) -> Iterator[Document]:
-        """Yield documents from the REST API with pagination.
+    def _fetch(self, url: str) -> Any:
+        """Fetch ``url``, trying again when the server is busy.
 
-        Iterates through pages using the configured pagination
-        strategy until no more results are returned or the
-        ``MAX_PAGES`` limit is reached.
+        Raises:
+            DataSourceError: On an HTTP error, a connection failure, or a
+                server still busy after :data:`MAX_ATTEMPTS` attempts.
+        """
+        if str(self.method).upper() != "GET":
+            raise DataSourceError("REST API error: only GET is supported", source="rest")
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                return self._http_client.fetch(url, self._get_headers())
+            except DataSourceError:
+                raise
+            except HTTPError as exc:
+                wait = _wait(exc.headers, attempt)
+                if exc.code in _BUSY and attempt < MAX_ATTEMPTS - 1 and wait <= MAX_WAIT:
+                    logger.info("REST API busy (%d), next try in %.0f s", exc.code, wait)
+                    time.sleep(wait)
+                    continue
+                raise DataSourceError(f"REST API error: {exc}", source="rest") from exc
+            except URLError as exc:
+                raise DataSourceError(f"REST API error: {exc}", source="rest") from exc
+            except Exception as exc:
+                raise DataSourceError(f"Connection error: {exc}", source="rest") from exc
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    def _next_link(self, url: str, data: Any) -> str | None:
+        """Return the absolute URL of the page after ``url``, if the response gives one.
+
+        Raises:
+            DataSourceError: If it leads to another server.
+        """
+        link: Any = None
+        for path in (self.next_path,) if self.next_path else _NEXT_PATHS:
+            link = _dig(data, path)
+            if isinstance(link, str) and link:
+                break
+            link = None
+        if link is None and not self.next_path:
+            header = getattr(self._http_client, "headers", {}).get("Link") or ""
+            for item in header.split(","):
+                target, _, rest = item.partition(">")
+                if 'rel="next"' in rest or "rel=next" in rest:
+                    link = target.strip().removeprefix("<")
+        if link is None:
+            return None
+        absolute = urljoin(url, link)
+        if not _same_host(self.url, absolute):
+            raise DataSourceError(
+                "REST API error: the next page is on another server "
+                f"({urlsplit(absolute).hostname}), refused",
+                source="rest",
+            )
+        return absolute
+
+    def _note_total(self, data: Any) -> None:
+        """Keep the number of documents the response announces, if it does."""
+        for path in _TOTAL_PATHS:
+            total = _dig(data, path)
+            if isinstance(total, int) and not isinstance(total, bool):
+                if path == "count" and total <= len(self._documents(data) or ()):
+                    continue  # the length of this page, not of the whole
+                self._total_count = total
+                return
+
+    def _pages(self) -> Iterator[list[Any]]:
+        """Yield the documents of each page.
+
+        A short page ends the read only when an earlier one was longer: a
+        server may cap the page size below what was asked.
+
+        Raises:
+            DataSourceError: If a request fails, if the first response holds no
+                list of documents, or after :data:`MAX_PAGES` pages.
+        """
+        url = self._build_url()
+        fetched = seen = longest = 0
+        previous: list[Any] | None = None
+        visited = {url}
+        while True:
+            if self.max_pages is not None and fetched >= self.max_pages:
+                logger.warning(
+                    "RESTSource stopped after max_pages=%d for %s",
+                    self.max_pages,
+                    redact_url(self.url),
+                )
+                return
+            if fetched >= MAX_PAGES:
+                raise DataSourceError(
+                    f"REST API error: more than {MAX_PAGES} pages, the read is not complete "
+                    "(set max_pages to stop earlier on purpose)",
+                    source="rest",
+                )
+            try:
+                data = self._fetch(url)
+            except DataSourceError as exc:
+                gone = isinstance(exc.__cause__, HTTPError) and exc.__cause__.code == 404
+                if gone and fetched and self.pagination in ("page", "offset"):
+                    return  # how some servers say that the last page was the last
+                raise
+            fetched += 1
+            found = self._documents(data)
+            if found is None and fetched == 1:
+                keys = ", ".join(map(str, list(data)[:10])) if isinstance(data, Mapping) else ""
+                raise DataSourceError(
+                    "REST API error: no list of documents in the response"
+                    + (f" at {self.document_path!r}" if self.document_path else "")
+                    + (f" (keys: {keys})" if keys else ""),
+                    source="rest",
+                )
+            if not found or found == previous:  # the end, or a server that ignores the page
+                return
+            self._note_total(data)
+            yield [_flatten(item) for item in found] if self.flatten else found
+            seen += len(found)
+            previous = found
+            if self.pagination in ("page", "offset"):
+                if len(found) < longest or (
+                    len(found) < self.page_size and seen == self._total_count
+                ):
+                    return
+                longest = len(found)
+                url = self._build_url(page=self.first_page + fetched, offset=seen)
+            elif self.pagination == "cursor":
+                cursor = _dig(data, self.cursor_path)
+                if cursor in (None, ""):
+                    return
+                url = self._build_url(cursor=str(cursor))
+            elif self.pagination == "next":
+                following = self._next_link(url, data)
+                if following is None:
+                    return
+                url = following
+            else:
+                return
+            if url in visited:
+                raise DataSourceError(
+                    "REST API error: the API leads back to a page already read", source="rest"
+                )
+            visited.add(url)
+
+    def probe(self) -> RESTProbe:
+        """Look at the first response, to choose ``document_path`` and ``pagination``.
+
+        Raises:
+            DataSourceError: If the request fails.
+        """
+        url = self._build_url()
+        data = self._fetch(url)
+        self._note_total(data)
+        pagination = None
+        if self._next_link(url, data):
+            pagination = "next"
+        elif _dig(data, self.cursor_path):
+            pagination = "cursor"
+        return RESTProbe(find_document_lists(data), pagination, self._total_count)
+
+    def iter_documents(self) -> Iterator[Document]:
+        """Yield every document, page after page.
 
         Yields:
             Individual document dictionaries from the API response.
 
         Raises:
-            DataSourceError: On HTTP errors (non-429) or connection
-                failures.
+            DataSourceError: See :meth:`stream_batches`.
         """
-        page = 1
-        offset = 0
-        cursor: str | None = None
-        has_more = True
-        pages_fetched = 0
-
-        while has_more:
-            pages_fetched += 1
-            if pages_fetched > MAX_PAGES:
-                logger.warning(
-                    "RESTSource iter_documents hit max_pages=%d limit, stopping pagination for %s",
-                    MAX_PAGES,
-                    redact_url(self.url),
-                )
-                break
-
-            url = self._build_url(page=page, offset=offset, cursor=cursor)
-
-            try:
-                data = self._http_client.fetch(url, self._get_headers())
-            except Exception as e:
-                from urllib.error import HTTPError, URLError
-
-                if isinstance(e, HTTPError | URLError):
-                    if isinstance(e, HTTPError) and e.code == 429:
-                        retry_after = e.headers.get("Retry-After")
-                        if retry_after:
-                            import time
-
-                            time.sleep(float(retry_after))
-                            continue
-                    raise DataSourceError(
-                        f"REST API error: {e}",
-                        source="rest",
-                    ) from e
-                raise DataSourceError(
-                    f"Connection error: {e}",
-                    source="rest",
-                ) from e
-
-            results = self._extract_results(data)
-
-            if not results:
-                has_more = False
-                break
-
-            if "total" in data and isinstance(data["total"], int):
-                self._total_count = data["total"]
-
-            yield from results
-
-            if self.pagination == "page":
-                page += 1
-                has_more = len(results) >= self.page_size
-            elif self.pagination == "offset":
-                offset += len(results)
-                has_more = len(results) >= self.page_size
-            elif self.pagination == "cursor":
-                cursor = data.get("next_cursor") if isinstance(data, dict) else None
-                has_more = cursor is not None
-            else:
-                has_more = False
+        for page in self._pages():
+            yield from page
 
     def stream_batches(self, batch_size: int = 100) -> Iterator[list[dict[str, Any]]]:
-        """Yield documents from the REST API in batches.
-
-        Batches documents per page for efficient bulk indexing.
+        """Yield the documents of each page.
 
         Args:
-            batch_size: Maximum number of documents per batch. Each
-                batch may contain fewer items if a page boundary is
-                reached.
+            batch_size: Ignored: a batch is a page of the API.
 
         Yields:
             Lists of document dictionaries.
 
         Raises:
-            DataSourceError: On HTTP errors (non-429) or connection
-                failures.
+            DataSourceError: If a request fails, if the response holds no list
+                of documents, or if the read cannot be completed.
         """
-        page = 1
-        offset = 0
-        cursor: str | None = None
-        has_more = True
-        pages_fetched = 0
-
-        while has_more:
-            pages_fetched += 1
-            if pages_fetched > MAX_PAGES:
-                logger.warning(
-                    "RESTSource stream_batches hit max_pages=%d limit",
-                    MAX_PAGES,
-                )
-                break
-
-            url = self._build_url(page=page, offset=offset, cursor=cursor)
-
-            try:
-                data = self._http_client.fetch(url, self._get_headers())
-            except Exception as e:
-                from urllib.error import HTTPError, URLError
-
-                if isinstance(e, HTTPError | URLError):
-                    if isinstance(e, HTTPError) and e.code == 429:
-                        retry_after = e.headers.get("Retry-After")
-                        if retry_after:
-                            import time
-
-                            time.sleep(float(retry_after))
-                            continue
-                    raise DataSourceError(
-                        f"REST API error: {e}",
-                        source="rest",
-                    ) from e
-                raise DataSourceError(
-                    f"Connection error: {e}",
-                    source="rest",
-                ) from e
-
-            results = self._extract_results(data)
-
-            if not results:
-                has_more = False
-                break
-
-            if "total" in data and isinstance(data["total"], int):
-                self._total_count = data["total"]
-
-            yield results
-
-            if self.pagination == "page":
-                page += 1
-                has_more = len(results) >= self.page_size
-            elif self.pagination == "offset":
-                offset += len(results)
-                has_more = len(results) >= self.page_size
-            elif self.pagination == "cursor":
-                cursor = data.get("next_cursor") if isinstance(data, dict) else None
-                has_more = cursor is not None
-            else:
-                has_more = False
+        yield from self._pages()
 
     def document_count(self) -> int:
-        """Return approximate document count.
-
-        Returns the cached total (if the API provided one) or falls
-        back to counting documents via iteration.
-
-        Returns:
-            An approximate or exact document count.
-        """
-        if hasattr(self, "_total_count") and self._total_count is not None:
+        """Return the total the API announced, else count by reading everything."""
+        if self._total_count is not None:
             return self._total_count
-        count = 0
-        for _ in self.iter_documents():
-            count += 1
-            if count >= MAX_PAGES * self.page_size:
-                break
-        return count
+        return sum(len(page) for page in self._pages())
 
     def validate(self, *, check_connection: bool = False) -> ValidationReport:
         """Check the URL, method, pagination and timeouts without any request.
@@ -481,14 +629,14 @@ class RESTSource:
         )
         report.add(
             "method",
-            str(self.method).upper() in _HTTP_METHODS,
-            f"Unsupported HTTP method {self.method!r}",
+            str(self.method).upper() == "GET",
+            f"Unsupported HTTP method {self.method!r}: only GET",
             field="method",
         )
         report.add(
             "pagination",
-            self.pagination in (None, "page", "offset", "cursor"),
-            f"Unknown pagination {self.pagination!r} (use page, offset or cursor)",
+            self.pagination in (None, *PAGINATIONS),
+            f"Unknown pagination {self.pagination!r} (use {', '.join(PAGINATIONS)})",
             field="pagination",
         )
         report.add("page_size", self.page_size >= 1, "'page_size' must be >= 1", field="page_size")
@@ -505,7 +653,7 @@ class RESTSource:
             otherwise.
         """
         try:
-            url = self._build_url(page=1, offset=0, cursor=None)
+            url = self._build_url()
             self._http_client.fetch(url, self._get_headers())
             return True
         except Exception:

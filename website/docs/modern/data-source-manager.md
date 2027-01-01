@@ -218,6 +218,28 @@ You can also register in code: `get_registry().register(info)`.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
 
+## REST APIs
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # or basic, or api_key with an optional "header"
+    pagination="page",            # page, offset, cursor, next, or None
+    page_param="p",               # the names this API uses
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} becomes "brand.name"
+)
+source.probe()                    # lists of documents, pagination and total of the first response
+```
+
+- `document_path` is found when it is not given: the response itself, `results`, `data`, `items`..., else its likeliest list of objects. A response without any list is an error.
+- `next` follows the link of the response (`next`, `@odata.nextLink`, the `Link` header, or `next_path`).
+- A read is complete or fails. It does not stop because a page is shorter than asked, since a server may cap the size; `max_pages` stops it on purpose.
+- A busy server (429, 502, 503, 504) is asked again, after the delay it gives, four times at most.
+- Redirections and next pages stay on the same server, so credentials go nowhere else. Responses are limited to 50 MB. Only `GET` is supported.
+
 ## SQL safety
 
 > **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
