@@ -551,9 +551,22 @@ class SearchApplication:
             self._expansion = QueryExpansionEngine(self._config).build(index.schema)
 
     def _id_field(self) -> str:
-        """Return the stored field that identifies a document (default ``id``)."""
+        """Return the stored field that identifies a document.
+
+        The configured ``id_field``, else the one of the source given in code,
+        else ``id``; an index without an ``id`` field (opened without its
+        source) falls back to its only unique stored field.
+        """
         data_source = getattr(self._config, "data_source", None)
-        return getattr(data_source, "id_field", None) or "id"
+        declared = getattr(data_source, "id_field", None) or getattr(self._source, "id_field", None)
+        if isinstance(declared, str) and declared:
+            return declared
+        schema = self._index.schema if self._index is not None else None
+        if schema is not None and "id" not in schema:
+            unique = [n for n, field in schema.items() if field.unique and field.stored]
+            if len(unique) == 1:
+                return unique[0]
+        return "id"
 
     def _vector_field(self) -> str:
         """Return the field holding the document embedding."""
