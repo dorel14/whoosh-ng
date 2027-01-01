@@ -7,9 +7,11 @@ Version: 1.0.0
 from __future__ import annotations
 
 import copy
+import json
 import re
 from collections.abc import Callable, Iterable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, NamedTuple
 
 from whoosh.analysis import Filter, LowercaseFilter, RegexTokenizer
@@ -27,6 +29,7 @@ __all__ = [
     "LogSearchApplication",
     "date_range",
     "parse_lines",
+    "parse_otlp",
 ]
 
 _KEY_VALUE = re.compile(r"[=@]")
@@ -158,6 +161,92 @@ def parse_lines(
         yield doc
 
 
+#: OpenTelemetry severity numbers: 1-4 trace, 5-8 debug, 9-12 info, 13-16 warn...
+_SEVERITIES = ("trace", "debug", "info", "warning", "error", "fatal")
+_EPOCH = datetime(1970, 1, 1)
+
+
+def _otlp_value(value: dict[str, Any] | None) -> Any:
+    """Return the plain value of an OTLP ``AnyValue`` (``{"stringValue": ...}``...)."""
+    for kind, item in (value or {}).items():
+        if kind == "arrayValue":
+            return [_otlp_value(v) for v in item.get("values", [])]
+        if kind == "kvlistValue":
+            return _otlp_attributes(item.get("values"))
+        return int(item) if kind == "intValue" else item  # int64 is a JSON string
+    return None
+
+
+def _otlp_attributes(items: list[dict[str, Any]] | None) -> dict[str, Any]:
+    return {item["key"]: _otlp_value(item.get("value")) for item in items or []}
+
+
+def _otlp_document(
+    record: dict[str, Any], resource: dict[str, Any], scope: str, number: int
+) -> dict[str, Any]:
+    attributes = _otlp_attributes(record.get("attributes"))
+    body = _otlp_value(record.get("body"))
+    if body is not None and not isinstance(body, str):
+        body = json.dumps(body, ensure_ascii=False)
+    severity = int(record.get("severityNumber") or 0)
+    level = (
+        _SEVERITIES[min((severity - 1) // 4, 5)]
+        if severity > 0
+        else str(record.get("severityText") or "").lower()
+    )
+    exception = [attributes.get(f"exception.{part}") for part in ("type", "message", "stacktrace")]
+    doc: dict[str, Any] = {
+        "id": str(number),
+        "raw": json.dumps(record, ensure_ascii=False, separators=(",", ":")),
+        "message": body or str(attributes.get("event.name") or record.get("eventName") or ""),
+        "service": resource.get("service.name"),
+        "host": resource.get("host.name") or resource.get("service.instance.id"),
+        "component": scope,
+        "level": level,
+        "exception": "\n".join(str(part) for part in exception if part),
+        # The message before its values are filled in, as .NET loggers send it.
+        "log_template": attributes.get("{OriginalFormat}"),
+        "trace_id": record.get("traceId"),
+    }
+    # Some loggers leave the event time at 0: the collector's reading time is set then.
+    nanos = int(record.get("timeUnixNano") or 0) or int(record.get("observedTimeUnixNano") or 0)
+    if nanos:
+        doc["timestamp"] = _EPOCH + timedelta(microseconds=nanos // 1000)
+    return {name: value for name, value in doc.items() if value not in (None, "")}
+
+
+def parse_otlp(lines: Iterable[str]) -> Iterator[dict[str, Any]]:
+    """Yield one document per OpenTelemetry log record of OTLP JSON ``lines``.
+
+    Each line is an export request (``{"resourceLogs": [...]}``), as the
+    ``file`` exporter of the OpenTelemetry Collector writes them. ``service``,
+    ``host`` and ``component`` come from ``service.name``, ``host.name`` (else
+    ``service.instance.id``) and the scope name; times are UTC.
+
+    Args:
+        lines: OTLP JSON lines. Blank lines and requests without logs (traces,
+            metrics) are skipped.
+
+    Raises:
+        ValueError: If a line is not JSON, or its content is not OTLP. The
+            message gives the line number.
+    """
+    number = 0
+    for position, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            for resource_logs in json.loads(line).get("resourceLogs", []):
+                resource = _otlp_attributes(resource_logs.get("resource", {}).get("attributes"))
+                for scope_logs in resource_logs.get("scopeLogs", []):
+                    scope = scope_logs.get("scope", {}).get("name") or ""
+                    for record in scope_logs.get("logRecords", []):
+                        yield _otlp_document(record, resource, scope, number)
+                        number += 1
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise ValueError(f"line {position} is not OTLP JSON: {exc}") from exc
+
+
 def date_range(start: datetime | None = None, end: datetime | None = None) -> DateRange:
     """Return a ``timestamp`` filter, to pass as ``filter=`` to ``search`` or ``faceted_search``."""
     return DateRange("timestamp", start, end)
@@ -199,3 +288,17 @@ class LogSearchApplication(SearchApplication):
             lambda: parse_lines(rows, fmt, year=year, service=service), id_field="id"
         )
         return cls(source=source, **kwargs)
+
+    @classmethod
+    def from_otlp(cls, path: str | Path, **kwargs: Any) -> LogSearchApplication:
+        """Create an application over a file of OpenTelemetry logs (see :func:`parse_otlp`).
+
+        The file is read line by line while indexing, never loaded whole.
+        """
+        source_path = Path(path)
+
+        def documents() -> Iterator[dict[str, Any]]:
+            with source_path.open(encoding="utf-8") as lines:
+                yield from parse_otlp(lines)
+
+        return cls(source=IterableSource(documents, id_field="id"), **kwargs)
