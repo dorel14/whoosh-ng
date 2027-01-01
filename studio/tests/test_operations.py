@@ -285,7 +285,6 @@ async def test_backup_section_backs_up_and_verifies(indexes_dir: Path, tmp_path:
         await user.should_see(marker="backup-none")
         user.find(marker="backup-run").click()
         await user.should_see(marker="backup-list", retries=100)
-        await user.should_see(marker="backup-choice")
         user.find(marker="backup-verify").click()
         await user.should_see("intacte", retries=100)
     assert len(backend.backups("books")) == 1

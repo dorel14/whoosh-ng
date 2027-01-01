@@ -12,6 +12,7 @@ bounded size and nesting) and :data:`MAX_LIMIT` hits per page.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any, Literal
 
 from whoosh import query as wq
@@ -31,6 +32,7 @@ __all__ = [
     "capabilities",
     "explain_hit",
     "facet_fields",
+    "id_field",
     "run_query",
 ]
 
@@ -44,6 +46,10 @@ MAX_LIMIT = 100
 FACET_VALUES = 20
 #: Field types offered as facets: their terms are whole values.
 _FACET_TYPES = frozenset({"KEYWORD", "BOOLEAN"})
+#: Most distinct values of an ``ID`` field offered as a facet (a class, a
+#: category path...); beyond, or when most documents have their own value, the
+#: field is an identifier.
+MAX_ID_VALUES = 1000
 
 
 @dataclass(frozen=True)
@@ -125,7 +131,7 @@ class QueryHit:
 
     Attributes:
         rank: Global rank, 0-based (paging included).
-        doc_id: Document id (stored ``id`` field, else the document number).
+        doc_id: Document id (see :func:`id_field`), else the document number.
         scores: Score name -> value, only those the engine gave: ``lexical``
             for lexical search; ``vector`` for vector search; for hybrid
             search ``fusion`` and the stages that found the document
@@ -197,14 +203,22 @@ def _sort(index: Index, request: QueryRequest) -> dict[str, Any]:
 def facet_fields(index: Index) -> list[str]:
     """Return the fields of ``index`` offered as facets.
 
-    Indexed ``KEYWORD`` and ``BOOLEAN`` fields, whose terms are whole
-    values; unique keys are left out (one document per value).
+    Indexed ``KEYWORD`` and ``BOOLEAN`` fields, whose terms are whole values,
+    and ``ID`` fields whose values are shared by several documents (see
+    :data:`MAX_ID_VALUES`). Unique keys are left out (one document per value).
     """
-    return [
-        f.name
-        for f in describe_schema(index.schema)
-        if f.type in _FACET_TYPES and f.indexed and not f.unique and not f.dynamic
-    ]
+    fields = [f for f in describe_schema(index.schema) if f.indexed and not f.unique]
+    fields = [f for f in fields if not f.dynamic]
+    ids = {f.name for f in fields if f.type == "ID"}
+    shared: set[str] = set()
+    if ids:
+        most = min(MAX_ID_VALUES, index.doc_count() // 2)
+        with index.reader() as reader:
+            # Read at most ``most + 1`` terms: enough to tell, whatever the field holds.
+            shared = {
+                n for n in ids if 0 < sum(1 for _ in islice(reader.lexicon(n), most + 1)) <= most
+            }
+    return [f.name for f in fields if f.type in _FACET_TYPES or f.name in shared]
 
 
 def _filter(index: Index, request: QueryRequest, skip: str | None = None) -> Any:
@@ -238,7 +252,9 @@ def _facets(results: Any) -> dict[str, list[tuple[str, int]]]:
     facets = {}
     for name in results.facet_names():
         counts = sorted(results.groups(name).items(), key=lambda kv: (-kv[1], str(kv[0])))
-        facets[name] = [(_text(value), count) for value, count in counts[:FACET_VALUES]]
+        # ``None`` groups the documents without the field: no term to filter on.
+        named = [(_text(value), count) for value, count in counts if value is not None]
+        facets[name] = named[:FACET_VALUES]
     return facets
 
 
@@ -246,14 +262,27 @@ def _text(value: Any) -> str:
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else str(value)
 
 
-def _lexical_hits(results: Any, offset: int) -> list[QueryHit]:
+def id_field(index: Index) -> str | None:
+    """Return the field that identifies the documents of ``index``.
+
+    ``id`` when the schema has it, else the only unique stored field
+    (``product_id``...); ``None`` when neither exists: hits are then named by
+    their document number.
+    """
+    if "id" in index.schema.names():
+        return "id"
+    unique = [name for name, ftype in index.schema.items() if ftype.unique and ftype.stored]
+    return unique[0] if len(unique) == 1 else None
+
+
+def _lexical_hits(results: Any, offset: int, limit: int, key: str | None) -> list[QueryHit]:
+    # The engine drops its limit when it counts facets: cut the page here, before
+    # the stored fields and matched terms of every other match are read.
     hits = []
-    for rank, hit in enumerate(results):
-        if rank < offset:
-            continue
+    for rank, hit in enumerate(islice(results, offset, offset + limit), offset):
         fields = hit.fields()
         scores = {} if hit.score is None else {"lexical": float(hit.score)}
-        doc_id = str(fields.get("id", hit.docnum))
+        doc_id = str(hit.docnum if key is None else fields.get(key, hit.docnum))
         matched = _matched(results, hit)
         hits.append(QueryHit(rank, doc_id, scores, fields, docnum=hit.docnum, matched=matched))
     return hits
@@ -388,6 +417,7 @@ def _lexical(target: Any, parsed: Any, request: QueryRequest, **kwargs: Any) -> 
             search(parsed, **kwargs, **_facet_options(names), **_filter_kw(index, request)),
             request,
             parsed,
+            id_field(index),
         )
         for name in dict.fromkeys(n for n, _ in request.filters):
             others = search(
@@ -407,9 +437,12 @@ def _filter_kw(index: Index, request: QueryRequest, skip: str | None = None) -> 
     return {} if restriction is None else {"filter": restriction}
 
 
-def _page(results: Any, request: QueryRequest, parsed: Any) -> QueryResults:
+def _page(results: Any, request: QueryRequest, parsed: Any, key: str | None) -> QueryResults:
     return QueryResults(
-        _lexical_hits(results, request.offset), len(results), str(parsed), _facets(results)
+        _lexical_hits(results, request.offset, request.limit, key),
+        len(results),
+        str(parsed),
+        _facets(results),
     )
 
 

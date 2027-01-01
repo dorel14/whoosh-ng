@@ -167,7 +167,7 @@ async def test_picking_a_lexical_hit_shows_detail_and_explanation(
         await user.open("/query/sem")
         await _search(user, "python")
         await user.should_not_see(marker="detail")
-        user.find(marker="detail-select").elements.pop().value = 1
+        user.find(marker="hits").trigger("open", {"rank": 1})
         await user.should_see(marker="detail")
         await user.should_see(marker="channels")
         await user.should_see(marker="explanation")
@@ -178,7 +178,7 @@ async def test_picking_a_vector_hit_shows_no_explanation(semantic_backend: Local
         await user.open("/query/sem")
         user.find(marker="mode").elements.pop().set_value("vector")
         await _search(user, "anything")
-        user.find(marker="detail-select").elements.pop().value = 1
+        user.find(marker="hits").trigger("open", {"rank": 1})
         await user.should_see(marker="detail")
         await user.should_see(marker="no-explanation")
         await user.should_not_see(marker="explanation")
@@ -193,7 +193,7 @@ async def test_hybrid_detail_lists_missing_stage_as_not_found(
         await _search(user, "python")
         hits = user.find(marker="hits").elements.pop().rows
         by_rank = {r["doc_id"]: r["rank"] for r in hits}
-        user.find(marker="detail-select").elements.pop().value = by_rank["doc2"]
+        user.find(marker="hits").trigger("open", {"rank": by_rank["doc2"]})
         await user.should_see(marker="channels")
         rows = user.find(marker="channels").elements.pop().rows
         assert {r["stage"]: r["score"] for r in rows}["Score lexical"] == "non trouvé"

@@ -39,10 +39,12 @@ def test_lexical_summary_orders_terms_and_words_rarity() -> None:
     )
     explanation = _explanation(tree, lexical=StageScore(10.0, 2))
     lines = summarize(explanation)
-    assert lines[0].startswith("Trouvé dans « title » : rare, 50% du score.")
-    assert "rare dans ce champ" in lines[0]
-    assert "assez fréquent" in lines[1]
-    assert "très courant" in lines[2]
+    assert lines[:4] == [
+        "Trouvé dans « title » : rare (50\u202f% du score), common (20\u202f%).",
+        "Trouvé dans « body » : mid (30\u202f%).",
+        "Rare, donc pèse lourd : rare (« title »).",
+        "Très courant, donc pèse peu : common (« title »).",
+    ]
     assert "Absent de 1 autre(s) champ(s) : tags." in lines
     assert lines[-1] == "Rang 3 de la recherche lexicale."
 
@@ -91,6 +93,6 @@ def test_hybrid_weighted_shows_alpha_and_hybrid_tree_has_no_rank_line() -> None:
         rerank=RerankExplanation(False, None, None, None),
     )
     lines = summarize(explanation)
-    assert "Fusion pondérée des scores normalisés (60% lexical)." in lines
+    assert "Fusion pondérée des scores normalisés (60\u202f% lexical)." in lines
     assert "Recherche vectorielle : rang 2 (similarité 0.5000)." in lines
     assert not any(line.startswith(("Rang ", "Reranking")) for line in lines)

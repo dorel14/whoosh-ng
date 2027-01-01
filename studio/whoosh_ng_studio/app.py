@@ -21,14 +21,13 @@ from whoosh_ng_studio.backend import StudioBackend
 from whoosh_ng_studio.evaluate import EvalSettings
 from whoosh_ng_studio.evaluate_page import evaluate_page
 from whoosh_ng_studio.pages import (
-    compare_page,
     dataset_page,
     datasets_page,
     home,
     index_page,
     operations_page,
-    query_page,
 )
+from whoosh_ng_studio.query_page import compare_page, query_page
 
 __all__ = ["AuthMiddleware", "build_root", "is_loopback", "run"]
 
@@ -99,21 +98,30 @@ def build_root(backend: StudioBackend, settings: EvalSettings | None = None) -> 
     ) -> None:
         compare_page(backend, name, q, a, b)
 
+    def query_route(name: str | None = None, q: str | None = None) -> None:
+        query_page(backend, name, q)
+
     def root() -> None:
-        with theme.header("Search Studio"):
-            ui.space()
-            ui.link("Index", "/").classes("body").mark("nav-indexes")
-            ui.link("Requête", "/query").classes("body").mark("nav-query")
-            ui.link("Comparer", "/compare").classes("body").mark("nav-compare")
-            ui.link("Évaluer", "/evaluate").classes("body").mark("nav-evaluate")
-            ui.link("Datasets", "/datasets").classes("body").mark("nav-datasets")
-            ui.link("Opérations", "/operations").classes("body").mark("nav-operations")
+        router = ui.context.client.sub_pages_router
+
+        @ui.refreshable
+        def menu() -> None:
+            theme.navigation(router.current_path)
+
+        with theme.header("Search Studio") as header:
+            toggle = ui.button(icon="menu").props("flat dense round color=white")
+            toggle.props["aria-label"] = "Ouvrir ou fermer le menu"
+            toggle.move(header, 0)
+        with ui.left_drawer().props("width=208 breakpoint=1023").classes("p-3") as drawer:
+            menu()
+        toggle.on_click(drawer.toggle)
+        router.on_path_changed(lambda _path: menu.refresh())
         ui.sub_pages(
             {
                 "/": lambda: home(backend),
                 "/index/{name}": lambda name: index_page(backend, name),
-                "/query": lambda: query_page(backend),
-                "/query/{name}": lambda name: query_page(backend, name),
+                "/query": query_route,
+                "/query/{name}": query_route,
                 "/compare": compare_route,
                 "/evaluate": lambda: evaluate_page(backend, eval_settings),
                 "/evaluate/{name}": lambda name: evaluate_page(backend, eval_settings, name),
@@ -122,7 +130,7 @@ def build_root(backend: StudioBackend, settings: EvalSettings | None = None) -> 
                 "/datasets": lambda: datasets_page(backend),
                 "/dataset/{name}": lambda name: dataset_page(backend, name),
             }
-        )
+        ).classes("w-full")
 
     return root
 

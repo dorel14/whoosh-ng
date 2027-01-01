@@ -54,6 +54,7 @@ from whoosh_ng_studio.query import (
     QueryResults,
     capabilities,
     explain_hit,
+    id_field,
     run_query,
 )
 
@@ -372,19 +373,21 @@ class LocalBackend:
     def missing_doc_ids(self, name: str, ids: Iterable[str]) -> list[str] | None:
         """Return the ids of ``ids`` that no document of index ``name`` has.
 
-        Looks each id up in the ``id`` field, the one hits are named after.
+        Looks each id up in the field hits are named after
+        (:func:`~whoosh_ng_studio.query.id_field`).
 
         Returns:
-            The missing ids, or ``None`` when the index has no indexed ``id`` field.
+            The missing ids, or ``None`` when the index has no indexed id field.
 
         Raises:
             UnknownIndexError: If no index has that name.
         """
         index = self._index(name)
-        if "id" not in index.schema.names() or not index.schema["id"].indexed:
+        key = id_field(index)
+        if key is None or not index.schema[key].indexed:
             return None
         with index.searcher() as searcher:
-            return [i for i in ids if searcher.document_number(id=i) is None]
+            return [i for i in ids if searcher.document_number(**{key: i}) is None]
 
     def schema(self, name: str) -> list[FieldInfo]:
         """Describe the fields of index ``name``.

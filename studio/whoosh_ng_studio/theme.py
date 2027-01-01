@@ -14,7 +14,7 @@ import builtins
 import html
 import inspect
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from nicegui import app, ui
@@ -76,10 +76,122 @@ def icon(size: int = 32) -> ui.image:
 
 def header(title: str | None = None) -> ui.header:
     """En-tête de l'application : icône + nom (ou titre de page)."""
-    with ui.header().classes("items-center gap-3 px-6 py-3") as h:
+    with ui.header().classes("items-center gap-3 px-4 py-2") as h:
         icon(32)
         ui.label(title or "whoosh-ng").classes("h4")
     return h
+
+
+#: Navigation : (groupe, [(repère, libellé, icône, chemin, suit l'index courant)])
+NAV = [
+    (
+        "Explorer",
+        [
+            ("indexes", "Index", "o_storage", "/", False),
+            ("datasets", "Datasets", "o_dataset", "/datasets", False),
+        ],
+    ),
+    (
+        "Rechercher",
+        [
+            ("query", "Requête", "o_search", "/query", True),
+            ("compare", "Comparer", "o_compare_arrows", "/compare", True),
+            ("evaluate", "Évaluer", "o_insights", "/evaluate", True),
+        ],
+    ),
+    ("Administrer", [("operations", "Opérations", "o_sync", "/operations", False)]),
+]
+_SECTION_OF = {"": "indexes", "index": "indexes", "dataset": "datasets"}
+
+
+def navigation(path: str) -> None:
+    """Contenu du menu latéral : entrées groupées, page courante marquée.
+
+    path = chemin de la page. Sur la page d'un index, Requête, Comparer et Évaluer
+    s'ouvrent sur ce même index."""
+    parts = path.split("?")[0].strip("/").split("/")
+    section = _SECTION_OF.get(parts[0], parts[0])
+    index = parts[1] if len(parts) > 1 and parts[0] not in ("dataset", "datasets") else ""
+    with ui.element("nav").classes("wng-nav").props('aria-label="Navigation principale"'):
+        for group, entries in NAV:
+            ui.label(group).classes("wng-nav__group")
+            for key, label, icon_name, target, follows in entries:
+                url = f"{target}/{index}" if follows and index else target
+                link = ui.link(target=url).classes("wng-nav__item").mark(f"nav-{key}")
+                if key == section:
+                    link.classes("wng-nav__item--on").props("aria-current=page")
+                with link:
+                    ui.icon(icon_name)
+                    ui.label(label)
+
+
+def page() -> ui.column:
+    """Conteneur d'une page : pleine largeur, bornée sur les très grands écrans."""
+    return ui.column().classes("wng-page")
+
+
+def page_head(title: str, subtitle: str = "", back: tuple[str, str] | None = None) -> ui.row:
+    """Titre de page, sous-titre facultatif et lien de retour (libellé, chemin).
+
+    Renvoie la zone d'actions, à droite du titre : with theme.page_head(...): bouton."""
+    with ui.element("div").classes("wng-head"):
+        with ui.column().classes("gap-1 min-w-0"):
+            if back:
+                ui.link(back[0], back[1]).classes("wng-back")
+            ui.label(title).classes("h3").props("role=heading aria-level=1")
+            if subtitle:
+                ui.label(subtitle).classes("body-sm text-muted")
+        actions = ui.row().classes("items-center gap-3")
+    return actions
+
+
+def section(title: str) -> ui.column:
+    """Bloc titré sur une surface : with theme.section('Source'): ..."""
+    with ui.column().classes("wng-section") as block:
+        ui.label(title).classes("h4").props("role=heading aria-level=2")
+    return block
+
+
+def segmented(options, value, **kwargs) -> ui.toggle:
+    """Choix exclusif court. Discret : le bleu plein reste à l'action principale."""
+    return (
+        ui.toggle(options, value=value, **kwargs)
+        .props("unelevated no-caps toggle-color=wng-on toggle-text-color=wng-on")
+        .classes("wng-seg")
+    )
+
+
+def select(options, label: str, **kwargs) -> ui.select:
+    """Liste déroulante encadrée, de même hauteur que les champs de recherche."""
+    return ui.select(options, label=label, **kwargs).props(
+        "outlined dense stack-label options-dense"
+    )
+
+
+def table(columns: list[tuple[str, str] | tuple[str, str, str]], rows, row_key: str) -> ui.table:
+    """Tableau dense. columns = [(clé, libellé[, 'right'])] ; les textes longs sont coupés."""
+    specs = [
+        {
+            "name": c[0],
+            "label": c[1],
+            "field": c[0],
+            "align": c[2] if len(c) > 2 else "left",
+            "classes": f"wng-col-{c[0]}",
+            "headerClasses": f"wng-col-{c[0]}",
+        }
+        for c in columns
+    ]
+    return (
+        ui.table(columns=specs, rows=rows, row_key=row_key)
+        .props('flat dense rows-per-page-label="Lignes par page"')
+        .props(""":pagination-label='(first, last, total) => `${first}–${last} sur ${total}`'""")
+        .classes("w-full wng-table")
+    )
+
+
+def empty(text: str) -> ui.label:
+    """État vide : dit ce qui manque et quoi faire."""
+    return ui.label(text).classes("wng-empty")
 
 
 def primary_button(text: str, on_click=None, **kwargs) -> ui.button:
@@ -165,6 +277,19 @@ _min, _max = builtins.min, builtins.max  # min / max sont aussi des noms de para
 def fr_date(iso: str | None) -> str:
     """'2026-12-15' -> '15/12/2026'."""
     return date.fromisoformat(iso).strftime("%d/%m/%Y") if iso else ""
+
+
+def fr_datetime(iso: str | None) -> str:
+    """'2026-12-15T09:05:00Z' -> '15/12/2026 09:05 UTC' ; texte inchangé s'il n'est pas ISO."""
+    if not iso:
+        return ""
+    try:
+        moment = datetime.fromisoformat(iso)
+    except ValueError:
+        return iso
+    if moment.tzinfo is None:
+        return moment.strftime("%d/%m/%Y %H:%M")
+    return moment.astimezone(UTC).strftime("%d/%m/%Y %H:%M UTC")
 
 
 def fr_count(n: int) -> str:

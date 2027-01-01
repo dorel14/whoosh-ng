@@ -28,9 +28,16 @@ et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
 source (les options ne contiennent que des références de secrets, jamais leur
 valeur), les problèmes et le mapping des champs.
 
-La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
-recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
-propose un lien « Interroger cet index ». Trois modes sont proposés :
+Le menu latéral regroupe les pages : **Explorer** (Index, Datasets),
+**Rechercher** (Requête, Comparer, Évaluer) et **Administrer** (Opérations).
+Depuis la page d'un index, les trois pages de recherche s'ouvrent sur ce même
+index.
+
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index ; entrée
+« Requête » du menu) lance des recherches. Ajoutez `?q=texte` à l'adresse pour
+lancer une requête tout de suite. Les réglages moins courants sont repliés sous
+**Options**, dont le libellé compte ceux que vous avez modifiés. Trois modes sont
+proposés :
 
 - **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
   au moins un terme, et un tri par un champ triable, croissant ou décroissant.
@@ -40,16 +47,18 @@ propose un lien « Interroger cet index ». Trois modes sont proposés :
   par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
   index simple, ces modes sont désactivés.
 
-Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
-moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
-avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
-analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
-trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
-sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
-cellule vide, et non 0. Les requêtes saisies
-sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
-de clauses et imbrication bornés) et par 100 résultats par page ; une requête
-trop coûteuse affiche un message au lieu de s'exécuter.
+Chaque page affiche 10 résultats. Le tableau montre d'abord le rang,
+l'identifiant, jusqu'à trois champs stockés parlants (le titre, puis les valeurs
+courtes), le score qui classe les résultats et l'endroit où la requête a été
+trouvée. **Colonnes** affiche ou masque tout autre champ stocké ou score, et votre
+choix est conservé d'une page à l'autre. L'identifiant est le champ `id`, sinon le
+seul champ stocké unique (`product_id`...), sinon le numéro de document. En
+recherche lexicale, le total est affiché ; **Requête analysée** déplie la requête
+telle que le moteur l'a comprise. En mode hybride, une étape qui n'a pas trouvé le
+document affiche une cellule vide, et non 0. Les requêtes saisies sont bornées par
+`STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre de clauses et
+imbrication bornés) et par 100 résultats par page ; une requête trop coûteuse
+affiche un message au lieu de s'exécuter.
 
 Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
 champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
@@ -60,37 +69,40 @@ note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
 alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
 le sont.
 
-Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
-`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+Le panneau de facettes (à gauche des résultats) liste les valeurs des champs
+`KEYWORD` et `BOOLEAN`, et des champs `ID` dont plusieurs documents partagent les
+valeurs (une classe, un chemin de catégorie : 1000 valeurs au plus), avec le nombre de documents correspondants compté par le
 moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
 ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
 moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
 valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
 et des champs différents doivent tous correspondre. Les filtres actifs
-apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+apparaissent sous forme de puces supprimables au-dessus des résultats, avec **Tout effacer**. Les
 facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
 vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
 Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
 sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
 avec le nombre de documents que chacune ajouterait.
 
-Les pages sources et évaluation sont prévues. Les valeurs des index et des
+Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
 ## Détail du résultat et comparaison
 
-Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
-pour ouvrir sa fiche :
+Cliquez sur une ligne, ou sur son identifiant, pour ouvrir la fiche du résultat à
+côté du tableau. Ses flèches mènent au résultat précédent et au suivant. Sur un
+écran de moins de 1600 px, les facettes s'effacent tant que la fiche est ouverte.
+Elle contient :
 
-- un résumé en français courant : les champs où la requête a été trouvée et la
-  part de chacun dans le score, si les termes sont rares ou courants dans leur
-  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+- un résumé en français courant : pour chaque champ, les termes trouvés et leur part
+  du score, les termes qui se distinguent parce que rares ou très courants, les étapes d'une recherche hybride, et le déplacement dû au reranking
   lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
   `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
   document en mode hybride ;
+- tous les champs stockés, en entier ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
@@ -110,9 +122,9 @@ Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
 ## Opérations
 
-La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
-services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
-été fourni ; sans aucun, la page le signale :
+La page **Opérations** (`/operations`, entrée « Opérations » du menu) pilote les
+services donnés à `LocalBackend`, un onglet chacun. Un onglet n'apparaît que si son
+service a été fourni ; sans aucun, la page le signale :
 
 - **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
   lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
@@ -126,8 +138,8 @@ services donnés à `LocalBackend`. Chaque section n'apparaît que si son servic
   pause ou reprenez-la, ou actualisez la liste.
 - **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
   sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
-  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
-  et vérifiez-en une de bout en bout.
+  état), listez ses sauvegardes (date, génération, fichiers, signée,
+  identifiant) et vérifiez n'importe laquelle de bout en bout.
 
 Studio ne restaure et ne supprime jamais rien : utilisez pour cela
 `SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
