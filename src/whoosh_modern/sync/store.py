@@ -138,6 +138,16 @@ class FileJobStore:
             return False
         return True
 
+    def delete_runs(self, dataset: str) -> bool:
+        """Delete the run history of ``dataset``; return whether it had one."""
+        path = self._runs_path(dataset)
+        with self._locked(path):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                return False
+        return True
+
     def save_run(self, run: SyncRun) -> None:
         """Insert or update ``run`` in its dataset history."""
         path = self._runs_path(run.dataset)

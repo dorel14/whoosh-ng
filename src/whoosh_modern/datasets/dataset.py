@@ -13,7 +13,7 @@ from typing import Any
 
 from whoosh.fields import Schema
 from whoosh_modern.data_sources.registry import ConnectorRegistry, get_registry
-from whoosh_modern.data_sources.secrets import is_secret_ref, is_sensitive_key, redact
+from whoosh_modern.data_sources.secrets import holds_secret, is_secret_ref, is_sensitive_key
 from whoosh_modern.datasets.mapping import MappingSpec
 
 __all__ = ["Dataset", "DatasetError", "DatasetIssue", "SourceRef", "validate_name"]
@@ -36,11 +36,25 @@ def validate_name(name: str) -> str:
     return name
 
 
+#: Keys of an authentication (``auth``) whose value may be in clear.
+_AUTH_PLAIN = frozenset({"type", "username", "header"})
+
+
 def _check_no_secret(value: Any, path: str) -> None:
     """Reject inline secrets anywhere in ``value``."""
     if isinstance(value, dict):
         for key, item in value.items():
             where = f"{path}.{key}"
+            if key == "auth" and isinstance(item, dict):
+                wrong = [
+                    k for k, v in item.items() if k not in _AUTH_PLAIN and not is_secret_ref(v)
+                ]
+                if wrong:
+                    raise DatasetError(
+                        f"{where}.{wrong[0]}: secrets must be env:/keyring: references, "
+                        "not inline values"
+                    )
+                continue
             if is_sensitive_key(key) and item not in (None, "") and not is_secret_ref(item):
                 raise DatasetError(
                     f"{where}: secrets must be env:/keyring: references, not inline values"
@@ -49,7 +63,7 @@ def _check_no_secret(value: Any, path: str) -> None:
     elif isinstance(value, list | tuple):
         for i, item in enumerate(value):
             _check_no_secret(item, f"{path}[{i}]")
-    elif isinstance(value, str) and not is_secret_ref(value) and redact(value) != value:
+    elif isinstance(value, str) and holds_secret(value):
         raise DatasetError(f"{path}: value looks like an inline credential; use a secret reference")
 
 

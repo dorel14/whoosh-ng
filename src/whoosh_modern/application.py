@@ -21,6 +21,7 @@ from whoosh_modern.linguistics.dictionary_stem_override import DictionaryStemOve
 from whoosh_modern.linguistics.synonyms.manager import SynonymManager
 from whoosh_modern.linguistics.wiktionary_indexer import WiktionaryIndexer
 from whoosh_modern.middleware.storage import FileStorageProvider
+from whoosh_modern.searching.fuzzy import FuzzyOptions, fuzzy_query
 from whoosh_modern.views import SearchView
 
 logger = logging.getLogger(__name__)
@@ -551,9 +552,22 @@ class SearchApplication:
             self._expansion = QueryExpansionEngine(self._config).build(index.schema)
 
     def _id_field(self) -> str:
-        """Return the stored field that identifies a document (default ``id``)."""
+        """Return the stored field that identifies a document.
+
+        The configured ``id_field``, else the one of the source given in code,
+        else ``id``; an index without an ``id`` field (opened without its
+        source) falls back to its only unique stored field.
+        """
         data_source = getattr(self._config, "data_source", None)
-        return getattr(data_source, "id_field", None) or "id"
+        declared = getattr(data_source, "id_field", None) or getattr(self._source, "id_field", None)
+        if isinstance(declared, str) and declared:
+            return declared
+        schema = self._index.schema if self._index is not None else None
+        if schema is not None and "id" not in schema:
+            unique = [n for n, field in schema.items() if field.unique and field.stored]
+            if len(unique) == 1:
+                return unique[0]
+        return "id"
 
     def _vector_field(self) -> str:
         """Return the field holding the document embedding."""
@@ -694,6 +708,7 @@ class SearchApplication:
                 (``limit``, ``alpha``, ``method``, ...). ``offset=n`` skips the
                 ``n`` best fused results (paging; ranks stay global). ``expand=True`` expands
                 the text query when a ``query_expansion`` block is configured.
+                ``fuzzy`` applies to the text side, as for :meth:`search`.
                 ``timelimit=seconds`` gives the search a time budget: the text
                 search stops with ``whoosh.searching.TimeLimit`` once it is spent.
                 With a reranker, ``rerank=False`` skips it for this call,
@@ -709,7 +724,7 @@ class SearchApplication:
             ValueError: If ``rerank=True`` and no reranker is set.
         """
         offset = _pop_offset(kwargs)
-        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        hybrid, query, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
         return hybrid.search(query, query_vector=query_vector, **kwargs)[offset:]
 
     def hybrid_search_explained(
@@ -734,7 +749,7 @@ class SearchApplication:
                 provider is configured.
         """
         offset = _pop_offset(kwargs)
-        hybrid, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
+        hybrid, query, query_vector, kwargs = self._prepare_hybrid(query, query_vector, kwargs)
         return hybrid.search_explained(query, query_vector=query_vector, **kwargs)[offset:]
 
     def vector_search(
@@ -800,8 +815,8 @@ class SearchApplication:
 
     def _prepare_hybrid(
         self, query: Any, query_vector: Sequence[float] | None, kwargs: dict[str, Any]
-    ) -> tuple[Any, Sequence[float] | None, dict[str, Any]]:
-        """Build the HybridSearcher and resolve the query vector and options."""
+    ) -> tuple[Any, Any, Sequence[float] | None, dict[str, Any]]:
+        """Build the HybridSearcher and resolve the query, its vector and the options."""
         if self._index is None:
             raise RuntimeError("Call build() before searching")
         if self._vector_provider is None:
@@ -810,6 +825,7 @@ class SearchApplication:
 
         kwargs = dict(kwargs)
         reranker = self._resolve_reranker(kwargs)
+        fuzzy = self._fuzzy_options(kwargs.pop("fuzzy", None))
         timelimit = kwargs.pop("timelimit", None)
         searcher: Any = self._current_searcher()
         if timelimit is not None:
@@ -835,7 +851,24 @@ class SearchApplication:
             reranker=reranker,
             rerank_field=self._resolved_rerank_field(),
         )
-        return hybrid, query_vector, kwargs
+        if isinstance(query, str):
+            prepared = self.prepare_query(query)
+            if prepared is not query and kwargs.get("rerank_query") is None:
+                kwargs["rerank_query"] = query  # the model reads what was typed
+            query = prepared
+        if fuzzy is not None:
+            from whoosh_modern.searching.parsing import parse_query
+
+            parsed = parse_query(
+                query,
+                self._index.schema,
+                fields=kwargs.pop("fields", None),
+                group=kwargs.pop("group", "and"),
+            )
+            if isinstance(query, str) and kwargs.get("rerank_query") is None:
+                kwargs["rerank_query"] = query
+            query = fuzzy_query(parsed, self._current_searcher(), fuzzy)
+        return hybrid, query, query_vector, kwargs
 
     def _reranking_config(self) -> Any | None:
         """Return the ``reranking`` config block, or ``None``."""
@@ -907,12 +940,44 @@ class SearchApplication:
 
         return tempfile.mkdtemp()
 
+    def search_fields(self) -> list[str] | None:
+        """Return the fields a tool should search by default, or ``None`` if it may choose.
+
+        A subclass whose schema has many fields names the ones meant for free
+        text; Search Studio follows it.
+        """
+        return None
+
+    @property
+    def languages(self) -> tuple[str, ...]:
+        """Language codes that :meth:`language_scope` accepts (none by default)."""
+        return ()
+
+    def language_scope(self, language: str) -> tuple[list[str], Any]:
+        """Return the fields to search for ``language`` and the filter that goes with them.
+
+        Raises:
+            ValueError: If the application does not offer ``language``.
+        """
+        raise ValueError(f"this application does not search by language ({language!r})")
+
+    def prepare_query(self, text: str) -> Any:
+        """Return what to search for ``text``: a rewritten string, or a query object.
+
+        The default returns ``text``. A subclass applies here what it knows of
+        its domain (synonyms, identifiers...), so that :meth:`search`,
+        the text side of :meth:`hybrid_search` and Search Studio find the same
+        documents. Embeddings and rerankers still read ``text`` itself.
+        """
+        return text
+
     def search(
         self,
         query: Any,
         *,
         fields: Sequence[str] | None = None,
         group: Literal["and", "or"] = "and",
+        fuzzy: bool | FuzzyOptions | None = None,
         **kwargs: Any,
     ) -> Any:
         """Search the index.
@@ -925,6 +990,9 @@ class SearchApplication:
             group: ``"and"`` (default, every term must match) or ``"or"``
                 (any term matches) for a query string. Ignored for Query
                 objects.
+            fuzzy: ``True`` also finds the close spellings of each word (see
+                :func:`~whoosh_modern.searching.fuzzy.fuzzy_query`), or the
+                options to do so; default the ``search.fuzzy`` configuration.
             **kwargs: Additional keyword arguments forwarded to
                 ``Searcher.search()``. With a ``query_expansion`` config
                 block, ``expand=True`` (or ``False``) turns the query
@@ -950,11 +1018,26 @@ class SearchApplication:
             )
 
         searcher = self._current_searcher()
+        options = self._fuzzy_options(fuzzy)
+        if options is not None:
+            query = fuzzy_query(query, searcher, options)
         if self._expansion is not None:
             from whoosh.middleware.integration import apply_middleware_to_searcher
 
             searcher = apply_middleware_to_searcher(searcher, [self._expansion])
         return searcher.search(query, **kwargs)
+
+    def _fuzzy_options(self, fuzzy: bool | FuzzyOptions | None) -> FuzzyOptions | None:
+        """Return the typo tolerance of one search, ``None`` for an exact search."""
+        if isinstance(fuzzy, FuzzyOptions):
+            return fuzzy
+        settings = self._config.search.fuzzy if self._config is not None else None
+        if fuzzy is None:
+            fuzzy = settings is not None and settings.enabled
+        if not fuzzy:
+            return None
+        distance = settings.distance if settings is not None else 2
+        return FuzzyOptions(max_edits=min(max(distance, 1), 2))
 
     def explain(self, query: Any, docnum: int, *, limit: int | None = 10) -> Any:
         """Explain how a document scores and ranks for a query.

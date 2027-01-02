@@ -38,6 +38,44 @@ titles = app.suggest("oak")              # autocomplétion sur les titres
 
 Passez `fields={...}` pour ajouter ou remplacer des types (prix, marque...). Passez `vector_provider` (voir [Recherche hybride](hybrid-search.md)) pour utiliser `hybrid_search`. Les cellules vides d'une colonne numérique sont refusées par le champ : retirez-les avant l'indexation (produits non notés).
 
+## Catalogues internationaux
+
+Passez `languages` pour utiliser le schéma produit canonique, fait pour les catalogues en plusieurs langues :
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # toutes les langues, accents facultatifs
+app.search("shampooings", language="fr")          # noms français seulement, racinisation française
+app.search("3017620422003")                       # un code-barres entier : ce produit seulement
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Noms** : `product_name` (nom principal), un `product_name_<code>` par langue avec son stemmer, `product_name_other` pour les autres langues, et les noms d'origine dans `names_by_language`.
+- **Facettes** : `brands`, `categories`, `countries`, `languages`, `source`, `labels`, séparées par des virgules. `PRODUCT_FACETS` compte un produit sous chacune de ses valeurs ; un simple nom de champ ne compterait que la première.
+- **Codes-barres** : une requête qui est un EAN-8, UPC-A, EAN-13 ou GTIN-14 avec une clé juste cherche dans le champ `gtin`, quels que soient ses zéros initiaux. Un code coupé ou faux ne trouve rien par accident.
+- **Prix et disponibilité** : absents du schéma ; ajoutez `COMMERCE_FIELDS` avec `fields=` quand votre source les fournit.
+- `language` ne se combine pas avec `fields` ni `filter`.
+
+Sans `languages`, le template garde les champs ci-dessus.
+
+### Catalogue Open Facts
+
+`examples/datasets/open_facts` construit un catalogue de démonstration de 50 000 vrais produits (alimentaire, cosmétique, animaux) depuis l'[export officiel d'Open Food Facts](https://huggingface.co/datasets/openfoodfacts/product-database), à une révision figée et sans conditions à accepter, et l'ouvre dans [Search Studio](studio) :
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+L'échantillon est déterministe et réparti entre sources, langues et catégories ; un produit présent dans deux bases n'est gardé qu'une fois. Un modèle multilingue calcule les vecteurs : « something to wash my dog » trouve « shampooing chien ». La source n'a ni description, ni prix, ni jugement de pertinence : mesurez la pertinence sur WANDS, ci-dessous.
+
+`whoosh_modern.appdata.open_facts` transforme tout fichier Open Facts (Parquet ou JSONL, Open Products Facts compris) en documents canoniques. Il ne lit jamais les noms des contributeurs.
+
 ## Référence Wayfair WANDS
 
 Le dépôt contient le manifeste WANDS et un script, pas les données : `examples/datasets/wands/` (`manifest.yaml` fige le commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, avec le sha256 de chaque fichier ; les trois fichiers sont séparés par des tabulations, avec un en-tête).
@@ -113,7 +151,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Recherche de logs
 
-`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
+`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
 
 ```python
 from datetime import datetime
@@ -127,27 +165,34 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Analyseurs.** Un `LogFormat` est une regex à groupes nommés (`timestamp` obligatoire ; `level`, `host`, `component`, `message`... facultatifs) et un format `strptime`. `FORMATS` contient `"apache"` (journal d'erreurs Apache) et `"openssh"` (syslog ; la ligne n'a pas de niveau : échecs, utilisateurs invalides et refus sont `warning`, le reste `info`). Un format dont l'horodatage n'a pas d'année prend `year=`. Passez votre propre `LogFormat` à `from_lines` pour un autre format.
 
-**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` lit des lignes OTLP JSON, telles que l'exporteur `file` du collecteur OpenTelemetry les écrit. `service` est `service.name`, `host` est `host.name` (sinon `service.instance.id`), `component` est le nom du scope, `level` vient du numéro de sévérité (de `trace` à `fatal`), `exception` réunit les attributs `exception.*`, et les heures sont en UTC. `attributes` contient les autres attributs, une ligne `clé=valeur` chacun, cherchés comme le message ; les nombres décimaux (durées) sont laissés de côté. Un message envoyé comme un modèle (`user {id}`) reçoit ses valeurs, et `log_template` garde le modèle. `raw` garde l'enregistrement entier en JSON. Une ligne qui n'est pas de l'OTLP lève `ValueError` avec son numéro. `parse_otlp(lines)` donne seulement les documents.
 
-### Référence LogHub (données de recherche et d'enseignement)
-
-> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à [https://github.com/logpai/loghub](https://github.com/logpai/loghub) et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
-
-Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
-
-```bash
-python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```python
+app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
+app.search("service:checkout level:error charge")
 ```
 
-**Référence, pas un benchmark.** Mesure du 2026-12-22 sur la branche `feat/app-log` (depuis `dev` à `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 coeurs), 16 Go de RAM, Python 3.12 (machine en usage léger : les latences sont indicatives) : 20 requêtes sur 2 x 2 000 lignes, précision 1,000 et rappel 1,000 sur les 20 (avant les morceaux de `key=value`, `rhost=<IP>` n'était pas trouvé par son IP : rappel 0,80 sur deux requêtes d'IP). Latence de 0,6 à 31 ms (médiane environ 6 ms), toutes les réponses renvoyées.
+**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x.properties x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. Les hôtes, noms de fichier et codes contenus dans un token plus long restent aussi entiers : `ERR_CONNECTION_REFUSED` trouve `net::ERR_CONNECTION_REFUSED`. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+
+### Logs de l'OpenTelemetry Demo
+
+`examples/datasets/otel_demo` indexe les logs de l'[OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo), une boutique en ligne faite d'une douzaine de services. La démo ne fournit aucun fichier de logs : son README explique comment la lancer avec Docker et faire écrire les logs par son collecteur dans `logs.json`, avec le fichier `otelcol-logs-to-file.yml` fourni.
+
+```bash
+python examples/datasets/otel_demo/index_otel_logs.py --logs logs.json --out otel-index --studio
+```
+
+Le script affiche les services, les niveaux et, pour quelques requêtes écrites par nos soins, la précision et le rappel par rapport à une expression régulière. `--studio` ouvre ensuite [Search Studio](studio) sur l'index. Chaque capture est différente : il n'y a donc pas de score de référence.
 
 ## Attribution
+
+Données Open Facts : contributeurs d'[Open Food Facts](https://world.openfoodfacts.org), d'Open Beauty Facts et d'Open Pet Food Facts, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Citez la source, et partagez sous la même licence une base dérivée que vous publiez. Les photos des produits ont leur propre licence.
 
 Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
 
 Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
 
-Données LogHub : [LogHub](https://github.com/logpai/loghub), pour la recherche ou l'enseignement selon ses propres conditions (voir plus haut). Citez Zhu et al., « Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics », ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+OpenTelemetry Demo : [open-telemetry/opentelemetry-demo](https://github.com/open-telemetry/opentelemetry-demo), Apache-2.0, The OpenTelemetry Authors.
 
 Données Amazon : [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, sans licence indiquée (voir plus haut). Citez Hou et al., « Bridging Language and Items for Retrieval and Recommendation », arXiv:2403.03952 (2024).
 

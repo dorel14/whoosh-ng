@@ -113,14 +113,9 @@ embedding = EmbeddingMiddleware(
 
 ### EncryptionMiddleware
 
-Marks documents for encryption at the backend level:
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Sets document["_encrypted"] = True
-```
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ## MiddlewareChain
 

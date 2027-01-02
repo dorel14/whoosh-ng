@@ -218,6 +218,28 @@ You can also register in code: `get_registry().register(info)`.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
 
+## REST APIs
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # or basic, or api_key with an optional "header"
+    pagination="page",            # page, offset, cursor, next, or None
+    page_param="p",               # the names this API uses
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} becomes "brand.name"
+)
+source.probe()                    # lists of documents, pagination and total of the first response
+```
+
+- `document_path` is found when it is not given: the response itself, `results`, `data`, `items`..., else its likeliest list of objects. A response without any list is an error.
+- `next` follows the link of the response (`next`, `@odata.nextLink`, the `Link` header, or `next_path`).
+- A read is complete or fails. It does not stop because a page is shorter than asked, since a server may cap the size; `max_pages` stops it on purpose.
+- A busy server (429, 502, 503, 504) is asked again, after the delay it gives, four times at most.
+- Redirections and next pages stay on the same server, so credentials go nowhere else. Responses are limited to 50 MB. Only `GET` is supported.
+
 ## SQL safety
 
 > **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
@@ -346,9 +368,11 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
 cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
-primary key or a non-null unique column), the primary key (a composite key is fine), or the
-first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
-(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+primary key or a non-null unique column), `key_columns`, the primary key (a composite key is
+fine), or the first unique key without null. A table with none of them is refused with
+`NoUsableKeyError` (`code = "no_usable_key"`); add a key, or give
+`key_columns=["client", "article"]`. These columns are checked on the whole table before the first
+page, and refused if a value is empty or repeated. `sample(limit)` reads a few rows without a key.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
 `Checkpoint` (the key of the last finished row). With a store, progress is saved every
@@ -442,6 +466,11 @@ then fields unique without nulls in the sample, then name-only guesses. The samp
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
 
+`key_candidates` answers another question: which fields, together, identify a row. It holds the
+keys the source declares (`is_declared_key(...)`), else the smallest groups, of three fields at
+most, unique in the sample: `(("order", "line"),)`. `check_key(rows, columns)` counts the rows
+whose identifier is empty or repeated.
+
 ## Datasets and field mapping
 
 `whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
@@ -468,7 +497,9 @@ Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyw
 `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
 `COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
 JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
-Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+An identifier may join several fields: `MappingSpec.from_report(report, report.key_candidates[0])`
+adds a field `id` with `parts=("order", "line")`, whose value is `1001|2`. Other concatenations and
+extraction are not supported; the `vector` role only records `dimension`
 and `model` and creates no index field.
 
 A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
@@ -478,6 +509,30 @@ duplicate targets and similar issues before anything is created.
 
 `FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
 `version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.
+
+### From a source to a dataset
+
+Connectors are strict by default: a CSV file is UTF-8 and comma separated unless told otherwise.
+`whoosh_modern.datasets.propose` holds the settings that read most real files, and proposes a
+mapping. Search Studio uses it, and it works without Studio:
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("orders", file_ref("orders.csv"))  # a Dataset, to review then index
+found = preview_source(file_ref("orders.csv"))               # report, rows and mapping
+```
+
+| Function | Result |
+|---|---|
+| `file_ref(path, **settings)` | Separator, encoding, decimal comma and types detected; a wrong value does not reject its row |
+| `table_ref(connection, table, schema)` | One minute at most per page of rows |
+| `api_ref(api, path, **settings)` | A path that cannot leave the URL of the API |
+| `preview_source(ref)` | 1,000 rows, their fields and a mapping with an identifier |
+| `set_role(field, role, kind)` | The same field for another use, with its conversion |
+| `keep_choices(proposed, kept)` | The choices of a dataset applied to a newer source |
+
+`encoding="auto"` also works on the CSV and JSON connectors alone: UTF-8, UTF-16, else Windows-1252.
 
 ## Synchronization
 
@@ -493,8 +548,9 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # or "incremental" (default)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # latest runs, newest first
+manager.delete_dataset("books")             # definition, job, history, checkpoint; not the index
 ```
 
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the

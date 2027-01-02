@@ -25,6 +25,8 @@ async def test_home_lists_indexes_with_counts(indexes_dir: Path) -> None:
 
 async def test_home_without_index_explains_how_to_start() -> None:
     class Empty:
+        workspace = None
+
         def indexes(self) -> list[IndexSummary]:
             return []
 
@@ -59,7 +61,7 @@ async def test_index_page_shows_schema_stats_and_documents(indexes_dir: Path) ->
         await user.open("/index/news")
         schema = user.find(marker="schema").elements.pop()
         assert [row["name"] for row in schema.rows] == ["id", "title"]
-        assert schema.rows[0]["unique"] == "oui"
+        assert schema.rows[0]["traits"] == "indexé, stocké, unique"
         stats = user.find(marker="stats").elements.pop()
         assert [row["name"] for row in stats.rows] == ["id", "title"]
         # "document" + 1200 numbers, minus 0-9: the analyzer drops one-letter terms

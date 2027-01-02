@@ -89,6 +89,22 @@ class AdditiveBiMatcher(BiMatcher):
             bq += self.b.block_quality()
         return bq
 
+    def block_last_id(self) -> int:
+        a = self.a
+        b = self.b
+        if not b.is_active():
+            return a.block_last_id()
+        if not a.is_active():
+            return b.block_last_id()
+        return min(a.block_last_id(), b.block_last_id())
+
+    def skip_to_block(self, id) -> None:
+        self._id = None
+        if self.a.is_active():
+            self.a.skip_to_block(id)
+        if self.b.is_active():
+            self.b.skip_to_block(id)
+
     def weight(self):
         return self.a.weight() + self.b.weight()
 
@@ -269,37 +285,14 @@ class UnionMatcher(AdditiveBiMatcher):
 
     def skip_to_quality(self, minquality):
         self._id = None
-
-        a = self.a
-        b = self.b
-        if not (a.is_active() or b.is_active()):
+        if not self.is_active():
             raise mcore.ReadTooFar
-
         # Short circuit if one matcher is inactive
-        if not a.is_active():
-            return b.skip_to_quality(minquality)
-        elif not b.is_active():
-            return a.skip_to_quality(minquality)
-
-        skipped = 0
-        aq = a.block_quality()
-        bq = b.block_quality()
-        while a.is_active() and b.is_active() and aq + bq < minquality:
-            if aq < bq:
-                sk = a.skip_to_quality(minquality - bq)
-                skipped += sk
-                if not sk and a.is_active():
-                    # The matcher couldn't skip ahead for some reason, so just
-                    # advance and try again (issue #446)
-                    a.next()
-                aq = a.block_quality() if a.is_active() else 0.0
-            else:
-                sk = b.skip_to_quality(minquality - aq)
-                skipped += sk
-                if not sk and b.is_active():
-                    b.next()
-                bq = b.block_quality() if b.is_active() else 0.0
-        return skipped
+        if not self.a.is_active():
+            return self.b.skip_to_quality(minquality)
+        elif not self.b.is_active():
+            return self.a.skip_to_quality(minquality)
+        return self.skip_low_blocks(minquality)
 
 
 class DisjunctionMaxMatcher(UnionMatcher):
@@ -469,12 +462,9 @@ class IntersectionMatcher(AdditiveBiMatcher):
         b = b.replace(b_min)
         a_active = a.is_active()
         b_active = b.is_active()
-        if not (a_active or b_active):
+        if not (a_active and b_active):
+            # One of them has nothing left that could contribute
             return mcore.NullMatcher()
-        elif not a_active:
-            return b
-        elif not b_active:
-            return a
         elif a is not self.a or b is not self.b:
             return self.__class__(a, b)
         else:
@@ -527,43 +517,7 @@ class IntersectionMatcher(AdditiveBiMatcher):
             return ra or rb or rn
 
     def skip_to_quality(self, minquality):
-        a = self.a
-        b = self.b
-        minquality = minquality
-
-        skipped = 0
-        aq = a.block_quality()
-        bq = b.block_quality()
-        while a.is_active() and b.is_active() and aq + bq < minquality:
-            if aq < bq:
-                # If the block quality of A is less than B, skip A ahead until
-                # it can contribute at least the balance of the required min
-                # quality when added to B
-                sk = a.skip_to_quality(minquality - bq)
-                skipped += sk
-                if not sk and a.is_active():
-                    # The matcher couldn't skip ahead for some reason, so just
-                    # advance and try again
-                    a.next()
-            else:
-                # And vice-versa
-                sk = b.skip_to_quality(minquality - aq)
-                skipped += sk
-                if not sk and b.is_active():
-                    b.next()
-
-            if not a.is_active() or not b.is_active():
-                # One of the matchers is exhausted
-                break
-            if a.id() != b.id():
-                # We want to always leave in a state where the matchers are at
-                # the same document, so call _find_next() to sync them
-                self._find_next()
-
-            # Get the block qualities at the new matcher positions
-            aq = a.block_quality() if a.is_active() else 0.0
-            bq = b.block_quality() if b.is_active() else 0.0
-        return skipped
+        return self.skip_low_blocks(minquality)
 
     def next(self):
         if not self.is_active():
@@ -606,8 +560,8 @@ class AndNotMatcher(BiMatcher):
     def _find_next(self):
         pos = self.a
         neg = self.b
-        if not neg.is_active():
-            return
+        if not (pos.is_active() and neg.is_active()):
+            return False
         pos_id = pos.id()
         r = False
 
@@ -656,6 +610,9 @@ class AndNotMatcher(BiMatcher):
     def block_quality(self) -> float:
         return self.a.block_quality()
 
+    def block_last_id(self) -> int:
+        return self.a.block_last_id()
+
     def skip_to_quality(self, minquality):
         skipped = self.a.skip_to_quality(minquality)
         self._find_next()
@@ -680,9 +637,7 @@ class AndNotMatcher(BiMatcher):
             return
 
         self.a.skip_to(id)
-        if self.b.is_active():
-            self.b.skip_to(id)
-            self._find_next()
+        self._find_next()  # moves b up to a
 
     def weight(self):
         return self.a.weight()
@@ -777,37 +732,11 @@ class AndMaybeMatcher(AdditiveBiMatcher):
             return self
 
     def skip_to_quality(self, minquality):
-        a = self.a
-        b = self.b
-
-        if not a.is_active():
+        if not self.a.is_active():
             raise mcore.ReadTooFar
-        if not b.is_active():
-            return a.skip_to_quality(minquality)
-
-        skipped = 0
-        aq = a.block_quality()
-        bq = b.block_quality()
-        while a.is_active() and b.is_active() and aq + bq < minquality:
-            if aq < bq:
-                sk = a.skip_to_quality(minquality - bq)
-                skipped += sk
-                if not sk and a.is_active():
-                    # The matcher couldn't skip ahead for some reason, so just
-                    # advance and try again
-                    a.next()
-                aq = a.block_quality() if a.is_active() else 0.0
-            else:
-                sk = b.skip_to_quality(minquality - aq)
-                skipped += sk
-                if not sk and b.is_active():
-                    b.next()
-                bq = b.block_quality() if b.is_active() else 0.0
-
-        # Leave b on a's document, as next() and skip_to() do
-        if a.is_active() and b.is_active() and b.id() < a.id():
-            b.skip_to(a.id())
-        return skipped
+        if not self.b.is_active():
+            return self.a.skip_to_quality(minquality)
+        return self.skip_low_blocks(minquality)
 
     def weight(self):
         if self.b.is_active() and self.a.id() == self.b.id():

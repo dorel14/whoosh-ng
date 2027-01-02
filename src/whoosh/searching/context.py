@@ -40,6 +40,12 @@ class SearchContext:
     weighting: object = None
     top_query: object = None
     limit: int = 0
+    #: The only documents to look at, as the bytes of a
+    #: :class:`~whoosh.idsets.BitSet`, or None for all of them.
+    allowed: bytes | None = None
+    #: About how many documents the rest of the search leaves to look at, or
+    #: None if nothing says. A matcher can then avoid to read all the others.
+    few: int | None = None
 
     def __repr__(self):
         return f"{self.__class__.__name__}({self.__dict__!r})"

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from nicegui import ui
 from nicegui.testing import user_simulation
 
 from whoosh.fields import ID, KEYWORD, TEXT, Schema
@@ -105,11 +106,29 @@ async def test_hit_detail_opens_with_a_summary(facet_dir: Path) -> None:
     async with user_simulation(build_root(backend)) as user:
         await user.open("/query/shop")
         await _search(user)
-        user.find(marker="detail-select").elements.pop().value = 1
+        user.find(marker="hits").trigger("open", {"rank": 1})
         await user.should_see(marker="summary-lines")
         await user.should_see("Trouvé dans « title » : python")
         await user.should_see("Rang 1 de la recherche lexicale.")
+        with user.scope(marker="stored-fields"):
+            await user.should_see("python book")
         await user.should_see(marker="explanation")
         tree = user.find(marker="score-tree").elements.pop()
         assert "bm25 term title:'python'" in str(tree.props["nodes"])
+    backend.close()
+
+
+async def test_facets_live_in_the_side_panel(facet_dir: Path) -> None:
+    backend = LocalBackend.from_paths([facet_dir])
+    async with user_simulation(build_root(backend)) as user:
+        await user.open("/query/shop?q=python")
+        panel = user.find(marker="facets").elements.pop()
+        ancestors = list(panel.ancestors())
+        assert any(isinstance(element, ui.left_drawer) for element in ancestors)
+        user.find(marker="hits").trigger("open", {"rank": 1})
+        await user.should_see(marker="detail")
+        await user.should_see(marker="facets")  # still there beside the sheet
+        user.find(marker="nav-compare").click()
+        await user.should_see("Comparer deux stratégies")
+        await user.should_not_see(marker="facets")
     backend.close()

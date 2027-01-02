@@ -111,6 +111,10 @@ watch = [
 fuzzy = [
   "rapidfuzz",
 ]
+# PhoneNumberAnalyzer (whoosh_modern.analysis.structured).
+phone = [
+  "phonenumbers>=8.13",
+]
 phonetic = [
   "metaphone",
 ]
@@ -151,6 +155,7 @@ dev = [
   "aiosqlite",
   "sqlglot>=25",
   "asyncpg",
+  "phonenumbers>=8.13",
 ]
 benchmark = [
   "pytest-benchmark>=4",

@@ -381,3 +381,14 @@ def test_corrupt_files_do_not_break_listing(env: _Env) -> None:
     env.manager.run("items")
     assert len(env.jobs.list_runs("items")) == 1
     assert (runs.parent / "items.json.corrupt").exists()
+
+
+def test_delete_dataset_forgets_everything(env: _Env) -> None:
+    env.manager.run("items", "full")
+    env.manager.schedule("items", 60)
+    assert env.manager.delete_dataset("items")
+    assert env.manager.history("items") == []
+    assert env.manager.jobs.get_job("items") is None
+    with pytest.raises(SyncError, match="unknown dataset"):
+        env.manager.run("items")
+    assert not env.manager.delete_dataset("items")

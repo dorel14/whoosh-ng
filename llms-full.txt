@@ -2498,7 +2498,7 @@ A document is discarded if:
   `None` means nothing is disallowed.
 
 **Attributes:**
-- `filtered_count`: Number of documents filtered out.
+- `filtered_count`: Number of matching documents filtered out. It may search again to count them.
 
 ### `FacetCollector`
 
@@ -6010,7 +6010,7 @@ Return collected metrics.
 class whoosh.middleware.base.CompressionMiddleware
 ```
 
-Mark documents for compression at backend level.
+Sets `_compressed = True` on documents. It compresses nothing by itself.
 
 ---
 
@@ -6020,7 +6020,9 @@ Mark documents for compression at backend level.
 class whoosh.middleware.base.EncryptionMiddleware
 ```
 
-Mark documents for encryption at backend level.
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ---
 
@@ -7595,7 +7597,7 @@ Upgrade docs and append rest.
 
 #### `filtered_count`
 
-Number of documents filtered out.
+Number of matching documents that `filter` or `mask` left out. It may search again to count them.
 
 #### `collapsed_counts`
 
@@ -8865,7 +8867,7 @@ objects.
 | `sqlite` (once `whoosh.backends.sqlite` is imported) | `SQLiteBackend` | Stores the index in a SQLite database. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError` |
 | `lmdb` | `LmdbBackend` | LMDB-based backend (needs the `lmdb` extra) |
 
-`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies a pluggable cipher; it is not a `Backend`. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
+`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies the cipher you give it (AES-GCM from a cryptography library, for example; there is none by default); it is not a `Backend`, and `create_in` and `open_dir` do not use it. To protect an index at rest, encrypt the volume that holds it. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
 
 ## File Backend (Default)
 
@@ -15581,6 +15583,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+A filter that leaves less than half of the index is used inside the search, which jumps from one allowed document to the next: the fewer it leaves, the faster the search. It is fastest when the documents it keeps were indexed together. A searcher remembers its last 32 filter queries. A filter does not change the scores: BM25F counts the words of the whole index.
+
 `filter` and `mask` take a query, a `Results` object or a collection of document numbers. Only `None` means "no filter": an empty `filter` (empty set, or a query or results matching nothing) returns no document, so a visibility rule that allows nothing stays closed. An empty `mask` excludes nothing.
 
 ## Collapsing
@@ -19610,6 +19614,44 @@ titles = app.suggest("oak")              # autocomplete on product titles
 
 Pass `fields={...}` to add or replace types (price, brand...). Pass `vector_provider` (see [Hybrid search](hybrid-search.md)) to use `hybrid_search`. Empty cells in a numeric column are rejected by the field: drop them before indexing (unrated products).
 
+## International catalogs
+
+Pass `languages` to switch to the canonical product schema, made for catalogs in several languages:
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # every language, accents optional
+app.search("shampooings", language="fr")          # French names only, French stemming
+app.search("3017620422003")                       # a whole barcode: that product only
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Names**: `product_name` (main name), one `product_name_<code>` per language with its stemmer, `product_name_other` for the other languages, and the original names in `names_by_language`.
+- **Facets**: `brands`, `categories`, `countries`, `languages`, `source`, `labels`, comma-separated. `PRODUCT_FACETS` counts a product under each of its values; a plain field name would count the first one only.
+- **Barcodes**: a query that is an EAN-8, UPC-A, EAN-13 or GTIN-14 with a right check digit searches the `gtin` field, whatever its leading zeros. A cut or wrong code finds nothing by accident.
+- **Price and availability**: not in the schema; add `COMMERCE_FIELDS` through `fields=` when your source has them.
+- `language` cannot be combined with `fields` or `filter`.
+
+Without `languages`, the template keeps the fields above.
+
+### Open Facts catalog
+
+`examples/datasets/open_facts` builds a demo catalog of 50,000 real products (food, beauty, pet food) from the official [Open Food Facts export](https://huggingface.co/datasets/openfoodfacts/product-database), at a pinned revision and without terms to accept, and opens it in [Search Studio](studio):
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+The sample is deterministic and spread over sources, languages and categories; a product present in two databases is kept once. A multilingual model computes the vectors, so "something to wash my dog" finds "shampooing chien". The source has no description, no price and no relevance judgment: measure relevance on WANDS, below.
+
+`whoosh_modern.appdata.open_facts` turns any Open Facts file (Parquet or JSONL, Open Products Facts included) into canonical documents. It never reads contributor names.
+
 ## Wayfair WANDS baseline
 
 The repository holds the WANDS manifest and a script, not the data: `examples/datasets/wands/` (`manifest.yaml` pins commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, with the sha256 of each file; the three files are tab-separated with a header).
@@ -19685,7 +19727,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Log search
 
-`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
+`LogSearchApplication` (`"logs"`) searches log lines. The raw line is kept (`raw`, stored); parsed fields are `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facets: `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` and `trace_id`. A line the parser does not understand is still indexed, with its raw text as `message`.
 
 ```python
 from datetime import datetime
@@ -19699,27 +19741,34 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Parsers.** A `LogFormat` is a regex with named groups (`timestamp` required; `level`, `host`, `component`, `message`... optional) and a `strptime` layout. `FORMATS` holds `"apache"` (Apache error log) and `"openssh"` (syslog; the line has no level, so failures, invalid users and refusals are `warning`, the rest `info`). A format whose timestamp has no year takes `year=`. Pass your own `LogFormat` to `from_lines` for another format.
 
-**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` reads OTLP JSON lines, as the `file` exporter of the OpenTelemetry Collector writes them. `service` is `service.name`, `host` is `host.name` (else `service.instance.id`), `component` is the scope name, `level` comes from the severity number (`trace` to `fatal`), `exception` joins the `exception.*` attributes, and times are UTC. `attributes` holds the other attributes as `key=value` lines, searched like the message; decimal numbers (timings) are left out. A message sent as a template (`user {id}`) gets its values, and `log_template` keeps the template. `raw` keeps the whole record as JSON. A line that is not OTLP raises `ValueError` with its number. `parse_otlp(lines)` gives the documents alone.
 
-### LogHub baseline (research and academic data)
-
-> **Terms.** LogHub is not under an open license: its data is "freely available for research or academic work", and any use must refer to [https://github.com/logpai/loghub](https://github.com/logpai/loghub) and cite the paper. Commercial use is not granted. `examples/datasets/loghub/fetch_loghub.py` prints the terms and downloads only with `--accept-loghub-terms`. No log is stored in this repository.
-
-The manifest pins commit `dd61d0952749ee7963bde24220d1be5ede023033` and checksums the Apache and OpenSSH 2,000-line samples. There are no relevance judgments: `queries/demo_queries.tsv` holds 20 queries we wrote, each with a regex a matching line must satisfy; the script reports precision and recall against it.
-
-```bash
-python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```python
+app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
+app.search("service:checkout level:error charge")
 ```
 
-**Baseline, not a benchmark.** Run on 2026-12-22 on branch `feat/app-log` (from `dev` at `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 cores), 16 GB RAM, Python 3.12 (machine in light use, so latencies are indicative): 20 queries on 2 x 2,000 lines, precision 1.000 and recall 1.000 on all 20 (before the `key=value` parts, `rhost=<IP>` was not found by its IP: recall 0.80 on two IP queries). Query latency 0.6 to 31 ms (median about 6 ms), returning all hits.
+**Tokenisation.** `LOG_ANALYZER` splits on spaces, brackets, quotes and commas, then indexes each token whole and in parts: `198.51.100.23` is also `173 234 31 186`, `/etc/httpd/conf/x.properties` also `etc httpd conf x.properties x properties`, `org.apache.Foo` also `org apache foo`, `rhost=10.0.0.1` also `rhost 10.0.0.1 10 0 0 1`, and a UUID also its blocks. Hosts, file names and codes inside a longer token are kept whole too: `net::ERR_CONNECTION_REFUSED` is found by `ERR_CONNECTION_REFUSED`. A query goes through the same analyzer, so both forms match. This is not a structured log engine: log templates and exceptions are fields you fill with your own parser.
+
+### OpenTelemetry Demo logs
+
+`examples/datasets/otel_demo` indexes the logs of the [OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo), an online shop made of a dozen services. The demo ships no log file: its README explains how to run it with Docker and have its collector write the logs to `logs.json`, with the `otelcol-logs-to-file.yml` given there.
+
+```bash
+python examples/datasets/otel_demo/index_otel_logs.py --logs logs.json --out otel-index --studio
+```
+
+The script prints the services, the levels and, for a few queries we wrote, the precision and recall against a regex. `--studio` then opens [Search Studio](studio) on the index. Each capture is different, so there is no reference baseline.
 
 ## Attribution
+
+Open Facts data: [Open Food Facts](https://world.openfoodfacts.org), Open Beauty Facts and Open Pet Food Facts contributors, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Credit the source, and share a derived database that you publish under the same license. Product pictures have their own license.
 
 Data: [Wayfair WANDS](https://github.com/wayfair/WANDS), MIT License, Copyright (c) 2021 ecir2022. Please cite Chen et al., "WANDS: Dataset for Product Search Relevance Assessment", ECIR 2022.
 
 Documentation data: [MDN Web Docs](https://developer.mozilla.org/) content by [Mozilla Contributors](https://github.com/mdn/content/graphs/contributors), prose under [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), code examples CC0 (MIT before 2010-08-20). An index built from these pages is a derivative work: share it under CC-BY-SA with this credit.
 
-LogHub data: [LogHub](https://github.com/logpai/loghub), for research or academic use under its own terms (see above). Please cite Zhu et al., "Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics", ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+OpenTelemetry Demo: [open-telemetry/opentelemetry-demo](https://github.com/open-telemetry/opentelemetry-demo), Apache-2.0, The OpenTelemetry Authors.
 
 Amazon data: [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, no license stated (see above). Please cite Hou et al., "Bridging Language and Items for Retrieval and Recommendation", arXiv:2403.03952 (2024).
 
@@ -21091,6 +21140,8 @@ source = FastCSVSource(
 | `null_values` | `()` | Cells equal to one of these strings become `None`. |
 | `date_format` | `None` | `strptime` format of dates; `None` means ISO 8601. |
 | `on_bad_line` | `"lenient"` | `"lenient"` keeps uneven rows (extra cells as `extra_N`) and lists them; `"error"` raises; `"skip"` drops the row; `"report"` drops it and lists it. |
+| `on_bad_value` | `"reject"` | With `infer_types`, a value of the wrong type drops its row (`"reject"`) or stays as text in a row that is kept (`"keep"`). |
+| `type_tolerance` | `0.0` | Share of the sampled values that may not match the type of their column. `0.1` keeps a column of numbers with a few `n/a`. |
 | `infer_types` | `False` | Detect bool, int, float, date and datetime columns and convert them. |
 | `discovery_sample_size` | `None` | Rows used for discovery; `None` uses `sample_size` (5 by default). |
 
@@ -21245,6 +21296,176 @@ show deletions, so none are reported. `incremental_field` must be a column
 - [Data source contract and connector registry](./data-source-manager.md) — contract shared by all sources
 - [Async SQLAlchemy source](./data-sources-async.md) — async database source
 - [Data Sources](../examples/data-sources.md) — examples for every source
+
+
+## DOCUMENT: Custom Identifiers
+
+# Custom identifiers and analyzer plugins
+
+Your company has its own codes: product references, warehouse locations, contract numbers. They can be searched like the [identifiers that whoosh-NG knows](structured-identifiers.md), in three ways:
+
+| You have | Use |
+|---|---|
+| a code with a fixed form | a definition, without writing an analyzer |
+| a rule that a definition cannot say | a class |
+| several applications that need it | a package |
+
+## Tutorial 1: a product reference
+
+`VIS-M6-20` is also typed `vis m6 20`. People look for the whole reference, or for the family.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder
+
+reference = (
+    StructuredAnalyzerBuilder("product_reference", "Product reference")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"(?P<family>[A-Z]{3})(?P<diameter>M\d{1,2})(?P<length>\d{2,3})")
+    .search_by("family")
+    .facet("family")
+    .build()
+)
+reference.analyze("vis m6 20").components
+# {'family': 'VIS', 'diameter': 'M6', 'length': '20'}
+
+schema = Schema(reference=TEXT(analyzer=reference, phrase=False, stored=True))
+```
+
+The same definition is plain JSON, for a configuration file or the mapping of a dataset (analyzer `custom`, option `definition`). Nothing in it is executed:
+
+```json
+{
+  "name": "product_reference",
+  "normalize": [{"op": "strip"}, {"op": "upper"}, {"op": "remove", "characters": " -"}],
+  "pattern": "(?P<family>[A-Z]{3})(?P<diameter>M\\d{1,2})(?P<length>\\d{2,3})",
+  "searchable": ["family"],
+  "facet": "family"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `normalize` | operations in order: `strip`, `upper`, `lower`, `remove` (`characters`), `replace` (`old`, `new`), `remove_prefix`, `remove_suffix`, `add_prefix`, `add_suffix` (`text`), `zero_pad` (`length`) |
+| `pattern` | form of the whole code; its named groups are components |
+| `components` | more components, each found by an expression |
+| `length`, `charset`, `checksum` | more checks; `charset`: `digits`, `letters`, `alphanumeric`; `checksum`: `gs1`, `luhn`, `mod97` |
+| `searchable`, `facet` | components found by their value alone, and the one that groups values well |
+| `sensitive` | `true` for a private code: prefixes, wildcards and ranges find nothing |
+
+A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+` or four open-ended repetitions: give lengths, `[A-Z]{1,10}` instead of `[A-Z]+`. Values are limited to 256 characters.
+
+## Tutorial 2: a warehouse location
+
+`WH-01 A-123` is site 01, aisle A, rack 123. Register the definition to use it by name, in every mapping:
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder, get_registry
+
+location = (
+    StructuredAnalyzerBuilder("warehouse_location", "Warehouse location")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"WH(?P<site>\d{2})(?P<aisle>[A-Z])(?P<rack>\d{3})")
+    .facet("site")
+    .definition()
+)
+get_registry().define(location)
+```
+
+```python
+from whoosh_modern.datasets.mapping import FieldMapping
+
+FieldMapping("loc", role="text", analyzer="warehouse_location")
+FieldMapping("loc", target="loc_site", role="keyword", analyzer="warehouse_location", component="site")
+```
+
+The second field is a facet by site.
+
+## Tutorial 3: a code with its own check letter
+
+A bin is a number and a letter computed from it. That rule needs a class:
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, ValidationResult
+
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("number",)
+    letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
+
+    def normalize(self, value):
+        return value.strip().upper().replace("-", "")
+
+    def validate(self, value):
+        text = self.normalize(value)
+        if not text[:-1].isdigit():
+            return ValidationResult.invalid("format")
+        if self.letters[int(text[:-1]) % 23] != text[-1]:
+            return ValidationResult.invalid("check_digit")
+        return ValidationResult.ok()
+
+    def extract(self, value):
+        return {"number": self.normalize(value)[:-1]}
+```
+
+Override only what you need. Put codes in errors, never the value: it may be private. If a method raises, the value is indexed as it is and the log names the analyzer.
+
+## From examples, and from Studio
+
+`sketch_from_examples()` proposes the form of a code from some values, part by part; it is what [Search Studio](studio.md#describe-your-own-codes) shows in its simple form. A `DefinitionStore` keeps the definitions in a directory, and registers them:
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Warehouse location"))
+
+store.load()  # at the start of an application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
+
+## Share it as a package
+
+```toml
+[project.entry-points."whoosh_ng.plugins.analyzers"]
+warehouse = "my_package:plugin"
+```
+
+```python
+from whoosh_modern.analysis.structured import AnalyzerPlugin
+
+plugin = AnalyzerPlugin(
+    name="warehouse",
+    version="1.0.0",
+    analyzers=(location, BinAnalyzer),  # definitions and classes
+    min_version="8.0",
+)
+```
+
+Installing a package does not run it. Name the plugins to load, in the code or in the environment:
+
+```python
+from whoosh_modern.analysis.structured import get_registry, installed_plugins, load_plugins
+
+installed_plugins()  # names and versions, nothing is imported
+load_plugins(get_registry(), ["warehouse"])
+```
+
+```bash
+WHOOSH_NG_ANALYZER_PLUGINS=warehouse,other   # or "all"
+```
+
+A plugin is added whole or not at all, and never replaces an analyzer that exists. A complete package is in [`examples/whoosh-ng-analyzer-warehouse`](https://github.com/dorel14/whoosh-ng/tree/dev/examples/whoosh-ng-analyzer-warehouse).
+
+:::note Versions
+An index keeps its analyzer with the version it was made with. If the first number of `version` changes, opening the index logs a warning: change it when existing indexes must be rebuilt.
+:::
 
 
 ## DOCUMENT: Data Source Manager
@@ -21464,6 +21685,28 @@ You can also register in code: `get_registry().register(info)`.
 - `SQLSource.close()` is new. It never closes a connection you passed in; it
   closes the one it opened from a configuration connection string.
 
+## REST APIs
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # or basic, or api_key with an optional "header"
+    pagination="page",            # page, offset, cursor, next, or None
+    page_param="p",               # the names this API uses
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} becomes "brand.name"
+)
+source.probe()                    # lists of documents, pagination and total of the first response
+```
+
+- `document_path` is found when it is not given: the response itself, `results`, `data`, `items`..., else its likeliest list of objects. A response without any list is an error.
+- `next` follows the link of the response (`next`, `@odata.nextLink`, the `Link` header, or `next_path`).
+- A read is complete or fails. It does not stop because a page is shorter than asked, since a server may cap the size; `max_pages` stops it on purpose.
+- A busy server (429, 502, 503, 504) is asked again, after the delay it gives, four times at most.
+- Redirections and next pages stay on the same server, so credentials go nowhere else. Responses are limited to 50 MB. Only `GET` is supported.
+
 ## SQL safety
 
 > **Module:** `whoosh_modern.data_sources.sql_safety` (extra `sql`: `pip install "whoosh-ng[sql]"`)
@@ -21592,9 +21835,11 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 A full scan never uses `OFFSET`. Each page is `WHERE key > last ORDER BY key LIMIT n`, so the
 cost of a page stays flat on large tables. The key is, in order: `id_field` (it must be the
-primary key or a non-null unique column), the primary key (a composite key is fine), or the
-first non-null unique column. A table with none of them is refused with `NoUsableKeyError`
-(`code = "no_usable_key"`); add a key or give a unique `id_field`.
+primary key or a non-null unique column), `key_columns`, the primary key (a composite key is
+fine), or the first unique key without null. A table with none of them is refused with
+`NoUsableKeyError` (`code = "no_usable_key"`); add a key, or give
+`key_columns=["client", "article"]`. These columns are checked on the whole table before the first
+page, and refused if a value is empty or repeated. `sample(limit)` reads a few rows without a key.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` resumes after a
 `Checkpoint` (the key of the last finished row). With a store, progress is saved every
@@ -21688,6 +21933,11 @@ then fields unique without nulls in the sample, then name-only guesses. The samp
 to the source's `discovery_sample_size` option when it has one; it does not change
 `DataSourceConfig.sample_size`.
 
+`key_candidates` answers another question: which fields, together, identify a row. It holds the
+keys the source declares (`is_declared_key(...)`), else the smallest groups, of three fields at
+most, unique in the sample: `(("order", "line"),)`. `check_key(rows, columns)` counts the rows
+whose identifier is empty or repeated.
+
 ## Datasets and field mapping
 
 `whoosh_modern.datasets` turns a discovery report into a stored, reusable definition: a `Dataset`
@@ -21714,7 +21964,9 @@ Each `FieldMapping` has `source`, `target` (rename), `role` (`id`, `text`, `keyw
 `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (a name from
 `COERCIONS`; unknown names are refused), `on_error`, `required`, an optional `analyzer` name and
 JSON `options`. `MappingSpec.compile()` returns the `FieldSpec` contract per target field.
-Concatenation and extraction are not supported yet; the `vector` role only records `dimension`
+An identifier may join several fields: `MappingSpec.from_report(report, report.key_candidates[0])`
+adds a field `id` with `parts=("order", "line")`, whose value is `1001|2`. Other concatenations and
+extraction are not supported; the `vector` role only records `dimension`
 and `model` and creates no index field.
 
 A dataset never holds a secret: connector options may only contain `env:` / `keyring:`
@@ -21724,6 +21976,30 @@ duplicate targets and similar issues before anything is created.
 
 `FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
 `version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.
+
+### From a source to a dataset
+
+Connectors are strict by default: a CSV file is UTF-8 and comma separated unless told otherwise.
+`whoosh_modern.datasets.propose` holds the settings that read most real files, and proposes a
+mapping. Search Studio uses it, and it works without Studio:
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("orders", file_ref("orders.csv"))  # a Dataset, to review then index
+found = preview_source(file_ref("orders.csv"))               # report, rows and mapping
+```
+
+| Function | Result |
+|---|---|
+| `file_ref(path, **settings)` | Separator, encoding, decimal comma and types detected; a wrong value does not reject its row |
+| `table_ref(connection, table, schema)` | One minute at most per page of rows |
+| `api_ref(api, path, **settings)` | A path that cannot leave the URL of the API |
+| `preview_source(ref)` | 1,000 rows, their fields and a mapping with an identifier |
+| `set_role(field, role, kind)` | The same field for another use, with its conversion |
+| `keep_choices(proposed, kept)` | The choices of a dataset applied to a newer source |
+
+`encoding="auto"` also works on the CSV and JSON connectors alone: UTF-8, UTF-16, else Windows-1252.
 
 ## Synchronization
 
@@ -21739,8 +22015,9 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # or "incremental" (default)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # latest runs, newest first
+manager.delete_dataset("books")             # definition, job, history, checkpoint; not the index
 ```
 
 - **Modes.** `full` reads every row and upserts it. `incremental` reads what changed since the
@@ -23089,6 +23366,8 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `compare(systems, queries, judgments, *, k=10)` | `systems` maps name -> search function. Returns name -> `EvaluationReport`, in `systems` order. |
 | `format_comparison(reports)` | Text table, one row per system: the five mean metrics, then mean and p95 latency in ms. |
 | `load_qrels(path)` | Reads a TREC qrels file into query id -> doc id -> grade. |
+| `load_queries(path)` | Reads queries into query id -> text: a `.jsonl` file is BEIR (`_id`, `text`), any other file is TSV `id<TAB>text`. Blank lines are skipped; a malformed line raises `ValueError` with its line number. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compares two reports query by query, see below. |
 
 ### EvaluationReport
 
@@ -23100,7 +23379,22 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `means` | Metric name -> mean over the evaluated queries (0.0 if there are none). |
 | `latency` | `mean`, `p50`, `p95` and `max` search time in milliseconds (percentiles use linear interpolation). |
 | `to_dict()` | Plain data (`k`, `means`, `latency`, `skipped`, `queries`), ready for `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Class method, the exact inverse of `to_dict()` (`means` and `latency` are derived and ignored). |
 | `str(report)` | Mean metrics on one line, latency on the next. |
+
+## Progress
+
+`evaluate(..., progress=callback)` calls `callback(done, total)` after each query, skipped ones included (`total` is `len(queries)`). Use it to drive a progress bar.
+
+## Paired comparison
+
+`paired_comparison(a, b, metric="ndcg")` tells whether report `b` really beats report `a`, or only by chance. On the queries evaluated in both reports it returns a frozen `PairedComparison`: `metric`, `queries` (number of common queries), `mean_delta` (mean of `b - a`), `ci_low` / `ci_high` (bootstrap percentile interval of that mean), `p_value` (two-sided paired randomization test: signs of the deltas are flipped at random, `p = (extreme + 1) / (samples + 1)`), `wins`, `ties`, `losses` (from the point of view of `b`), `deltas` (query id -> delta) and `to_dict()`. The result is reproducible for a given `seed`. It raises `ValueError` for an unknown metric, reports with different `k`, no common query, `samples` below 1 or `confidence` outside `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Example: two systems on a tiny index
 
@@ -24440,8 +24734,8 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 
 | Class                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
-| `CompressionMiddleware` | `before_index`    | Marks documents with `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marks documents with `_encrypted = True`  |
+| `CompressionMiddleware` | `before_index`    | Only sets `_compressed = True`, compresses nothing |
+| `EncryptionMiddleware`  | `before_index`    | Deprecated: only sets `_encrypted = True`, **encrypts nothing** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Tracks indexed docs and search count |
 
 ### Observability (`whoosh.middleware.metrics`)
@@ -24772,14 +25066,9 @@ embedding = EmbeddingMiddleware(
 
 ### EncryptionMiddleware
 
-Marks documents for encryption at the backend level:
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Sets document["_encrypted"] = True
-```
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ## MiddlewareChain
 
@@ -27322,6 +27611,47 @@ Returns search results from the Whoosh searcher. The application keeps that sear
 
 Raises `RuntimeError` if `build()` has not been called yet.
 
+### Typo tolerance
+
+`fuzzy=True` also finds the close spellings of each word, among the words of the index:
+
+```python
+app.search("nivae")                                      # nothing
+app.search("nivae", fuzzy=True)                          # the products named "nivea"
+app.hybrid_search("nivae soap", fuzzy=True)              # the text side only
+app.search("nivae", fuzzy=FuzzyOptions(min_length=5))    # from whoosh_modern.searching.fuzzy
+```
+
+- **One typo** from 4 letters, two from 8: a letter dropped, added or replaced, or two neighbours swapped. The first letter must be right.
+- **The word as typed stays first**: a close spelling weighs 0.7 per typo, and a rare one gets no bonus for being rare.
+- **Kept exact**: words with a digit (references, barcodes), phrases, wildcards, excluded words and fields that are not `TEXT`.
+- `search.fuzzy.enabled: true` in the configuration turns it on for every search; `fuzzy=False` turns it off for one. `distance` is the most typos per word, 1 or 2.
+
+Measured on WANDS (42,994 products, 457 judged queries, one artificial typo in the longest word), nDCG@10:
+
+| Words required | Query | Exact | `fuzzy=True` |
+|---|---|---|---|
+| any | as written | 0.652 | 0.681 |
+| any | with a typo | 0.469 | 0.662 |
+| all (default) | as written | 0.428 | 0.487 |
+| all (default) | with a typo | 0.007 | 0.474 |
+
+The 0.7 weight was chosen on these same queries. The search reads more of the index, so it is slower, above all with many text fields and long queries: that is why it is off by default.
+
+### Completing and correcting a query
+
+Two functions read the words of the index, without anything to build:
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Both use the `TEXT` fields that are not stemmed, since stems are not words to show. `before=` keeps only the completions found together with the words already typed. For phrases or n-grams, see the [autocomplete providers](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python
@@ -28784,6 +29114,235 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 - [Middleware Guide](middleware-pipeline.md) — Pipeline hooks and provider adapters
 
 
+## DOCUMENT: Structured Identifiers
+
+# Structured identifiers
+
+An e-mail address, a phone number or an EAN is one value with parts, not a sentence. A text analyzer cuts it in the wrong places, and a number loses its zeros. The analyzers of `whoosh_modern.analysis.structured` keep the value, give it a canonical form, extract its parts and check it.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import EmailAnalyzer, GTINAnalyzer, PhoneNumberAnalyzer
+
+schema = Schema(
+    email=TEXT(analyzer=EmailAnalyzer(), phrase=False, stored=True),
+    ean=TEXT(analyzer=GTINAnalyzer(), phrase=False, stored=True),
+    phone=TEXT(analyzer=PhoneNumberAnalyzer(region="FR"), phrase=False, stored=True),
+)
+
+result = EmailAnalyzer().analyze("John.Doe+Shop@Example.COM")
+result.raw                     # "John.Doe+Shop@Example.COM"
+result.normalized              # "John.Doe+Shop@example.com"
+result.components["domain"]    # "example.com"
+result.validation.status       # "valid"
+```
+
+## Analyzers
+
+| Name | Class | Canonical form | Components (indexed in bold) |
+|---|---|---|---|
+| `email` | `EmailAnalyzer` | Domain in lower case; dots and `+tag` kept | **local**, **domain**, user, tag |
+| `url` | `URLAnalyzer` | RFC 3986 equivalences, no password | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
+| `phone` | `PhoneNumberAnalyzer(region=...)` | E.164: `+33612345678` | country_code, region, **national**, extension |
+| `gtin` | `GTINAnalyzer(canonical=...)` | Digits alone, zeros kept | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 digits, without `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
+| `uuid` | `UUIDAnalyzer` | Lower case, with hyphens | version |
+| `ip` | `IPAddressAnalyzer` | Shortest form | version, scope |
+| `postal_code` | `PostalCodeAnalyzer(country=...)` | No space, upper case, zeros kept | country, area |
+
+`phone` needs `pip install "whoosh-ng[phone]"`. Without `region`, only numbers that start with `+` are understood.
+
+### Companies, people and products
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `siren` | | 9 digits | |
+| `siret` | | 14 digits | **siren**, nic |
+| `vat` | `country` of the numbers written without one | `FR40303265045` | country, **national_number** (in France, the SIREN) |
+| `iban` | | without spaces | country, bank_code |
+| `nir` | `components` | without spaces | on request: sex, birth_year, birth_month, department |
+| `isbn` | | 13 digits | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 characters | country, registrant, year, designation |
+| `vin` | | 17 characters | wmi, vds, **vis** (the last eight) |
+| `sku` | `separators`, `names` of the parts | `VISM620` | **parts**, or your names |
+
+The VAT check digits are verified for Belgium, Denmark, France, Germany, Italy, Luxembourg, Poland and Portugal. Elsewhere only the form is, with the warning `format_only`. No service is called, so an identifier that is valid may not exist.
+
+:::warning Private data
+`iban` and `nir` are *sensitive*: they are found whole, never by a prefix, a wildcard or a component, and a dataset leaves them out until you choose otherwise. The French social security number (NIR) tells the sex, date and place of birth of a person, and French law restricts its use: check that you may process it before you index it. A field that is *stored* still shows its value in the results.
+:::
+
+### Customs and international trade
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` by default) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 characters | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Customs codes** start with the six digits of the Harmonized System, the same everywhere. The European Union adds two (Combined Nomenclature), then two (TARIC), then additional codes. `1806` finds every product of this heading, `1806 10` every one of the subheading. For another tariff, `region="US"` for example, codes have up to 14 digits and the whole is `national_code`.
+- **Incoterms**: the eleven rules of 2020, and those of former editions (`DAT`, `DDU`...) with the warning `former_rule`. `DAT` with `2020` is `partial`: this rule is not in that edition. The place is searched word by word, without accents.
+- **MRN**: a wrong check digit gives `partial` and not `invalid`, as not all customs systems compute it in the same way.
+- Whether a code exists in this year's tariff is not checked.
+
+## What a search finds
+
+- **The identifier, however it is written.** `06 12 34 56 78` and `+33612345678` find each other, and so do a UPC of 12 digits and the same EAN of 13. With a plain `QueryParser`, put quotes around a value that holds spaces.
+- **A part of it.** `example.com` finds the addresses of this domain. A complete address finds this address only. `components=["domain"]` chooses what is indexed, `components=[]` indexes the canonical form alone.
+- **A wrong value, as it was written.** Validation never stops an indexing and never corrects: an EAN with a wrong check digit is found by its own digits.
+
+Case does not matter in a search. The parameters of a URL are not indexed, because they often hold keys or personal data.
+
+## Validation
+
+`result.validation` holds a `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) and codes: `check_digit`, `length`, `no_scheme`, `no_region`... It tells the form, not that the address or the product exists. No network call is made. The value never appears in an error, a log or the `repr` of a result.
+
+## GS1-128 barcodes
+
+`gs1` reads the content of GS1-128 (formerly EAN-128), GS1 DataMatrix and GS1 QR codes, as printed with parentheses or as sent by a scanner (`]C1`, and the separator `GS` or its usual writings, `<GS>`, `{GS}`, `[FNC1]`). Pictures are not decoded.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- All 232 Application Identifiers of the GS1 dictionary are known, with their lengths, characters, check digits and dates. `extra=("91 N..10 pallet_position",)` adds yours.
+- `(10)LOT26A` finds the lot and not a serial number of the same text. Several elements must all be there, in any order. Products, pallets, lots, serial numbers, orders and expiration dates are also found by their value alone.
+- A wrong element does not hide the others: the status is `partial`, and the warning names it (`check_digit:01`).
+
+## In a dataset
+
+`analyze()` recognizes these types from the values of a column, and from its name when the values are not enough: `FieldReport.logical_type`. The proposed mapping then keeps the values as text, even when a file shows them as numbers, and adds a facet when several rows share a domain or a department:
+
+```python
+from whoosh_modern.datasets.propose import file_ref, propose_dataset
+
+dataset = propose_dataset("clients", file_ref("clients.csv"))
+# ean  -> text, analyzer "gtin"          mail        -> text, analyzer "email"
+# tel  -> text, analyzer "phone"         mail_domain -> keyword, component "domain"
+```
+
+`detect_identifier(values, name)` gives the same answer for a list of values, or `None`. Postal codes need a column name that says so, and national phone numbers too: digits alone prove nothing. Countries are tried in the order of `COUNTRIES`, France first; Studio lets you change the country.
+
+`parse_query()` and Studio also look for a whole query as an identifier: `06 12 34 56 78` needs no quotes there.
+
+## Choose how to search
+
+When the application knows what it is given, `StructuredQuery` says how to look for it:
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Finds | Score |
+|---|---|---|
+| `exact` | the value as it is, never rewritten: a valid identifier is found in its canonical form only | 4 |
+| `normalized` (default) | the identifier, whatever its writing | 3 |
+| `component` | the documents that have this part | 1 |
+| `partial` | terms that start with these characters, or with `match="suffix"` or `"contains"`, end with or hold them; three characters at least, never on a sensitive identifier | 0.5 |
+
+With several modes, a document counts once, with its best score; `weights={"component": 2}` changes the scores. `exact` and `normalized` find nothing for a value that is not a complete identifier. An analyzer that checks nothing, such as `sku` without names, cannot tell a part from a whole.
+
+A preset limits the detection to what an application holds: `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Presets: `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+An analyzer costs from 6 to 20 µs per value, and about 70 µs for a GS1-128 barcode of six elements or a phone number, against 4 to 8 µs for the standard text analyzer. Measure yours with `python -m benchmark.bench_identifiers`.
+
+## Your own identifiers
+
+[Custom identifiers](custom-identifiers.md) shows how to describe one without code, and how to share analyzers as a package. In short:
+
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("aisle",)            # components to index
+
+    def normalize(self, value):
+        return value.strip().upper().replace(" ", "")
+
+    def extract(self, value):
+        return {"aisle": self.normalize(value)[:3]}
+
+get_registry().register(BinAnalyzer)
+```
+
+Everything else has a default. `get_registry().create("phone", {"region": "FR"})` builds an analyzer from a configuration. An index keeps the analyzer it was made with; the class must be importable to open it.
+
+
+## DOCUMENT: Studio Evaluation
+
+# Evaluating search quality in Studio
+
+The **Évaluer** page (`/evaluate`, or `/evaluate/<index>`) measures how well
+one to four search strategies answer a set of judged queries. Every number
+comes from [`whoosh_modern.evaluation`](evaluation): the page formats it and
+never computes a metric.
+
+## Query set
+
+Give a queries file (BEIR `.jsonl` with `_id` and `text`, or TSV
+`id<TAB>text`) and a qrels file (TREC or BEIR), then press **Charger le jeu**.
+
+- **Upload**: each file up to 20 MB.
+- **Server paths**: only when Studio starts with `--eval-root DIR` (repeatable).
+  A path is resolved first, then must lie inside one root: `..` and symbolic
+  links pointing out of a root are refused.
+
+The summary gives the number of queries, how many are judged (at least one
+relevant document), how many are ignored, and how many qrels document ids
+are missing from the index (up to 2000 ids are checked, by looking each one
+up in the indexed id field, `id` or the only unique stored field; without one the check is skipped and
+the page says so). A large share of missing ids usually means ids mapped
+differently in the index and in the qrels.
+
+## Strategies and run
+
+Define one to four strategies with the same controls as the comparison page
+(mode, term grouping, hybrid fusion, reranking) and pick K (1 to 100, default
+10). The run goes on in the background with a progress bar. Each strategy
+searches with `max(K, its limit)` hits and the hit ids are `QueryHit.doc_id`.
+
+## Results
+
+- A table of the means of precision, recall, MRR, MAP and nDCG at K, with the
+  mean and p95 latency of each strategy.
+- With two strategies or more, a paired comparison of each against strategy A
+  on a chosen metric (default nDCG): mean difference, bootstrap 95 % interval,
+  randomization-test p-value, wins, ties and losses
+  ([`paired_comparison`](evaluation#paired-comparison)).
+- A per-query table for one strategy against A, regressions first. Click a
+  query to open `/compare` with that query and both strategies already set.
+
+**Exporter en JSON** gives the metadata, every report (`to_dict()`) and the
+paired comparisons; **Exporter en CSV** gives one row per strategy and query
+with every metric.
+
+## Saved runs
+
+Every run is saved as `<data-dir>/evaluations/<timestamp>-<index>.json`
+(`--data-dir`, default `./.whoosh-ng-studio`). The **Historique** tab lists the date,
+index and the nDCG of each strategy; **Ouvrir** reloads a run
+(`EvaluationReport.from_dict`) and **Supprimer** deletes it. Studio never
+writes outside the data directory.
+
+
 ## DOCUMENT: Studio
 
 # Search Studio
@@ -28809,9 +29368,14 @@ The **Datasets** section (`/datasets`) lists the dataset definitions of a
 found by `Dataset.validate()`; `/dataset/<name>` shows the source (options hold
 secret references only, never values), the problems and the field mapping.
 
-The **Query Studio** page (`/query`, or `/query/<name>` for one index) runs
-searches. Its header link is "Requête", and each index page has an "Interroger
-cet index" link. Three modes are offered:
+The side menu groups the pages: **Explorer** (Index, Datasets), **Rechercher**
+(Requête, Comparer, Évaluer) and **Administrer** (Opérations). From the page of
+an index, the three search pages open on that same index.
+
+The **Query Studio** page (`/query`, or `/query/<name>` for one index; menu
+entry "Requête") runs searches. Add `?q=text` to the address to run a query at
+once. Less used settings are folded under **Options**, whose label counts those
+you changed. Three modes are offered:
 
 - **Lexical** (BM25): options for the fields searched, all terms or any term,
   and a sort by a sortable field, ascending or descending.
@@ -28820,13 +29384,17 @@ cet index" link. Three modes are offered:
   Hybrid fuses both channels with RRF or weighted fusion (`alpha`), with
   optional reranking. On a plain index these modes are disabled.
 
-Each page shows 10 hits: rank, id, the scores the engine returned (fused,
-lexical, vector, sparse, rerank) and the stored fields, with previous and next
-buttons. For lexical search, the total and the parsed query are shown. In hybrid mode, each hit shows the scores of the stages that found it: the
-fused score, and the lexical, vector, sparse and rerank scores when present.
-A stage that did not find the document shows an empty cell, not 0. Typed queries are bounded by `STUDIO_LIMITS` (`QueryLimits()`: no
-leading wildcard, bounded clauses and nesting) and by 100 hits per page; a
-costly query shows a message instead of running.
+Each page shows 10 hits. The table starts with the rank, the id, up to three
+telling stored fields (the title first, then short values), the score that ranks
+the hits and where the query matched. **Colonnes** shows or hides any other
+stored field or score, and your choice holds from page to page. The id is the
+`id` field, else the only unique stored field (`product_id`...), else the
+document number. For lexical search the total is shown; **Requête analysée**
+unfolds the query as the engine parsed it. In hybrid mode, a stage that did not
+find the document shows an empty cell, not 0. Typed queries are bounded by
+`STUDIO_LIMITS` (`QueryLimits()`: no leading wildcard, bounded clauses and
+nesting) and by 100 hits per page; a costly query shows a message instead of
+running.
 
 Lexical and hybrid results have a **Trouvé dans** column: for each field, the
 query terms found in it (`title : python`). It comes from the engine's matched
@@ -28835,32 +29403,88 @@ by the vector search leaves it empty.
 A note says when the index stores no field: stored fields then cannot be shown,
 but the id, the scores and the matched terms still are.
 
-The **Affiner** panel (left of the results) lists the values of the `KEYWORD`
-and `BOOLEAN` fields, with the number of matching documents counted by the
+The facets, in the side panel under the menu (the **Facettes** button opens it on a narrow screen), list the values of the `KEYWORD` and
+`BOOLEAN` fields, and of the `ID` fields whose values several documents share
+(a class, a category path: at most 1000 values), with the number of matching documents counted by the
 engine. Each field shows its 5 most frequent values; **Afficher plus** opens the
 whole list (up to 20) in a scrolling box, and **Afficher moins** goes back to the
 top 5, without a new search. A click on a value
 filters the results. Values of one field are alternatives, and different fields
-must all match. Active filters appear as removable chips above the results.
+must all match. Active filters appear as removable chips above the results, with **Tout effacer**.
 Facets apply to lexical and hybrid search only (vector search takes none), and
 the counts follow the active filters. A field's counts apply the filters of
 the other fields but not its own, so after picking one value of a field its
 other values stay listed, with the number of documents each would add.
 
-Sources and evaluation pages are planned. The index and dataset values come
+When the application declares languages (`EcommerceSearchApplication(languages=...)`),
+a **Langue** list searches the names of one language, among the documents that have it.
+It applies to lexical and hybrid search; vector search covers every language, so the
+list is hidden there. Your own application can offer it with the `languages` property and
+`language_scope()`.
+
+**Accepter les fautes**, under Options, also finds the close spellings of each word
+(see [typo tolerance](search-application#typo-tolerance)).
+
+The search bar helps while you type, from two letters: up to 4 completions of the last word,
+taken from the fields that name a document (`title`, `product_name`...), and the first 3
+documents. ↑ ↓ and Enter choose one; a document opens in its sheet. An empty bar shows the last
+5 searches of the tab on this index. When a search finds nothing because of an unknown word,
+**Essayez avec** offers the corrected query, only if it finds something.
+
+### Ready-made searches
+
+Give `run()` the searches to offer on each index. They are listed on the page before the
+first search, then stay under **Exemples**:
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+A scenario resets the options and the filters, then runs with its own settings. Those that the
+index cannot run (no vectors, unknown language) are left out.
+
+The index and dataset values come
 from `whoosh_modern.introspection`.
 
 > **Module:** `whoosh_ng_studio` (separate distribution `whoosh-ng-studio`, folder `studio/`)
 
+### Names of the fields
+
+Give `run()` the names to show in place of the field names, by index:
+
+```python
+run(
+    LocalBackend(hub),
+    labels={"open-facts": {"product_name": "Nom", "brands": "Marque", "brands_text": "Marque"}},
+)
+```
+
+They appear in the table, the facets, the options and the sheet of a result. Labelled fields
+come first, in the order given; fields that share a name are one entry in **Trouvé dans**. A
+typed prefix (`brands:`) still uses the field name.
+
 ## Hit detail and comparison
 
-Pick a hit in **Détail du résultat** (or click its row) to open its detail card:
+Click a row, or its id, to open the sheet of the hit beside the table. Its arrows
+go to the previous and next hits. It holds:
 
-- a plain-French summary: the fields where the query matched and each field's
-  share of the score, whether the terms are rare or common in their field, the
+- a plain-French summary: for each field, the terms found and their share of the
+  score, the terms that stand out as rare or very common, the
   stages of a hybrid search, and the rerank move when a reranker moved the hit;
-- a table of the stages: score, rank in that stage (1-based), and `non trouvé`
-  for a lexical or vector stage that did not find the document in hybrid mode;
+- a table of the stages: score, rank in that stage (1-based), and `hors des premiers`
+  for a lexical or vector stage whose first results, the ones hybrid mode fuses, do not hold the document;
+- every stored field, in full, with links for https addresses; with `run(..., images=True)`, the picture at the stored `image_url` (off by default: the browser then asks it to the site that holds it);
 - under **Détail technique**, the BM25 score tree as an expandable tree (each
   node: score, what it does, BM25 values), then under **Texte brut** the raw engine explanation (`SearchExplanation`: parsed query, terms, BM25 score
   tree, vector, fusion and rerank). Lexical hits get the BM25 tree; hybrid hits
@@ -28876,10 +29500,78 @@ embedder, both strategies are lexical, so you compare all terms with any term.
 
 Studio computes no score: every value comes from the engine.
 
+## Create a dataset from a file
+
+```bash
+whoosh-ng-studio --workspace my-data
+```
+
+**Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
+
+1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. E-mail and web addresses, phone numbers, EANs, postal codes, UUIDs and IP addresses are recognized: they stay text, keep their zeros and are [found however they are written](./structured-identifiers.md). A box adds a facet on the domain or the department, and the country of phone numbers and postal codes can be changed. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
+3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
+
+What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
+
+The workspace holds the definitions, the indexes and a copy of each uploaded file. Start Studio with the same `--workspace` to find them again. To take in a new version of a file of a `--source-root` directory, run a full synchronization in **Opérations**: rows are added or updated, never deleted.
+
+### Index a database table
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # and the driver of your database
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Each `--connection NAME=URL` gives Studio a database, as a SQLAlchemy URL. Nobody types a URL or a query in the browser: **Nouveau dataset > Base de données** offers these names, then their tables. A password in clear is refused: put the whole URL in an environment variable (`env:ERP_URL`), or only the password (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, with quotes so that the shell leaves it alone). The dataset keeps the reference, never the value.
+
+- The session is read-only and each page of rows may take one minute at most. Use an account that may only read the tables to index: Studio offers every table that the account sees.
+- The key of the table is the identifier, even when it has several columns. If the table declares none, choose the columns that tell two rows apart: the database checks them on every row before the indexing, which is refused if some are empty or repeated. An index on these columns makes the reading faster.
+- Views are not offered.
+- **Date de modification** is a column that grows each time a row changes. With it, an incremental synchronization reads only what is new. Rows where it is empty need a full synchronization, and rows deleted from the table stay in the index until **Enregistrer et réindexer**.
+
+### Index a web API
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Each `--api NAME=URL` gives Studio the address of an API. In **Nouveau dataset > API web**, choose the name, then type a path under this address, such as `products?active=1`. A path that leaves the address is refused, and so is a redirection or a next page on another server: the key is sent nowhere else. `--api-auth` takes `NAME=bearer:env:TOKEN`, `NAME=basic:USER:env:PASSWORD` or `NAME=header:X-API-Key:env:KEY`; a key in clear is refused.
+
+Studio reads the first response with a `GET` request, then shows:
+
+- **Liste de documents**, when the response holds several lists of objects.
+- **Pagination**: a link to the next page or a cursor is recognised. A page number or an offset cannot be guessed: choose it, and give the names that the API uses (`page`, `size`, `offset`, `limit`...). Studio warns when the API announces more documents than what is read.
+
+Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
+
+### Describe your own codes
+
+Product references, warehouse locations, batch numbers: **Codes métier** describes them once, and Studio then recognizes them in your data. In a new dataset, **Décrire un nouveau code…**, at the end of the uses of a field, does the same with the values of the column. A workspace is needed.
+
+- **Simple**: paste some examples. Studio proposes the parts (fixed text, digits, letters, lengths); name them, say which ones can be searched alone, and choose a facet.
+- **Expert**: the cleaning steps in order, the regular expression of the whole code, more parts with their own expression, lengths, characters, check digit, and the JSON to copy or paste. An expression that could block the search is refused.
+
+Both write the same description, and the examples are tried at every change. One that says more than the simple form can show stays in expert. An index keeps the description it was made with: after a change, change and index its dataset again. A code that a dataset uses cannot be deleted.
+
+The descriptions are JSON files in `codes/` of the workspace. An application loads them with [`DefinitionStore`](custom-identifiers.md#from-examples-and-from-studio).
+
+### Change or delete a dataset
+
+On the page of a dataset created in this workspace:
+
+- **Modifier** opens the same page with its current choices. Change the use, the name or the language of a field, or give another file: the fields found in both keep their settings, and the page lists those that appear or disappear. **Enregistrer et réindexer** builds a new index next to the current one, which answers searches until the new one is complete. If the indexing fails, the dataset stays as it was. The new index holds the rows of the file and nothing else, so this is also how rows removed from a file leave the index.
+- **Supprimer** asks for a confirmation, then erases the definition, the index, the history and the uploaded file, for good. A file of a `--source-root` directory and the backups of the index are kept.
+
+Neither is possible while the dataset is being synchronized, nor for datasets given with `--datasets`.
+
+From Python: `LocalBackend(hub, workspace=Workspace("my-data", source_roots=[...]))`.
+
 ## Operations
 
-The **Opérations** page (`/operations`, header link "Opérations") runs the
-services given to `LocalBackend`. Each section appears only if its service was
+The **Opérations** page (`/operations`, menu entry
+"Opérations") runs the services given to `LocalBackend`, one tab each. A tab appears only if its service was
 given; with none, the page says so:
 
 - **Synchronisation** (needs `sync=SyncManager`): pick a dataset and run an
@@ -28892,9 +29584,9 @@ given; with none, the page says so:
   it is paused or active. Pause or resume a queue, or refresh the list.
 - **Sauvegardes** (needs `backups=<directory>`, one subdirectory per index): back
   up an index now (a `SearchApplication` backs up its state too), list its
-  backups (id, date, generation, files, signed), and verify one end to end.
+  backups (date, generation, files, signed, id), and verify any of them end to end.
 
-Studio never restores or deletes anything: use `SearchApplication.restore` or the
+Studio never restores or deletes a backup: use `SearchApplication.restore` or the
 backup CLI for that. Sync, backup and verify run off the UI event loop.
 
 These are write operations. As for the whole Studio, `auth` is required outside
@@ -28916,18 +29608,27 @@ backend = LocalBackend(
 )
 ```
 
+See [Evaluating search quality in Studio](studio-evaluation) for the **Évaluer** page.
+
 ## Install and run
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Behaviour |
 |---|---|
 | `PATH` | A directory holding an index is registered under its directory name. Any other directory is scanned: one index per subdirectory. |
 | `--port N` | TCP port (default `8080`). |
+| `--workspace DIR` | Directory where Studio creates datasets and their indexes. Without it, creation is off. |
+| `--source-root DIR` | Directory whose files may be indexed in place (repeatable, with `--workspace`). |
+| `--connection NAME=URL` | Database whose tables may be indexed (repeatable, with `--workspace`). No password in clear. |
+| `--api NAME=URL` | Web API whose JSON documents may be indexed (repeatable, with `--workspace`). |
+| `--api-auth NAME=AUTH` | How to sign in to this API. No key in clear. |
 | `--datasets DIR` | Directory of a `FileDatasetStore` (dataset definitions). |
+| `--eval-root DIR` | Directory evaluation query files may be read from on the server (repeatable). Without it, only uploads are offered. |
+| `--data-dir DIR` | Where Studio keeps its data, such as evaluation runs (default `./.whoosh-ng-studio`). |
 | `--no-browser` | Do not open a browser tab. |
 
 ## Security
@@ -37146,7 +37847,7 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 | `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
 | `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
 
-`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique le chiffrement que vous lui donnez (AES-GCM d'une bibliothèque de cryptographie, par exemple ; il n'y en a aucun par défaut) ; ce n'est pas un `Backend`, et `create_in` et `open_dir` ne s'en servent pas. Pour protéger un index au repos, chiffrez le volume qui le contient. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 
@@ -43743,6 +44444,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+Un filtre qui laisse moins de la moitié de l'index agit dans la recherche même, qui saute d'un document autorisé au suivant : moins il en laisse, plus la recherche est rapide. Elle l'est surtout quand les documents gardés ont été indexés ensemble. Un searcher retient ses 32 dernières requêtes de filtre. Un filtre ne change pas les scores : BM25F compte les mots de tout l'index.
+
 `filter` et `mask` acceptent une requête, un objet `Results` ou une collection de numéros de documents. Seul `None` signifie « pas de filtre » : un `filter` vide (ensemble vide, requête ou résultats sans correspondance) ne renvoie aucun document, une règle de visibilité qui n'autorise rien reste donc fermée. Un `mask` vide n'exclut rien.
 
 ## Surbrillance
@@ -47314,6 +48017,44 @@ titles = app.suggest("oak")              # autocomplétion sur les titres
 
 Passez `fields={...}` pour ajouter ou remplacer des types (prix, marque...). Passez `vector_provider` (voir [Recherche hybride](hybrid-search.md)) pour utiliser `hybrid_search`. Les cellules vides d'une colonne numérique sont refusées par le champ : retirez-les avant l'indexation (produits non notés).
 
+## Catalogues internationaux
+
+Passez `languages` pour utiliser le schéma produit canonique, fait pour les catalogues en plusieurs langues :
+
+```python
+from whoosh_modern.apps import EcommerceSearchApplication
+from whoosh_modern.apps.products import PRODUCT_FACETS
+
+app = EcommerceSearchApplication(
+    source=source, storage=storage, languages=["fr", "en", "de"]
+).build()
+
+app.search("creme hydratante")                    # toutes les langues, accents facultatifs
+app.search("shampooings", language="fr")          # noms français seulement, racinisation française
+app.search("3017620422003")                       # un code-barres entier : ce produit seulement
+app.faceted_search("shampoo", facets=PRODUCT_FACETS).facets
+```
+
+- **Noms** : `product_name` (nom principal), un `product_name_<code>` par langue avec son stemmer, `product_name_other` pour les autres langues, et les noms d'origine dans `names_by_language`.
+- **Facettes** : `brands`, `categories`, `countries`, `languages`, `source`, `labels`, séparées par des virgules. `PRODUCT_FACETS` compte un produit sous chacune de ses valeurs ; un simple nom de champ ne compterait que la première.
+- **Codes-barres** : une requête qui est un EAN-8, UPC-A, EAN-13 ou GTIN-14 avec une clé juste cherche dans le champ `gtin`, quels que soient ses zéros initiaux. Un code coupé ou faux ne trouve rien par accident.
+- **Prix et disponibilité** : absents du schéma ; ajoutez `COMMERCE_FIELDS` avec `fields=` quand votre source les fournit.
+- `language` ne se combine pas avec `fields` ni `filter`.
+
+Sans `languages`, le template garde les champs ci-dessus.
+
+### Catalogue Open Facts
+
+`examples/datasets/open_facts` construit un catalogue de démonstration de 50 000 vrais produits (alimentaire, cosmétique, animaux) depuis l'[export officiel d'Open Food Facts](https://huggingface.co/datasets/openfoodfacts/product-database), à une révision figée et sans conditions à accepter, et l'ouvre dans [Search Studio](studio) :
+
+```bash
+python examples/datasets/open_facts/run_open_facts.py --cache open-facts-cache --studio
+```
+
+L'échantillon est déterministe et réparti entre sources, langues et catégories ; un produit présent dans deux bases n'est gardé qu'une fois. Un modèle multilingue calcule les vecteurs : « something to wash my dog » trouve « shampooing chien ». La source n'a ni description, ni prix, ni jugement de pertinence : mesurez la pertinence sur WANDS, ci-dessous.
+
+`whoosh_modern.appdata.open_facts` transforme tout fichier Open Facts (Parquet ou JSONL, Open Products Facts compris) en documents canoniques. Il ne lit jamais les noms des contributeurs.
+
 ## Référence Wayfair WANDS
 
 Le dépôt contient le manifeste WANDS et un script, pas les données : `examples/datasets/wands/` (`manifest.yaml` fige le commit `3b74dcf4ba29ab8ff3e6a50b5b09fc627cb882b5`, avec le sha256 de chaque fichier ; les trois fichiers sont séparés par des tabulations, avec un en-tête).
@@ -47389,7 +48130,7 @@ python examples/datasets/mdn/fetch_mdn.py --cache mdn-cache
 
 ## Recherche de logs
 
-`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "component", "host")`), `message`, `log_template`, `exception` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
+`LogSearchApplication` (`"logs"`) recherche dans des lignes de log. La ligne brute est conservée (`raw`, stocké) ; les champs extraits sont `timestamp` (`DATETIME`), `host`, `service`, `component`, `level` (facettes : `FACETS = ("level", "service", "component", "host")`), `message`, `log_template`, `exception`, `attributes` et `trace_id`. Une ligne que l'analyseur ne comprend pas est quand même indexée, son texte brut servant de `message`.
 
 ```python
 from datetime import datetime
@@ -47403,27 +48144,34 @@ app.faceted_search("failed", facets=FACETS, filter=date_range(datetime(2015, 12,
 
 **Analyseurs.** Un `LogFormat` est une regex à groupes nommés (`timestamp` obligatoire ; `level`, `host`, `component`, `message`... facultatifs) et un format `strptime`. `FORMATS` contient `"apache"` (journal d'erreurs Apache) et `"openssh"` (syslog ; la ligne n'a pas de niveau : échecs, utilisateurs invalides et refus sont `warning`, le reste `info`). Un format dont l'horodatage n'a pas d'année prend `year=`. Passez votre propre `LogFormat` à `from_lines` pour un autre format.
 
-**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+**OpenTelemetry.** `LogSearchApplication.from_otlp("logs.json")` lit des lignes OTLP JSON, telles que l'exporteur `file` du collecteur OpenTelemetry les écrit. `service` est `service.name`, `host` est `host.name` (sinon `service.instance.id`), `component` est le nom du scope, `level` vient du numéro de sévérité (de `trace` à `fatal`), `exception` réunit les attributs `exception.*`, et les heures sont en UTC. `attributes` contient les autres attributs, une ligne `clé=valeur` chacun, cherchés comme le message ; les nombres décimaux (durées) sont laissés de côté. Un message envoyé comme un modèle (`user {id}`) reçoit ses valeurs, et `log_template` garde le modèle. `raw` garde l'enregistrement entier en JSON. Une ligne qui n'est pas de l'OTLP lève `ValueError` avec son numéro. `parse_otlp(lines)` donne seulement les documents.
 
-### Référence LogHub (données de recherche et d'enseignement)
-
-> **Conditions.** LogHub n'est pas sous licence ouverte : ses données sont « librement disponibles pour la recherche ou le travail académique », tout usage doit renvoyer à [https://github.com/logpai/loghub](https://github.com/logpai/loghub) et citer l'article. L'usage commercial n'est pas accordé. `examples/datasets/loghub/fetch_loghub.py` affiche les conditions et ne télécharge qu'avec `--accept-loghub-terms`. Aucun log n'est stocké dans ce dépôt.
-
-Le manifeste fige le commit `dd61d0952749ee7963bde24220d1be5ede023033` et vérifie par somme de contrôle les échantillons Apache et OpenSSH de 2 000 lignes. Il n'y a pas de jugements de pertinence : `queries/demo_queries.tsv` contient 20 requêtes écrites par nos soins, chacune avec une regex que toute ligne correspondante doit satisfaire ; le script rapporte la précision et le rappel par rapport à elle.
-
-```bash
-python examples/datasets/loghub/fetch_loghub.py --cache loghub-cache --accept-loghub-terms
+```python
+app = LogSearchApplication.from_otlp("logs.json", storage=FileStorage("log-index")).build()
+app.search("service:checkout level:error charge")
 ```
 
-**Référence, pas un benchmark.** Mesure du 2026-12-22 sur la branche `feat/app-log` (depuis `dev` à `93d24baf`), Windows 11, Intel Core i7-1065G7 (4 coeurs), 16 Go de RAM, Python 3.12 (machine en usage léger : les latences sont indicatives) : 20 requêtes sur 2 x 2 000 lignes, précision 1,000 et rappel 1,000 sur les 20 (avant les morceaux de `key=value`, `rhost=<IP>` n'était pas trouvé par son IP : rappel 0,80 sur deux requêtes d'IP). Latence de 0,6 à 31 ms (médiane environ 6 ms), toutes les réponses renvoyées.
+**Tokenisation.** `LOG_ANALYZER` coupe sur les espaces, crochets, guillemets et virgules, puis indexe chaque token entier et par morceaux : `198.51.100.23` est aussi `173 234 31 186`, `/etc/httpd/conf/x.properties` aussi `etc httpd conf x.properties x properties`, `org.apache.Foo` aussi `org apache foo`, `rhost=10.0.0.1` aussi `rhost 10.0.0.1 10 0 0 1`, et un UUID aussi ses blocs. Les hôtes, noms de fichier et codes contenus dans un token plus long restent aussi entiers : `ERR_CONNECTION_REFUSED` trouve `net::ERR_CONNECTION_REFUSED`. La requête passe par le même analyseur : les deux formes trouvent la ligne. Ce n'est pas un moteur de logs structuré : les modèles de log et les exceptions sont des champs que votre propre analyseur remplit.
+
+### Logs de l'OpenTelemetry Demo
+
+`examples/datasets/otel_demo` indexe les logs de l'[OpenTelemetry Demo](https://github.com/open-telemetry/opentelemetry-demo), une boutique en ligne faite d'une douzaine de services. La démo ne fournit aucun fichier de logs : son README explique comment la lancer avec Docker et faire écrire les logs par son collecteur dans `logs.json`, avec le fichier `otelcol-logs-to-file.yml` fourni.
+
+```bash
+python examples/datasets/otel_demo/index_otel_logs.py --logs logs.json --out otel-index --studio
+```
+
+Le script affiche les services, les niveaux et, pour quelques requêtes écrites par nos soins, la précision et le rappel par rapport à une expression régulière. `--studio` ouvre ensuite [Search Studio](studio) sur l'index. Chaque capture est différente : il n'y a donc pas de score de référence.
 
 ## Attribution
+
+Données Open Facts : contributeurs d'[Open Food Facts](https://world.openfoodfacts.org), d'Open Beauty Facts et d'Open Pet Food Facts, [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/). Citez la source, et partagez sous la même licence une base dérivée que vous publiez. Les photos des produits ont leur propre licence.
 
 Données : [Wayfair WANDS](https://github.com/wayfair/WANDS), licence MIT, Copyright (c) 2021 ecir2022. Merci de citer Chen et al., « WANDS: Dataset for Product Search Relevance Assessment », ECIR 2022.
 
 Données de documentation : contenu de [MDN Web Docs](https://developer.mozilla.org/) par les [contributeurs Mozilla](https://github.com/mdn/content/graphs/contributors), texte sous [CC-BY-SA 2.5](https://creativecommons.org/licenses/by-sa/2.5/), exemples de code CC0 (MIT avant le 2010-08-20). Un index construit à partir de ces pages est une œuvre dérivée : partagez-le sous CC-BY-SA avec cette mention.
 
-Données LogHub : [LogHub](https://github.com/logpai/loghub), pour la recherche ou l'enseignement selon ses propres conditions (voir plus haut). Citez Zhu et al., « Loghub: A Large Collection of System Log Datasets for AI-driven Log Analytics », ISSRE 2023 ([arXiv 2008.06448](https://arxiv.org/abs/2008.06448)).
+OpenTelemetry Demo : [open-telemetry/opentelemetry-demo](https://github.com/open-telemetry/opentelemetry-demo), Apache-2.0, The OpenTelemetry Authors.
 
 Données Amazon : [Amazon Reviews 2023](https://amazon-reviews-2023.github.io/), Copyright (c) 2024 McAuley Lab, sans licence indiquée (voir plus haut). Citez Hou et al., « Bridging Language and Items for Retrieval and Recommendation », arXiv:2403.03952 (2024).
 
@@ -48684,6 +49432,8 @@ source = FastCSVSource(
 | `null_values` | `()` | Les cellules égales à l'une de ces chaînes deviennent `None`. |
 | `date_format` | `None` | Format `strptime` des dates ; `None` signifie ISO 8601. |
 | `on_bad_line` | `"lenient"` | `"lenient"` garde les lignes irrégulières (cellules en trop en `extra_N`) et les liste ; `"error"` lève une erreur ; `"skip"` ignore la ligne ; `"report"` l'ignore et la liste. |
+| `on_bad_value` | `"reject"` | Avec `infer_types`, une valeur du mauvais type fait ignorer sa ligne (`"reject"`) ou reste du texte dans une ligne gardée (`"keep"`). |
+| `type_tolerance` | `0.0` | Part des valeurs échantillonnées qui peuvent ne pas correspondre au type de leur colonne. `0.1` garde une colonne de nombres malgré quelques `n/a`. |
 | `infer_types` | `False` | Détecte les colonnes bool, int, float, date et datetime et les convertit. |
 | `discovery_sample_size` | `None` | Lignes utilisées pour la découverte ; `None` reprend `sample_size` (5 par défaut). |
 
@@ -48853,6 +49603,176 @@ triées. Un fichier CSV ne montre pas les suppressions : aucune n'est signalée.
 - [Contrat des sources et registre de connecteurs](./data-source-manager.md) — contrat commun à toutes les sources
 - [Source SQLAlchemy asynchrone](./data-sources-async.md) — source base de données asynchrone
 - [Sources de données](../examples/data-sources.md) — exemples pour chaque source
+
+
+## DOCUMENT (FR): Custom Identifiers
+
+# Identifiants personnalisés et plugins d'analyseurs
+
+Votre entreprise a ses propres codes : références produit, emplacements d'entrepôt, numéros de contrat. Ils se cherchent comme les [identifiants que whoosh-NG connaît](structured-identifiers.md), de trois façons :
+
+| Vous avez | Utilisez |
+|---|---|
+| un code de forme fixe | une définition, sans écrire d'analyseur |
+| une règle qu'une définition ne sait pas dire | une classe |
+| plusieurs applications qui en ont besoin | un paquet |
+
+## Tutoriel 1 : une référence produit
+
+`VIS-M6-20` s'écrit aussi `vis m6 20`. On cherche la référence entière, ou la famille.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder
+
+reference = (
+    StructuredAnalyzerBuilder("product_reference", "Référence produit")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"(?P<family>[A-Z]{3})(?P<diameter>M\d{1,2})(?P<length>\d{2,3})")
+    .search_by("family")
+    .facet("family")
+    .build()
+)
+reference.analyze("vis m6 20").components
+# {'family': 'VIS', 'diameter': 'M6', 'length': '20'}
+
+schema = Schema(reference=TEXT(analyzer=reference, phrase=False, stored=True))
+```
+
+La même définition est du simple JSON, pour un fichier de configuration ou le mapping d'un dataset (analyseur `custom`, option `definition`). Rien n'y est exécuté :
+
+```json
+{
+  "name": "product_reference",
+  "normalize": [{"op": "strip"}, {"op": "upper"}, {"op": "remove", "characters": " -"}],
+  "pattern": "(?P<family>[A-Z]{3})(?P<diameter>M\\d{1,2})(?P<length>\\d{2,3})",
+  "searchable": ["family"],
+  "facet": "family"
+}
+```
+
+| Clé | Rôle |
+|---|---|
+| `normalize` | opérations dans l'ordre : `strip`, `upper`, `lower`, `remove` (`characters`), `replace` (`old`, `new`), `remove_prefix`, `remove_suffix`, `add_prefix`, `add_suffix` (`text`), `zero_pad` (`length`) |
+| `pattern` | forme du code entier ; ses groupes nommés sont des composants |
+| `components` | d'autres composants, trouvés chacun par une expression |
+| `length`, `charset`, `checksum` | d'autres contrôles ; `charset` : `digits`, `letters`, `alphanumeric` ; `checksum` : `gs1`, `luhn`, `mod97` |
+| `searchable`, `facet` | composants trouvés par leur seule valeur, et celui qui regroupe bien les valeurs |
+| `sensitive` | `true` pour un code privé : préfixes, jokers et intervalles ne trouvent rien |
+
+Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ou quatre répétitions sans limite : donnez des longueurs, `[A-Z]{1,10}` au lieu de `[A-Z]+`. Les valeurs sont limitées à 256 caractères.
+
+## Tutoriel 2 : un emplacement d'entrepôt
+
+`WH-01 A-123` est le site 01, l'allée A, le rack 123. Enregistrez la définition pour l'utiliser par son nom, dans tous les mappings :
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder, get_registry
+
+location = (
+    StructuredAnalyzerBuilder("warehouse_location", "Emplacement")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"WH(?P<site>\d{2})(?P<aisle>[A-Z])(?P<rack>\d{3})")
+    .facet("site")
+    .definition()
+)
+get_registry().define(location)
+```
+
+```python
+from whoosh_modern.datasets.mapping import FieldMapping
+
+FieldMapping("loc", role="text", analyzer="warehouse_location")
+FieldMapping("loc", target="loc_site", role="keyword", analyzer="warehouse_location", component="site")
+```
+
+Le second champ est une facette par site.
+
+## Tutoriel 3 : un code avec sa propre lettre de contrôle
+
+Un bac est un numéro et une lettre calculée à partir de lui. Cette règle demande une classe :
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, ValidationResult
+
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("number",)
+    letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
+
+    def normalize(self, value):
+        return value.strip().upper().replace("-", "")
+
+    def validate(self, value):
+        text = self.normalize(value)
+        if not text[:-1].isdigit():
+            return ValidationResult.invalid("format")
+        if self.letters[int(text[:-1]) % 23] != text[-1]:
+            return ValidationResult.invalid("check_digit")
+        return ValidationResult.ok()
+
+    def extract(self, value):
+        return {"number": self.normalize(value)[:-1]}
+```
+
+Ne redéfinissez que le nécessaire. Mettez des codes dans les erreurs, jamais la valeur : elle peut être privée. Si une méthode lève une exception, la valeur est indexée telle quelle et le journal nomme l'analyseur.
+
+## Depuis des exemples, et depuis Studio
+
+`sketch_from_examples()` propose la forme d'un code à partir de quelques valeurs, partie par partie ; c'est ce que [Search Studio](studio.md#décrire-vos-propres-codes) montre dans son mode simple. Un `DefinitionStore` garde les définitions dans un dossier, et les enregistre :
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Emplacement"))
+
+store.load()  # au démarrage d'une application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
+
+## Le partager dans un paquet
+
+```toml
+[project.entry-points."whoosh_ng.plugins.analyzers"]
+warehouse = "my_package:plugin"
+```
+
+```python
+from whoosh_modern.analysis.structured import AnalyzerPlugin
+
+plugin = AnalyzerPlugin(
+    name="warehouse",
+    version="1.0.0",
+    analyzers=(location, BinAnalyzer),  # définitions et classes
+    min_version="8.0",
+)
+```
+
+Installer un paquet ne l'exécute pas. Nommez les plugins à charger, dans le code ou dans l'environnement :
+
+```python
+from whoosh_modern.analysis.structured import get_registry, installed_plugins, load_plugins
+
+installed_plugins()  # noms et versions, rien n'est importé
+load_plugins(get_registry(), ["warehouse"])
+```
+
+```bash
+WHOOSH_NG_ANALYZER_PLUGINS=warehouse,other   # ou "all"
+```
+
+Un plugin est ajouté en entier ou pas du tout, et ne remplace jamais un analyseur existant. Un paquet complet se trouve dans [`examples/whoosh-ng-analyzer-warehouse`](https://github.com/dorel14/whoosh-ng/tree/dev/examples/whoosh-ng-analyzer-warehouse).
+
+:::note Versions
+Un index garde son analyseur avec la version qui l'a créé. Si le premier nombre de `version` change, l'ouverture de l'index écrit un avertissement : changez-le quand les index existants doivent être reconstruits.
+:::
 
 
 ## DOCUMENT (FR): Data Source Manager
@@ -49085,6 +50005,28 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
 
+## API REST
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # ou basic, ou api_key avec un "header" facultatif
+    pagination="page",            # page, offset, cursor, next, ou None
+    page_param="p",               # les noms que cette API utilise
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} devient "brand.name"
+)
+source.probe()                    # listes de documents, pagination et total de la première réponse
+```
+
+- `document_path` est trouvé s'il n'est pas donné : la réponse elle-même, `results`, `data`, `items`..., sinon la liste d'objets la plus probable. Une réponse sans aucune liste est une erreur.
+- `next` suit le lien de la réponse (`next`, `@odata.nextLink`, l'en-tête `Link`, ou `next_path`).
+- Une lecture est complète ou échoue. Elle ne s'arrête pas parce qu'une page est plus courte que demandé, car un serveur peut limiter la taille ; `max_pages` l'arrête volontairement.
+- Un serveur occupé (429, 502, 503, 504) est rappelé, après le délai qu'il indique, quatre fois au plus.
+- Les redirections et les pages suivantes restent sur le même serveur : les identifiants ne partent nulle part ailleurs. Les réponses sont limitées à 50 Mo. Seul `GET` est pris en charge.
+
 ## Sécurité SQL
 
 > **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)
@@ -49218,10 +50160,12 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
 LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
-`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
-acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
-refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
-`id_field` unique.
+`id_field` (clé primaire ou colonne unique non nulle), `key_columns`, la clé primaire (une clé
+composite est acceptée), ou la première clé unique sans colonne nulle. Une table sans aucune de
+ces clés est refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé, ou
+donnez `key_columns=["client", "article"]`. Ces colonnes sont vérifiées sur toute la table avant la
+première page, et refusées si une valeur est vide ou répétée. `sample(limit)` lit quelques lignes
+sans avoir besoin de clé.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
 `Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
@@ -49318,6 +50262,11 @@ clés garanties, puis les champs uniques et sans null dans l'échantillon, puis 
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
 
+`key_candidates` répond à une autre question : quels champs, ensemble, identifient une ligne. Il
+contient les clés déclarées par la source (`is_declared_key(...)`), sinon les plus petits groupes,
+de trois champs au plus, uniques dans l'échantillon : `(("commande", "ligne"),)`. `check_key(rows,
+columns)` compte les lignes dont l'identifiant est vide ou répété.
+
 ## Datasets et mapping de champs
 
 `whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
@@ -49344,7 +50293,9 @@ Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`
 `numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
 `COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
 des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
-La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+Un identifiant peut réunir plusieurs champs : `MappingSpec.from_report(report,
+report.key_candidates[0])` ajoute un champ `id` avec `parts=("commande", "ligne")`, de valeur
+`1001|2`. Les autres concaténations et l'extraction ne sont pas gérées ; le rôle `vector` enregistre seulement
 `dimension` et `model` et ne crée aucun champ d'index.
 
 Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références
@@ -49355,6 +50306,32 @@ ou sans rôle `id`, des cibles en double, etc., avant toute création.
 `FileDatasetStore` écrit un fichier `<name>.json` par dataset, de façon atomique. `save()` stocke
 `version + 1` ; sauvegarder depuis une version périmée lève `DatasetConflictError` : rechargez et
 recommencez.
+
+### D'une source à un dataset
+
+Les connecteurs sont stricts par défaut : un fichier CSV est en UTF-8 et séparé par des virgules,
+sauf indication contraire. `whoosh_modern.datasets.propose` contient les réglages qui lisent la
+plupart des fichiers réels, et propose un mapping. Search Studio s'en sert, et il fonctionne sans
+Studio :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("commandes", file_ref("commandes.csv"))  # un Dataset, à relire puis indexer
+found = preview_source(file_ref("commandes.csv"))                  # rapport, lignes et mapping
+```
+
+| Fonction | Résultat |
+|---|---|
+| `file_ref(path, **settings)` | Séparateur, encodage, virgule décimale et types détectés ; une valeur fausse ne rejette pas sa ligne |
+| `table_ref(connection, table, schema)` | Une minute au plus par page de lignes |
+| `api_ref(api, path, **settings)` | Un chemin qui ne peut pas sortir de l'URL de l'API |
+| `preview_source(ref)` | 1 000 lignes, leurs champs et un mapping avec identifiant |
+| `set_role(field, role, kind)` | Le même champ pour un autre usage, avec sa conversion |
+| `keep_choices(proposed, kept)` | Les choix d'un dataset appliqués à une source plus récente |
+
+`encoding="auto"` fonctionne aussi sur les connecteurs CSV et JSON seuls : UTF-8, UTF-16, sinon
+Windows-1252.
 
 ## Synchronisation
 
@@ -49371,8 +50348,9 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # ou "incremental" (défaut)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # dernières exécutions, la plus récente d'abord
+manager.delete_dataset("books")             # définition, tâche, historique, checkpoint ; pas l'index
 ```
 
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis
@@ -50724,6 +51702,8 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `compare(systems, queries, judgments, *, k=10)` | `systems` associe nom -> fonction de recherche. Renvoie nom -> `EvaluationReport`, dans l'ordre de `systems`. |
 | `format_comparison(reports)` | Tableau texte, une ligne par système : les cinq métriques moyennes, puis la latence moyenne et p95 en ms. |
 | `load_qrels(path)` | Lit un fichier qrels TREC en id de requête -> id de document -> note. |
+| `load_queries(path)` | Lit des requêtes en id de requête -> texte : un fichier `.jsonl` est au format BEIR (`_id`, `text`), tout autre fichier est un TSV `id<TAB>texte`. Les lignes vides sont ignorées ; une ligne mal formée lève `ValueError` avec son numéro de ligne. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compare deux rapports requête par requête, voir plus bas. |
 
 ### EvaluationReport
 
@@ -50735,7 +51715,22 @@ Un jugement est soit une collection d'identifiants pertinents (note 1 chacun), s
 | `means` | Nom de métrique -> moyenne sur les requêtes évaluées (0.0 s'il n'y en a pas). |
 | `latency` | Temps de recherche `mean`, `p50`, `p95` et `max` en millisecondes (percentiles par interpolation linéaire). |
 | `to_dict()` | Données simples (`k`, `means`, `latency`, `skipped`, `queries`), prêtes pour `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Méthode de classe, inverse exact de `to_dict()` (`means` et `latency` sont dérivés et ignorés). |
 | `str(report)` | Métriques moyennes sur une ligne, latence sur la suivante. |
+
+## Progression
+
+`evaluate(..., progress=callback)` appelle `callback(done, total)` après chaque requête, y compris celles ignorées (`total` vaut `len(queries)`). Utile pour une barre de progression.
+
+## Comparaison appariée
+
+`paired_comparison(a, b, metric="ndcg")` indique si le rapport `b` bat vraiment le rapport `a`, ou seulement par hasard. Sur les requêtes évaluées dans les deux rapports, elle renvoie un `PairedComparison` figé : `metric`, `queries` (nombre de requêtes communes), `mean_delta` (moyenne de `b - a`), `ci_low` / `ci_high` (intervalle bootstrap par percentiles de cette moyenne), `p_value` (test de randomisation apparié bilatéral : les signes des écarts sont inversés au hasard, `p = (extrêmes + 1) / (samples + 1)`), `wins`, `ties`, `losses` (du point de vue de `b`), `deltas` (id de requête -> écart) et `to_dict()`. Le résultat est reproductible pour un `seed` donné. Elle lève `ValueError` pour une métrique inconnue, des rapports de `k` différents, aucune requête commune, `samples` inférieur à 1 ou `confidence` hors de `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Exemple : deux systèmes sur un petit index
 
@@ -52100,7 +53095,7 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | Classe                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
 | `CompressionMiddleware` | `before_index`    | Marque les documents avec `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marque les documents avec `_encrypted = True`  |
+| `EncryptionMiddleware`  | `before_index`    | Obsolète : met seulement `_encrypted = True`, **ne chiffre rien** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Compte les documents indexés et les recherches |
 
 ### Observabilité (`whoosh.middleware.metrics`)
@@ -52426,14 +53421,9 @@ compression = CompressionMiddleware()
 
 ### EncryptionMiddleware
 
-Marque les documents pour le chiffrement au niveau du backend :
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Définit document["_encrypted"] = True
-```
+:::danger Obsolète : il ne chiffre rien
+Il met `_encrypted = True` sur les documents, ce que rien ne lit dans whoosh-NG, et sera retiré en 9.0. Pour protéger un index au repos, chiffrez le volume qui le contient.
+:::
 
 ## MiddlewareChain
 
@@ -54987,6 +55977,47 @@ Retourne les résultats de recherche du searcher Whoosh. L'application garde ce 
 
 Lève `RuntimeError` si `build()` n'a pas été appelé.
 
+### Tolérance aux fautes
+
+`fuzzy=True` trouve aussi les orthographes proches de chaque mot, parmi les mots de l'index :
+
+```python
+app.search("nivae")                                      # rien
+app.search("nivae", fuzzy=True)                          # les produits nommés « nivea »
+app.hybrid_search("nivae soap", fuzzy=True)              # côté textuel seulement
+app.search("nivae", fuzzy=FuzzyOptions(min_length=5))    # from whoosh_modern.searching.fuzzy
+```
+
+- **Une faute** à partir de 4 lettres, deux à partir de 8 : une lettre oubliée, ajoutée ou remplacée, ou deux voisines inversées. La première lettre doit être juste.
+- **Le mot tel que saisi reste devant** : une orthographe proche pèse 0,7 par faute, et une orthographe rare ne gagne rien à être rare.
+- **Restent exacts** : les mots avec un chiffre (références, codes-barres), les expressions, les jokers, les mots exclus et les champs qui ne sont pas `TEXT`.
+- `search.fuzzy.enabled: true` dans la configuration l'active pour toutes les recherches ; `fuzzy=False` la coupe pour une seule. `distance` est le nombre maximal de fautes par mot, 1 ou 2.
+
+Mesuré sur WANDS (42 994 produits, 457 requêtes jugées, une faute artificielle dans le mot le plus long), nDCG@10 :
+
+| Mots exigés | Requête | Exacte | `fuzzy=True` |
+|---|---|---|---|
+| au moins un | telle quelle | 0,652 | 0,681 |
+| au moins un | avec une faute | 0,469 | 0,662 |
+| tous (défaut) | telle quelle | 0,428 | 0,487 |
+| tous (défaut) | avec une faute | 0,007 | 0,474 |
+
+Le poids de 0,7 a été choisi sur ces mêmes requêtes. La recherche lit une plus grande part de l'index, elle est donc plus lente, surtout avec beaucoup de champs texte et de longues requêtes : c'est pourquoi elle est désactivée par défaut.
+
+### Compléter et corriger une requête
+
+Deux fonctions lisent les mots de l'index, sans rien à construire :
+
+```python
+from whoosh_modern.searching.completion import complete_query, correct_query
+
+with app.index.searcher() as searcher:
+    complete_query("nivea cr", searcher, ["title"])   # ["nivea cream", "nivea creme"]
+    correct_query("nivae cream", searcher, ["title"])  # "nivea cream"
+```
+
+Les deux utilisent les champs `TEXT` sans racinisation, car une racine n'est pas un mot à montrer. `before=` ne garde que les complétions trouvées avec les mots déjà saisis. Pour des phrases ou des n-grammes, voir les [fournisseurs d'autocomplétion](autocomplete-providers).
+
 ### `vector_search()`
 
 ```python
@@ -56433,6 +57464,238 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 - [Guide Middleware](middleware-pipeline.md) — Pipeline hooks et adaptateurs de providers
 
 
+## DOCUMENT (FR): Structured Identifiers
+
+# Identifiants structurés
+
+Une adresse e-mail, un numéro de téléphone ou un EAN est une valeur en plusieurs parties, pas une phrase. Un analyseur de texte la coupe au mauvais endroit, et un nombre perd ses zéros. Les analyseurs de `whoosh_modern.analysis.structured` gardent la valeur, lui donnent une forme canonique, en extraient les parties et la vérifient.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import EmailAnalyzer, GTINAnalyzer, PhoneNumberAnalyzer
+
+schema = Schema(
+    email=TEXT(analyzer=EmailAnalyzer(), phrase=False, stored=True),
+    ean=TEXT(analyzer=GTINAnalyzer(), phrase=False, stored=True),
+    telephone=TEXT(analyzer=PhoneNumberAnalyzer(region="FR"), phrase=False, stored=True),
+)
+
+result = EmailAnalyzer().analyze("John.Doe+Shop@Example.COM")
+result.raw                     # "John.Doe+Shop@Example.COM"
+result.normalized              # "John.Doe+Shop@example.com"
+result.components["domain"]    # "example.com"
+result.validation.status       # "valid"
+```
+
+## Analyseurs
+
+| Nom | Classe | Forme canonique | Composants (indexés en gras) |
+|---|---|---|---|
+| `email` | `EmailAnalyzer` | Domaine en minuscules ; points et `+tag` gardés | **local**, **domain**, user, tag |
+| `url` | `URLAnalyzer` | Équivalences de la RFC 3986, sans mot de passe | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
+| `phone` | `PhoneNumberAnalyzer(region=...)` | E.164 : `+33612345678` | country_code, region, **national**, extension |
+| `gtin` | `GTINAnalyzer(canonical=...)` | Chiffres seuls, zéros gardés | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 chiffres, sans `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
+| `uuid` | `UUIDAnalyzer` | Minuscules, avec tirets | version |
+| `ip` | `IPAddressAnalyzer` | Forme la plus courte | version, scope |
+| `postal_code` | `PostalCodeAnalyzer(country=...)` | Sans espace, majuscules, zéros gardés | country, area |
+
+`phone` demande `pip install "whoosh-ng[phone]"`. Sans `region`, seuls les numéros qui commencent par `+` sont compris.
+
+### Entreprises, personnes et produits
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `siren` | | 9 chiffres | |
+| `siret` | | 14 chiffres | **siren**, nic |
+| `vat` | `country` des numéros écrits sans pays | `FR40303265045` | country, **national_number** (en France, le SIREN) |
+| `iban` | | sans espaces | country, bank_code |
+| `nir` | `components` | sans espaces | sur demande : sex, birth_year, birth_month, department |
+| `isbn` | | 13 chiffres | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 caractères | country, registrant, year, designation |
+| `vin` | | 17 caractères | wmi, vds, **vis** (les huit derniers) |
+| `sku` | `separators`, `names` des parties | `VISM620` | **parts**, ou vos noms |
+
+La clé du numéro de TVA est vérifiée pour l'Allemagne, la Belgique, le Danemark, la France, l'Italie, le Luxembourg, la Pologne et le Portugal. Ailleurs, seule la forme l'est, avec l'avertissement `format_only`. Aucun service n'est appelé : un identifiant valide peut ne pas exister.
+
+:::warning Données privées
+`iban` et `nir` sont *sensibles* : ils se trouvent entiers, jamais par un préfixe, un joker ou un composant, et un dataset les laisse de côté tant que vous ne choisissez pas autrement. Le numéro de sécurité sociale (NIR) dit le sexe, la date et le lieu de naissance d'une personne, et la loi française encadre son usage : vérifiez que vous avez le droit de le traiter avant de l'indexer. Un champ *stocké* montre toujours sa valeur dans les résultats.
+:::
+
+### Douane et commerce international
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` par défaut) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 caractères | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Codes douaniers** : ils commencent par les six chiffres du Système harmonisé (SH), les mêmes partout. L'Union européenne en ajoute deux (nomenclature combinée, NC), puis deux (TARIC), puis des codes additionnels. `1806` trouve tous les produits de cette position, `1806 10` tous ceux de la sous-position. Pour un autre tarif, `region="US"` par exemple, les codes ont jusqu'à 14 chiffres et l'ensemble est `national_code`.
+- **Incoterms** : les onze règles de 2020, et celles des anciennes éditions (`DAT`, `DDU`...) avec l'avertissement `former_rule`. `DAT` avec `2020` est `partial` : cette règle n'est pas dans cette édition. Le lieu se cherche mot par mot, sans accents.
+- **MRN** : une clé fausse donne `partial` et non `invalid`, car tous les systèmes douaniers ne la calculent pas de la même façon.
+- L'existence d'un code dans le tarif de l'année n'est pas vérifiée.
+
+## Ce que trouve une recherche
+
+- **L'identifiant, quelle que soit son écriture.** `06 12 34 56 78` et `+33612345678` se trouvent l'un l'autre, tout comme un UPC de 12 chiffres et le même EAN de 13. Avec un `QueryParser` seul, mettez entre guillemets une valeur qui contient des espaces.
+- **Une de ses parties.** `example.com` trouve les adresses de ce domaine. Une adresse complète ne trouve que cette adresse. `components=["domain"]` choisit ce qui est indexé, `components=[]` n'indexe que la forme canonique.
+- **Une valeur fausse, telle qu'elle est écrite.** La validation n'arrête jamais une indexation et ne corrige jamais : un EAN dont la clé est fausse se trouve par ses propres chiffres.
+
+La casse ne compte pas dans une recherche. Les paramètres d'une URL ne sont pas indexés, car ils contiennent souvent des clés ou des données personnelles.
+
+## Validation
+
+`result.validation` contient un `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) et des codes : `check_digit`, `length`, `no_scheme`, `no_region`... Elle juge la forme, pas l'existence de l'adresse ou du produit. Aucun appel réseau n'est fait. La valeur n'apparaît jamais dans une erreur, un journal ou le `repr` d'un résultat.
+
+## Codes-barres GS1-128
+
+`gs1` lit le contenu des codes GS1-128 (anciennement EAN-128), GS1 DataMatrix et GS1 QR, tel qu'il est imprimé avec des parenthèses ou envoyé par une douchette (`]C1`, et le séparateur `GS` ou ses écritures habituelles, `<GS>`, `{GS}`, `[FNC1]`). Les images ne sont pas décodées.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- Les 232 identifiants d'application (AI) du dictionnaire GS1 sont connus, avec leurs longueurs, caractères, clés et dates. `extra=("91 N..10 pallet_position",)` ajoute les vôtres.
+- `(10)LOT26A` trouve le lot, et pas un numéro de série de même texte. Plusieurs éléments doivent tous être présents, dans n'importe quel ordre. Produits, palettes, lots, numéros de série, commandes et dates limites se trouvent aussi par leur seule valeur.
+- Un élément faux ne cache pas les autres : le statut est `partial`, et l'avertissement le nomme (`check_digit:01`).
+
+## Dans un dataset
+
+`analyze()` reconnaît ces types d'après les valeurs d'une colonne, et d'après son nom quand les valeurs ne suffisent pas : `FieldReport.logical_type`. Le mapping proposé garde alors les valeurs en texte, même quand un fichier les montre comme des nombres, et ajoute une facette quand plusieurs lignes partagent un domaine ou un département :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, propose_dataset
+
+dataset = propose_dataset("clients", file_ref("clients.csv"))
+# ean  -> text, analyseur "gtin"         mail        -> text, analyseur "email"
+# tel  -> text, analyseur "phone"        mail_domain -> keyword, composant "domain"
+```
+
+`detect_identifier(values, name)` donne la même réponse pour une liste de valeurs, ou `None`. Les codes postaux demandent un nom de colonne explicite, et les téléphones nationaux aussi : des chiffres seuls ne prouvent rien. Les pays sont essayés dans l'ordre de `COUNTRIES`, la France d'abord ; Studio permet de changer le pays.
+
+`parse_query()` et Studio cherchent aussi la requête entière comme un identifiant : `06 12 34 56 78` s'y tape sans guillemets.
+
+## Choisir comment chercher
+
+Quand l'application sait ce qu'on lui donne, `StructuredQuery` dit comment le chercher :
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Trouve | Score |
+|---|---|---|
+| `exact` | la valeur telle quelle, jamais réécrite : un identifiant valide se trouve sous sa seule forme canonique | 4 |
+| `normalized` (par défaut) | l'identifiant, quelle que soit son écriture | 3 |
+| `component` | les documents qui ont cette partie | 1 |
+| `partial` | les termes qui commencent par ces caractères, ou avec `match="suffix"` ou `"contains"`, finissent par eux ou les contiennent ; trois caractères au moins, jamais sur un identifiant sensible | 0,5 |
+
+Avec plusieurs modes, un document compte une fois, avec son meilleur score ; `weights={"component": 2}` change les scores. `exact` et `normalized` ne trouvent rien pour une valeur qui n'est pas un identifiant complet. Un analyseur qui ne vérifie rien, comme `sku` sans noms, ne sait pas distinguer une partie d'un tout.
+
+Un préréglage limite la détection à ce que contient une application : `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Préréglages : `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+Un analyseur coûte de 6 à 20 µs par valeur, et environ 70 µs pour un code GS1-128 de six éléments ou un téléphone, contre 4 à 8 µs pour l'analyseur de texte standard. Mesurez les vôtres avec `python -m benchmark.bench_identifiers`.
+
+## Vos propres identifiants
+
+[Identifiants personnalisés](custom-identifiers.md) montre comment en décrire un sans code, et comment partager des analyseurs dans un paquet. En bref :
+
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("aisle",)            # composants à indexer
+
+    def normalize(self, value):
+        return value.strip().upper().replace(" ", "")
+
+    def extract(self, value):
+        return {"aisle": self.normalize(value)[:3]}
+
+get_registry().register(BinAnalyzer)
+```
+
+Tout le reste a une valeur par défaut. `get_registry().create("phone", {"region": "FR"})` construit un analyseur à partir d'une configuration. Un index garde l'analyseur avec lequel il a été créé ; la classe doit pouvoir être importée pour l'ouvrir.
+
+
+## DOCUMENT (FR): Studio Evaluation
+
+# Évaluer la qualité de recherche dans Studio
+
+La page **Évaluer** (`/evaluate`, ou `/evaluate/<index>`) mesure la qualité de
+une à quatre stratégies de recherche sur un jeu de requêtes jugées. Tous les
+chiffres viennent de [`whoosh_modern.evaluation`](evaluation) : la page les
+met en forme, elle ne calcule jamais de métrique.
+
+## Jeu de requêtes
+
+Donnez un fichier de requêtes (`.jsonl` BEIR avec `_id` et `text`, ou TSV
+`id<TAB>texte`) et un fichier de qrels (TREC ou BEIR), puis appuyez sur
+**Charger le jeu**.
+
+- **Téléversement** : chaque fichier jusqu'à 20 Mo.
+- **Chemins serveur** : seulement si Studio démarre avec `--eval-root DIR`
+  (répétable). Le chemin est d'abord résolu, puis doit se trouver dans une
+  racine : `..` et les liens symboliques qui sortent d'une racine sont refusés.
+
+Le résumé donne le nombre de requêtes, combien sont jugées (au moins un
+document pertinent), combien sont ignorées, et combien d'ids de documents des
+qrels manquent dans l'index (jusqu'à 2000 ids vérifiés, chacun cherché dans le
+champ identifiant indexé (`id`, sinon le seul champ stocké unique) ; sans ce champ la vérification est omise et la page le
+dit). Beaucoup d'ids absents indiquent en général un mapping d'ids différent
+entre l'index et les qrels.
+
+## Stratégies et lancement
+
+Définissez de une à quatre stratégies avec les mêmes contrôles que la page de
+comparaison (mode, groupement des termes, fusion hybride, reranking) et
+choisissez K (1 à 100, 10 par défaut). Le calcul tourne en tâche de fond avec
+une barre d'avancement. Chaque stratégie cherche `max(K, sa limite)` résultats
+et les ids sont les `QueryHit.doc_id`.
+
+## Résultats
+
+- Un tableau des moyennes de précision, rappel, MRR, MAP et nDCG à K, avec la
+  latence moyenne et p95 de chaque stratégie.
+- À partir de deux stratégies, une comparaison appariée de chacune avec la
+  stratégie A sur une métrique au choix (nDCG par défaut) : écart moyen,
+  intervalle bootstrap à 95 %, p-value du test de randomisation, gains,
+  égalités et pertes ([`paired_comparison`](evaluation#paired-comparison)).
+- Un tableau par requête pour une stratégie contre A, régressions d'abord. Un
+  clic sur une requête ouvre `/compare` avec cette requête et les deux
+  stratégies déjà réglées.
+
+**Exporter en JSON** donne les métadonnées, chaque rapport (`to_dict()`) et les
+comparaisons appariées ; **Exporter en CSV** donne une ligne par stratégie et
+par requête avec toutes les métriques.
+
+## Runs enregistrés
+
+Chaque run est enregistré dans
+`<data-dir>/evaluations/<horodatage>-<index>.json` (`--data-dir`, défaut
+`./.whoosh-ng-studio`). L'onglet **Historique** liste la date, l'index et le nDCG de
+chaque stratégie ; **Ouvrir** recharge un run (`EvaluationReport.from_dict`) et
+**Supprimer** l'efface. Studio n'écrit jamais hors du dossier de données.
+
+
 ## DOCUMENT (FR): Studio
 
 # Search Studio
@@ -56460,9 +57723,16 @@ et les problèmes relevés par `Dataset.validate()` ; `/dataset/<nom>` montre la
 source (les options ne contiennent que des références de secrets, jamais leur
 valeur), les problèmes et le mapping des champs.
 
-La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index) lance des
-recherches. Son lien d'en-tête s'intitule « Requête », et chaque page d'index
-propose un lien « Interroger cet index ». Trois modes sont proposés :
+Le menu latéral regroupe les pages : **Explorer** (Index, Datasets),
+**Rechercher** (Requête, Comparer, Évaluer) et **Administrer** (Opérations).
+Depuis la page d'un index, les trois pages de recherche s'ouvrent sur ce même
+index.
+
+La page **Query Studio** (`/query`, ou `/query/<nom>` pour un index ; entrée
+« Requête » du menu) lance des recherches. Ajoutez `?q=texte` à l'adresse pour
+lancer une requête tout de suite. Les réglages moins courants sont repliés sous
+**Options**, dont le libellé compte ceux que vous avez modifiés. Trois modes sont
+proposés :
 
 - **Lexicale** (BM25) : options pour les champs recherchés, tous les termes ou
   au moins un terme, et un tri par un champ triable, croissant ou décroissant.
@@ -56472,16 +57742,18 @@ propose un lien « Interroger cet index ». Trois modes sont proposés :
   par RRF ou par fusion pondérée (`alpha`), avec un reranking facultatif. Sur un
   index simple, ces modes sont désactivés.
 
-Chaque page affiche 10 résultats : rang, identifiant, les scores renvoyés par le
-moteur (fusionné, lexical, vectoriel, sparse, reranking) et les champs stockés,
-avec les boutons précédent et suivant. Pour la recherche lexicale, le total et la requête
-analysée sont affichés. En mode hybride, chaque résultat affiche les scores des étapes qui l'ont
-trouvé : le score fusionné et, s'ils existent, les scores lexical, vectoriel,
-sparse et de reranking. Une étape qui n'a pas trouvé le document affiche une
-cellule vide, et non 0. Les requêtes saisies
-sont bornées par `STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre
-de clauses et imbrication bornés) et par 100 résultats par page ; une requête
-trop coûteuse affiche un message au lieu de s'exécuter.
+Chaque page affiche 10 résultats. Le tableau montre d'abord le rang,
+l'identifiant, jusqu'à trois champs stockés parlants (le titre, puis les valeurs
+courtes), le score qui classe les résultats et l'endroit où la requête a été
+trouvée. **Colonnes** affiche ou masque tout autre champ stocké ou score, et votre
+choix est conservé d'une page à l'autre. L'identifiant est le champ `id`, sinon le
+seul champ stocké unique (`product_id`...), sinon le numéro de document. En
+recherche lexicale, le total est affiché ; **Requête analysée** déplie la requête
+telle que le moteur l'a comprise. En mode hybride, une étape qui n'a pas trouvé le
+document affiche une cellule vide, et non 0. Les requêtes saisies sont bornées par
+`STUDIO_LIMITS` (`QueryLimits()` : pas de joker en tête, nombre de clauses et
+imbrication bornés) et par 100 résultats par page ; une requête trop coûteuse
+affiche un message au lieu de s'exécuter.
 
 Les résultats lexicaux et hybrides ont une colonne **Trouvé dans** : pour chaque
 champ, les termes de la requête trouvés dans ce champ (`title : python`). Elle
@@ -56492,37 +57764,93 @@ note indique si l'index ne stocke aucun champ : les champs stockés ne peuvent
 alors pas être affichés, mais l'identifiant, les scores et les termes trouvés
 le sont.
 
-Le panneau **Affiner** (à gauche des résultats) liste les valeurs des champs
-`KEYWORD` et `BOOLEAN`, avec le nombre de documents correspondants compté par le
+Les facettes, dans le panneau latéral sous le menu (le bouton **Facettes** l'ouvre sur un écran étroit), listent les valeurs des champs
+`KEYWORD` et `BOOLEAN`, et des champs `ID` dont plusieurs documents partagent les
+valeurs (une classe, un chemin de catégorie : 1000 valeurs au plus), avec le nombre de documents correspondants compté par le
 moteur. Chaque champ affiche ses 5 valeurs les plus fréquentes ; **Afficher plus**
 ouvre la liste complète (jusqu'à 20) dans une zone défilante, et **Afficher
 moins** revient aux 5 premières, sans relancer la recherche. Un clic sur une
 valeur filtre les résultats. Les valeurs d'un même champ sont des alternatives,
 et des champs différents doivent tous correspondre. Les filtres actifs
-apparaissent sous forme de puces supprimables au-dessus des résultats. Les
+apparaissent sous forme de puces supprimables au-dessus des résultats, avec **Tout effacer**. Les
 facettes ne s'appliquent qu'à la recherche lexicale et hybride (la recherche
 vectorielle n'en prend aucune), et les compteurs suivent les filtres actifs.
 Les compteurs d'un champ appliquent les filtres des autres champs mais pas le
 sien : après le choix d'une valeur, les autres valeurs du champ restent listées,
 avec le nombre de documents que chacune ajouterait.
 
-Les pages sources et évaluation sont prévues. Les valeurs des index et des
+Quand l'application déclare des langues (`EcommerceSearchApplication(languages=...)`),
+une liste **Langue** cherche dans les noms d'une seule langue, parmi les documents qui l'ont.
+Elle s'applique à la recherche lexicale et hybride ; la recherche vectorielle couvre toutes
+les langues, la liste y est donc masquée. Votre propre application peut la proposer avec la
+propriété `languages` et `language_scope()`.
+
+**Accepter les fautes**, dans les Options, trouve aussi les orthographes proches de chaque
+mot (voir la [tolérance aux fautes](search-application#tolérance-aux-fautes)).
+
+La barre de recherche aide pendant la frappe, dès deux lettres : jusqu'à 4 complétions du
+dernier mot, prises dans les champs qui nomment un document (`title`, `product_name`...), et les
+3 premiers documents. ↑ ↓ et Entrée en choisissent une ; un document s'ouvre dans sa fiche. La
+barre vide montre les 5 dernières recherches de l'onglet sur cet index. Quand une recherche ne
+trouve rien à cause d'un mot inconnu, **Essayez avec** propose la requête corrigée, seulement si
+elle trouve quelque chose.
+
+### Recherches prêtes à l'emploi
+
+Donnez à `run()` les recherches à proposer pour chaque index. Elles sont listées sur la page
+avant la première recherche, puis restent sous **Exemples** :
+
+```python
+from whoosh_ng_studio import LocalBackend, Scenario, run
+
+run(
+    LocalBackend(hub),
+    scenarios={
+        "open-facts": [
+            Scenario("En français", "shampooings cheveux secs", language="fr"),
+            Scenario("Par le sens", "quelque chose pour laver mon chien", mode="vector",
+                     hint="Aucun mot commun"),
+        ]
+    },
+)
+```
+
+Un scénario remet les options et les filtres à zéro, puis se lance avec ses propres réglages.
+Ceux que l'index ne peut pas lancer (pas de vecteurs, langue inconnue) ne sont pas proposés.
+
+Les valeurs des index et des
 datasets viennent de `whoosh_modern.introspection`.
 
 > **Module :** `whoosh_ng_studio` (distribution séparée `whoosh-ng-studio`, dossier `studio/`)
 
+### Noms des champs
+
+Donnez à `run()` les noms à afficher à la place de ceux des champs, pour chaque index :
+
+```python
+run(
+    LocalBackend(hub),
+    labels={"open-facts": {"product_name": "Nom", "brands": "Marque", "brands_text": "Marque"}},
+)
+```
+
+Ils apparaissent dans le tableau, les facettes, les options et la fiche d'un résultat. Les champs
+nommés viennent d'abord, dans l'ordre donné ; ceux qui partagent un nom font une seule entrée dans
+**Trouvé dans**. Un préfixe saisi (`brands:`) utilise toujours le nom du champ.
+
 ## Détail du résultat et comparaison
 
-Choisissez un résultat dans **Détail du résultat** (ou cliquez sur sa ligne)
-pour ouvrir sa fiche :
+Cliquez sur une ligne, ou sur son identifiant, pour ouvrir la fiche du résultat à
+côté du tableau. Ses flèches mènent au résultat précédent et au suivant. Elle
+contient :
 
-- un résumé en français courant : les champs où la requête a été trouvée et la
-  part de chacun dans le score, si les termes sont rares ou courants dans leur
-  champ, les étapes d'une recherche hybride, et le déplacement dû au reranking
+- un résumé en français courant : pour chaque champ, les termes trouvés et leur part
+  du score, les termes qui se distinguent parce que rares ou très courants, les étapes d'une recherche hybride, et le déplacement dû au reranking
   lorsqu'un reranker a déplacé le résultat ;
 - un tableau des étapes : score, rang dans cette étape (à partir de 1), et
-  `non trouvé` pour une étape lexicale ou vectorielle qui n'a pas trouvé le
-  document en mode hybride ;
+  `hors des premiers` pour une étape lexicale ou vectorielle dont les premiers résultats, ceux que le mode hybride
+  fusionne, ne contiennent pas le document ;
+- tous les champs stockés, en entier, avec des liens pour les adresses https ; avec `run(..., images=True)`, la photo à l'adresse stockée dans `image_url` (désactivé par défaut : le navigateur la demande alors au site qui l'héberge) ;
 - sous **Détail technique**, l'arbre de score BM25 sous forme d'arbre dépliable
   (chaque nœud : score, rôle, valeurs BM25), puis sous **Texte brut** l'explication brute du moteur (`SearchExplanation` : requête analysée, termes,
   arbre de scores BM25, vecteur, fusion et reranking). Un résultat lexical
@@ -56540,11 +57868,79 @@ lexicales : on compare alors tous les termes et au moins un terme.
 
 Studio ne calcule aucun score : toutes les valeurs viennent du moteur.
 
+## Créer un dataset à partir d'un fichier
+
+```bash
+whoosh-ng-studio --workspace mes-donnees
+```
+
+**Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
+
+1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Les adresses e-mail et web, téléphones, EAN, codes postaux, UUID et adresses IP sont reconnus : ils restent du texte, gardent leurs zéros et se [retrouvent quelle que soit leur écriture](./structured-identifiers.md). Une case ajoute une facette par domaine ou par département, et le pays des téléphones et codes postaux se change. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
+3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
+
+Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
+
+Le dossier de travail contient les définitions, les index et une copie de chaque fichier déposé. Relancez Studio avec le même `--workspace` pour les retrouver. Pour prendre en compte une nouvelle version d'un fichier d'un dossier `--source-root`, lancez une synchronisation complète dans **Opérations** : les lignes sont ajoutées ou mises à jour, jamais supprimées.
+
+### Indexer une table de base de données
+
+```bash
+pip install 'whoosh-ng[sql]' 'psycopg[binary]'    # et le pilote de votre base
+whoosh-ng-studio --workspace my-data --connection erp=env:ERP_URL
+```
+
+Chaque `--connection NOM=URL` donne une base à Studio, sous forme d'URL SQLAlchemy. Personne ne tape d'URL ni de requête dans le navigateur : **Nouveau dataset > Base de données** propose ces noms, puis leurs tables. Un mot de passe en clair est refusé : mettez l'URL entière dans une variable d'environnement (`env:ERP_URL`), ou seulement le mot de passe (`'erp=postgresql+psycopg://app:${env:ERP_PASSWORD}@host/shop'`, entre apostrophes pour que le shell n'y touche pas). Le dataset garde la référence, jamais la valeur.
+
+- La session est en lecture seule et chaque page de lignes dispose d'une minute au plus. Utilisez un compte qui ne peut lire que les tables à indexer : Studio propose toutes les tables que ce compte voit.
+- La clé de la table sert d'identifiant, même quand elle a plusieurs colonnes. Si la table n'en déclare pas, choisissez les colonnes qui distinguent deux lignes : la base les vérifie sur toutes les lignes avant l'indexation, qui est refusée si certaines sont vides ou répétées. Un index sur ces colonnes accélère la lecture.
+- Les vues ne sont pas proposées.
+- **Date de modification** est une colonne qui augmente à chaque changement d'une ligne. Avec elle, une synchronisation incrémentale ne lit que les nouveautés. Les lignes où elle est vide demandent une synchronisation complète, et les lignes supprimées de la table restent dans l'index jusqu'à **Enregistrer et réindexer**.
+
+### Indexer une API web
+
+```bash
+export CRM_TOKEN=...
+whoosh-ng-studio --workspace my-data --api crm=https://crm.example.com/v1 --api-auth crm=bearer:env:CRM_TOKEN
+```
+
+Chaque `--api NOM=URL` donne à Studio l'adresse d'une API. Dans **Nouveau dataset > API web**, choisissez le nom, puis tapez un chemin sous cette adresse, comme `products?active=1`. Un chemin qui sort de l'adresse est refusé, tout comme une redirection ou une page suivante sur un autre serveur : la clé n'est envoyée nulle part ailleurs. `--api-auth` accepte `NOM=bearer:env:TOKEN`, `NOM=basic:UTILISATEUR:env:PASSWORD` ou `NOM=header:X-API-Key:env:KEY` ; une clé en clair est refusée.
+
+Studio lit la première réponse avec une requête `GET`, puis affiche :
+
+- **Liste de documents**, quand la réponse contient plusieurs listes d'objets.
+- **Pagination** : un lien vers la page suivante ou un curseur est reconnu. Un numéro de page ou un décalage ne se devine pas : choisissez-le, et donnez les noms que l'API utilise (`page`, `size`, `offset`, `limit`...). Studio prévient quand l'API annonce plus de documents que ce qui est lu.
+
+Les objets imbriqués deviennent des champs (`brand.name` s'appelle `brand_name`). L'API est lue en entier à chaque synchronisation ; les documents qui en ont disparu restent dans l'index jusqu'à **Enregistrer et réindexer**.
+
+### Décrire vos propres codes
+
+Références produit, emplacements d'entrepôt, numéros de lot : **Codes métier** les décrit une fois, et Studio les reconnaît ensuite dans vos données. Dans un nouveau dataset, **Décrire un nouveau code…**, à la fin des utilisations d'un champ, fait de même avec les valeurs de la colonne. Il faut un espace de travail (`--workspace`).
+
+- **Simple** : collez quelques exemples. Studio propose les parties (texte fixe, chiffres, lettres, longueurs) ; nommez-les, dites lesquelles se cherchent seules et choisissez une facette.
+- **Expert** : les étapes de nettoyage dans l'ordre, l'expression régulière de tout le code, d'autres parties avec leur propre expression, longueurs, caractères, clé de contrôle, et le JSON à copier ou à coller. Une expression qui pourrait bloquer la recherche est refusée.
+
+Les deux écrivent la même description, et les exemples sont essayés à chaque changement. Une description qui va plus loin que le mode simple reste en expert. Un index garde la description avec laquelle il a été créé : après un changement, modifiez et réindexez son dataset. Un code utilisé par un dataset ne peut pas être supprimé.
+
+Les descriptions sont des fichiers JSON dans le dossier `codes/` de l'espace de travail. Une application les charge avec [`DefinitionStore`](custom-identifiers.md#depuis-des-exemples-et-depuis-studio).
+
+### Modifier ou supprimer un dataset
+
+Sur la page d'un dataset créé dans ce dossier de travail :
+
+- **Modifier** ouvre la même page avec ses choix actuels. Changez l'utilisation, le nom ou la langue d'un champ, ou donnez un autre fichier : les champs présents dans les deux gardent leurs réglages, et la page cite ceux qui apparaissent ou disparaissent. **Enregistrer et réindexer** construit un nouvel index à côté de l'actuel, qui répond aux recherches jusqu'à ce que le nouveau soit complet. Si l'indexation échoue, le dataset reste comme avant. Le nouvel index contient les lignes du fichier et rien d'autre : c'est aussi le moyen de faire sortir de l'index les lignes retirées d'un fichier.
+- **Supprimer** demande une confirmation, puis efface la définition, l'index, l'historique et le fichier déposé, définitivement. Un fichier d'un dossier `--source-root` et les sauvegardes de l'index sont conservés.
+
+Ni l'un ni l'autre n'est possible pendant une synchronisation du dataset, ni pour les datasets donnés avec `--datasets`.
+
+Depuis Python : `LocalBackend(hub, workspace=Workspace("mes-donnees", source_roots=[...]))`.
+
 ## Opérations
 
-La page **Opérations** (`/operations`, lien d'en-tête « Opérations ») pilote les
-services donnés à `LocalBackend`. Chaque section n'apparaît que si son service a
-été fourni ; sans aucun, la page le signale :
+La page **Opérations** (`/operations`, entrée « Opérations » du menu) pilote les
+services donnés à `LocalBackend`, un onglet chacun. Un onglet n'apparaît que si son
+service a été fourni ; sans aucun, la page le signale :
 
 - **Synchronisation** (nécessite `sync=SyncManager`) : choisissez un dataset et
   lancez une synchronisation incrémentale ou complète (`Incrémentale` ou
@@ -56558,10 +57954,10 @@ services donnés à `LocalBackend`. Chaque section n'apparaît que si son servic
   pause ou reprenez-la, ou actualisez la liste.
 - **Sauvegardes** (nécessite `backups=<répertoire>`, un sous-répertoire par index) :
   sauvegardez un index maintenant (une `SearchApplication` sauvegarde aussi son
-  état), listez ses sauvegardes (identifiant, date, génération, fichiers, signée)
-  et vérifiez-en une de bout en bout.
+  état), listez ses sauvegardes (date, génération, fichiers, signée,
+  identifiant) et vérifiez n'importe laquelle de bout en bout.
 
-Studio ne restaure et ne supprime jamais rien : utilisez pour cela
+Studio ne restaure et ne supprime jamais de sauvegarde : utilisez pour cela
 `SearchApplication.restore` ou la commande de sauvegarde. La synchronisation, la
 sauvegarde et la vérification s'exécutent hors de la boucle d'événements de
 l'interface.
@@ -56585,18 +57981,27 @@ backend = LocalBackend(
 )
 ```
 
+Voir [Évaluer la qualité de recherche dans Studio](studio-evaluation) pour la page **Évaluer**.
+
 ## Installation et lancement
 
 ```bash
 pip install whoosh-ng-studio
-whoosh-ng-studio [PATH ...] [--datasets DIR] [--port N] [--no-browser]
+whoosh-ng-studio [PATH ...] [--workspace DIR] [--source-root DIR] [--connection NAME=URL] [--api NAME=URL] [--api-auth NAME=AUTH] [--datasets DIR] [--eval-root DIR] [--data-dir DIR] [--port N] [--no-browser]
 ```
 
 | Option | Comportement |
 |---|---|
 | `PATH` | Un répertoire contenant un index est enregistré sous le nom de ce répertoire. Tout autre répertoire est parcouru : un index par sous-répertoire. |
 | `--port N` | Port TCP (`8080` par défaut). |
+| `--workspace DIR` | Dossier où Studio crée les datasets et leurs index. Sans lui, la création est désactivée. |
+| `--source-root DIR` | Dossier dont les fichiers peuvent être indexés sur place (répétable, avec `--workspace`). |
+| `--connection NAME=URL` | Base dont les tables peuvent être indexées (répétable, avec `--workspace`). Aucun mot de passe en clair. |
+| `--api NAME=URL` | API web dont les documents JSON peuvent être indexés (répétable, avec `--workspace`). |
+| `--api-auth NAME=AUTH` | Comment se connecter à cette API. Aucune clé en clair. |
 | `--datasets DIR` | Dossier d'un `FileDatasetStore` (définitions de datasets). |
+| `--eval-root DIR` | Dossier d'où les fichiers de requêtes d'évaluation peuvent être lus sur le serveur (répétable). Sans lui, seul le téléversement est proposé. |
+| `--data-dir DIR` | Où Studio garde ses données, comme les runs d'évaluation (défaut `./.whoosh-ng-studio`). |
 | `--no-browser` | N'ouvre pas d'onglet de navigateur. |
 
 ## Sécurité

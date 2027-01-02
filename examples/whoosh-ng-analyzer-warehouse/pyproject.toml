@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whoosh-ng-analyzer-warehouse"
+version = "1.0.0"
+description = "Warehouse locations for whoosh-ng"
+requires-python = ">=3.11"
+dependencies = ["whoosh-ng"]
+
+[project.entry-points."whoosh_ng.plugins.analyzers"]
+warehouse = "whoosh_ng_analyzer_warehouse:plugin"

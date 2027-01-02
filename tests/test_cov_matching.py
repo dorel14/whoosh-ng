@@ -60,6 +60,9 @@ class BlockList(ListMatcher):
     def block_quality(self) -> float:
         return self._weights[self._i]
 
+    def block_last_id(self) -> int:
+        return self.id()
+
     def skip_to_quality(self, minquality: float) -> int:
         skipped = 0
         while self._i < len(self._ids) and self._weights[self._i] <= minquality:
@@ -557,10 +560,11 @@ class TestIntersectionMatcher:
 
     def test_replace_child_changes(self) -> None:
         survivor = bl([1, 2], [1.0, 1.0])
+        # Nothing is left in one of them: nothing is left in both
         m = IntersectionMatcher(Dying([1, 2], [1.0, 1.0], format=_Fmt()), survivor)
-        assert m.replace() is survivor
+        assert not m.replace().is_active()
         m = IntersectionMatcher(survivor, Dying([1, 2], [1.0, 1.0], format=_Fmt()))
-        assert m.replace() is survivor
+        assert not m.replace().is_active()
         m = IntersectionMatcher(Renewing([1], [1.0], format=_Fmt()), bl([1], [1.0]))
         r = m.replace()
         assert isinstance(r, IntersectionMatcher)
@@ -1039,9 +1043,14 @@ class TestConstantScoreWrapper:
         assert ids_of(m) == A
         c = ConstantScoreWrapperMatcher(lm(A, WA), score=3.0).copy()
         assert c.score() == 3.0
-        r = ConstantScoreWrapperMatcher(lm(A, WA), score=3.0).replace(1000)
+        # The scores of the child say nothing of the constant
+        r = ConstantScoreWrapperMatcher(bl(A, WA), score=8.0).replace(7)
         assert isinstance(r, ConstantScoreWrapperMatcher)
-        assert r.score() == 3.0
+        assert r.score() == 8.0
+        assert r.skip_to_quality(7.0) == 0
+        assert r.skip_to_quality(8.0) == 1
+        assert not r.is_active()
+        assert ConstantScoreWrapperMatcher(bl(A, WA), score=3.0).replace(1000) is NullMatcher
 
 
 class TestSingleTermMatcher:
@@ -1096,7 +1105,7 @@ class TestCombinationMatchers:
         c = CombinationMatcher([a, b], boost=2.0)
         assert c.supports_block_quality()
         assert c.supports_block_quality()  # cached
-        assert c.max_quality() == 6.0
+        assert c.max_quality() == 10.0
         assert c.supports("frequency")
         assert not c.supports("positions")
         assert list(c.children()) == [a, b]
@@ -1184,7 +1193,7 @@ class TestCombinationMatchers:
 
     def test_array_union_quality(self) -> None:
         m = ArrayUnionMatcher([bl([1, 2], [1.0, 5.0]), bl([2], [3.0])], 10, partsize=4)
-        assert m.max_quality() == 5.0
+        assert m.max_quality() == 8.0  # document 2 has both scores
         assert m.block_quality() == 8.0
         assert m.skip_to_quality(100.0) >= 1
         assert not m.is_active()

@@ -83,6 +83,8 @@ const sidebars: SidebarsConfig = {
         label: 'Language',
         items: [
           'modern/linguistics',
+          'modern/structured-identifiers',
+          'modern/custom-identifiers',
           'modern/stemming-providers',
           'modern/synonyms',
         ],
@@ -123,6 +125,7 @@ const sidebars: SidebarsConfig = {
           'modern/backup',
           'modern/monitoring',
           'modern/studio',
+          'modern/studio-evaluation',
           'modern/introspection',
         ],
       },

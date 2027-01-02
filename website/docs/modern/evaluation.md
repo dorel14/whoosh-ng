@@ -35,6 +35,8 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `compare(systems, queries, judgments, *, k=10)` | `systems` maps name -> search function. Returns name -> `EvaluationReport`, in `systems` order. |
 | `format_comparison(reports)` | Text table, one row per system: the five mean metrics, then mean and p95 latency in ms. |
 | `load_qrels(path)` | Reads a TREC qrels file into query id -> doc id -> grade. |
+| `load_queries(path)` | Reads queries into query id -> text: a `.jsonl` file is BEIR (`_id`, `text`), any other file is TSV `id<TAB>text`. Blank lines are skipped; a malformed line raises `ValueError` with its line number. |
+| `paired_comparison(a, b, metric="ndcg", *, samples=1000, seed=0, confidence=0.95)` | Compares two reports query by query, see below. |
 
 ### EvaluationReport
 
@@ -46,7 +48,22 @@ A judgment is either a collection of relevant ids (grade 1 each) or a mapping id
 | `means` | Metric name -> mean over the evaluated queries (0.0 if there are none). |
 | `latency` | `mean`, `p50`, `p95` and `max` search time in milliseconds (percentiles use linear interpolation). |
 | `to_dict()` | Plain data (`k`, `means`, `latency`, `skipped`, `queries`), ready for `json.dumps`. |
+| `EvaluationReport.from_dict(data)` | Class method, the exact inverse of `to_dict()` (`means` and `latency` are derived and ignored). |
 | `str(report)` | Mean metrics on one line, latency on the next. |
+
+## Progress
+
+`evaluate(..., progress=callback)` calls `callback(done, total)` after each query, skipped ones included (`total` is `len(queries)`). Use it to drive a progress bar.
+
+## Paired comparison
+
+`paired_comparison(a, b, metric="ndcg")` tells whether report `b` really beats report `a`, or only by chance. On the queries evaluated in both reports it returns a frozen `PairedComparison`: `metric`, `queries` (number of common queries), `mean_delta` (mean of `b - a`), `ci_low` / `ci_high` (bootstrap percentile interval of that mean), `p_value` (two-sided paired randomization test: signs of the deltas are flipped at random, `p = (extreme + 1) / (samples + 1)`), `wins`, `ties`, `losses` (from the point of view of `b`), `deltas` (query id -> delta) and `to_dict()`. The result is reproducible for a given `seed`. It raises `ValueError` for an unknown metric, reports with different `k`, no common query, `samples` below 1 or `confidence` outside `(0, 1)`.
+
+```python
+reports = compare(systems, queries, judgments, k=10)
+result = paired_comparison(reports["bm25"], reports["hybrid"], "ndcg")
+print(f"{result.mean_delta:+.3f} [{result.ci_low:+.3f}, {result.ci_high:+.3f}] p={result.p_value:.3f}")
+```
 
 ## Example: two systems on a tiny index
 

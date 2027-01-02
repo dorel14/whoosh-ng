@@ -87,6 +87,8 @@ class ConnectorInfo:
         requires: pip packages needed when there is no extra.
         limitations: Known limits, one sentence each.
         builtin: ``True`` for connectors shipped with whoosh-ng.
+        suffixes: File name endings the connector reads (``".csv"``), for
+            connectors whose ``path`` parameter is a file.
     """
 
     id: str
@@ -101,6 +103,7 @@ class ConnectorInfo:
     requires: tuple[str, ...] = ()
     limitations: tuple[str, ...] = ()
     builtin: bool = False
+    suffixes: tuple[str, ...] = ()
 
     @property
     def required_params(self) -> tuple[str, ...]:
@@ -132,6 +135,7 @@ class ConnectorInfo:
             "requires": list(self.requires),
             "limitations": list(self.limitations),
             "builtin": self.builtin,
+            "suffixes": list(self.suffixes),
         }
 
 
@@ -184,8 +188,10 @@ def _builtins() -> list[ConnectorInfo]:
         p("null_values", description="Strings read as null"),
         p("date_format", description="strptime format of dates (default ISO 8601)"),
         p("on_bad_line", description="error, skip or report invalid rows"),
+        p("on_bad_value", description="reject the row of a value of the wrong type, or keep it"),
         p("decimal_separator", description="Decimal mark: . , or auto"),
         p("infer_types", description="Detect and convert bool/int/float/date columns"),
+        p("type_tolerance", description="Share of odd values a typed column may hold (default 0)"),
         p("discovery_sample_size", description="Rows sampled to discover types"),
     )
     return [
@@ -197,6 +203,7 @@ def _builtins() -> list[ConnectorInfo]:
             csv_params,
             (*_FILE, "incremental", "get_by_id", "checkpoint", "validate"),
             "Delimited text file read with csv.reader.",
+            suffixes=(".csv", ".txt"),
         ),
         info(
             "tsv",
@@ -206,6 +213,7 @@ def _builtins() -> list[ConnectorInfo]:
             csv_params,
             (*_FILE, "incremental", "get_by_id", "checkpoint", "validate"),
             "Tab-separated text file read like a CSV file with delimiter tab.",
+            suffixes=(".tsv", ".tab"),
         ),
         info(
             "json",
@@ -215,6 +223,7 @@ def _builtins() -> list[ConnectorInfo]:
             (p("path", True, "JSON or JSONL file"), p("document_path"), p("encoding"), *inc),
             (*_FILE, "get_by_id", "validate"),
             "JSON array, object or JSON Lines file.",
+            suffixes=(".json", ".jsonl", ".ndjson"),
             limitations=("No incremental reads: the file is read in full.",),
         ),
         info(
@@ -264,6 +273,7 @@ def _builtins() -> list[ConnectorInfo]:
                 p("table", True, "Table name (in options)"),
                 p("schema", description="Schema name (in options)"),
                 p("columns", description="Columns to read (in options); default all"),
+                p("key_columns", description="Columns identifying a row, if no key (in options)"),
                 p("batch_size", description="Rows per page (in options)"),
                 p("statement_timeout_ms", description="Statement time limit (in options)"),
                 *inc,
@@ -272,7 +282,7 @@ def _builtins() -> list[ConnectorInfo]:
             "Rows of one table, scanned with keyset pagination from generated SQL.",
             extra="sql",
             limitations=(
-                "Needs a primary key or a unique non-null column.",
+                "Needs a key: declared by the table, or given as key_columns.",
                 "Incremental reads skip rows whose incremental field is NULL.",
             ),
         ),
@@ -294,16 +304,32 @@ def _builtins() -> list[ConnectorInfo]:
             "api",
             (
                 p("url", True, "Endpoint URL"),
-                p("method"),
+                p("params", description="Query parameters (in options)"),
                 p("headers"),
-                p("auth"),
-                p("pagination", description="page, offset or cursor"),
+                p("auth", description="type bearer, basic or api_key, and its values"),
+                p("pagination", description="page, offset, cursor or next"),
                 p("page_size"),
-                p("document_path"),
+                p("document_path", description="Dotted path of the list; found by default"),
                 p("timeout"),
+                p("flatten", description="Nested objects as parent.child fields (in options)"),
+                p("max_pages", description="Stop after this many pages (in options)"),
+                *(
+                    p(name, description="Name used by the API (in options)")
+                    for name in (
+                        "page_param",
+                        "size_param",
+                        "offset_param",
+                        "limit_param",
+                        "cursor_param",
+                        "cursor_path",
+                        "next_path",
+                        "first_page",
+                    )
+                ),
             ),
             (*_FILE, "async", "validate"),
-            "Paginated JSON REST endpoint.",
+            "Paginated JSON REST endpoint, read with GET requests on one server only.",
+            limitations=("No incremental reads: the API is read in full.",),
         ),
         info(
             "graphql",
@@ -329,6 +355,7 @@ def _builtins() -> list[ConnectorInfo]:
             (p("path", True, "Parquet file"), p("engine"), *inc),
             (*_MEM,),
             "Parquet file read with pyarrow, pandas or polars.",
+            suffixes=(".parquet",),
             requires=("pyarrow",),
         ),
         info(
@@ -570,6 +597,18 @@ class ConnectorRegistry:
             for k in sorted(self._infos)
             if category is None or self._infos[k].category == category
         ]
+
+    def for_file(self, name: str) -> ConnectorInfo | None:
+        """Return the connector that reads files named like ``name``, if any.
+
+        Args:
+            name: File name or path; only its ending counts, in any case.
+        """
+        ending = name.lower()
+        for info in self.connectors():
+            if any(ending.endswith(suffix) for suffix in info.suffixes):
+                return info
+        return None
 
     def create(self, config: Any) -> Any:
         """Build a data source from a configuration.

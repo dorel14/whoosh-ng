@@ -108,14 +108,9 @@ compression = CompressionMiddleware()
 
 ### EncryptionMiddleware
 
-Marque les documents pour le chiffrement au niveau du backend :
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Définit document["_encrypted"] = True
-```
+:::danger Obsolète : il ne chiffre rien
+Il met `_encrypted = True` sur les documents, ce que rien ne lit dans whoosh-NG, et sera retiré en 9.0. Pour protéger un index au repos, chiffrez le volume qui le contient.
+:::
 
 ## MiddlewareChain
 

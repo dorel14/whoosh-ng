@@ -112,7 +112,7 @@ Whoosh-NG combines classic Whoosh's pure-Python full-text search with modern fea
 - **Pure Python** — No native dependencies, works anywhere Python runs
 - **Embedded search engine** — No separate server required
 - **Plugin architecture** — Extensible with vector search, autocomplete, and more
-- **Middleware pipeline** — Cross-cutting concerns like metrics, caching, encryption
+- **Middleware pipeline** — Cross-cutting concerns like metrics, caching, query rewriting
 - **Vector search support** — NumPy, HNSW, and Faiss integrations
 - **Async support** — Optional async/await support via extras
 

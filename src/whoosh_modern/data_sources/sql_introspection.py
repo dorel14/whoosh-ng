@@ -109,6 +109,20 @@ class TableInfo:
                 found.append(col)
         return tuple(found)
 
+    def row_keys(self) -> tuple[tuple[str, ...], ...]:
+        """Return every declared group of columns that identifies a row.
+
+        Returns:
+            The single columns of :meth:`single_column_keys`, then the primary
+            key and the unique keys of several columns, none of them nullable.
+        """
+        nullable = {c.name for c in self.columns if c.nullable and not c.primary_key}
+        found: list[tuple[str, ...]] = [(name,) for name in self.single_column_keys()]
+        for columns in (self.primary_key, *(key.columns for key in self.unique_keys)):
+            if len(columns) > 1 and columns not in found and not nullable.intersection(columns):
+                found.append(tuple(columns))
+        return tuple(found)
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable view of the table."""
         return {

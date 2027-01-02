@@ -1,0 +1,56 @@
+# Demo scenarios: our own queries, there are no relevance judgments.
+# `studio` holds the French label and note shown in Search Studio.
+- name: Brand
+  query: nivea
+  mode: lexical
+  shows: text and brand
+  studio: {name: Une marque, hint: Cherche aussi dans la marque}
+- name: Without accents
+  query: creme hydratante visage
+  mode: lexical
+  shows: accent folding
+  studio: {name: Sans accents, hint: Trouve « crème »}
+- name: Typos
+  query: creme hydratente visgae
+  mode: lexical
+  fuzzy: true
+  shows: close spellings
+  studio: {name: Avec des fautes, hint: Deux mots mal écrits}
+- name: French names only
+  query: shampooings cheveux secs
+  mode: lexical
+  language: fr
+  shows: French stemming
+  studio: {name: En français, hint: Pluriels et singuliers}
+- name: German names only
+  query: shampoo trockenes haar
+  mode: lexical
+  language: de
+  shows: German stemming
+  studio: {name: En allemand, hint: Accords allemands}
+- name: Same need in English
+  query: shampoo for dry hair
+  mode: vector
+  shows: one vector space for every language
+  studio: {name: Le même besoin en anglais, hint: Toutes les langues à la fois}
+- name: Barcode
+  query: "3564700701058"
+  mode: lexical
+  shows: exact identifier with its check digit
+  studio: {name: Un code-barres, hint: Ce produit et aucun autre}
+- name: No word in common
+  query: quelque chose pour laver mon chien
+  mode: vector
+  shows: meaning
+  studio: {name: Sans mot commun, hint: Cherche par le sens}
+- name: The same in English
+  query: something to wash my dog
+  mode: vector
+  shows: meaning across languages
+  studio: {name: Par le sens en anglais, hint: Le sens passe d'une langue à l'autre}
+- name: Hybrid
+  query: organic dark chocolate
+  mode: hybrid
+  group: or
+  shows: words and meaning
+  studio: {name: Mots et sens, hint: Fusionne les deux classements}

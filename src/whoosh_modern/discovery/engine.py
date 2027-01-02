@@ -14,11 +14,14 @@ import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import Decimal
 from itertools import islice
 from typing import Any, cast
 
 from whoosh.fields import Schema
+from whoosh_modern.analysis.structured.detect import detect_identifier
 from whoosh_modern.data_sources.sql_introspection import ColumnInfo, TableInfo
+from whoosh_modern.discovery.keys import find_keys
 from whoosh_modern.discovery.report import FieldReport, Provenance, SchemaReport
 from whoosh_modern.schema_discovery import SchemaDiscovery, schema_fingerprint
 
@@ -33,6 +36,9 @@ MAX_DISTINCT = 10_000
 MAX_EXAMPLES = 3
 MAX_EXAMPLE_LENGTH = 40
 _SCHEMA_ROWS = 100  # rows kept to build the suggested Whoosh schema
+_LOGICAL_LENGTH = 2000  # of a value kept for this
+_LOGICAL_VALUES = 200  # distinct values kept to recognize a type of identifier
+_KEY_ROWS = 1000  # rows kept to look for a key of several fields
 _TEXT_MEAN_LENGTH = 30  # mean length from which a string is free text
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -55,10 +61,16 @@ _SQL_TYPES: tuple[tuple[tuple[str, ...], str], ...] = (
 )
 
 
+#: ``NUMERIC(10)``, ``DECIMAL(10, 0)``, ``NUMBER(10,0)``: whole numbers, often the key of a table.
+_WHOLE_RE = re.compile(r"(NUMERIC|DECIMAL|NUMBER)\s*\(\s*\d+\s*(,\s*0\s*)?\)")
+
+
 def _sql_to_normalized(source_type: str | None) -> str | None:
     """Map a declared SQL type (``VARCHAR(50)``) to a normalized type, if known."""
     if not source_type:
         return None
+    if _WHOLE_RE.match(source_type.strip().upper()):
+        return "int"
     head = re.split(r"[\s(]", source_type.strip().upper(), maxsplit=1)[0]
     for names, normalized in _SQL_TYPES:
         if head in names:
@@ -79,6 +91,9 @@ def _kind(value: Any) -> str:
         return "int"
     if isinstance(value, float):
         return "float"
+    if isinstance(value, Decimal):
+        exponent = value.as_tuple().exponent
+        return "int" if isinstance(exponent, int) and exponent >= 0 else "float"
     if isinstance(value, datetime):
         return "datetime"
     if isinstance(value, date):
@@ -122,13 +137,14 @@ class _Stats:
     examples: list[str] = field(default_factory=list)
     text_chars: int = 0
     text_count: int = 0
+    values: list[str] = field(default_factory=list)  # never part of the report
 
     def add(self, value: Any) -> None:
         """Account for one non-null value."""
         kind = _kind(value)
         self.kinds.add(kind)
         if kind == "string":
-            self.text_chars += len(value)
+            self.text_chars += len(str(value))  # also a UUID, a time...
             self.text_count += 1
         # Scalars hash directly (no copy of long strings); containers and
         # other values go through repr(), which is always hashable.
@@ -139,6 +155,8 @@ class _Stats:
                 self.distinct.add(key)
                 if len(self.examples) < MAX_EXAMPLES:
                     self.examples.append(_example(value))
+                if kind in ("string", "int") and len(self.values) < _LOGICAL_VALUES:
+                    self.values.append(str(value)[:_LOGICAL_LENGTH])
             else:
                 self.bounded = True
 
@@ -188,7 +206,8 @@ def analyze(
         source: An iterable of dicts, or a data source exposing
             ``iter_documents()``. A source that also exposes ``table_info()``
             (SQL tables) contributes its declared types, nullability and keys
-            as ``GUARANTEED`` facts.
+            as ``GUARANTEED`` facts; one that exposes ``sample(limit)`` is read
+            through it, which needs no key.
         sample_size: Maximum rows to read. Defaults to the source's
             ``options.discovery_sample_size`` when set, else 1000.
 
@@ -211,7 +230,8 @@ def analyze(
     info: TableInfo | None = None
     if hasattr(source, "iter_documents"):
         name = str(getattr(source, "name", type(source).__name__))
-        documents: Iterable[Any] = source.iter_documents()
+        sample = getattr(source, "sample", None)
+        documents: Iterable[Any] = sample(limit) if callable(sample) else source.iter_documents()
         table_info = getattr(source, "table_info", None)
         if callable(table_info):
             info = cast("TableInfo", table_info())
@@ -221,6 +241,7 @@ def analyze(
 
     stats: dict[str, _Stats] = {}
     head: list[Mapping[str, Any]] = []
+    kept: list[Mapping[str, Any]] = []
     rows = 0
     try:
         for doc in _read(documents, limit):
@@ -230,6 +251,8 @@ def analyze(
             row = {str(k): v for k, v in doc.items()}
             if len(head) < _SCHEMA_ROWS:
                 head.append(row)
+            if len(kept) < _KEY_ROWS:
+                kept.append(row)
             for key in row:
                 if key not in stats:
                     # first seen late: every earlier row lacked it
@@ -256,6 +279,7 @@ def analyze(
 
     ids = _order_ids(fields)
     schema = _suggested_schema(head)
+    declared = info.row_keys() if info is not None else ()
     return SchemaReport(
         source=name,
         fields=tuple(fields),
@@ -263,6 +287,8 @@ def analyze(
         rows_seen=rows,
         fingerprint=schema_fingerprint(schema),
         id_candidates=ids,
+        key_candidates=declared or _sampled_keys(fields, kept),
+        declared_keys=len(declared),
     )
 
 
@@ -300,7 +326,7 @@ def _field_report(
         and st.text_chars / st.text_count >= _TEXT_MEAN_LENGTH
     )
     id_ok = normalized in ("string", "int") and not is_text
-    if is_key and id_ok:
+    if is_key and normalized in ("string", "int"):  # however long: a UUID has 36 characters
         is_id, prov["is_id_candidate"] = True, Provenance.GUARANTEED
     elif unique and id_ok:
         is_id, prov["is_id_candidate"] = True, Provenance.ESTIMATED
@@ -323,6 +349,9 @@ def _field_report(
     prov["roles"] = Provenance.INFERRED
     prov["suggested_type"] = Provenance.INFERRED
     role_t = tuple(roles)
+    logical = detect_identifier(st.values, name) if normalized in ("string", "int") else None
+    if logical is not None:
+        prov["logical_type"] = Provenance.INFERRED if logical.named else Provenance.ESTIMATED
     return FieldReport(
         name=name,
         source_type=column.type if column is not None else None,
@@ -336,7 +365,31 @@ def _field_report(
         is_id_candidate=is_id,
         suggested_type=_suggest(normalized, role_t, is_id),
         provenance=prov,
+        logical_type=logical.type if logical else None,
+        logical_options=dict(logical.options) if logical else {},
+        logical_facet=logical.facet if logical else None,
     )
+
+
+def _sampled_keys(
+    fields: list[FieldReport], rows: list[Mapping[str, Any]]
+) -> tuple[tuple[str, ...], ...]:
+    """Return the smallest groups of fields unique in ``rows``, likeliest first."""
+    usable = [
+        f
+        for f in fields
+        if f.normalized_type in ("string", "int", "date", "datetime")
+        and f.roles[:1] != ("text",)
+        and not f.null_rate
+    ]
+    single = [f.name for f in usable if f.is_id_candidate]
+    # A date or a quantity may be unique by chance: names that look like an
+    # identifier first, dates last, else the order of the source.
+    usable.sort(
+        key=lambda f: (f.normalized_type in ("date", "datetime"), not _looks_like_id(f.name))
+    )
+    names = single + [f.name for f in usable if f.name not in single]
+    return find_keys(rows, names)
 
 
 def _order_ids(fields: list[FieldReport]) -> tuple[str, ...]:
@@ -351,4 +404,8 @@ def _suggested_schema(head: list[Mapping[str, Any]]) -> Schema:
     """Build the Whoosh schema suggested by the first rows (empty-safe)."""
     if not head:
         return Schema()
-    return SchemaDiscovery.from_sample(head, sample_size=len(head))
+    # Names a schema refuses ("_id", "full name") are legal in a source: a mapping renames them.
+    legal = [
+        {k.lstrip("_").replace(" ", "_") or "field": v for k, v in row.items()} for row in head
+    ]
+    return SchemaDiscovery.from_sample(legal, sample_size=len(legal))

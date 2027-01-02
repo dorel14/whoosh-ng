@@ -82,11 +82,29 @@ def _wants_safety(cfg: Any) -> bool:
     return any(k in (cfg.options or {}) for k in keys)
 
 
+_REST_OPTIONS = frozenset(
+    {
+        "params",
+        "page_param",
+        "size_param",
+        "offset_param",
+        "limit_param",
+        "cursor_param",
+        "cursor_path",
+        "next_path",
+        "first_page",
+        "max_pages",
+        "flatten",
+    }
+)
+
+
 def build_rest(cfg: Any) -> Any:
     """Build a :class:`RESTSource`."""
     from whoosh_modern.data_sources.rest import RESTSource
 
     _need(cfg, "url", "RESTSource requires a 'url' parameter")
+    options = {k: v for k, v in (cfg.options or {}).items() if k in _REST_OPTIONS}
     return RESTSource(
         url=cfg.url,
         method=cfg.method,
@@ -97,6 +115,7 @@ def build_rest(cfg: Any) -> Any:
         document_path=cfg.document_path,
         incremental_field=cfg.incremental_field,
         timeout=cfg.timeout,
+        **options,
     )
 
 
@@ -216,6 +235,7 @@ def build_sql_table(cfg: Any) -> Any:
         schema=options.get("schema"),
         columns=options.get("columns"),
         id_field=cfg.id_field,
+        key_columns=options.get("key_columns"),
         incremental_field=cfg.incremental_field,
         safety=SQLSafety.from_options(options),
         **kwargs,

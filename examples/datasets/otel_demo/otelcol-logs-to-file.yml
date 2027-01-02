@@ -1,0 +1,11 @@
+# Extras layer for the OpenTelemetry Demo collector: also write every log record to a file.
+# The collector replaces lists when it merges files, so "debug" is repeated here. With the
+# observability stack (OpenSearch), use: exporters: [opensearch, debug, file/logs]
+exporters:
+  file/logs:
+    path: /var/lib/otelcol/logs.json
+
+service:
+  pipelines:
+    logs:
+      exporters: [debug, file/logs]

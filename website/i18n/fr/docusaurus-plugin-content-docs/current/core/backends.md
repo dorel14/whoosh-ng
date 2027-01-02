@@ -19,7 +19,7 @@ sidebar_position: 45
 | `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
 | `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
 
-`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique le chiffrement que vous lui donnez (AES-GCM d'une bibliothèque de cryptographie, par exemple ; il n'y en a aucun par défaut) ; ce n'est pas un `Backend`, et `create_in` et `open_dir` ne s'en servent pas. Pour protéger un index au repos, chiffrez le volume qui le contient. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 

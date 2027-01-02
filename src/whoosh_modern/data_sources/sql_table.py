@@ -8,9 +8,11 @@ also checked against a strict identifier grammar before anything runs.
 
 A full scan uses keyset pagination (``WHERE key > last ORDER BY key LIMIT n``),
 never ``OFFSET``: cost per page stays flat and the position survives an
-interruption. The key is the ``id_field`` (which must be unique), else the
-primary key, else a single non-null unique column; a table with none of
-these is refused with :class:`~whoosh_modern.data_sources.errors.NoUsableKeyError`.
+interruption. The key is the ``id_field`` (which must be unique), else
+``key_columns`` (checked in the whole table), else the primary key, else a
+unique key whose columns are never null. A table that declares none of these,
+read without ``key_columns``, is refused with
+:class:`~whoosh_modern.data_sources.errors.NoUsableKeyError`.
 An incremental read orders by ``(incremental_field, key)``.
 
 Sessions are read-only and statements are time-limited by
@@ -53,7 +55,12 @@ from whoosh_modern.data_sources.secrets import (
 from whoosh_modern.data_sources.sql import (
     _validate_identifier,  # pyright: ignore[reportPrivateUsage]
 )
-from whoosh_modern.data_sources.sql_introspection import TableInfo, describe_table
+from whoosh_modern.data_sources.sql_introspection import (
+    TableInfo,
+    describe_table,
+    list_schemas,
+    list_tables,
+)
 from whoosh_modern.data_sources.sql_safety import SQLSafety, install_engine_safety
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -62,10 +69,15 @@ logger = logging.getLogger(__name__)
 
 Document = Mapping[str, Any]
 
-__all__ = ["SQLTableSource"]
+__all__ = ["SQLTableSource", "source_tables"]
 
 DEFAULT_BATCH_SIZE = 1000
 
+
+#: Schemas that hold the catalog of a server, not the data of an application.
+_SYSTEM_SCHEMAS = frozenset(
+    {"information_schema", "mysql", "performance_schema", "sys", "guest", "pg_catalog", "pg_toast"}
+)
 
 _TAGS = ("__datetime__", "__date__", "__decimal__", "__uuid__", "__bytes__")
 _RAW_PREFIX = "__wng_k"
@@ -134,7 +146,11 @@ class SQLTableSource:
         columns: Subset of columns to read; must include the key columns.
             ``None`` reads every column.
         id_field: Unique column identifying a row. Defaults to the primary
-            key, else a single non-null unique column.
+            key, else a declared unique key without null.
+        key_columns: Columns that together identify a row, for a table that
+            declares no key. They are checked before the first page (no empty
+            value, no duplicate), since a page ends on the values of its last
+            row. ``id_field`` wins when both are given.
         incremental_field: Column ordering changes (for example
             ``updated_at``); enables :meth:`iter_changes`. Rows where it is
             ``NULL`` are never returned by an incremental read.
@@ -159,6 +175,7 @@ class SQLTableSource:
         schema: str | None = None,
         columns: Iterable[str] | None = None,
         id_field: str | None = None,
+        key_columns: Iterable[str] | None = None,
         incremental_field: str | None = None,
         batch_size: int = DEFAULT_BATCH_SIZE,
         safety: SQLSafety | None = None,
@@ -169,8 +186,10 @@ class SQLTableSource:
         if schema is not None:
             _validate_identifier(schema, kind="schema")
         selected = None if columns is None else tuple(columns)
+        given = tuple(dict.fromkeys(key_columns or ()))
         for kind, names in (
             ("column", selected or ()),
+            ("key column", given),
             ("id_field", () if id_field is None else (id_field,)),
             ("incremental_field", () if incremental_field is None else (incremental_field,)),
         ):
@@ -199,6 +218,7 @@ class SQLTableSource:
         self._owns_engine = False
         self._table: Any = None
         self._info: TableInfo | None = None
+        self._given_keys = given
         self._keys: tuple[str, ...] | None = None
         self._schema_cache: Schema | None = None
 
@@ -348,7 +368,7 @@ class SQLTableSource:
     def _check_columns(self, info: TableInfo) -> None:
         """Check that the configured column names exist and include the keys."""
         known = set(info.column_names)
-        wanted = [*(self.columns or ())]
+        wanted = [*(self.columns or ()), *self._given_keys]
         for kind, name in (
             ("id_field", self.id_field),
             ("incremental_field", self.incremental_field),
@@ -373,12 +393,13 @@ class SQLTableSource:
         """Return the columns that order and identify rows.
 
         Returns:
-            ``id_field`` if set, else the primary key, else the first
-            single non-null unique column.
+            ``id_field`` if set, else the ``key_columns`` of the constructor,
+            else the primary key, else the first declared unique key whose
+            columns are never null.
 
         Raises:
-            NoUsableKeyError: If ``id_field`` is not unique, or the table has
-                no primary key and no usable unique column.
+            NoUsableKeyError: If ``id_field`` or ``key_columns`` is not
+                unique, or the table declares no usable key.
             ConnectorConfigError: If a configured column does not exist or
                 ``columns`` leaves out a key column.
         """
@@ -396,14 +417,18 @@ class SQLTableSource:
                     field="id_field",
                 )
             keys: tuple[str, ...] = (self.id_field,)
+        elif self._given_keys:
+            keys = self._given_keys
+            if not any(set(declared) == set(keys) for declared in info.row_keys()):
+                self._check_unique(keys)
         elif info.primary_key:
             keys = info.primary_key
-        elif single:
-            keys = (single[0],)
+        elif info.row_keys():
+            keys = info.row_keys()[0]
         else:
             raise NoUsableKeyError(
                 f"Table {self._qualified!r} has no primary key and no non-null unique column: "
-                "give an id_field that is unique, or add a key to the table",
+                "give an id_field or key_columns that identify a row, or add a key to the table",
                 source="sql_table",
                 field="id_field",
             )
@@ -418,12 +443,78 @@ class SQLTableSource:
         self._keys = keys
         return keys
 
+    def _check_unique(self, keys: tuple[str, ...]) -> None:
+        """Check in the whole table that ``keys`` are never empty nor repeated.
+
+        Raises:
+            NoUsableKeyError: If they are.
+            ConnectionFailed: If the query fails.
+        """
+        from sqlalchemy import exc as sa_exc
+        from sqlalchemy import func, literal, or_, select
+
+        table = self._reflect()
+        columns = [table.c[name] for name in keys]
+        empty = select(literal(1)).where(or_(*(c.is_(None) for c in columns))).limit(1)
+        repeated = select(literal(1)).select_from(table).group_by(*columns)
+        repeated = repeated.having(func.count() > 1).limit(1)
+        try:
+            with self._get_engine().connect() as conn:
+                problem = (
+                    "empty"
+                    if conn.execute(empty).first()
+                    else "repeated"
+                    if conn.execute(repeated).first()
+                    else ""
+                )
+        except sa_exc.SQLAlchemyError as exc:
+            raise ConnectionFailed(
+                f"Cannot check the key of {self._qualified!r}: {type(exc).__name__}",
+                source="sql_table",
+            ) from None
+        if problem:
+            raise NoUsableKeyError(
+                f"{', '.join(keys)} cannot identify the rows of {self._qualified!r}: "
+                f"some values are {problem}",
+                source="sql_table",
+                field="key_columns",
+            )
+
+    def sample(self, limit: int = 1000) -> Iterator[Document]:
+        """Yield up to ``limit`` rows in one query, without needing a key.
+
+        Args:
+            limit: Most rows to read.
+
+        Yields:
+            One dict per row, in the order the database gives.
+
+        Raises:
+            ConnectionFailed: If the query fails.
+        """
+        from sqlalchemy import exc as sa_exc
+
+        self._check_columns(self.table_info())
+        self._reflect()
+        try:
+            with self._get_engine().connect() as conn:
+                rows = [dict(r) for r in conn.execute(self._select().limit(limit)).mappings()]
+        except sa_exc.SQLAlchemyError as exc:
+            raise ConnectionFailed(
+                f"Query on {self._qualified!r} failed: {type(exc).__name__}", source="sql_table"
+            ) from None
+        yield from rows
+
     def _sa_table(self) -> Any:
+        """Return the reflected table, once its key is known to be usable."""
+        self.key_columns()
+        return self._reflect()
+
+    def _reflect(self) -> Any:
         """Return the reflected SQLAlchemy ``Table`` (cached)."""
         if self._table is None:
             from sqlalchemy import MetaData, Table
 
-            self.key_columns()
             self._table = Table(
                 self.table,
                 MetaData(),
@@ -488,7 +579,7 @@ class SQLTableSource:
         """Return ``select`` of the configured columns."""
         from sqlalchemy import select
 
-        table = self._sa_table()
+        table = self._reflect()
         names = self.columns if self.columns is not None else [c.name for c in table.columns]
         return select(*[table.c[n] for n in names])
 
@@ -826,3 +917,52 @@ class SQLTableSource:
             "statement_timeout_ms": self.safety.statement_timeout_ms,
             "connection": self._connection_label(),
         }
+
+
+def source_tables(
+    connection: Any, *, safety: SQLSafety | None = None
+) -> tuple[tuple[str | None, str], ...]:
+    """List the tables a :class:`SQLTableSource` could read through ``connection``.
+
+    Args:
+        connection: As for :class:`SQLTableSource`: engine, URL or reference.
+        safety: Read-only and timeout settings; read-only by default.
+
+    Returns:
+        ``(schema, table)`` pairs. The tables of the default schema come
+        first, with ``None`` as schema. Catalog schemas, schemas the user may
+        not read, and views are left out.
+
+    Raises:
+        ConnectorUnavailable: If ``sqlalchemy`` is not installed.
+        SecretResolutionError: If a reference cannot be resolved.
+        ConnectionFailed: If the database cannot be reached.
+    """
+    source = SQLTableSource(connection, "tables", safety=safety)
+    label = source._connection_label()  # pyright: ignore[reportPrivateUsage]
+    try:
+        engine = source._get_engine()  # pyright: ignore[reportPrivateUsage]
+        try:
+            with engine.connect() as conn:
+                found: list[tuple[str | None, str]] = [(None, t) for t in list_tables(conn)]
+                default = conn.dialect.default_schema_name
+                others = [
+                    s
+                    for s in list_schemas(conn)
+                    if s != default and s.lower() not in _SYSTEM_SCHEMAS
+                ]
+        except DataSourceError:
+            raise
+        except Exception as exc:
+            raise ConnectionFailed(
+                f"Cannot list the tables of {label}: {type(exc).__name__}", source="sql_table"
+            ) from None
+        for schema in others:
+            try:
+                with engine.connect() as conn:  # a refusal may end the transaction
+                    found += [(schema, t) for t in list_tables(conn, schema)]
+            except Exception as exc:
+                logger.debug("Skipping schema %r: %s", schema, type(exc).__name__)
+        return tuple(found)
+    finally:
+        source.close()

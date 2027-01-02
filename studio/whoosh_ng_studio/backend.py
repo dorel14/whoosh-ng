@@ -6,14 +6,14 @@ without touching them. :class:`LocalBackend` runs in the Studio process and
 uses only the public whoosh-ng API (:class:`~whoosh_modern.searching.hub.SearchHub`).
 
 Operations (sync, enrichment queues, backups) are off unless the services are
-handed to :class:`LocalBackend`; Studio starts them but never restores or
-deletes anything.
+handed to :class:`LocalBackend`. Studio changes or deletes only the datasets of
+its own workspace, and never restores a backup.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -33,6 +33,8 @@ from whoosh_modern.datasets import (
     FileDatasetStore,
 )
 from whoosh_modern.enrichment import QueueStatus, SqliteEnrichmentStore
+from whoosh_modern.evaluation import EvaluationReport
+from whoosh_modern.evaluation import evaluate as evaluate_search
 from whoosh_modern.introspection import (
     DocumentPage,
     FieldInfo,
@@ -43,16 +45,21 @@ from whoosh_modern.introspection import (
 )
 from whoosh_modern.searching.explanation import SearchExplanation
 from whoosh_modern.searching.hub import SearchHub
-from whoosh_modern.sync import SyncManager, SyncRun
+from whoosh_modern.sync import SyncCounters, SyncManager, SyncRun
 from whoosh_ng_studio.query import (
+    MAX_LIMIT,
     Capabilities,
     QueryHit,
     QueryRequest,
     QueryResults,
+    Suggestions,
     capabilities,
     explain_hit,
+    id_field,
     run_query,
+    suggest,
 )
+from whoosh_ng_studio.workspace import Workspace
 
 __all__ = [
     "IndexSummary",
@@ -95,6 +102,9 @@ class IndexSummary:
 class StudioBackend(Protocol):
     """The engine operations Search Studio uses."""
 
+    #: Where datasets are created; ``None`` turns the creation off.
+    workspace: Workspace | None
+
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index, in registration order."""
         ...
@@ -123,8 +133,28 @@ class StudioBackend(Protocol):
         """Run a search on index ``name``."""
         ...
 
+    def suggest(self, name: str, request: QueryRequest) -> Suggestions:
+        """Propose queries and documents of index ``name`` for the text being typed."""
+        ...
+
     def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
         """Explain why ``hit`` of ``request`` ranks where it does on index ``name``."""
+        ...
+
+    def evaluate(
+        self,
+        name: str,
+        strategies: Mapping[str, QueryRequest],
+        queries: Mapping[str, str],
+        qrels: Mapping[str, Mapping[str, float]],
+        k: int = 10,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> dict[str, EvaluationReport]:
+        """Measure each strategy on ``queries`` against ``qrels``; one report per strategy."""
+        ...
+
+    def missing_doc_ids(self, name: str, ids: Iterable[str]) -> list[str] | None:
+        """Return the ids of ``ids`` no document of index ``name`` has (``None``: cannot tell)."""
         ...
 
     def datasets(self) -> list[Dataset]:
@@ -145,6 +175,26 @@ class StudioBackend(Protocol):
 
     def sync_history(self, dataset: str, limit: int = 20) -> list[SyncRun]:
         """Return the latest sync runs of ``dataset``, newest first."""
+        ...
+
+    def create_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Create ``dataset``, index its source and open the index."""
+        ...
+
+    def can_change(self, name: str) -> bool:
+        """Tell whether dataset ``name`` can be changed and deleted."""
+        ...
+
+    def update_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Replace the definition of ``dataset`` and index its source again."""
+        ...
+
+    def delete_dataset(self, name: str) -> None:
+        """Delete dataset ``name`` and its index."""
         ...
 
     def sync(self, dataset: str, mode: str = "incremental") -> SyncRun:
@@ -184,11 +234,13 @@ class Operations:
         sync: Dataset synchronization (a ``SyncManager`` is set).
         enrichment: Enrichment queue status and pause/resume.
         backups: Index backups (a backup directory is set).
+        create: Datasets created from files (a workspace is set).
     """
 
     sync: bool = False
     enrichment: bool = False
     backups: bool = False
+    create: bool = False
 
 
 class LocalBackend:
@@ -201,6 +253,8 @@ class LocalBackend:
         enrichment: Enrichment outbox; turns on the queue status and pause/resume.
         backups: Directory of the backups, one subdirectory per index; turns
             on the backup operations.
+        workspace: Where Studio creates datasets and their indexes; gives the
+            dataset store and the synchronization when they are not given.
     """
 
     def __init__(
@@ -211,8 +265,15 @@ class LocalBackend:
         sync: SyncManager | None = None,
         enrichment: SqliteEnrichmentStore | None = None,
         backups: str | Path | None = None,
+        workspace: Workspace | None = None,
     ) -> None:
         self.hub = hub
+        self.workspace = workspace
+        if workspace is not None:
+            datasets = datasets if datasets is not None else workspace.datasets
+            sync = sync if sync is not None else workspace.sync
+            for name, index in workspace.indexes():
+                hub.register(name, index)
         self.dataset_store = datasets
         self.sync_manager = sync
         self.enrichment_store = enrichment
@@ -220,7 +281,11 @@ class LocalBackend:
 
     @classmethod
     def from_paths(
-        cls, paths: Iterable[str | Path], datasets: str | Path | None = None
+        cls,
+        paths: Iterable[str | Path],
+        datasets: str | Path | None = None,
+        *,
+        workspace: Workspace | None = None,
     ) -> LocalBackend:
         """Open the indexes found at ``paths``.
 
@@ -231,6 +296,7 @@ class LocalBackend:
         Args:
             paths: Index directories or parents of index directories.
             datasets: Directory of a :class:`FileDatasetStore`, if any.
+            workspace: Where datasets are created, if they can be.
 
         Returns:
             A backend over the indexes found.
@@ -249,7 +315,8 @@ class LocalBackend:
         except BaseException:
             hub.close()  # do not leak the indexes opened so far
             raise
-        return cls(hub, FileDatasetStore(datasets) if datasets is not None else None)
+        store = FileDatasetStore(datasets) if datasets is not None else None
+        return cls(hub, store, workspace=workspace)
 
     def indexes(self) -> list[IndexSummary]:
         """Return a summary of every index of the hub.
@@ -291,6 +358,14 @@ class LocalBackend:
         """
         return run_query(self._target(name), request)
 
+    def suggest(self, name: str, request: QueryRequest) -> Suggestions:
+        """Propose queries and documents of index ``name`` for the text being typed.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        return suggest(self._target(name), request)
+
     def explain(self, name: str, request: QueryRequest, hit: QueryHit) -> SearchExplanation | None:
         """Explain why ``hit`` of ``request`` ranks where it does on index ``name``.
 
@@ -299,6 +374,75 @@ class LocalBackend:
             QueryTooCostlyError: If the query goes beyond the Studio limits.
         """
         return explain_hit(self._target(name), request, hit)
+
+    def evaluate(
+        self,
+        name: str,
+        strategies: Mapping[str, QueryRequest],
+        queries: Mapping[str, str],
+        qrels: Mapping[str, Mapping[str, float]],
+        k: int = 10,
+        progress: Callable[[int, int], None] | None = None,
+    ) -> dict[str, EvaluationReport]:
+        """Measure each strategy on ``queries`` against ``qrels``.
+
+        Each strategy is its request with the text replaced by the query, at
+        offset 0 and ``max(k, limit)`` hits; document ids are ``QueryHit.doc_id``.
+
+        Args:
+            name: Index name.
+            strategies: Strategy name -> request (its text is ignored).
+            queries: Query id -> query text.
+            qrels: Query id -> doc id -> grade.
+            k: Cutoff of every metric, at most :data:`MAX_LIMIT`.
+            progress: Called as ``progress(done, total)`` over all strategies.
+
+        Returns:
+            Strategy name -> report, in ``strategies`` order.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+            QueryTooCostlyError: If a query goes beyond the Studio limits.
+            ValueError: If ``k`` is outside ``1..MAX_LIMIT`` or a mode is not available.
+        """
+        if not 1 <= k <= MAX_LIMIT:
+            raise ValueError(f"k must be between 1 and {MAX_LIMIT}")
+        self._target(name)
+        total = len(queries) * len(strategies)
+        reports: dict[str, EvaluationReport] = {}
+        for position, (label, request) in enumerate(strategies.items()):
+            base = position * len(queries)
+            sized = replace(request, offset=0, limit=min(max(k, request.limit), MAX_LIMIT))
+
+            def search(text: str, sized: QueryRequest = sized) -> list[str]:
+                page = self.query(name, replace(sized, text=text))
+                return [hit.doc_id for hit in page.hits]
+
+            def step(done: int, _total: int, base: int = base) -> None:
+                if progress is not None:
+                    progress(base + done, total)
+
+            reports[label] = evaluate_search(search, queries, qrels, k=k, progress=step)
+        return reports
+
+    def missing_doc_ids(self, name: str, ids: Iterable[str]) -> list[str] | None:
+        """Return the ids of ``ids`` that no document of index ``name`` has.
+
+        Looks each id up in the field hits are named after
+        (:func:`~whoosh_ng_studio.query.id_field`).
+
+        Returns:
+            The missing ids, or ``None`` when the index has no indexed id field.
+
+        Raises:
+            UnknownIndexError: If no index has that name.
+        """
+        index = self._index(name)
+        key = id_field(index)
+        if key is None or not index.schema[key].indexed:
+            return None
+        with index.searcher() as searcher:
+            return [i for i in ids if searcher.document_number(**{key: i}) is None]
 
     def schema(self, name: str) -> list[FieldInfo]:
         """Describe the fields of index ``name``.
@@ -378,7 +522,73 @@ class LocalBackend:
             sync=self.sync_manager is not None,
             enrichment=self.enrichment_store is not None,
             backups=self.backup_root is not None,
+            create=self.workspace is not None,
         )
+
+    def create_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Create ``dataset``, index its source and open the index.
+
+        Raises:
+            OperationUnavailableError: Without a workspace.
+            DatasetError: If the dataset is not valid or its name is taken.
+            DatasetCreationError: If the indexing failed; nothing is kept.
+        """
+        if self.workspace is None:
+            raise OperationUnavailableError("no workspace was given to the backend")
+        if dataset.name in self.hub.names() or self.workspace.datasets.get(dataset.name):
+            raise DatasetError(f"le nom « {dataset.name} » est déjà pris")
+        index, run = self.workspace.create(dataset, progress)
+        self.hub.register(dataset.name, index)
+        return run
+
+    def can_change(self, name: str) -> bool:
+        """Tell whether dataset ``name`` belongs to the workspace, so can change."""
+        workspace = self.workspace
+        if workspace is None or self.dataset_store is not workspace.datasets:
+            return False
+        try:
+            return workspace.datasets.get(name) is not None
+        except DatasetError:  # not a valid name, or a damaged file
+            return False
+
+    def _own(self, name: str) -> Workspace:
+        if self.workspace is None or not self.can_change(name):
+            raise OperationUnavailableError(f"dataset {name!r} is not in the workspace")
+        return self.workspace
+
+    def update_dataset(
+        self, dataset: Dataset, progress: Callable[[SyncCounters], None] | None = None
+    ) -> SyncRun:
+        """Replace the definition of ``dataset`` and index its source again.
+
+        Searches use the current index until the new one is complete.
+
+        Raises:
+            OperationUnavailableError: If the dataset is not in the workspace.
+            DatasetError: If it is not valid or changed since it was read.
+            DatasetCreationError: If the indexing failed; nothing has changed.
+            SyncError: If the dataset is being synchronized.
+        """
+
+        def switch(index: Index) -> None:
+            self.hub.register(dataset.name, index, replace=True)
+
+        return self._own(dataset.name).update(dataset, progress, switch=switch)
+
+    def delete_dataset(self, name: str) -> None:
+        """Delete dataset ``name``, its index, its history and its uploaded file.
+
+        Its backups are kept, and so is a file that was read in place.
+
+        Raises:
+            OperationUnavailableError: If the dataset is not in the workspace.
+            SyncError: If the dataset is being synchronized.
+        """
+        self._own(name).delete(name)
+        if name in self.hub.names():
+            self.hub.unregister(name)
 
     def _sync(self) -> SyncManager:
         if self.sync_manager is None:

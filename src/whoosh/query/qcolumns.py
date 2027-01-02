@@ -113,7 +113,5 @@ class ColumnMatcher(ConstantScoreMatcher):
     def supports(self, astype):
         return False
 
-    def skip_to_quality(self, minquality):
-        if self._score <= minquality:
-            self._i = len(self.creader)
-            return True
+    def go_inactive(self):
+        self._i = len(self.creader)

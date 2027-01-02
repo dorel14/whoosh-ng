@@ -9,6 +9,7 @@ source guarantees from what was only observed on a sample.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -73,10 +74,15 @@ class FieldReport:
         roles: Candidate roles from :data:`ROLES`, most likely first.
         is_id_candidate: Whether the field can identify a row.
         suggested_type: Name of the suggested Whoosh field class.
+        logical_type: Type of identifier the values are (``email``, ``gtin``,
+            ``phone``...), a name of
+            :mod:`whoosh_modern.analysis.structured`, or ``None``.
+        logical_options: Options of this analyzer (``{"region": "FR"}``).
+        logical_facet: Component of the identifier worth a facet, or ``None``.
         provenance: Attribute name -> :class:`Provenance` for
             ``source_type``, ``normalized_type``, ``nullable``, ``null_rate``,
-            ``distinct_estimate``, ``examples``, ``roles``, ``is_id_candidate``
-            and ``suggested_type``.
+            ``distinct_estimate``, ``examples``, ``roles``,
+            ``is_id_candidate``, ``suggested_type`` and ``logical_type``.
     """
 
     name: str
@@ -91,6 +97,9 @@ class FieldReport:
     is_id_candidate: bool = False
     suggested_type: str = "STORED"
     provenance: dict[str, Provenance] = field(default_factory=dict)
+    logical_type: str | None = None
+    logical_options: dict[str, Any] = field(default_factory=dict)
+    logical_facet: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable view of the field."""
@@ -107,6 +116,9 @@ class FieldReport:
             "is_id_candidate": self.is_id_candidate,
             "suggested_type": self.suggested_type,
             "provenance": {k: v.value for k, v in self.provenance.items()},
+            "logical_type": self.logical_type,
+            "logical_options": dict(self.logical_options),
+            "logical_facet": self.logical_facet,
         }
 
     @classmethod
@@ -132,6 +144,9 @@ class FieldReport:
             is_id_candidate=bool(data.get("is_id_candidate", False)),
             suggested_type=data.get("suggested_type", "STORED"),
             provenance={k: Provenance(v) for k, v in data.get("provenance", {}).items()},
+            logical_type=data.get("logical_type"),
+            logical_options=dict(data.get("logical_options") or {}),
+            logical_facet=data.get("logical_facet"),
         )
 
 
@@ -148,6 +163,10 @@ class SchemaReport:
             (see :func:`~whoosh_modern.schema_discovery.schema_fingerprint`).
         id_candidates: Identifier candidates, best first: guaranteed keys,
             then sampled-unique fields, then name-only guesses.
+        key_candidates: Groups of fields that identify a row, best first: the
+            keys the source declares, then the smallest groups found unique in
+            the sample. A group of one field is an identifier on its own.
+        declared_keys: How many of the first ``key_candidates`` are declared.
     """
 
     source: str
@@ -156,6 +175,13 @@ class SchemaReport:
     rows_seen: int
     fingerprint: str
     id_candidates: tuple[str, ...] = ()
+    key_candidates: tuple[tuple[str, ...], ...] = ()
+    declared_keys: int = 0
+
+    def is_declared_key(self, columns: Iterable[str]) -> bool:
+        """Tell whether the source declares that ``columns`` identify a row."""
+        wanted = set(columns)
+        return any(set(key) == wanted for key in self.key_candidates[: self.declared_keys])
 
     def field(self, name: str) -> FieldReport:
         """Return the report of one field.
@@ -183,6 +209,8 @@ class SchemaReport:
             "rows_seen": self.rows_seen,
             "fingerprint": self.fingerprint,
             "id_candidates": list(self.id_candidates),
+            "key_candidates": [list(key) for key in self.key_candidates],
+            "declared_keys": self.declared_keys,
         }
 
     @classmethod
@@ -202,4 +230,6 @@ class SchemaReport:
             rows_seen=int(data["rows_seen"]),
             fingerprint=data["fingerprint"],
             id_candidates=tuple(data.get("id_candidates", ())),
+            key_candidates=tuple(tuple(key) for key in data.get("key_candidates", ())),
+            declared_keys=int(data.get("declared_keys", 0)),
         )

@@ -6,7 +6,7 @@ schedule of a dataset. Both are plain JSON-serializable dataclasses.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -68,6 +68,8 @@ class SyncCounters:
         updated: Documents that replaced an existing one.
         deleted: Delete events applied.
         errors: Rows rejected or failures hit.
+        unreadable: Values left out of a document kept, because they could
+            not be converted (``on_error="null"``).
     """
 
     read: int = 0
@@ -75,6 +77,7 @@ class SyncCounters:
     updated: int = 0
     deleted: int = 0
     errors: int = 0
+    unreadable: int = 0
 
     def to_dict(self) -> dict[str, int]:
         """Return the counters as a plain dict."""
@@ -84,14 +87,13 @@ class SyncCounters:
             "updated": self.updated,
             "deleted": self.deleted,
             "errors": self.errors,
+            "unreadable": self.unreadable,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> SyncCounters:
         """Rebuild from :meth:`to_dict` output."""
-        return cls(
-            **{k: int(data.get(k, 0)) for k in ("read", "created", "updated", "deleted", "errors")}
-        )
+        return cls(**{f.name: int(data.get(f.name, 0)) for f in fields(cls)})
 
 
 @dataclass

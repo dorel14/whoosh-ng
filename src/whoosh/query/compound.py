@@ -289,6 +289,12 @@ class And(CompoundQuery):
 
         from whoosh.query.wrappers import Not
 
+        if context is not None and any(isinstance(q, Or) for q in subs):
+            # Tell the unions how few documents the other clauses leave
+            sizes = [q.estimate_size(r) for q in subs if not isinstance(q, Not)]
+            few = min([*sizes, *([] if context.few is None else [context.few])], default=None)
+            context = context.set(few=few)
+
         nots = [q for q in subs if isinstance(q, Not)]
         if not nots or len(nots) == len(subs):
             return self._tree_matcher(
@@ -334,6 +340,10 @@ class Or(CompoundQuery):
     # down every branch on each replace(), which grows faster than the
     # number of clauses (measured 2.5x slower at 8 terms, 10x at 64).
     ARRAY_MIN_CLAUSES = 8
+
+    # With other clauses or a filter, a tree of unions is used if its clauses
+    # times the documents to look at are under this share of the index.
+    TREE_SHARE = 0.5
     minmatch: int = 0
     scale: float | None = None
 
@@ -389,8 +399,11 @@ class Or(CompoundQuery):
 
         if matcher_type == self.AUTO_MATCHER:
             dc = searcher.doc_count_all()
+            few = context.few if context else None
             if len(subs) < self.TOO_MANY_CLAUSES and (
                 needs_current
+                # An array is read whole, a tree jumps to the few documents
+                or (few is not None and few * len(subs) < dc * self.TREE_SHARE)
                 or self.scale  # type: ignore[attr-defined]
                 or len(subs) == 2
                 or (dc > 5000 and len(subs) < self.ARRAY_MIN_CLAUSES)
@@ -431,6 +444,10 @@ class DefaultOr(Or):
     def _matcher(self, subs, searcher, context):
         reader = searcher.reader()
         q_weight_fn = lambda q: q.estimate_size(reader)
+        if self.scale and context is not None:  # type: ignore[attr-defined]
+            # The terms of each document are counted, those of nested unions
+            # too: an array of scores does not know them.
+            context = context.set(needs_current=True)
         m = self._tree_matcher(subs, matching.UnionMatcher, searcher, context, q_weight_fn)
 
         # If a scaling factor was given, wrap the matcher in a CoordMatcher to

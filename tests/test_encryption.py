@@ -1,9 +1,10 @@
-import os
-import tempfile
+"""Encrypted storage: a real cipher is required."""
+
+from __future__ import annotations
 
 import pytest
 
-from whoosh.backends.encryption import EncryptedStorage, KeyProvider, _DefaultCipher
+from whoosh.backends.encryption import EncryptedStorage, KeyProvider
 
 
 class StaticKeyProvider(KeyProvider):
@@ -16,54 +17,52 @@ class StaticKeyProvider(KeyProvider):
 
 class _MemoryStorage:
     def __init__(self) -> None:
-        self._data: dict[str, bytes] = {}
+        self.data: dict[str, bytes] = {}
+        self.closed = False
 
     def write(self, name: str, data: bytes) -> None:
-        self._data[name] = data
+        self.data[name] = data
 
     def read(self, name: str) -> bytes:
-        return self._data[name]
+        return self.data[name]
 
     def close(self) -> None:
-        pass
+        self.closed = True
 
 
-def test_encrypted_storage_wraps_underlying_storage() -> None:
-    plaintext = b"hello world"
-    storage = EncryptedStorage(_MemoryStorage(), StaticKeyProvider(b"secret"))
-    storage.write("file.txt", plaintext)
-    assert storage.read("file.txt") == plaintext
+class _FakeCipher:
+    """Stands for the cipher of a library."""
+
+    def __init__(self, key: bytes) -> None:
+        self.key = key
+
+    def encrypt(self, data: bytes) -> bytes:
+        return self.key + data[::-1]
+
+    def decrypt(self, data: bytes) -> bytes:
+        return data.removeprefix(self.key)[::-1]
 
 
-def test_encrypted_storage_delegates_missing_attributes() -> None:
-    storage = EncryptedStorage(_MemoryStorage(), StaticKeyProvider(b"secret"))
+def test_uses_the_cipher_with_the_key() -> None:
+    memory = _MemoryStorage()
+    storage = EncryptedStorage(memory, StaticKeyProvider(b"k"), _FakeCipher)
+    storage.write("a", b"hello")
+    assert memory.data["a"] == b"kolleh"
+    assert storage.read("a") == b"hello"
+    assert storage.data is memory.data  # the rest goes to the storage
     with pytest.raises(AttributeError):
-        storage.nonexistent_method()
+        _ = storage.nothing
+    storage.close()
+    assert memory.closed
+
+
+def test_refuses_to_pretend() -> None:
+    with pytest.raises(ValueError, match="needs a cipher"):
+        EncryptedStorage(_MemoryStorage(), StaticKeyProvider(b"k"))
+    with pytest.raises(ValueError, match="key is empty"):
+        EncryptedStorage(_MemoryStorage(), StaticKeyProvider(b""), _FakeCipher)
 
 
 def test_key_provider_is_abstract() -> None:
     with pytest.raises(TypeError):
         KeyProvider()  # type: ignore[abstract]
-
-
-def test_default_cipher_round_trip() -> None:
-    cipher = _DefaultCipher(b"key")
-    data = b"whoosh-ng encryption test"
-    encrypted = cipher.encrypt(data)
-    assert encrypted != data
-    assert cipher.decrypt(encrypted) == data
-
-
-def test_default_cipher_empty_key_is_noop() -> None:
-    cipher = _DefaultCipher(b"")
-    data = b"plain text"
-    assert cipher.encrypt(data) == data
-
-
-def test_encrypted_storage_file_backend() -> None:
-    pytest.importorskip("lmdb")
-    with tempfile.TemporaryDirectory() as tmpdir:
-        _path = os.path.join(tmpdir, "encrypted_index")
-        storage = EncryptedStorage(_MemoryStorage(), StaticKeyProvider(b"secret"))
-        storage.write("test.txt", b"secret data")
-        assert storage.read("test.txt") == b"secret data"

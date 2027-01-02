@@ -21,6 +21,7 @@ from whoosh_modern.data_sources.contract import (
     check_file,
     find_by_id,
 )
+from whoosh_modern.data_sources.encoding import resolve_encoding
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
 
@@ -43,7 +44,8 @@ class JSONSource:
         path: Filesystem path to the JSON or JSONL file.
         document_path: Optional dotted path within the JSON object
             that points to the array of documents.
-        encoding: File encoding (default ``"utf-8"``).
+        encoding: File encoding (default ``"utf-8"``), or ``"auto"`` to detect
+            UTF-8, UTF-16 and Windows-1252.
         incremental_field: Optional field name for incremental syncs.
         id_field: Optional field name that uniquely identifies a
             document.
@@ -64,7 +66,7 @@ class JSONSource:
     ) -> None:
         self.path = path
         self.document_path = document_path
-        self.encoding = encoding
+        self.encoding = resolve_encoding(path, encoding)
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size

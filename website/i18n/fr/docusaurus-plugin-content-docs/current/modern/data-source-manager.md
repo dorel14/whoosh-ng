@@ -231,6 +231,28 @@ Vous pouvez aussi enregistrer en code : `get_registry().register(info)`.
   avez fournie ; elle ferme celle qu'elle a ouverte depuis une chaîne de
   connexion de configuration.
 
+## API REST
+
+```python
+from whoosh_modern.data_sources.rest import RESTSource
+
+source = RESTSource(
+    "https://shop.example.com/v1/products?active=1",
+    auth={"type": "bearer", "token": token},  # ou basic, ou api_key avec un "header" facultatif
+    pagination="page",            # page, offset, cursor, next, ou None
+    page_param="p",               # les noms que cette API utilise
+    size_param="per_page",
+    flatten=True,                 # {"brand": {"name": ...}} devient "brand.name"
+)
+source.probe()                    # listes de documents, pagination et total de la première réponse
+```
+
+- `document_path` est trouvé s'il n'est pas donné : la réponse elle-même, `results`, `data`, `items`..., sinon la liste d'objets la plus probable. Une réponse sans aucune liste est une erreur.
+- `next` suit le lien de la réponse (`next`, `@odata.nextLink`, l'en-tête `Link`, ou `next_path`).
+- Une lecture est complète ou échoue. Elle ne s'arrête pas parce qu'une page est plus courte que demandé, car un serveur peut limiter la taille ; `max_pages` l'arrête volontairement.
+- Un serveur occupé (429, 502, 503, 504) est rappelé, après le délai qu'il indique, quatre fois au plus.
+- Les redirections et les pages suivantes restent sur le même serveur : les identifiants ne partent nulle part ailleurs. Les réponses sont limitées à 50 Mo. Seul `GET` est pris en charge.
+
 ## Sécurité SQL
 
 > **Module :** `whoosh_modern.data_sources.sql_safety` (extra `sql` : `pip install "whoosh-ng[sql]"`)
@@ -364,10 +386,12 @@ id_field=..., incremental_field=..., options={"table": "articles", "schema": ...
 
 Un scan complet n'utilise jamais `OFFSET`. Chaque page est `WHERE clé > dernière ORDER BY clé
 LIMIT n` : le coût d'une page reste constant sur les grandes tables. La clé est, dans l'ordre :
-`id_field` (clé primaire ou colonne unique non nulle), la clé primaire (une clé composite est
-acceptée), ou la première colonne unique non nulle. Une table sans aucune de ces clés est
-refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé ou donnez un
-`id_field` unique.
+`id_field` (clé primaire ou colonne unique non nulle), `key_columns`, la clé primaire (une clé
+composite est acceptée), ou la première clé unique sans colonne nulle. Une table sans aucune de
+ces clés est refusée avec `NoUsableKeyError` (`code = "no_usable_key"`) : ajoutez une clé, ou
+donnez `key_columns=["client", "article"]`. Ces colonnes sont vérifiées sur toute la table avant la
+première page, et refusées si une valeur est vide ou répétée. `sample(limit)` lit quelques lignes
+sans avoir besoin de clé.
 
 `scan_from(checkpoint=None, store=None, key=None, save_every=1000)` reprend après un
 `Checkpoint` (la clé de la dernière ligne terminée). Avec un store, la progression est
@@ -464,6 +488,11 @@ clés garanties, puis les champs uniques et sans null dans l'échantillon, puis 
 suppositions sur le nom. La taille d'échantillon vaut par défaut l'option `discovery_sample_size`
 de la source si elle existe ; elle ne change pas `DataSourceConfig.sample_size`.
 
+`key_candidates` répond à une autre question : quels champs, ensemble, identifient une ligne. Il
+contient les clés déclarées par la source (`is_declared_key(...)`), sinon les plus petits groupes,
+de trois champs au plus, uniques dans l'échantillon : `(("commande", "ligne"),)`. `check_key(rows,
+columns)` compte les lignes dont l'identifiant est vide ou répété.
+
 ## Datasets et mapping de champs
 
 `whoosh_modern.datasets` transforme un rapport de découverte en définition stockée et
@@ -490,7 +519,9 @@ Chaque `FieldMapping` porte `source`, `target` (renommage), `role` (`id`, `text`
 `numeric`, `date`, `boolean`, `metadata`, `stored`, `vector`, `exclude`), `convert` (un nom de
 `COERCIONS` ; un nom inconnu est refusé), `on_error`, `required`, un nom d'`analyzer` optionnel et
 des `options` JSON. `MappingSpec.compile()` renvoie le contrat `FieldSpec` par champ cible.
-La concaténation et l'extraction ne sont pas encore gérées ; le rôle `vector` enregistre seulement
+Un identifiant peut réunir plusieurs champs : `MappingSpec.from_report(report,
+report.key_candidates[0])` ajoute un champ `id` avec `parts=("commande", "ligne")`, de valeur
+`1001|2`. Les autres concaténations et l'extraction ne sont pas gérées ; le rôle `vector` enregistre seulement
 `dimension` et `model` et ne crée aucun champ d'index.
 
 Un dataset ne contient jamais de secret : les options du connecteur n'acceptent que des références
@@ -501,6 +532,32 @@ ou sans rôle `id`, des cibles en double, etc., avant toute création.
 `FileDatasetStore` écrit un fichier `<name>.json` par dataset, de façon atomique. `save()` stocke
 `version + 1` ; sauvegarder depuis une version périmée lève `DatasetConflictError` : rechargez et
 recommencez.
+
+### D'une source à un dataset
+
+Les connecteurs sont stricts par défaut : un fichier CSV est en UTF-8 et séparé par des virgules,
+sauf indication contraire. `whoosh_modern.datasets.propose` contient les réglages qui lisent la
+plupart des fichiers réels, et propose un mapping. Search Studio s'en sert, et il fonctionne sans
+Studio :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("commandes", file_ref("commandes.csv"))  # un Dataset, à relire puis indexer
+found = preview_source(file_ref("commandes.csv"))                  # rapport, lignes et mapping
+```
+
+| Fonction | Résultat |
+|---|---|
+| `file_ref(path, **settings)` | Séparateur, encodage, virgule décimale et types détectés ; une valeur fausse ne rejette pas sa ligne |
+| `table_ref(connection, table, schema)` | Une minute au plus par page de lignes |
+| `api_ref(api, path, **settings)` | Un chemin qui ne peut pas sortir de l'URL de l'API |
+| `preview_source(ref)` | 1 000 lignes, leurs champs et un mapping avec identifiant |
+| `set_role(field, role, kind)` | Le même champ pour un autre usage, avec sa conversion |
+| `keep_choices(proposed, kept)` | Les choix d'un dataset appliqués à une source plus récente |
+
+`encoding="auto"` fonctionne aussi sur les connecteurs CSV et JSON seuls : UTF-8, UTF-16, sinon
+Windows-1252.
 
 ## Synchronisation
 
@@ -517,8 +574,9 @@ manager = SyncManager(
     FileDatasetStore("datasets"), index, FileJobStore("sync"), FileCheckpointStore("checkpoints")
 )
 run = manager.run("books", "full")          # ou "incremental" (défaut)
-run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors
+run.status, run.counters                    # succeeded / partial / failed, read/created/updated/deleted/errors/unreadable
 manager.history("books")                    # dernières exécutions, la plus récente d'abord
+manager.delete_dataset("books")             # définition, tâche, historique, checkpoint ; pas l'index
 ```
 
 - **Modes.** `full` lit toutes les lignes et les upserte. `incremental` lit ce qui a changé depuis

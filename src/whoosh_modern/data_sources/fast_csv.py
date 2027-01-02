@@ -30,6 +30,7 @@ from whoosh_modern.data_sources.capabilities import Capability, derive_capabilit
 from whoosh_modern.data_sources.checkpoint import Checkpoint, CheckpointStore
 from whoosh_modern.data_sources.contract import ValidationReport, check_fields, check_file
 from whoosh_modern.data_sources.csv_options import CSVOptions
+from whoosh_modern.data_sources.encoding import resolve_encoding
 from whoosh_modern.data_sources.errors import ConnectorConfigError
 from whoosh_modern.exceptions import DataSourceError
 from whoosh_modern.schema_discovery import SchemaDiscovery
@@ -257,6 +258,10 @@ def _as_naive(dt: datetime) -> datetime:
     return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else dt
 
 
+#: A code rather than a number: ``01000``.
+_LEADING_ZERO = re.compile(r"\s*0\d+\s*\Z")
+
+
 class FastCSVSource:
     """High-performance CSV data source using csv.reader.
 
@@ -281,7 +286,8 @@ class FastCSVSource:
             ``,`` ``;`` tab or ``|`` from the first lines (see
             :meth:`delimiter_info`). Default: a comma, or tab for a ``.tsv``
             or ``.tab`` file.
-        encoding: File encoding (default ``"utf-8"``).
+        encoding: File encoding (default ``"utf-8"``), or ``"auto"`` to detect
+            UTF-8, UTF-16 and Windows-1252.
         incremental_field: Optional field name for incremental syncs.
         id_field: Optional field name that uniquely identifies a
             document.
@@ -316,7 +322,7 @@ class FastCSVSource:
             )
         self.delimiter = delimiter
         self._detected: tuple[tuple[int, int], str, str] | None = None
-        self.encoding = encoding
+        self.encoding = resolve_encoding(path, encoding)
         self.incremental_field = incremental_field
         self.id_field = id_field
         self.sample_size = sample_size
@@ -706,20 +712,33 @@ class FastCSVSource:
         Returns:
             Column name -> ``bool``, ``int``, ``float``, ``date``,
             ``datetime`` or ``str``. A column without any value is ``str``.
+            The kind that reads the most values wins, if it leaves out no
+            more than ``type_tolerance`` of them. One value with a leading
+            zero (``01000``) is enough to make the column text, whatever the
+            tolerance: it is a code, and a number would lose the zero.
         """
-        candidates: dict[str, set[str]] = {}
-        seen: set[str] = set()
+        codes: set[str] = set()
+        matches: dict[str, dict[str, int]] = {}
+        seen: dict[str, int] = {}
         for doc in docs:
             for name, value in doc.items():
-                candidates.setdefault(name, set(_KIND_ORDER))
+                counts = matches.setdefault(name, {})
                 if value is None or value == "":
                     continue
-                seen.add(name)
-                candidates[name] &= self._kinds_of(value)
-        return {
-            name: next((k for k in _KIND_ORDER if k in kinds), "str") if name in seen else "str"
-            for name, kinds in candidates.items()
-        }
+                seen[name] = seen.get(name, 0) + 1
+                if _LEADING_ZERO.match(value):
+                    codes.add(name)
+                for kind in self._kinds_of(value):
+                    counts[kind] = counts.get(kind, 0) + 1
+        kinds = {}
+        for name, counts in matches.items():
+            # max() keeps the first of equals: the most precise kind.
+            best = max(_KIND_ORDER, key=lambda kind: counts.get(kind, 0))
+            needed = seen.get(name, 0) * (1 - self.options.type_tolerance)
+            if name in codes and best in ("int", "float"):
+                best = "str"
+            kinds[name] = best if counts.get(best, 0) >= max(needed, 1) else "str"
+        return kinds
 
     def _column_types(self) -> dict[str, str]:
         """Return the converted columns (kind other than str, not overridden), cached."""
@@ -736,7 +755,8 @@ class FastCSVSource:
         """Convert the typed columns of a row.
 
         Raises:
-            ValueError: If a value does not fit its column type.
+            ValueError: If a value does not fit its column type, unless
+                ``on_bad_value="keep"``.
         """
         doc = dict(raw)
         for name, kind in types.items():
@@ -752,12 +772,16 @@ class FastCSVSource:
                         raise ValueError(value)
                     doc[name] = value.lower() == "true"
                 elif kind == "int":
+                    if self.options.on_bad_value == "keep" and _LEADING_ZERO.match(value):
+                        continue  # a code found after the sample: keep its zero
                     doc[name] = int(self._number(value) or value)
                 elif kind == "float":
                     doc[name] = float(self._number(value) or value)
                 else:
                     doc[name] = self._parse_time(value)[0]
             except ValueError as e:
+                if self.options.on_bad_value == "keep":
+                    continue  # the text stays
                 raise ValueError(f"column {name!r}: cannot read {value!r} as {kind}") from e
         return doc
 
