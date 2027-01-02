@@ -1,0 +1,49 @@
+"""Structured identifiers: analyzers for values that are not sentences (EPIC 25).
+
+An e-mail address, a phone number or an EAN is one value with parts, not words.
+Each analyzer here keeps the original, gives a canonical form, extracts the
+parts, checks the value, and is a normal Whoosh analyzer for a ``TEXT`` field::
+
+    from whoosh.fields import TEXT, Schema
+    from whoosh_modern.analysis.structured import EmailAnalyzer
+
+    schema = Schema(email=TEXT(analyzer=EmailAnalyzer(), phrase=False))
+    EmailAnalyzer().analyze("John.Doe@Example.COM").components["domain"]  # example.com
+
+Indexing and validity are independent: a wrong value is indexed, and can be
+found as it was written.
+"""
+
+from whoosh_modern.analysis.structured.base import StructuredAnalyzer
+from whoosh_modern.analysis.structured.codes import GTINAnalyzer, PostalCodeAnalyzer, UUIDAnalyzer
+from whoosh_modern.analysis.structured.net import EmailAnalyzer, IPAddressAnalyzer, URLAnalyzer
+from whoosh_modern.analysis.structured.phone import PhoneNumberAnalyzer
+from whoosh_modern.analysis.structured.registry import (
+    AnalyzerConfigError,
+    AnalyzerConflictError,
+    StructuredAnalyzerRegistry,
+    get_registry,
+)
+from whoosh_modern.analysis.structured.results import (
+    AnalysisResult,
+    ValidationResult,
+    ValidationStatus,
+)
+
+__all__ = [
+    "AnalysisResult",
+    "AnalyzerConfigError",
+    "AnalyzerConflictError",
+    "EmailAnalyzer",
+    "GTINAnalyzer",
+    "IPAddressAnalyzer",
+    "PhoneNumberAnalyzer",
+    "PostalCodeAnalyzer",
+    "StructuredAnalyzer",
+    "StructuredAnalyzerRegistry",
+    "URLAnalyzer",
+    "UUIDAnalyzer",
+    "ValidationResult",
+    "ValidationStatus",
+    "get_registry",
+]
