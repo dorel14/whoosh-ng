@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from nicegui.testing import user_simulation
 
+from whoosh_modern.analysis.structured import get_registry
 from whoosh_modern.searching.hub import SearchHub
 from whoosh_ng_studio import LocalBackend, Workspace, build_root
 from whoosh_ng_studio.query import QueryRequest
@@ -74,3 +75,39 @@ async def test_identifiers_in_the_page(backend: LocalBackend) -> None:
     assert set(fields) == {"ref", "cp", "tel", "mail"}
     assert (fields["tel"].analyzer, fields["tel"].analyzer_options) == (None, {})
     assert backend.query("clients", QueryRequest("acme.fr")).total == 4
+
+
+async def test_trade_and_private_data(backend: LocalBackend, tmp_path: Path) -> None:
+    rows = ["ref;incoterm;code douane;iban"]
+    rows += [
+        f"E{n};{'FCA Rouen' if n % 2 else 'DAP Lyon'};0803{n}010;DE89370400440532013000"
+        for n in range(8)
+    ]
+    (tmp_path / "files" / "envois.csv").write_text("\n".join(rows))
+    definition = {"name": "shelf", "label": "Étagère", "pattern": r"S\d+"}
+    get_registry().define(definition)
+    try:
+        async with user_simulation(build_root(backend)) as user:
+
+            def widget(marker: str):
+                return next(iter(user.find(marker=marker).elements))
+
+            await user.open("/datasets/new")
+            user.find(marker="server-path").type("envois.csv")
+            user.find(marker="use-path").click()
+            await user.should_see(marker="role-incoterm", retries=20)
+            roles = [widget(f"role-{c}").value for c in ("incoterm", "code_douane", "iban")]
+            assert roles == ["incoterm", "customs_code", "exclude"]
+            await user.should_see("Donnée sensible : ignorée")
+            assert widget("part-code_douane").value is True
+            assert widget("role-incoterm").options["shelf"] == "Étagère"
+            assert "custom" not in widget("role-incoterm").options
+            user.find(marker="create").click()
+            await user.should_see("8 documents dans l'index « envois ».", retries=50)
+    finally:
+        get_registry().unregister("shelf")
+    assert "iban" not in {
+        f.target for f in backend.dataset("envois").mapping.fields if f.role != "exclude"
+    }
+    for query, count in (("fca rouen", 4), ("0803", 8), ("08033010", 1), ("DE89*", 0)):
+        assert backend.query("envois", QueryRequest(query)).total == count, query

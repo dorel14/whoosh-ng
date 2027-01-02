@@ -62,9 +62,34 @@ IDENTIFIERS = {
     "gs1": "Code-barres GS1-128",
     "uuid": "UUID",
     "ip": "Adresse IP",
+    "sku": "Référence produit",
+    "siren": "SIREN",
+    "siret": "SIRET",
+    "vat": "N° de TVA",
+    "iban": "IBAN (donnée sensible)",
+    "nir": "N° de sécurité sociale (donnée sensible)",
+    "incoterm": "Incoterm",
+    "customs_code": "Code douanier (SH, NC, TARIC)",
+    "eori": "N° EORI",
+    "mrn": "Déclaration en douane (MRN)",
+    "container": "Conteneur",
+    "isbn": "ISBN",
+    "issn": "ISSN",
+    "isrc": "ISRC",
+    "vin": "N° de châssis (VIN)",
 }
 #: Part of an identifier offered as a facet.
-_PARTS = {"domain": "Facette par domaine", "area": "Facette par département ou zone"}
+_PARTS = {
+    "domain": "Facette par domaine",
+    "area": "Facette par département ou zone",
+    "country": "Facette par pays",
+    "siren": "Facette par entreprise",
+    "rule": "Facette par règle",
+    "chapter": "Facette par chapitre",
+    "year": "Facette par année",
+    "owner": "Facette par propriétaire",
+    "wmi": "Facette par constructeur",
+}
 #: Option of an identifier that is a country.
 _COUNTRY_OPTIONS = {"phone": "region", "postal_code": "country"}
 _COUNTRIES = {
@@ -523,7 +548,7 @@ class _DatasetForm:
 
         def change_role(event: Any) -> None:
             current = self.fields[position]
-            if event.value in IDENTIFIERS:
+            if is_identifier(event.value):
                 self.fields[position] = identifier_field(
                     current, event.value, self._country_option(event.value)
                 )
@@ -547,16 +572,30 @@ class _DatasetForm:
             self.part_boxes[report.name] = ui.element("div")
         self.role_widgets[report.name] = (role, fixed)
         self._show_parts(report.name)
+        kind = report.logical_type
+        if kind and field.role == "exclude" and get_registry().get(kind).sensitive:
+            with self.part_boxes[report.name]:
+                ui.label("Donnée sensible : ignorée, sauf si vous la choisissez.").classes(
+                    "caption text-muted"
+                )
         role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
         target = ui.input(value=field.target, on_change=rename).props("outlined dense")
         target.mark(f"target-{report.name}").props["aria-label"] = f"Nom de {report.name}"
 
     @staticmethod
     def _identifiers() -> dict[str, str]:
-        """Return the identifiers on offer: phone numbers need an optional package."""
-        if find_spec("phonenumbers") is not None:
-            return IDENTIFIERS
-        return {name: label for name, label in IDENTIFIERS.items() if name != "phone"}
+        """Return the identifiers on offer, those of plugins included.
+
+        Phone numbers need an optional package, and ``custom`` a definition.
+        """
+        registry = get_registry()
+        hidden = {"custom"} if find_spec("phonenumbers") is not None else {"custom", "phone"}
+        labels = {
+            name: IDENTIFIERS.get(name) or (registry.definition(name) or {}).get("label") or name
+            for name in registry.list()
+            if name not in hidden
+        }
+        return dict(sorted(labels.items(), key=lambda item: item[1].casefold()))
 
     def _country_option(self, name: str) -> dict[str, str]:
         option = _COUNTRY_OPTIONS.get(name)
@@ -598,7 +637,7 @@ class _DatasetForm:
             value
             for field in self.fields
             for key, value in field.analyzer_options.items()
-            if key in _COUNTRY_OPTIONS.values()
+            if key == _COUNTRY_OPTIONS.get(field.analyzer or "")
         ]
         value = found[0] if found else "FR"
         self.country_row = ui.element("div").classes("wng-bar")

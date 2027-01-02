@@ -44,6 +44,13 @@ class StructuredAnalyzerRegistry:
                 PostalCodeAnalyzer,
                 UUIDAnalyzer,
             )
+            from whoosh_modern.analysis.structured.company import (
+                IBANAnalyzer,
+                NIRAnalyzer,
+                SIRENAnalyzer,
+                SIRETAnalyzer,
+                VATAnalyzer,
+            )
             from whoosh_modern.analysis.structured.custom import CustomAnalyzer
             from whoosh_modern.analysis.structured.gs1 import GS1Analyzer, SSCCAnalyzer
             from whoosh_modern.analysis.structured.net import (
@@ -52,9 +59,38 @@ class StructuredAnalyzerRegistry:
                 URLAnalyzer,
             )
             from whoosh_modern.analysis.structured.phone import PhoneNumberAnalyzer
+            from whoosh_modern.analysis.structured.trade import (
+                ContainerAnalyzer,
+                CustomsCodeAnalyzer,
+                EORIAnalyzer,
+                IncotermAnalyzer,
+                MRNAnalyzer,
+            )
+            from whoosh_modern.analysis.structured.works import (
+                ISBNAnalyzer,
+                ISRCAnalyzer,
+                ISSNAnalyzer,
+                SKUAnalyzer,
+                VINAnalyzer,
+            )
 
             for cls in (
                 CustomAnalyzer,
+                ContainerAnalyzer,
+                CustomsCodeAnalyzer,
+                EORIAnalyzer,
+                IncotermAnalyzer,
+                MRNAnalyzer,
+                IBANAnalyzer,
+                NIRAnalyzer,
+                SIRENAnalyzer,
+                SIRETAnalyzer,
+                VATAnalyzer,
+                ISBNAnalyzer,
+                ISRCAnalyzer,
+                ISSNAnalyzer,
+                SKUAnalyzer,
+                VINAnalyzer,
                 EmailAnalyzer,
                 GS1Analyzer,
                 GTINAnalyzer,

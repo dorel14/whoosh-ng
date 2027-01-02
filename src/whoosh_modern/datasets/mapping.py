@@ -442,7 +442,8 @@ class MappingSpec:
         ``stored``, ``binary``/``null`` -> ``exclude``). Fields are kept under
         their own name; a non-nullable field is ``required``. A field with a
         ``logical_type`` is read as this identifier, always as text, and its
-        ``logical_facet`` makes one more field (``email_domain``).
+        ``logical_facet`` makes one more field (``email_domain``). Sensitive
+        identifiers (social security, bank account) are left out.
 
         Args:
             report: A :class:`SchemaReport` from ``whoosh_modern.discovery``.
@@ -489,6 +490,10 @@ class MappingSpec:
             if fr.logical_type is None or not is_identifier(fr.logical_type):
                 continue
             whole = identifier_field(mappings[position], fr.logical_type, fr.logical_options)
+            if get_registry().get(fr.logical_type).sensitive:
+                # Private: in the index only if the user says so.
+                mappings[position] = replace(mappings[position], role="exclude", options={})
+                continue
             if mappings[position].role != "id":
                 mappings[position] = whole
             if fr.logical_facet:

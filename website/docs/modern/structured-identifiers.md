@@ -40,6 +40,42 @@ result.validation.status       # "valid"
 
 `phone` needs `pip install "whoosh-ng[phone]"`. Without `region`, only numbers that start with `+` are understood.
 
+### Companies, people and products
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `siren` | | 9 digits | |
+| `siret` | | 14 digits | **siren**, nic |
+| `vat` | `country` of the numbers written without one | `FR40303265045` | country, **national_number** (in France, the SIREN) |
+| `iban` | | without spaces | country, bank_code |
+| `nir` | `components` | without spaces | on request: sex, birth_year, birth_month, department |
+| `isbn` | | 13 digits | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 characters | country, registrant, year, designation |
+| `vin` | | 17 characters | wmi, vds, **vis** (the last eight) |
+| `sku` | `separators`, `names` of the parts | `VISM620` | **parts**, or your names |
+
+The VAT check digits are verified for Belgium, Denmark, France, Germany, Italy, Luxembourg, Poland and Portugal. Elsewhere only the form is, with the warning `format_only`. No service is called, so an identifier that is valid may not exist.
+
+:::warning Private data
+`iban` and `nir` are *sensitive*: they are found whole, never by a prefix, a wildcard or a component, and a dataset leaves them out until you choose otherwise. The French social security number (NIR) tells the sex, date and place of birth of a person, and French law restricts its use: check that you may process it before you index it. A field that is *stored* still shows its value in the results.
+:::
+
+### Customs and international trade
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` by default) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 characters | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Customs codes** start with the six digits of the Harmonized System, the same everywhere. The European Union adds two (Combined Nomenclature), then two (TARIC), then additional codes. `1806` finds every product of this heading, `1806 10` every one of the subheading. For another tariff, `region="US"` for example, codes have up to 14 digits and the whole is `national_code`.
+- **Incoterms**: the eleven rules of 2020, and those of former editions (`DAT`, `DDU`...) with the warning `former_rule`. `DAT` with `2020` is `partial`: this rule is not in that edition. The place is searched word by word, without accents.
+- **MRN**: a wrong check digit gives `partial` and not `invalid`, as not all customs systems compute it in the same way.
+- Whether a code exists in this year's tariff is not checked.
+
 ## What a search finds
 
 - **The identifier, however it is written.** `06 12 34 56 78` and `+33612345678` find each other, and so do a UPC of 12 digits and the same EAN of 13. With a plain `QueryParser`, put quotes around a value that holds spaces.

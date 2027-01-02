@@ -315,16 +315,31 @@ def test_a_minimal_analyzer() -> None:
 def test_registry() -> None:
     registry = get_registry()
     assert registry.list() == (
+        "container",
         "custom",
+        "customs_code",
         "email",
+        "eori",
         "gs1",
         "gtin",
+        "iban",
+        "incoterm",
         "ip",
+        "isbn",
+        "isrc",
+        "issn",
+        "mrn",
+        "nir",
         "phone",
         "postal_code",
+        "siren",
+        "siret",
+        "sku",
         "sscc",
         "url",
         "uuid",
+        "vat",
+        "vin",
     )
     assert registry.create("phone", {"region": "fr"}) == PhoneNumberAnalyzer(region="FR")
     for name, options, text in (
