@@ -66,12 +66,7 @@ class Middleware:
 
 
 class CompressionMiddleware(Middleware):
-    """Middleware that marks documents for compression at the backend level.
-
-    Note: Compression should be applied at the storage/backend level, not on
-    the raw document. This middleware marks documents with a flag for the backend
-    to apply compression.
-    """
+    """Sets ``_compressed = True`` on documents; it compresses nothing by itself."""
 
     def before_index(self, context: MiddlewareContext) -> MiddlewareContext:
         if context.document is not None:
@@ -80,12 +75,19 @@ class CompressionMiddleware(Middleware):
 
 
 class EncryptionMiddleware(Middleware):
-    """Middleware that marks documents for encryption at the backend level.
+    """Deprecated: sets ``_encrypted = True`` on documents and **encrypts nothing**.
 
-    Note: Encryption should be applied at the storage/backend level with explicit
-    key management, not on the raw document. This middleware marks documents
-    with a flag for the backend to apply encryption.
+    No part of whoosh-NG reads this mark. To protect an index at rest, encrypt
+    the volume that holds it.
     """
+
+    def __init__(self) -> None:
+        warnings.warn(
+            "EncryptionMiddleware encrypts nothing, it only marks documents; encrypt the "
+            "volume that holds the index instead. It will be removed in 9.0.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
 
     def before_index(self, context: MiddlewareContext) -> MiddlewareContext:
         if context.document is not None:

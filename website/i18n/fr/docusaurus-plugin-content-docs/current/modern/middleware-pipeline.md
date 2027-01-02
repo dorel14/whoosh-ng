@@ -179,7 +179,7 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | Classe                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
 | `CompressionMiddleware` | `before_index`    | Marque les documents avec `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marque les documents avec `_encrypted = True`  |
+| `EncryptionMiddleware`  | `before_index`    | Obsolète : met seulement `_encrypted = True`, **ne chiffre rien** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Compte les documents indexés et les recherches |
 
 ### Observabilité (`whoosh.middleware.metrics`)
