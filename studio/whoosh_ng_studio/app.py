@@ -18,6 +18,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.backend import StudioBackend
+from whoosh_ng_studio.codes_page import code_page, codes_page, new_code_page
 from whoosh_ng_studio.create_page import create_page, edit_page
 from whoosh_ng_studio.evaluate import EvalSettings
 from whoosh_ng_studio.evaluate_page import evaluate_page
@@ -146,6 +147,9 @@ def build_root(
                 "/evaluate/{name}": lambda name: evaluate_page(backend, eval_settings, name),
                 "/operations": lambda: operations_page(backend),
                 "/compare/{name}": compare_route,
+                "/codes": lambda: codes_page(backend),
+                "/codes/new": lambda: new_code_page(backend),
+                "/code/{name}": lambda name: code_page(backend, name),
                 "/datasets": lambda: datasets_page(backend),
                 "/datasets/new": lambda: create_page(backend),
                 "/dataset/{name}": lambda name: dataset_page(backend, name),

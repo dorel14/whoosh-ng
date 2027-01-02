@@ -56,6 +56,7 @@ _CHECKED = {
     "siren": 5,
     "vin": 5,
 }
+_MIXED = re.compile(r"[A-Za-z].*\d|\d.*[A-Za-z]", re.DOTALL)
 _SHARE = 0.9  # of the values that must be valid
 _NAMED_SHARE = 0.6  # when the name of the column says the type
 _NAMES = {
@@ -148,7 +149,7 @@ def detect_identifier(
     known = registry or get_registry()
 
     def found(kind: str, *accepted: str, **options: Any) -> Detection | None:
-        named = _is_named(name, kind)
+        named = kind in _NAMES and _is_named(name, kind)
         analyzer = known.create(kind, options)
         if len(texts) > _GLANCE and _share(analyzer, texts[:_GLANCE], *accepted) < 0.3:
             return None  # most columns are something else: do not check every value
@@ -158,6 +159,11 @@ def detect_identifier(
         by_name = named and (share < _SHARE or kind in ("phone", "postal_code"))
         return Detection(kind, options, share, by_name, _facet(analyzer, texts))
 
+    described = [kind for kind in known.list() if known.definition(kind)]
+    for kind in described:  # the codes of the user, when the column has their name
+        label = str((known.definition(kind) or {}).get("label") or "")
+        if _words(name) in (_words(kind), _words(label)) and (detection := found(kind)):
+            return detection
     for kind in ("email", "uuid", "ip"):
         if known.has(kind) and (detection := found(kind)):
             return detection
@@ -210,6 +216,11 @@ def detect_identifier(
     if known.has("postal_code") and _is_named(name, "postal_code"):
         for country in countries:
             if detection := found("postal_code", country=country):
+                return detection
+    # Without the name, only values that mix letters and digits say enough.
+    if len(texts) >= 3 and all(_MIXED.search(text) for text in texts):
+        for kind in described:
+            if detection := found(kind):
                 return detection
     return None
 

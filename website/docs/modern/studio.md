@@ -204,6 +204,17 @@ Studio reads the first response with a `GET` request, then shows:
 
 Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
 
+### Describe your own codes
+
+Product references, warehouse locations, batch numbers: **Codes métier** describes them once, and Studio then recognizes them in your data. In a new dataset, **Décrire un nouveau code…**, at the end of the uses of a field, does the same with the values of the column. A workspace is needed.
+
+- **Simple**: paste some examples. Studio proposes the parts (fixed text, digits, letters, lengths); name them, say which ones can be searched alone, and choose a facet.
+- **Expert**: the cleaning steps in order, the regular expression of the whole code, more parts with their own expression, lengths, characters, check digit, and the JSON to copy or paste. An expression that could block the search is refused.
+
+Both write the same description, and the examples are tried at every change. One that says more than the simple form can show stays in expert. An index keeps the description it was made with: after a change, change and index its dataset again. A code that a dataset uses cannot be deleted.
+
+The descriptions are JSON files in `codes/` of the workspace. An application loads them with [`DefinitionStore`](custom-identifiers.md#from-examples-and-from-studio).
+
 ### Change or delete a dataset
 
 On the page of a dataset created in this workspace:

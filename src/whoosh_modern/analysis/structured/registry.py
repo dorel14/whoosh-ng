@@ -222,6 +222,26 @@ class StructuredAnalyzerRegistry:
                 f"unknown analyzer {name!r}, known: {', '.join(self.list())}{hint}"
             ) from None
 
+    def facet(self, name: str) -> str:
+        """Return the component of an analyzer that groups values well, or nothing.
+
+        Raises:
+            AnalyzerConfigError: If the analyzer is unknown.
+        """
+        cls = self.get(name)
+        definition = self._definitions.get(name)
+        return str(definition.get("facet") or "") if definition is not None else cls.facet
+
+    def is_sensitive(self, name: str) -> bool:
+        """Return whether the values of an analyzer are private.
+
+        Raises:
+            AnalyzerConfigError: If the analyzer is unknown.
+        """
+        cls = self.get(name)
+        definition = self._definitions.get(name)
+        return bool(definition.get("sensitive")) if definition is not None else cls.sensitive
+
     def create(self, name: str, options: Mapping[str, Any] | None = None) -> StructuredAnalyzer:
         """Return an analyzer with its options.
 

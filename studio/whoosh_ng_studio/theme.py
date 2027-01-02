@@ -89,6 +89,7 @@ NAV = [
         [
             ("indexes", "Index", "o_storage", "/", False),
             ("datasets", "Datasets", "o_dataset", "/datasets", False),
+            ("codes", "Codes métier", "o_qr_code_2", "/codes", False),
         ],
     ),
     (
@@ -101,7 +102,7 @@ NAV = [
     ),
     ("Administrer", [("operations", "Opérations", "o_sync", "/operations", False)]),
 ]
-_SECTION_OF = {"": "indexes", "index": "indexes", "dataset": "datasets"}
+_SECTION_OF = {"": "indexes", "index": "indexes", "dataset": "datasets", "code": "codes"}
 
 
 def navigation(path: str) -> None:
@@ -111,7 +112,11 @@ def navigation(path: str) -> None:
     s'ouvrent sur ce même index."""
     parts = path.split("?")[0].strip("/").split("/")
     section = _SECTION_OF.get(parts[0], parts[0])
-    index = parts[1] if len(parts) > 1 and parts[0] not in ("dataset", "datasets") else ""
+    index = (
+        parts[1]
+        if len(parts) > 1 and parts[0] not in ("dataset", "datasets", "code", "codes")
+        else ""
+    )
     with ui.element("nav").classes("wng-nav").props('aria-label="Navigation principale"'):
         for group, entries in NAV:
             ui.label(group).classes("wng-nav__group")

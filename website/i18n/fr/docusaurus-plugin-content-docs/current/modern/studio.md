@@ -219,6 +219,17 @@ Studio lit la première réponse avec une requête `GET`, puis affiche :
 
 Les objets imbriqués deviennent des champs (`brand.name` s'appelle `brand_name`). L'API est lue en entier à chaque synchronisation ; les documents qui en ont disparu restent dans l'index jusqu'à **Enregistrer et réindexer**.
 
+### Décrire vos propres codes
+
+Références produit, emplacements d'entrepôt, numéros de lot : **Codes métier** les décrit une fois, et Studio les reconnaît ensuite dans vos données. Dans un nouveau dataset, **Décrire un nouveau code…**, à la fin des utilisations d'un champ, fait de même avec les valeurs de la colonne. Il faut un espace de travail (`--workspace`).
+
+- **Simple** : collez quelques exemples. Studio propose les parties (texte fixe, chiffres, lettres, longueurs) ; nommez-les, dites lesquelles se cherchent seules et choisissez une facette.
+- **Expert** : les étapes de nettoyage dans l'ordre, l'expression régulière de tout le code, d'autres parties avec leur propre expression, longueurs, caractères, clé de contrôle, et le JSON à copier ou à coller. Une expression qui pourrait bloquer la recherche est refusée.
+
+Les deux écrivent la même description, et les exemples sont essayés à chaque changement. Une description qui va plus loin que le mode simple reste en expert. Un index garde la description avec laquelle il a été créé : après un changement, modifiez et réindexez son dataset. Un code utilisé par un dataset ne peut pas être supprimé.
+
+Les descriptions sont des fichiers JSON dans le dossier `codes/` de l'espace de travail. Une application les charge avec [`DefinitionStore`](custom-identifiers.md#depuis-des-exemples-et-depuis-studio).
+
 ### Modifier ou supprimer un dataset
 
 Sur la page d'un dataset créé dans ce dossier de travail :

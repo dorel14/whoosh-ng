@@ -58,7 +58,7 @@ La même définition est du simple JSON, pour un fichier de configuration ou le 
 | `searchable`, `facet` | composants trouvés par leur seule valeur, et celui qui regroupe bien les valeurs |
 | `sensitive` | `true` pour un code privé : préfixes, jokers et intervalles ne trouvent rien |
 
-Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ; il en existe d'autres lentes, donc n'acceptez de définitions que de personnes de confiance. Les valeurs sont limitées à 256 caractères.
+Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ou quatre répétitions sans limite : donnez des longueurs, `[A-Z]{1,10}` au lieu de `[A-Z]+`. Les valeurs sont limitées à 256 caractères.
 
 ## Tutoriel 2 : un emplacement d'entrepôt
 
@@ -117,6 +117,21 @@ class BinAnalyzer(StructuredAnalyzer):
 ```
 
 Ne redéfinissez que le nécessaire. Mettez des codes dans les erreurs, jamais la valeur : elle peut être privée. Si une méthode lève une exception, la valeur est indexée telle quelle et le journal nomme l'analyseur.
+
+## Depuis des exemples, et depuis Studio
+
+`sketch_from_examples()` propose la forme d'un code à partir de quelques valeurs, partie par partie ; c'est ce que [Search Studio](studio.md#décrire-vos-propres-codes) montre dans son mode simple. Un `DefinitionStore` garde les définitions dans un dossier, et les enregistre :
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Emplacement"))
+
+store.load()  # au démarrage d'une application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
 
 ## Le partager dans un paquet
 

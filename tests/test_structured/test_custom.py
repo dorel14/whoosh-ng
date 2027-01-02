@@ -113,9 +113,9 @@ def test_checks(checksum: str, good: str, bad: str) -> None:
         ({"name": "a", "normalize": [{"op": "zero_pad", "length": 9999}]}, "at most"),
         ({"name": "a", "pattern": "("}, "pattern"),
         ({"name": "a", "pattern": ""}, "regular expression"),
-        ({"name": "a", "pattern": "(a+)+b"}, "repetition"),
-        ({"name": "a", "pattern": "((?:x|[a-z]*)y?){2,}"}, "repetition"),
-        ({"name": "a", "components": {"x": "(a*)*"}}, "repetition"),
+        ({"name": "a", "pattern": "(a+)+b"}, "too many ways"),
+        ({"name": "a", "pattern": "((?:x|[a-z]*)y?){2,}"}, "too many ways"),
+        ({"name": "a", "components": {"x": "(a*)*"}}, "too many ways"),
         ({"name": "a", "searchable": ["x"]}, "no component 'x'"),
         ({"name": "a", "facet": "x"}, "no component 'x'"),
         ({"name": "a", "length": 0}, "length"),
@@ -133,8 +133,31 @@ def test_wrong_definitions(definition: dict, message: str) -> None:
 
 
 def test_expressions_that_are_accepted() -> None:
-    for pattern in (r"(a+)b+", r"[(+)]+x*", r"\(+\)+", r"(ab){2,3}c*", r"(a+){2}"):
+    for pattern in (
+        r"(a+)b+",
+        r"[(+)]+x*",
+        r"\(+\)+",
+        r"(ab){2,3}c*",
+        r"(a+){2}",
+        r"(?:AB|CD)[0-9]{2,8}",
+        r"(?i)(x)?(?(1)a|b)(?=c)c",
+    ):
         CustomAnalyzer({"name": "a", "pattern": pattern})
+
+
+def test_expressions_that_could_never_end() -> None:
+    for pattern in (
+        "(a|a)*b",
+        "(a|ab)+c",
+        "((a{1,9}){1,9}){1,9}",
+        "a?" * 30 + "a" * 30,
+        ".*.*.*.*x",
+        "(?:(?:a{1,2}){9}){9}",
+    ):
+        with pytest.raises(ValueError, match="too many ways"):
+            CustomAnalyzer({"name": "a", "pattern": pattern})
+    with pytest.raises(ValueError, match="too many ways"):  # tried at each position
+        CustomAnalyzer({"name": "a", "components": {"x": ".*a.*b.*c"}})
 
 
 def test_values_are_bounded() -> None:

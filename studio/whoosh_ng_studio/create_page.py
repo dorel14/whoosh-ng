@@ -34,6 +34,7 @@ from whoosh_modern.sync import SyncCounters, SyncRun
 from whoosh_ng_studio import theme
 from whoosh_ng_studio.api_choice import ApiChoice
 from whoosh_ng_studio.backend import StudioBackend
+from whoosh_ng_studio.code_form import MAX_EXAMPLES, CodeForm
 from whoosh_ng_studio.components import LANGUAGES, cell, show_error, url
 from whoosh_ng_studio.query import fold_accents
 
@@ -78,6 +79,8 @@ IDENTIFIERS = {
     "isrc": "ISRC",
     "vin": "N° de châssis (VIN)",
 }
+#: Choice that opens the description of a new code.
+_NEW_CODE = "+code"
 #: Part of an identifier offered as a facet.
 _PARTS = {
     "domain": "Facette par domaine",
@@ -548,6 +551,13 @@ class _DatasetForm:
 
         def change_role(event: Any) -> None:
             current = self.fields[position]
+            if event.value == _NEW_CODE:
+                used = current.analyzer if is_identifier(current.analyzer) else current.role
+                role.value = used  # until the code is described
+                self._describe_code(report.name)
+                return
+            if event.value == (current.analyzer or current.role):
+                return
             if is_identifier(event.value):
                 self.fields[position] = identifier_field(
                     current, event.value, self._country_option(event.value)
@@ -561,7 +571,7 @@ class _DatasetForm:
             self.fields[position] = replace(self.fields[position], target=name)
 
         used = field.analyzer if is_identifier(field.analyzer) else field.role
-        roles = ROLES | self._identifiers()
+        roles = self._roles()
         if used not in roles:
             roles |= {used: used}
         with ui.element("div"):  # one cell: the role, or what replaces it
@@ -573,7 +583,7 @@ class _DatasetForm:
         self.role_widgets[report.name] = (role, fixed)
         self._show_parts(report.name)
         kind = report.logical_type
-        if kind and field.role == "exclude" and get_registry().get(kind).sensitive:
+        if kind and field.role == "exclude" and get_registry().is_sensitive(kind):
             with self.part_boxes[report.name]:
                 ui.label("Donnée sensible : ignorée, sauf si vous la choisissez.").classes(
                     "caption text-muted"
@@ -581,6 +591,34 @@ class _DatasetForm:
         role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
         target = ui.input(value=field.target, on_change=rename).props("outlined dense")
         target.mark(f"target-{report.name}").props["aria-label"] = f"Nom de {report.name}"
+
+    def _roles(self) -> dict[str, str]:
+        """Return the uses of a field, a code to describe included."""
+        return ROLES | self._identifiers() | {_NEW_CODE: "Décrire un nouveau code…"}
+
+    def _describe_code(self, name: str) -> None:
+        """Describe the code that the column ``name`` holds, then use it for this column."""
+        assert self.source is not None
+        values = dict.fromkeys(
+            str(row[name]) for row in self.source.rows if row.get(name) not in (None, "")
+        )
+
+        def saved(definition: dict[str, Any]) -> None:
+            dialog.close()
+            for role, _ in self.role_widgets.values():
+                role.set_options(self._roles(), value=role.value)
+            self.role_widgets[name][0].value = definition["name"]
+
+        with ui.dialog() as dialog, ui.card().classes("gap-4 w-full max-w-5xl").mark("code-dialog"):
+            ui.label(f"Décrire le code de « {name} »").classes("h4")
+            CodeForm(
+                self.workspace.codes,
+                examples=list(values)[:MAX_EXAMPLES],
+                label=name.replace("_", " ").capitalize(),
+                on_saved=saved,
+                on_cancel=dialog.close,
+            )
+        dialog.open()
 
     @staticmethod
     def _identifiers() -> dict[str, str]:
@@ -606,7 +644,7 @@ class _DatasetForm:
         box = self.part_boxes[source]
         box.clear()
         name = self._identifier_of(source)
-        part = get_registry().get(name).facet if name else ""
+        part = get_registry().facet(name) if name else ""
         if part:
 
             def changed(event: Any) -> None:
@@ -626,7 +664,9 @@ class _DatasetForm:
                 kept = None
             with box:
                 ui.checkbox(
-                    _PARTS.get(part, part), value=kept is not None, on_change=changed
+                    _PARTS.get(part, f"Facette par {part}"),
+                    value=kept is not None,
+                    on_change=changed,
                 ).props("dense").classes("caption").mark(f"part-{source}")
         needed = any(self._identifier_of(f.source) in _COUNTRY_OPTIONS for f in self.fields)
         self.country_row.set_visibility(needed)
