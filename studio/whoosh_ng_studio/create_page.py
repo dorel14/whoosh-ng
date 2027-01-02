@@ -13,13 +13,21 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import replace
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
 from nicegui import events, run, ui
 
+from whoosh_modern.analysis.structured import get_registry
 from whoosh_modern.datasets import Dataset, FieldMapping, MappingSpec, SourceRef
-from whoosh_modern.datasets.mapping import LANGUAGE_ANALYZERS, composed_id
+from whoosh_modern.datasets.mapping import (
+    LANGUAGE_ANALYZERS,
+    component_field,
+    composed_id,
+    identifier_field,
+    is_identifier,
+)
 from whoosh_modern.datasets.propose import SourcePreview, keep_choices, set_role
 from whoosh_modern.discovery import FieldReport, check_key
 from whoosh_modern.sync import SyncCounters, SyncRun
@@ -42,6 +50,34 @@ ROLES = {
     "boolean": "Vrai / faux",
     "stored": "Affiché seulement",
     "exclude": "Ignoré",
+}
+#: Structured identifiers: analyzer -> what the user reads.
+IDENTIFIERS = {
+    "email": "Adresse e-mail",
+    "url": "Adresse web",
+    "phone": "Téléphone",
+    "gtin": "Code produit (EAN)",
+    "postal_code": "Code postal",
+    "uuid": "UUID",
+    "ip": "Adresse IP",
+}
+#: Part of an identifier offered as a facet.
+_PARTS = {"domain": "Facette par domaine", "area": "Facette par département ou zone"}
+#: Option of an identifier that is a country.
+_COUNTRY_OPTIONS = {"phone": "region", "postal_code": "country"}
+_COUNTRIES = {
+    "FR": "France",
+    "BE": "Belgique",
+    "CH": "Suisse",
+    "LU": "Luxembourg",
+    "DE": "Allemagne",
+    "ES": "Espagne",
+    "IT": "Italie",
+    "NL": "Pays-Bas",
+    "PT": "Portugal",
+    "GB": "Royaume-Uni",
+    "US": "États-Unis",
+    "CA": "Canada",
 }
 _KINDS = {
     "string": "texte",
@@ -354,32 +390,44 @@ class _DatasetForm:
         """Keep the identifier of ``mapping`` apart: it may be made of several fields."""
         assert self.source is not None
         plain = MappingSpec.from_report(self.source.report, ()).fields
-        roles = {field.source: field.role for field in plain}
+        natural = {field.source: field for field in plain if not field.component}
         self.fields, self.id_columns, self.id_target = [], [], "id"
+        self.facets: dict[str, FieldMapping] = {}  # by source field
         for field in mapping.fields:
             if field.parts:
                 self.id_columns, self.id_target = list(field.parts), field.target
                 continue
+            if field.component:
+                self.facets[field.source] = field
+                continue
             if field.role == "id":
                 self.id_columns = [field.source]
-                kind = self.source.report.field(field.source).normalized_type
-                field = set_role(field, roles[field.source], kind)
+                field = replace(natural[field.source], target=field.target)
+                if not is_identifier(field.analyzer):
+                    kind = self.source.report.field(field.source).normalized_type
+                    field = set_role(field, field.role, kind)
             self.fields.append(field)
 
     def _with_id(self) -> list[FieldMapping]:
         """Return the fields with the chosen identifier."""
         assert self.source is not None
+        facets = [f for f in self.facets.values() if self._identifier_of(f.source)]
         if len(self.id_columns) > 1:
             composed = composed_id(self.id_columns, [f.target for f in self.fields])
             if self.id_target not in {f.target for f in self.fields}:
                 composed = replace(composed, target=self.id_target)
-            return [*self.fields, composed]
+            return [*self.fields, *facets, composed]
         return [
             set_role(f, "id", self.source.report.field(f.source).normalized_type)
             if f.source in self.id_columns
             else f
             for f in self.fields
-        ]
+        ] + facets
+
+    def _identifier_of(self, source: str) -> str | None:
+        """Return the structured identifier that a source field is read as, if any."""
+        field = next(f for f in self.fields if f.source == source)
+        return field.analyzer if is_identifier(field.analyzer) else None
 
     def _differences(self) -> None:
         """Say which columns the dataset gains and loses with this file."""
@@ -448,10 +496,13 @@ class _DatasetForm:
         assert self.source is not None
         self._identifier()
         self.role_widgets: dict[str, tuple[ui.select, ui.label]] = {}
+        self.part_boxes: dict[str, ui.element] = {}
         ui.label(
             "« Texte » se cherche mot à mot. « Valeurs » sert de filtre ; plusieurs valeurs se "
-            "séparent par des virgules."
+            "séparent par des virgules. Une adresse, un téléphone ou un code se retrouve quelle "
+            "que soit son écriture, et garde ses zéros."
         ).classes("body-sm text-muted")
+        self._country()
         with ui.element("div").classes("wng-fields").mark("fields"):
             for title in ("Champ d'origine", "Exemples", "Utilisation", "Nom dans l'index"):
                 ui.label(title).classes("label")
@@ -469,24 +520,93 @@ class _DatasetForm:
         ui.label(" · ".join(report.examples[:3])).classes("caption text-muted wng-clip")
 
         def change_role(event: Any) -> None:
-            self.fields[position] = set_role(
-                self.fields[position], event.value, report.normalized_type
-            )
+            current = self.fields[position]
+            if event.value in IDENTIFIERS:
+                self.fields[position] = identifier_field(
+                    current, event.value, self._country_option(event.value)
+                )
+            else:
+                self.fields[position] = set_role(current, event.value, report.normalized_type)
+            self._show_parts(report.name)
 
         def rename(event: Any) -> None:
             name = (event.value or "").strip() or field.target
             self.fields[position] = replace(self.fields[position], target=name)
 
-        roles = ROLES | ({} if field.role in ROLES else {field.role: field.role})
+        used = field.analyzer if is_identifier(field.analyzer) else field.role
+        roles = ROLES | self._identifiers()
+        if used not in roles:
+            roles |= {used: used}
         with ui.element("div"):  # one cell: the role, or what replaces it
-            role = ui.select(roles, value=field.role, on_change=change_role).props(
+            role = ui.select(roles, value=used, on_change=change_role).props(
                 "outlined dense options-dense"
             )
             fixed = ui.label("Identifiant").classes("body-sm")
+            self.part_boxes[report.name] = ui.element("div")
         self.role_widgets[report.name] = (role, fixed)
+        self._show_parts(report.name)
         role.mark(f"role-{report.name}").props["aria-label"] = f"Utilisation de {report.name}"
         target = ui.input(value=field.target, on_change=rename).props("outlined dense")
         target.mark(f"target-{report.name}").props["aria-label"] = f"Nom de {report.name}"
+
+    @staticmethod
+    def _identifiers() -> dict[str, str]:
+        """Return the identifiers on offer: phone numbers need an optional package."""
+        if find_spec("phonenumbers") is not None:
+            return IDENTIFIERS
+        return {name: label for name, label in IDENTIFIERS.items() if name != "phone"}
+
+    def _country_option(self, name: str) -> dict[str, str]:
+        option = _COUNTRY_OPTIONS.get(name)
+        return {option: self.country.value or "FR"} if option else {}
+
+    def _show_parts(self, source: str) -> None:
+        """Offer the facet that the identifier in ``source`` gives, and the country if needed."""
+        box = self.part_boxes[source]
+        box.clear()
+        name = self._identifier_of(source)
+        part = get_registry().get(name).facet if name else ""
+        if part:
+
+            def changed(event: Any) -> None:
+                if event.value:
+                    field = next(f for f in self.fields if f.source == source)
+                    taken = {f.target for f in (*self.fields, *self.facets.values())}
+                    target, number = f"{field.target}_{part}", 2
+                    while target in taken:
+                        target, number = f"{field.target}_{part}_{number}", number + 1
+                    self.facets[source] = component_field(field, part, target)
+                else:
+                    self.facets.pop(source, None)
+
+            kept = self.facets.get(source)
+            if kept is not None and kept.analyzer != name:
+                del self.facets[source]
+                kept = None
+            with box:
+                ui.checkbox(
+                    _PARTS.get(part, part), value=kept is not None, on_change=changed
+                ).props("dense").classes("caption").mark(f"part-{source}")
+        needed = any(self._identifier_of(f.source) in _COUNTRY_OPTIONS for f in self.fields)
+        self.country_row.set_visibility(needed)
+
+    def _country(self) -> None:
+        """Let the user say where national phone numbers and postal codes come from."""
+        found = [
+            value
+            for field in self.fields
+            for key, value in field.analyzer_options.items()
+            if key in _COUNTRY_OPTIONS.values()
+        ]
+        value = found[0] if found else "FR"
+        self.country_row = ui.element("div").classes("wng-bar")
+        with self.country_row:
+            self.country = theme.select(
+                _COUNTRIES | ({} if value in _COUNTRIES else {value: value}),
+                "Pays des téléphones et codes postaux",
+                value=value,
+            )
+            self.country.classes("min-w-72").mark("country")
 
     def _identifier(self) -> None:
         """Let the user choose the columns that tell the rows apart."""
@@ -565,7 +685,9 @@ class _DatasetForm:
         languages = {"": "Aucune (mots exacts)"}
         languages |= {code: LANGUAGES[code] for code in LANGUAGE_ANALYZERS}
         before = self.dataset.mapping.fields if self.dataset is not None else ()
-        used = {f.analyzer or "" for f in before if f.role == "text"} or {""}
+        used = {
+            f.analyzer or "" for f in before if f.role == "text" and not is_identifier(f.analyzer)
+        } or {""}
         language = used.pop() if len(used) == 1 else _KEEP
         if language not in languages:
             language = _KEEP
@@ -647,10 +769,20 @@ class _DatasetForm:
         bad = [f.target for f in self.fields if not re.fullmatch(r"[^\W_]\w*", f.target)]
         if bad:
             raise ValueError(f"nom de champ refusé : {', '.join(bad)} (lettres, chiffres et _)")
-        fields = self._with_id()
+        fields = [
+            replace(f, analyzer_options={**f.analyzer_options, **self._country_option(f.analyzer)})
+            if f.analyzer in _COUNTRY_OPTIONS
+            else f
+            for f in self._with_id()
+        ]
         if self.language.value != _KEEP:
             language = self.language.value or None
-            fields = [replace(f, analyzer=language) if f.role == "text" else f for f in fields]
+            fields = [
+                replace(f, analyzer=language)
+                if f.role == "text" and not is_identifier(f.analyzer)
+                else f
+                for f in fields
+            ]
         ids = [f.target for f in fields if f.role == "id"]
         dataset = replace(
             self.dataset or Dataset(name, self.source.source_ref, ""),

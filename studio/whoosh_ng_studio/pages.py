@@ -365,7 +365,7 @@ def dataset_page(backend: StudioBackend, name: str) -> None:
                     "convert": m.convert or "",
                     "stored": yes(m.stored),
                     "required": yes(m.required),
-                    "analyzer": m.analyzer or "",
+                    "analyzer": " : ".join(filter(None, (m.analyzer, m.component))),
                 }
                 for m in dataset.mapping.fields
             ]
@@ -380,7 +380,7 @@ def dataset_page(backend: StudioBackend, name: str) -> None:
                     ("analyzer", "Analyseur"),
                 ],
                 rows,
-                "source",
+                "target",
             ).mark("mapping")
 
 

@@ -40,7 +40,7 @@ result.validation.status       # "valid"
 
 ## Ce que trouve une recherche
 
-- **L'identifiant, quelle que soit son écriture.** `06 12 34 56 78` et `+33612345678` se trouvent l'un l'autre, tout comme un UPC de 12 chiffres et le même EAN de 13. Dans une requête, mettez entre guillemets une valeur qui contient des espaces.
+- **L'identifiant, quelle que soit son écriture.** `06 12 34 56 78` et `+33612345678` se trouvent l'un l'autre, tout comme un UPC de 12 chiffres et le même EAN de 13. Avec un `QueryParser` seul, mettez entre guillemets une valeur qui contient des espaces.
 - **Une de ses parties.** `example.com` trouve les adresses de ce domaine. Une adresse complète ne trouve que cette adresse. `components=["domain"]` choisit ce qui est indexé, `components=[]` n'indexe que la forme canonique.
 - **Une valeur fausse, telle qu'elle est écrite.** La validation n'arrête jamais une indexation et ne corrige jamais : un EAN dont la clé est fausse se trouve par ses propres chiffres.
 
@@ -49,6 +49,22 @@ La casse ne compte pas dans une recherche. Les paramètres d'une URL ne sont pas
 ## Validation
 
 `result.validation` contient un `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) et des codes : `check_digit`, `length`, `no_scheme`, `no_region`... Elle juge la forme, pas l'existence de l'adresse ou du produit. Aucun appel réseau n'est fait. La valeur n'apparaît jamais dans une erreur, un journal ou le `repr` d'un résultat.
+
+## Dans un dataset
+
+`analyze()` reconnaît ces types d'après les valeurs d'une colonne, et d'après son nom quand les valeurs ne suffisent pas : `FieldReport.logical_type`. Le mapping proposé garde alors les valeurs en texte, même quand un fichier les montre comme des nombres, et ajoute une facette quand plusieurs lignes partagent un domaine ou un département :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, propose_dataset
+
+dataset = propose_dataset("clients", file_ref("clients.csv"))
+# ean  -> text, analyseur "gtin"         mail        -> text, analyseur "email"
+# tel  -> text, analyseur "phone"        mail_domain -> keyword, composant "domain"
+```
+
+`detect_identifier(values, name)` donne la même réponse pour une liste de valeurs, ou `None`. Les codes postaux demandent un nom de colonne explicite, et les téléphones nationaux aussi : des chiffres seuls ne prouvent rien. Les pays sont essayés dans l'ordre de `COUNTRIES`, la France d'abord ; Studio permet de changer le pays.
+
+`parse_query()` et Studio cherchent aussi la requête entière comme un identifiant : `06 12 34 56 78` s'y tape sans guillemets.
 
 ## Vos propres identifiants
 

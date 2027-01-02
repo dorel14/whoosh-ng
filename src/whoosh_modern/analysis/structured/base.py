@@ -44,6 +44,8 @@ class StructuredAnalyzer(Analyzer):
     version: ClassVar[str] = "1.0.0"
     #: Components indexed by default.
     searchable: ClassVar[tuple[str, ...]] = ()
+    #: Component that groups values well in a facet (the domain of an address).
+    facet: ClassVar[str] = ""
 
     def __init__(self, *, components: Iterable[str] | None = None) -> None:
         self.components: tuple[str, ...] = (
