@@ -36,6 +36,7 @@ from collections import defaultdict
 from heapq import heapify, heappush, heapreplace
 
 from whoosh import sorting
+from whoosh.matching.wrappers import AllowedMatcher
 from whoosh.searching import Results, TimeLimit
 from whoosh.util import now
 
@@ -115,7 +116,15 @@ class Collector:
 
         self.subsearcher = subsearcher
         self.offset = offset
-        self.matcher = self.q.matcher(subsearcher, self.context)
+        self.matcher = self._allowed(self.q.matcher(subsearcher, self.context), offset)
+
+    def _allowed(self, matcher, offset):
+        """Return ``matcher`` for the documents that the context allows."""
+
+        bits = self.context.allowed
+        if bits is None or not matcher.is_active():
+            return matcher
+        return AllowedMatcher(matcher, bits, offset)
 
     def computes_count(self):
         """Returns True if the collector naturally computes the exact number of

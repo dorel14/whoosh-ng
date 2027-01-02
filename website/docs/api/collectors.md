@@ -218,7 +218,7 @@ A document is discarded if:
   `None` means nothing is disallowed.
 
 **Attributes:**
-- `filtered_count`: Number of documents filtered out.
+- `filtered_count`: Number of matching documents filtered out. It may search again to count them.
 
 ### `FacetCollector`
 

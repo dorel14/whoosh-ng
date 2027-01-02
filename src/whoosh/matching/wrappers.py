@@ -27,7 +27,11 @@
 # policies, either expressed or implied, of Matt Chaput.
 
 
+import re
+
 from whoosh.matching import mcore
+
+_NOT_ZERO = re.compile(rb"[^\x00]")
 
 
 class WrappingMatcher(mcore.Matcher):
@@ -383,6 +387,88 @@ class FilterMatcher(WrappingMatcher):
             return (item for item in self.child.all_items() if item[0] not in ids)
         else:
             return (item for item in self.child.all_items() if item[0] in ids)
+
+
+class AllowedMatcher(WrappingMatcher):
+    """Keeps the postings whose documents are in a set, for a filter that leaves
+    few of them.
+
+    It moves the child straight to the next document of the set, where testing
+    the documents one by one reads all those of the child.
+    """
+
+    def __init__(self, child, bits, offset=0):
+        """
+        :param child: the child matcher.
+        :param bits: the set, as ``bytes``: bit ``n % 8`` of byte ``n // 8``
+            says whether document ``n`` is in the set.
+        :param offset: what to add to the IDs of ``child`` to get a document
+            number of the set.
+        """
+
+        super().__init__(child)
+        self._bits = bits
+        self._offset = offset
+        self._find_next()
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}({self.child!r}, offset={self._offset})"
+
+    def copy(self):
+        return self.__class__(self.child.copy(), self._bits, self._offset)
+
+    def _replacement(self, newchild):
+        return self.__class__(newchild, self._bits, self._offset)
+
+    def reset(self):
+        self.child.reset()
+        self._find_next()
+
+    def _find_next(self):
+        child = self.child
+        bits = self._bits
+        offset = self._offset
+        moved = False
+        while child.is_active():
+            docnum = child.id() + offset
+            place = docnum >> 3
+            byte = bits[place] >> (docnum & 7) if place < len(bits) else 0
+            if byte & 1:
+                break
+            if byte:  # the next one is in the same byte
+                docnum += (byte & -byte).bit_length() - 1
+            else:
+                found = _NOT_ZERO.search(bits, place + 1)
+                if found is None:
+                    child.skip_to(mcore.LAST_ID)
+                    return True
+                place = found.start()
+                byte = bits[place]
+                docnum = place * 8 + (byte & -byte).bit_length() - 1
+            # A skip returns nothing with some matchers: suppose a new block
+            child.skip_to(docnum - offset)
+            moved = True
+        return moved
+
+    def next(self):
+        moved = self.child.next()
+        return self._find_next() or moved
+
+    def skip_to(self, id):
+        self.child.skip_to(id)
+        return self._find_next()
+
+    def skip_to_quality(self, minquality):
+        minquality = self._child_quality(minquality)
+        skipped = self.child.skip_to_quality(minquality)
+        while self._find_next() and self.child.is_active():
+            skipped += self.child.skip_to_quality(minquality)
+        return skipped
+
+    def all_ids(self):
+        while self.child.is_active():
+            yield self.child.id()
+            self.next()
 
 
 class InverseMatcher(WrappingMatcher):

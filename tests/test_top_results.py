@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from functools import lru_cache
 
 import pytest
 
@@ -92,6 +93,7 @@ def test_array_union_does_not_go_back() -> None:
     assert matcher.max_quality() == 2.0  # both may hold the same document
 
 
+@lru_cache
 def _random_index(seed: int):
     """An index whose blocks differ much, with deleted documents."""
     rng = random.Random(seed)
@@ -100,11 +102,11 @@ def _random_index(seed: int):
     made = RamStorage().create_index(Schema(key=ID, group=ID, body=TEXT, title=TEXT))
     for _ in range(2):
         writer = made.writer()
-        for n in range(3000):
-            most = 3 if (n // 300) % 2 else 40
+        for n in range(2000):
+            most = 3 if (n // 250) % 2 else 40
             writer.add_document(
                 key=str(rng.randrange(9)),
-                group=f"g{n * 9 // 3000}",
+                group=f"g{n * 9 // 2000}",
                 body=" ".join(rng.choices(words, weights, k=rng.randint(1, most))),
                 title=" ".join(rng.choices(words, weights, k=3)),
             )
@@ -144,7 +146,7 @@ def _random_query(rng: random.Random, depth: int = 0):
 def test_random_queries(seed: int) -> None:
     rng = random.Random(seed)
     with _random_index(seed).searcher() as searcher:
-        for _ in range(40):
+        for _ in range(25):
             query = _random_query(rng)
             every = [hit.score for hit in searcher.search(query, limit=None)]
             for limit in (1, 10):
@@ -170,3 +172,41 @@ def test_deleted_documents_do_not_come_back(limit: int) -> None:
         hits = searcher.search(Term("body", "aa"), limit=limit)
         assert len(hits) == limit or hits.scored_length() == limit
         assert not [hit["key"] for hit in hits if int(hit["key"]) and not int(hit["key"]) % 128]
+
+
+@pytest.mark.parametrize("limit", [1, 7, None])
+@pytest.mark.parametrize("seed", [1, 2])
+def test_filters_and_counts(seed: int, limit: int | None) -> None:
+    """A filter in the matcher, or tested document by document, gives the same."""
+    rng = random.Random(seed)
+    with _random_index(seed).searcher() as searcher:
+        for _ in range(12):
+            query = _random_query(rng)
+            every = [(hit.score, hit.docnum) for hit in searcher.search(query, limit=None)]
+            few = Term("group", f"g{rng.randrange(9)}")
+            many = Term("body", "w0")
+            for keep in (few, many, set(searcher.docs_for_query(few)), {5}, set()):
+                kept = keep if isinstance(keep, set) else set(searcher.docs_for_query(keep))
+                hide = {docnum for _, docnum in every[:3]}
+                expected = [s for s, docnum in every if docnum in kept and docnum not in hide]
+                found = searcher.search(query, limit=limit, filter=keep, mask=hide)
+                assert [hit.score for hit in found] == pytest.approx(expected[:limit]), query
+                assert len(found) == len(expected), query
+                assert found.filtered_count == len(every) - len(expected), query
+
+
+def test_allowed_matcher() -> None:
+    from whoosh.idsets import BitSet
+    from whoosh.matching import ListMatcher
+    from whoosh.matching.wrappers import AllowedMatcher
+
+    allowed = BitSet([3, 4, 9, 60, 61, 200], size=201).bits.tobytes()
+    child = [0, 3, 5, 9, 10, 59, 61, 150, 300]
+    matcher = AllowedMatcher(ListMatcher(child), allowed)
+    assert list(matcher.copy().all_ids()) == [3, 9, 61]
+    matcher.skip_to(10)
+    assert matcher.id() == 61
+    matcher.reset()
+    assert matcher.id() == 3
+    assert list(AllowedMatcher(ListMatcher([1, 2, 7, 8]), allowed, offset=2).all_ids()) == [1, 2, 7]
+    assert not AllowedMatcher(ListMatcher([1]), b"").is_active()

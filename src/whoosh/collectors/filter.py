@@ -38,8 +38,12 @@ from heapq import heapify, heappush, heapreplace
 from whoosh import sorting
 from whoosh.collectors.base import Collector, ilen
 from whoosh.collectors.matchers import WrappingCollector
+from whoosh.idsets import BitSet
 from whoosh.searching import Results, TimeLimit
 from whoosh.util import now
+
+#: Part of the index under which a filter goes into the matcher.
+SELECTIVE = 0.5
 
 
 class FilterCollector(WrappingCollector):
@@ -84,15 +88,49 @@ class FilterCollector(WrappingCollector):
         self.restrict = restrict
 
     def prepare(self, top_searcher, q, context):
-        self.child.prepare(top_searcher, q, context)
-
         allow = self.allow
         restrict = self.restrict
         ftc = top_searcher._filter_to_comb
 
         self._allow = ftc(allow) if allow is not None else None
         self._restrict = ftc(restrict) if restrict is not None else None
-        self.filtered_count = 0
+        self._searched = (top_searcher, q)
+        self._recounted = False
+
+        # A filter that leaves few documents goes into the matcher, which then
+        # jumps from one to the next.
+        size = top_searcher.doc_count_all()
+        bits = self._selective_bits(size)
+        if bits is not None:
+            count = int.from_bytes(bits, "little").bit_count()
+            context = context.set(allowed=bits, few=count)
+        self._filtered = 0 if bits is None else None
+        self.child.prepare(top_searcher, q, context)
+
+    def _selective_bits(self, size):
+        """Return the allowed documents as bits if they are few, or None."""
+
+        allow = self._allow
+        if allow is None:
+            return None
+        if isinstance(allow, BitSet):
+            bits = allow.bits.tobytes()
+            count = int.from_bytes(bits, "little").bit_count()
+            return bits if count < size * SELECTIVE else None
+        if isinstance(allow, set | frozenset) and len(allow) < size * SELECTIVE / 8:
+            return BitSet(allow, size=size).bits.tobytes()
+        return None
+
+    @property
+    def filtered_count(self):
+        """The number of matching documents filtered out."""
+
+        if self._filtered is None or not (self._recounted or self.child.computes_count()):
+            # Some were never looked at: count them if someone asks
+            searcher, q = self._searched
+            self._recounted = True
+            self._filtered = ilen(searcher.docs_for_query(q)) - ilen(self.all_ids())
+        return self._filtered
 
     def _allows_nothing(self):
         return self._allow is not None and not self._allow
@@ -151,7 +189,7 @@ class FilterCollector(WrappingCollector):
         _restrict = self._restrict
 
         if _allow is not None or _restrict is not None:
-            filtered_count = self.filtered_count
+            filtered_count = self._filtered or 0
             for sub_docnum in child.matches():
                 global_docnum = self.offset + sub_docnum
                 if (_allow is not None and global_docnum not in _allow) or (
@@ -160,7 +198,8 @@ class FilterCollector(WrappingCollector):
                     filtered_count += 1
                     continue
                 child.collect(sub_docnum)
-            self.filtered_count = filtered_count
+            if self._filtered is not None:
+                self._filtered = filtered_count
         else:
             # If there was no allow or restrict set, don't do anything special,
             # just forward the call to the child collector
@@ -169,7 +208,6 @@ class FilterCollector(WrappingCollector):
     def results(self):
         r = self.child.results()
         r.collector = self
-        r.filtered_count = self.filtered_count
         r.allowed = self.allow
         r.restricted = self.restrict
         return r

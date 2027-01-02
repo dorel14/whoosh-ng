@@ -71,6 +71,8 @@ class ScoredCollector(Collector):
         self.replaced_times = 0
         # Number of blocks skipped by quality optimizations (for debugging)
         self.skipped_times = 0
+        # Whether documents that score too little may have been left out
+        self._left_out = False
 
     def sort_key(self, sub_docnum):
         return 0 - self.matcher.score()
@@ -114,6 +116,8 @@ class ScoredCollector(Collector):
             # matcher with a more efficient version
             if replace:
                 if replacecounter == 0 or self.minscore != minscore:
+                    if minscore:
+                        self._left_out = True
                     self.matcher = matcher = matcher.replace(minscore or 0)
                     self.replaced_times += 1
                     if not matcher.is_active():
@@ -131,6 +135,8 @@ class ScoredCollector(Collector):
             # flag is true, try to skip ahead to the next block with the
             # minimum required quality
             if usequality and checkquality and minscore is not None:
+                if minscore:
+                    self._left_out = True
                 self.skipped_times += matcher.skip_to_quality(minscore)
                 # Skipping ahead might have moved the matcher to the end of the
                 # posting list
@@ -168,14 +174,20 @@ class TopCollector(ScoredCollector):
         )
 
     def computes_count(self):
-        return not self._use_block_quality()
+        return not self._left_out
 
     def all_ids(self):
         # Since this collector can skip blocks, it doesn't track the total
         # number of matching documents, so if the user asks for all matched
         # docs we need to re-run the search using docs_for_query
 
-        return self.top_searcher.docs_for_query(self.q)
+        if self.context.allowed is None:
+            yield from self.top_searcher.docs_for_query(self.q)
+            return
+        for searcher, offset in self.top_searcher.leaf_searchers():
+            matcher = self.q.matcher(searcher, searcher.boolean_context())
+            for docnum in self._allowed(matcher, offset).all_ids():
+                yield docnum + offset
 
     def count(self):
         if self.computes_count():

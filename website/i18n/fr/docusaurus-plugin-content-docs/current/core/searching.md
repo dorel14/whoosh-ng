@@ -206,6 +206,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+Un filtre qui laisse moins de la moitié de l'index agit dans la recherche même, qui saute d'un document autorisé au suivant : moins il en laisse, plus la recherche est rapide. Elle l'est surtout quand les documents gardés ont été indexés ensemble. Un searcher retient ses 32 dernières requêtes de filtre. Un filtre ne change pas les scores : BM25F compte les mots de tout l'index.
+
 `filter` et `mask` acceptent une requête, un objet `Results` ou une collection de numéros de documents. Seul `None` signifie « pas de filtre » : un `filter` vide (ensemble vide, requête ou résultats sans correspondance) ne renvoie aucun document, une règle de visibilité qui n'autorise rien reste donc fermée. Un `mask` vide n'exclut rien.
 
 ## Surbrillance

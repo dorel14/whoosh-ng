@@ -176,7 +176,7 @@ Upgrade docs and append rest.
 
 #### `filtered_count`
 
-Number of documents filtered out.
+Number of matching documents that `filter` or `mask` left out. It may search again to count them.
 
 #### `collapsed_counts`
 
