@@ -73,6 +73,10 @@ class StructuredAnalyzer(Analyzer):
         """Return the one term to look for, whether the query is complete or not."""
         return result.normalized
 
+    def query_terms(self, result: AnalysisResult) -> Iterable[str]:
+        """Return the terms that a document must all hold; :meth:`query_term` by default."""
+        return (self.query_term(result),)
+
     def extra_terms(self, result: AnalysisResult) -> Iterable[str]:
         """Return more terms to index, for other ways to write the identifier."""
         return ()
@@ -98,7 +102,7 @@ class StructuredAnalyzer(Analyzer):
         try:
             result = self.analyze(value)
             if mode == "query":
-                yield self.query_term(result)
+                yield from self.query_terms(result)
                 return
             yield result.normalized
             yield from self.extra_terms(result)

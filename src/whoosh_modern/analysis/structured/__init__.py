@@ -17,6 +17,12 @@ found as it was written.
 from whoosh_modern.analysis.structured.base import StructuredAnalyzer
 from whoosh_modern.analysis.structured.codes import GTINAnalyzer, PostalCodeAnalyzer, UUIDAnalyzer
 from whoosh_modern.analysis.structured.detect import Detection, detect_identifier
+from whoosh_modern.analysis.structured.gs1 import (
+    GS1Analyzer,
+    GS1Element,
+    SSCCAnalyzer,
+    parse_gs1,
+)
 from whoosh_modern.analysis.structured.net import EmailAnalyzer, IPAddressAnalyzer, URLAnalyzer
 from whoosh_modern.analysis.structured.phone import PhoneNumberAnalyzer
 from whoosh_modern.analysis.structured.registry import (
@@ -37,10 +43,13 @@ __all__ = [
     "AnalyzerConflictError",
     "Detection",
     "EmailAnalyzer",
+    "GS1Analyzer",
+    "GS1Element",
     "GTINAnalyzer",
     "IPAddressAnalyzer",
     "PhoneNumberAnalyzer",
     "PostalCodeAnalyzer",
+    "SSCCAnalyzer",
     "StructuredAnalyzer",
     "StructuredAnalyzerRegistry",
     "URLAnalyzer",
@@ -49,4 +58,5 @@ __all__ = [
     "ValidationStatus",
     "detect_identifier",
     "get_registry",
+    "parse_gs1",
 ]

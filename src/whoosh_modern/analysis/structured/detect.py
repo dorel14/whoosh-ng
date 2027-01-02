@@ -45,6 +45,8 @@ _NAMES = {
     "url": r"url|lien|link|site|web|website|homepage|href",
     "phone": r"tel|telephone|phone|mobile|portable|fax|gsm|cell",
     "gtin": r"ean|ean13|gtin|upc|gencod|barcode|code ?barres?",
+    "sscc": r"sscc|palette|pallet|colis",
+    "gs1": r"gs1|(?:gs1|ean) ?128|data ?matrix|etiquette",
     "postal_code": r"cp|code ?postal|codepostal|postal|postal ?code|postcode|zip|zip ?code|plz",
     "ip": r"ip|ip ?address|adresse ?ip",
     "uuid": r"uuid|guid",
@@ -135,6 +137,15 @@ def detect_identifier(
         # quantities often have eight digits.
         enough = len(texts) >= 5 and min(map(len, texts)) >= 12
         if (_is_named(name, "gtin") or enough) and (detection := found("gtin")):
+            return detection
+    if known.has("sscc"):
+        enough = len(texts) >= 5 and all(len(t) >= 18 for t in texts)
+        if (_is_named(name, "sscc") or enough) and (detection := found("sscc")):
+            return detection
+    if known.has("gs1"):
+        # "10ABC" would read as the lot ABC: ask for the signs of a barcode, or a name.
+        signs = all(t.startswith(("(", "]")) or "\x1d" in t for t in texts)
+        if (_is_named(name, "gs1") or signs) and (detection := found("gs1")):
             return detection
     if known.has("phone") and (_is_named(name, "phone") or all(t[0] == "+" for t in texts)):
         try:

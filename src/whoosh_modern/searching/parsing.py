@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from whoosh.fields import TEXT, Schema
 from whoosh.qparser import MultifieldParser, OrGroup
-from whoosh.query import Or, Term, Wildcard
+from whoosh.query import And, Or, Term, Wildcard
 from whoosh_modern.analysis.structured.base import MAX_LENGTH, StructuredAnalyzer
 
 __all__ = [
@@ -97,8 +97,8 @@ def default_search_fields(schema: Schema) -> list[str]:
     return [name for name in names if schema[name].indexed]
 
 
-def _identifier_terms(text: str, schema: Schema, fields: Sequence[str]) -> list[Term]:
-    """Return the terms that find ``text`` as one identifier, in the fields that hold some.
+def _identifier_queries(text: str, schema: Schema, fields: Sequence[str]) -> list[Any]:
+    """Return the queries that find ``text`` as one identifier, in the fields that hold some.
 
     The query syntax cuts ``06 12 34 56 78`` into five words and sees a prefix
     in ``https://``: a text that is, as a whole, a valid phone number or URL is
@@ -110,7 +110,7 @@ def _identifier_terms(text: str, schema: Schema, fields: Sequence[str]) -> list[
     for name in fields:
         analyzer = getattr(schema[name], "analyzer", None) if name in schema else None
         if isinstance(analyzer, StructuredAnalyzer) and analyzer.validate(text).valid:
-            terms += [Term(name, token.text) for token in analyzer(text, mode="query")]
+            terms.append(And([Term(name, t.text) for t in analyzer(text, mode="query")]))
     return terms
 
 
@@ -153,7 +153,7 @@ def parse_query(
     if isinstance(query, str):
         names = list(fields) if fields else default_search_fields(schema)
         kwargs: dict[str, Any] = {"group": OrGroup} if group == "or" else {}
-        identifiers = _identifier_terms(query, schema, names)
+        identifiers = _identifier_queries(query, schema, names)
         query = MultifieldParser(names or ["content"], schema, **kwargs).parse(query)
         if identifiers:
             query = Or([*identifiers, query]).normalize()
