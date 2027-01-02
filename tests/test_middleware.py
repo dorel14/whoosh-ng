@@ -135,8 +135,9 @@ class TestCompressionMiddleware:
 
 
 class TestEncryptionMiddleware:
-    def test_marks_document_for_encryption(self):
-        middleware = EncryptionMiddleware()
+    def test_marks_documents_and_says_that_it_encrypts_nothing(self):
+        with pytest.warns(DeprecationWarning, match="encrypts nothing"):
+            middleware = EncryptionMiddleware()
         ctx = MiddlewareContext("index")
         ctx.document = {"title": "secret"}
         result = middleware.before_index(ctx)

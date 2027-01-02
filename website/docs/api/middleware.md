@@ -229,7 +229,7 @@ Return collected metrics.
 class whoosh.middleware.base.CompressionMiddleware
 ```
 
-Mark documents for compression at backend level.
+Sets `_compressed = True` on documents. It compresses nothing by itself.
 
 ---
 
@@ -239,7 +239,9 @@ Mark documents for compression at backend level.
 class whoosh.middleware.base.EncryptionMiddleware
 ```
 
-Mark documents for encryption at backend level.
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ---
 

@@ -1,5 +1,9 @@
 """Encryption key providers and encrypted storage.
 
+This module holds no cipher: :class:`EncryptedStorage` needs one from a
+cryptography library. To protect an index at rest, encrypt the volume that
+holds it.
+
 Experimental: not used by ``whoosh.index.create_in`` or ``open_dir``,
 which use ``whoosh.filedb.filestore`` storages. The API may change
 without a deprecation period.
@@ -8,7 +12,8 @@ without a deprecation period.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Callable
+from typing import Any, Protocol
 
 
 class KeyProvider(ABC):
@@ -25,6 +30,18 @@ class KeyProvider(ABC):
         raise NotImplementedError
 
 
+class Cipher(Protocol):
+    """What :class:`EncryptedStorage` needs of a cipher."""
+
+    def encrypt(self, data: bytes) -> bytes:
+        """Return ``data`` encrypted."""
+        ...
+
+    def decrypt(self, data: bytes) -> bytes:
+        """Return the data that :meth:`encrypt` was given."""
+        ...
+
+
 class EncryptedStorage:
     """Wrapper around a storage backend that encrypts/decrypts data.
 
@@ -33,15 +50,33 @@ class EncryptedStorage:
     passing through ``write``/``read``. It does not replace the storage
     backend; it wraps it.
 
-    The actual cipher implementation is pluggable via the ``cipher`` argument
-    so that projects can swap in their preferred encryption library without
-    changing this wrapper.
+    Args:
+        storage: The storage that holds the encrypted data.
+        key_provider: Gives the key that ``cipher`` receives.
+        cipher: Called with the key, returns a :class:`Cipher`. Use an
+            authenticated one, such as AES-GCM, with a new nonce at each call.
+
+    Raises:
+        ValueError: Without a cipher, or if the key is empty. Earlier versions
+            fell back on a XOR with the key, which protects nothing.
     """
 
-    def __init__(self, storage: Any, key_provider: KeyProvider, cipher: Any | None = None) -> None:
+    def __init__(
+        self,
+        storage: Any,
+        key_provider: KeyProvider,
+        cipher: Callable[[bytes], Cipher] | None = None,
+    ) -> None:
+        if cipher is None:
+            raise ValueError(
+                "EncryptedStorage needs a cipher, such as AES-GCM from a cryptography library"
+            )
+        key = key_provider.get_key()
+        if not key:
+            raise ValueError("the encryption key is empty")
         self._storage = storage
         self._key_provider = key_provider
-        self._cipher = cipher or _DefaultCipher(key_provider.get_key())
+        self._cipher = cipher(key)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._storage, name)
@@ -55,23 +90,3 @@ class EncryptedStorage:
     def close(self) -> None:
         if hasattr(self._storage, "close"):
             self._storage.close()
-
-
-class _DefaultCipher:
-    """Minimal XOR cipher for environments without a crypto dependency.
-
-    This is provided as a fallback only. Production deployments should
-    provide a real cipher implementation (AES-GCM, etc.).
-    """
-
-    def __init__(self, key: bytes) -> None:
-        self._key = key
-
-    def encrypt(self, data: bytes) -> bytes:
-        key = self._key
-        if not key:
-            return data
-        return bytes(b ^ key[i % len(key)] for i, b in enumerate(data))
-
-    def decrypt(self, data: bytes) -> bytes:
-        return self.encrypt(data)

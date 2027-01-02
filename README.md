@@ -135,7 +135,7 @@ See the [Migration Guide](https://dorel14.github.io/whoosh-ng/core/migration).
 
 - **Plugin System** (`whoosh.plugins`): `Plugin` base class and `PluginManager` with entry-point auto-discovery, version validation, conflict detection, enable/disable, and dependency management
 - **Registry System** (`whoosh.registry`): Generic registry plus `StorageRegistry`, `AnalyzerRegistry`, `RankingRegistry`, `SuggestRegistry`, `VectorRegistry`, `AutocompleteRegistry`, and `BackendRegistry`
-- **Middleware Pipeline** (`whoosh.middleware`): `Middleware` base class (sync + async), `MiddlewareContext`, `MiddlewareChain`, `MiddlewareRegistry`, with official `MetricsMiddleware`, `CompressionMiddleware`, `EncryptionMiddleware`, and `PrometheusMiddleware`
+- **Middleware Pipeline** (`whoosh.middleware`): `Middleware` base class (sync + async), `MiddlewareContext`, `MiddlewareChain`, `MiddlewareRegistry`, with official `MetricsMiddleware`, and `PrometheusMiddleware`
 - **Event Bus** (`whoosh.event_bus`): `EventBus` with subscribe/publish/clear
 - **Hook System** (`whoosh.hooks`): `hookimpl`, `register_hook`, `call_hook`
 - **Backends**: `Backend` ABC with lifecycle hooks, `FileBackend`, and `SQLiteBackend`

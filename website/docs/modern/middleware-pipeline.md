@@ -178,8 +178,8 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 
 | Class                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
-| `CompressionMiddleware` | `before_index`    | Marks documents with `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marks documents with `_encrypted = True`  |
+| `CompressionMiddleware` | `before_index`    | Only sets `_compressed = True`, compresses nothing |
+| `EncryptionMiddleware`  | `before_index`    | Deprecated: only sets `_encrypted = True`, **encrypts nothing** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Tracks indexed docs and search count |
 
 ### Observability (`whoosh.middleware.metrics`)
