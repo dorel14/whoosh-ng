@@ -257,6 +257,9 @@ class ArrayUnionMatcher(CombinationMatcher):
     def block_quality(self):
         return max(self._a)
 
+    def block_last_id(self):
+        return self._limit - 1
+
     def skip_to(self, docnum):
         if docnum <= self._docnum:
             # We've already passed it

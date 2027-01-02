@@ -69,6 +69,10 @@ class NoQualityAvailable(Exception):
     """
 
 
+#: An ID after every document, for a quality that holds to the end.
+LAST_ID = 2**62
+
+
 # Classes
 
 
@@ -186,6 +190,48 @@ class Matcher:
         """
 
         raise NoQualityAvailable(self.__class__)
+
+    def block_last_id(self) -> int:
+        """Returns the last ID that :meth:`Matcher.block_quality` speaks for.
+
+        No document from the current one to this one, included, can score more
+        than the block quality. The current ID alone by default.
+        """
+
+        return self.id()
+
+    def skip_to_block(self, id) -> None:
+        """Moves to the block that may hold ``id``, without reading it if
+        possible.
+
+        The matcher may then be before ``id``, and its sub-matchers on
+        different documents: call :meth:`Matcher.skip_to` before anything else
+        than the methods about blocks.
+        """
+
+        if self.is_active() and id > self.id():
+            self.skip_to(id)
+
+    def skip_low_blocks(self, minquality) -> int:
+        """Moves to the next document that may score more than ``minquality``.
+
+        For matchers that combine others: the quality of a pair of blocks says
+        nothing beyond the one that ends first, so they move together.
+
+        :returns: the number of moves.
+        """
+
+        skipped = 0
+        while self.is_active():
+            target = None
+            while self.is_active() and self.block_quality() <= minquality:
+                target = self.block_last_id() + 1
+                self.skip_to_block(target)
+                skipped += 1
+            if target is None or not self.is_active():
+                break
+            self.skip_to(target)  # its block may be another one: look again
+        return skipped
 
     @abstractmethod
     def id(self):
@@ -356,9 +402,14 @@ class ConstantScoreMatcher(Matcher):
     def block_quality(self) -> float:
         return self._score
 
+    def block_last_id(self) -> int:
+        return LAST_ID
+
     def skip_to_quality(self, minquality):
-        if minquality >= self._score:
-            self.go_inactive()
+        if minquality < self._score:
+            return 0
+        self.go_inactive()
+        return 1
 
     def score(self):
         return self._score
@@ -496,6 +547,9 @@ class ListMatcher(Matcher):
         if self._scorer and self._scorer.supports_block_quality():
             return self._scorer.block_quality(self)
         return self.block_max_weight()
+
+    def block_last_id(self) -> int:
+        return self._ids[-1]  # the quality is that of the whole list
 
     def skip_to_quality(self, minquality):
         while self._i < len(self._ids) and self.block_quality() <= minquality:

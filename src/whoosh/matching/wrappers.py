@@ -52,9 +52,13 @@ class WrappingMatcher(mcore.Matcher):
     def _replacement(self, newchild):
         return self.__class__(newchild, boost=self.boost)
 
+    def _child_quality(self, minquality):
+        # What the child must reach, before the boost
+        return minquality / self.boost if self.boost > 0 else 0
+
     def replace(self, minquality=0):
         # Replace the child matcher
-        r = self.child.replace(minquality)
+        r = self.child.replace(self._child_quality(minquality))
         if r is not self.child:
             # If the child changed, return a new wrapper on the new child
             return self._replacement(r)
@@ -92,13 +96,20 @@ class WrappingMatcher(mcore.Matcher):
         return self.child.skip_to(id)
 
     def next(self):
-        self.child.next()
+        # True in a new block: the collector then looks at its quality
+        return self.child.next()
 
     def supports_block_quality(self):
         return self.child.supports_block_quality()
 
+    def block_last_id(self):
+        return self.child.block_last_id()
+
+    def skip_to_block(self, id):
+        self.child.skip_to_block(id)
+
     def skip_to_quality(self, minquality):
-        return self.child.skip_to_quality(minquality / self.boost)
+        return self.child.skip_to_quality(self._child_quality(minquality))
 
     def max_quality(self):
         return self.child.max_quality() * self.boost
@@ -342,12 +353,22 @@ class FilterMatcher(WrappingMatcher):
         return r
 
     def next(self):
-        self.child.next()
-        self._find_next()
+        moved = self.child.next()
+        return self._find_next() or moved
 
     def skip_to(self, id):
         self.child.skip_to(id)
         self._find_next()
+
+    def skip_to_quality(self, minquality):
+        # The block may begin with a document that is filtered out, such as a
+        # deleted one, and the next one may be in a block that is too low.
+        skipped = self.child.skip_to_quality(self._child_quality(minquality))
+        while self.child.is_active() and self._find_next():
+            if not self.child.is_active():
+                break
+            skipped += self.child.skip_to_quality(self._child_quality(minquality))
+        return skipped
 
     def all_ids(self):
         ids = self._ids
@@ -503,6 +524,9 @@ class RequireMatcher(WrappingMatcher):
     def block_quality(self):
         return self.a.block_quality()
 
+    def block_last_id(self):
+        return self.a.block_last_id()
+
     def skip_to_quality(self, minquality):
         skipped = self.a.skip_to_quality(minquality)
         # The skip may end the postings, or stop on a document of both.
@@ -536,6 +560,26 @@ class ConstantScoreWrapperMatcher(WrappingMatcher):
 
     def _replacement(self, newchild):
         return self.__class__(newchild, score=self._score)
+
+    # The scores of the child do not count: never ask it for a quality.
+
+    def supports_block_quality(self):
+        return True
+
+    def replace(self, minquality=0):
+        if not self.child.is_active() or (minquality and self._score < minquality):
+            return mcore.NullMatcher()
+        r = self.child.replace()
+        return self if r is self.child else self._replacement(r)
+
+    def skip_to_quality(self, minquality):
+        return self.skip_low_blocks(minquality)
+
+    def block_last_id(self):
+        return mcore.LAST_ID
+
+    def skip_to_block(self, id):
+        mcore.Matcher.skip_to_block(self, id)
 
     def max_quality(self):
         return self._score
@@ -571,16 +615,20 @@ class CoordMatcher(WrappingMatcher):
     when compared to another matcher returning the unmodified score.
     """
 
-    def __init__(self, child, scale=1.0):
+    def __init__(self, child, scale=1.0, termcount=None):
         WrappingMatcher.__init__(self, child)
-        self._termcount = len(list(child.term_matchers()))
+        # Given for a child that is being replaced: it may have lost the terms
+        # that came to their end, and the scores must not change.
+        if termcount is None:
+            termcount = len(list(child.term_matchers()))
+        self._termcount = termcount
         self._scale = scale
 
     def copy(self):
-        return self.__class__(self.child.copy(), scale=self._scale)
+        return self.__class__(self.child.copy(), scale=self._scale, termcount=self._termcount)
 
     def _replacement(self, newchild):
-        return self.__class__(newchild, scale=self._scale)
+        return self.__class__(newchild, scale=self._scale, termcount=self._termcount)
 
     def _sqr(self, score, matching):
         # This is the "SQR" (Short Query Ranking) function used by Apple's old
@@ -605,6 +653,18 @@ class CoordMatcher(WrappingMatcher):
 
         sqr = (score + ((matching - 1) / (termcount - scale) ** 2)) * ((termcount - 1) / termcount)
         return sqr
+
+    # The quality of the child is on another scale, and the terms it would drop
+    # count in the score.
+
+    def replace(self, minquality=0):
+        if minquality and self.child.is_active() and self.max_quality() < minquality:
+            return mcore.NullMatcher()
+        r = self.child.replace()
+        return self if r is self.child else self._replacement(r)
+
+    def skip_to_quality(self, minquality):
+        return self.skip_low_blocks(minquality)
 
     def max_quality(self):
         return self._sqr(self.child.max_quality(), self._termcount)

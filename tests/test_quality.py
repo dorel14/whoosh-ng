@@ -151,7 +151,8 @@ def test_replacements():
     assert um2.__class__ == matching.NullMatcherClass
 
     wm = matching.WrappingMatcher(um, boost=2.0)
-    wm = wm.replace(0.5)  # type: ignore[arg-type]
+    assert wm.replace(0.5) is wm  # one of them is enough, once doubled
+    wm = wm.replace(1.0)
     assert wm.__class__ == matching.WrappingMatcher
     assert wm.boost == 2.0
     assert wm.child.__class__ == matching.IntersectionMatcher

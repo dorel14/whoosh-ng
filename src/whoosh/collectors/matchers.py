@@ -195,6 +195,8 @@ class TopCollector(ScoredCollector):
         if len(items) < self.limit:
             # The heap isn't full, so add this document
             heappush(items, (score, 0 - global_docnum))
+            if len(items) == self.limit:
+                self.minscore = items[0][0]  # weaker documents can be skipped from now on
             # Negate score to act as sort key so higher scores appear first
             return 0 - score
         elif score > items[0][0]:

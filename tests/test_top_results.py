@@ -8,7 +8,17 @@ import pytest
 
 from whoosh.fields import ID, TEXT, Schema
 from whoosh.filedb.filestore import RamStorage
-from whoosh.query import And, AndMaybe, AndNot, DisjunctionMax, Or, Require, Term
+from whoosh.query import (
+    And,
+    AndMaybe,
+    AndNot,
+    ConstantScoreQuery,
+    DisjunctionMax,
+    Or,
+    Prefix,
+    Require,
+    Term,
+)
 
 
 @pytest.fixture(scope="module")
@@ -80,3 +90,83 @@ def test_array_union_does_not_go_back() -> None:
     matcher.skip_to(2)
     assert matcher.id() == 7
     assert matcher.max_quality() == 2.0  # both may hold the same document
+
+
+def _random_index(seed: int):
+    """An index whose blocks differ much, with deleted documents."""
+    rng = random.Random(seed)
+    words = [f"w{n}" for n in range(300)]
+    weights = [1 / (n + 1) for n in range(300)]
+    made = RamStorage().create_index(Schema(key=ID, group=ID, body=TEXT, title=TEXT))
+    for _ in range(2):
+        writer = made.writer()
+        for n in range(3000):
+            most = 3 if (n // 300) % 2 else 40
+            writer.add_document(
+                key=str(rng.randrange(9)),
+                group=f"g{n * 9 // 3000}",
+                body=" ".join(rng.choices(words, weights, k=rng.randint(1, most))),
+                title=" ".join(rng.choices(words, weights, k=3)),
+            )
+        writer.commit(merge=False)
+    writer = made.writer()
+    writer.delete_by_term("key", "3")
+    writer.commit(merge=False)
+    return made
+
+
+def _random_query(rng: random.Random, depth: int = 0):
+    """A query of any kind, with boosts."""
+    kind = rng.random()
+    if depth > 1 or kind < 0.25:
+        word = f"w{min(299, int(rng.paretovariate(0.6)) - 1)}"
+        return Term(rng.choice(["body", "body", "title"]), word, boost=rng.choice([1, 1, 2.5, 0.5]))
+    subs = [_random_query(rng, depth + 1) for _ in range(rng.choice([2, 2, 3, 4, 11]))]
+    group = Or([Term("group", f"g{rng.randrange(9)}"), Term("group", "g2")])
+    makers = [
+        lambda: Or(subs),
+        lambda: Or(subs),
+        lambda: Or(subs, scale=0.9),
+        lambda: Or(subs, boost=rng.choice([0.3, 4])),
+        lambda: And(subs[:3]),
+        lambda: And(subs[:3]),
+        lambda: DisjunctionMax(subs[:3]),
+        lambda: AndMaybe(subs[0], subs[1]),
+        lambda: AndNot(subs[0], subs[1]),
+        lambda: Require(subs[0], group),
+        lambda: ConstantScoreQuery(subs[0], rng.choice([0.5, 3, 9])),
+        lambda: Prefix("body", "w29"),
+    ]
+    return rng.choice(makers)()
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_random_queries(seed: int) -> None:
+    rng = random.Random(seed)
+    with _random_index(seed).searcher() as searcher:
+        for _ in range(40):
+            query = _random_query(rng)
+            every = [hit.score for hit in searcher.search(query, limit=None)]
+            for limit in (1, 10):
+                found = searcher.search(query, limit=limit)
+                assert [hit.score for hit in found] == pytest.approx(every[:limit]), query
+                assert not any(searcher.reader().is_deleted(hit.docnum) for hit in found), query
+
+
+@pytest.mark.parametrize("limit", [1, 3, 10])
+def test_deleted_documents_do_not_come_back(limit: int) -> None:
+    """A skip that stops on the first document of a block looks whether it is deleted."""
+    index = RamStorage().create_index(Schema(key=ID(stored=True, unique=True), body=TEXT))
+    writer = index.writer()
+    for n in range(1300):
+        best = n and n % 128 == 0  # the first document of each block
+        writer.add_document(key=str(n), body="aa " * (9 if best else 1) + "zz " * (n * 7 % 30))
+    writer.commit()
+    writer = index.writer()
+    for n in range(128, 1300, 128):
+        writer.delete_by_term("key", str(n))
+    writer.commit(merge=False)
+    with index.searcher() as searcher:
+        hits = searcher.search(Term("body", "aa"), limit=limit)
+        assert len(hits) == limit or hits.scored_length() == limit
+        assert not [hit["key"] for hit in hits if int(hit["key"]) and not int(hit["key"]) % 128]
