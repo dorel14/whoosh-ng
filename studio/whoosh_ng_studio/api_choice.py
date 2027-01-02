@@ -12,8 +12,8 @@ from typing import Any
 from nicegui import run, ui
 
 from whoosh_modern.data_sources.rest import RESTProbe
+from whoosh_modern.datasets.propose import SAMPLE_ROWS
 from whoosh_ng_studio import theme
-from whoosh_ng_studio.workspace import SAMPLE_ROWS
 
 __all__ = ["ApiChoice"]
 

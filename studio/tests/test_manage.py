@@ -10,11 +10,12 @@ import pytest
 from nicegui.testing import user_simulation
 
 from whoosh_modern.datasets import Dataset, DatasetError, FileDatasetStore, MappingSpec
+from whoosh_modern.datasets.propose import keep_choices, set_role
 from whoosh_modern.searching.hub import SearchHub
 from whoosh_modern.sync import SyncError
 from whoosh_ng_studio import LocalBackend, OperationUnavailableError, Workspace, build_root
 from whoosh_ng_studio.query import QueryRequest
-from whoosh_ng_studio.workspace import DatasetCreationError, keep_choices, set_role
+from whoosh_ng_studio.workspace import DatasetCreationError
 
 FIRST = "ref;nom;prix;famille\nA1;Chaises pliantes;12;Mobilier\nA2;Table;80;Mobilier\n"
 SECOND = "ref;nom;prix;couleur\nA2;Table ronde;80,5;Bleu\nA3;Lampe;5,25;Rouge\nA4;Lit;99,9;Bleu\n"

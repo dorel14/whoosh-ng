@@ -510,6 +510,30 @@ duplicate targets and similar issues before anything is created.
 `FileDatasetStore` writes one `<name>.json` per dataset, atomically. `save()` stores
 `version + 1`; saving from a stale version raises `DatasetConflictError`, so reload and retry.
 
+### From a source to a dataset
+
+Connectors are strict by default: a CSV file is UTF-8 and comma separated unless told otherwise.
+`whoosh_modern.datasets.propose` holds the settings that read most real files, and proposes a
+mapping. Search Studio uses it, and it works without Studio:
+
+```python
+from whoosh_modern.datasets.propose import file_ref, preview_source, propose_dataset
+
+dataset = propose_dataset("orders", file_ref("orders.csv"))  # a Dataset, to review then index
+found = preview_source(file_ref("orders.csv"))               # report, rows and mapping
+```
+
+| Function | Result |
+|---|---|
+| `file_ref(path, **settings)` | Separator, encoding, decimal comma and types detected; a wrong value does not reject its row |
+| `table_ref(connection, table, schema)` | One minute at most per page of rows |
+| `api_ref(api, path, **settings)` | A path that cannot leave the URL of the API |
+| `preview_source(ref)` | 1,000 rows, their fields and a mapping with an identifier |
+| `set_role(field, role, kind)` | The same field for another use, with its conversion |
+| `keep_choices(proposed, kept)` | The choices of a dataset applied to a newer source |
+
+`encoding="auto"` also works on the CSV and JSON connectors alone: UTF-8, UTF-16, else Windows-1252.
+
 ## Synchronization
 
 `whoosh_modern.sync` runs a dataset's source into its index and keeps the history. A `SyncManager`

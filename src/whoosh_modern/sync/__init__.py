@@ -15,7 +15,7 @@ from whoosh_modern.sync.jobs import (
     SyncRun,
     SyncTrigger,
 )
-from whoosh_modern.sync.manager import SyncManager
+from whoosh_modern.sync.manager import SyncManager, open_source
 from whoosh_modern.sync.store import FileJobStore, JobStore
 
 __all__ = [
@@ -31,5 +31,6 @@ __all__ = [
     "SyncMode",
     "SyncRun",
     "SyncTrigger",
+    "open_source",
     "to_index_change",
 ]

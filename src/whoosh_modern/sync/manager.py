@@ -56,7 +56,7 @@ from whoosh_modern.sync.jobs import (
 )
 from whoosh_modern.sync.store import JobStore
 
-__all__ = ["SyncManager"]
+__all__ = ["SyncManager", "open_source"]
 
 _CONFIG_FIELDS = {f.name for f in dataclasses.fields(DataSourceConfig)} - {"type", "options"}
 _MESSAGE_LIMIT = 300
@@ -86,6 +86,29 @@ class _Secrets:
         for secret in self.values:
             text = text.replace(secret, MASK)
         return str(redact(text))[:_MESSAGE_LIMIT]
+
+
+def _build_source(ref: SourceRef, secrets: _Secrets, registry: ConnectorRegistry | None) -> Any:
+    """Build the source, resolving secret references only now."""
+    options = secrets.resolve(ref.options)
+    known = {k: v for k, v in options.items() if k in _CONFIG_FIELDS}
+    extra = {k: v for k, v in options.items() if k not in _CONFIG_FIELDS}
+    config = DataSourceConfig(type=ref.connector, options=extra, **known)
+    return (registry or get_registry()).create(config)
+
+
+def open_source(ref: SourceRef, registry: ConnectorRegistry | None = None) -> Any:
+    """Build the source ``ref`` describes; the caller closes it.
+
+    Args:
+        ref: The connector and its options; secret references are resolved.
+        registry: Connector registry; the default one if omitted.
+
+    Raises:
+        ConnectorError: If the connector is unknown, misses a parameter or an
+            optional dependency.
+    """
+    return _build_source(ref, _Secrets(), registry)
 
 
 class SyncManager:
@@ -243,15 +266,7 @@ class SyncManager:
             ConnectorError: If the connector is unknown, misses a parameter or
                 an optional dependency.
         """
-        return self._build_source(ref, _Secrets())
-
-    def _build_source(self, ref: SourceRef, secrets: _Secrets) -> Any:
-        """Build the source, resolving secret references only now."""
-        options = secrets.resolve(ref.options)
-        known = {k: v for k, v in options.items() if k in _CONFIG_FIELDS}
-        extra = {k: v for k, v in options.items() if k not in _CONFIG_FIELDS}
-        config = DataSourceConfig(type=ref.connector, options=extra, **known)
-        return (self._registry or get_registry()).create(config)
+        return open_source(ref, self._registry)
 
     def _events(
         self, source: Any, mode: SyncMode, since: Checkpoint | None
@@ -285,7 +300,7 @@ class SyncManager:
         progress: Callable[[SyncCounters], None] | None = None,
     ) -> None:
         counters = run.counters
-        source = self._build_source(ds.source_ref, secrets)
+        source = _build_source(ds.source_ref, secrets, self._registry)
         index = self._index(ds) if callable(self._index) else self._index
         mapper = DocumentMapper(ds.mapping, ds.id_field)
         since = self.checkpoints.load(ds.name) if run.mode is SyncMode.INCREMENTAL else None
