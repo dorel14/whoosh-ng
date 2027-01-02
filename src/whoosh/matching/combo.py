@@ -47,7 +47,9 @@ class CombinationMatcher(mcore.Matcher):
         return self._block_quality
 
     def max_quality(self):
-        return max(m.max_quality() for m in self._submatchers if m.is_active()) * self._boost
+        # A document may be in every sub-matcher, and their scores are added.
+        # Those at their end count too: what they gave may still be buffered.
+        return sum(m.max_quality() for m in self._submatchers) * self._boost
 
     def supports(self, astype):
         return all(m.supports(astype) for m in self._submatchers)
@@ -252,14 +254,11 @@ class ArrayUnionMatcher(CombinationMatcher):
     def is_active(self):
         return self._docnum < self._doccount
 
-    def max_quality(self):
-        return max(m.max_quality() for m in self._submatchers)
-
     def block_quality(self):
         return max(self._a)
 
     def skip_to(self, docnum):
-        if docnum < self._offset:
+        if docnum <= self._docnum:
             # We've already passed it
             return
         elif docnum < self._limit:

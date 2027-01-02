@@ -489,11 +489,11 @@ class RequireMatcher(WrappingMatcher):
 
         new_a = self.a.replace(minquality)
         new_b = self.b.replace()
-        if not new_a.is_active():
+        if not (new_a.is_active() and new_b.is_active()):
             return mcore.NullMatcher()
         elif new_a is not self.a or new_b is not self.b:
             # If one of the sub-matchers changed, return a new Require
-            return self.__class__(new_a, self.b)
+            return self.__class__(new_a, new_b)
         else:
             return self
 
@@ -505,7 +505,9 @@ class RequireMatcher(WrappingMatcher):
 
     def skip_to_quality(self, minquality):
         skipped = self.a.skip_to_quality(minquality)
-        self.child._find_next()
+        # The skip may end the postings, or stop on a document of both.
+        if self.child.is_active() and self.a.id() != self.b.id():
+            self.child._find_next()
         return skipped
 
     def weight(self):

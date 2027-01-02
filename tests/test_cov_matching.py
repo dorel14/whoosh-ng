@@ -557,10 +557,11 @@ class TestIntersectionMatcher:
 
     def test_replace_child_changes(self) -> None:
         survivor = bl([1, 2], [1.0, 1.0])
+        # Nothing is left in one of them: nothing is left in both
         m = IntersectionMatcher(Dying([1, 2], [1.0, 1.0], format=_Fmt()), survivor)
-        assert m.replace() is survivor
+        assert not m.replace().is_active()
         m = IntersectionMatcher(survivor, Dying([1, 2], [1.0, 1.0], format=_Fmt()))
-        assert m.replace() is survivor
+        assert not m.replace().is_active()
         m = IntersectionMatcher(Renewing([1], [1.0], format=_Fmt()), bl([1], [1.0]))
         r = m.replace()
         assert isinstance(r, IntersectionMatcher)
@@ -1096,7 +1097,7 @@ class TestCombinationMatchers:
         c = CombinationMatcher([a, b], boost=2.0)
         assert c.supports_block_quality()
         assert c.supports_block_quality()  # cached
-        assert c.max_quality() == 6.0
+        assert c.max_quality() == 10.0
         assert c.supports("frequency")
         assert not c.supports("positions")
         assert list(c.children()) == [a, b]
@@ -1184,7 +1185,7 @@ class TestCombinationMatchers:
 
     def test_array_union_quality(self) -> None:
         m = ArrayUnionMatcher([bl([1, 2], [1.0, 5.0]), bl([2], [3.0])], 10, partsize=4)
-        assert m.max_quality() == 5.0
+        assert m.max_quality() == 8.0  # document 2 has both scores
         assert m.block_quality() == 8.0
         assert m.skip_to_quality(100.0) >= 1
         assert not m.is_active()
