@@ -21294,6 +21294,161 @@ show deletions, so none are reported. `incremental_field` must be a column
 - [Data Sources](../examples/data-sources.md) — examples for every source
 
 
+## DOCUMENT: Custom Identifiers
+
+# Custom identifiers and analyzer plugins
+
+Your company has its own codes: product references, warehouse locations, contract numbers. They can be searched like the [identifiers that whoosh-NG knows](structured-identifiers.md), in three ways:
+
+| You have | Use |
+|---|---|
+| a code with a fixed form | a definition, without writing an analyzer |
+| a rule that a definition cannot say | a class |
+| several applications that need it | a package |
+
+## Tutorial 1: a product reference
+
+`VIS-M6-20` is also typed `vis m6 20`. People look for the whole reference, or for the family.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder
+
+reference = (
+    StructuredAnalyzerBuilder("product_reference", "Product reference")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"(?P<family>[A-Z]{3})(?P<diameter>M\d{1,2})(?P<length>\d{2,3})")
+    .search_by("family")
+    .facet("family")
+    .build()
+)
+reference.analyze("vis m6 20").components
+# {'family': 'VIS', 'diameter': 'M6', 'length': '20'}
+
+schema = Schema(reference=TEXT(analyzer=reference, phrase=False, stored=True))
+```
+
+The same definition is plain JSON, for a configuration file or the mapping of a dataset (analyzer `custom`, option `definition`). Nothing in it is executed:
+
+```json
+{
+  "name": "product_reference",
+  "normalize": [{"op": "strip"}, {"op": "upper"}, {"op": "remove", "characters": " -"}],
+  "pattern": "(?P<family>[A-Z]{3})(?P<diameter>M\\d{1,2})(?P<length>\\d{2,3})",
+  "searchable": ["family"],
+  "facet": "family"
+}
+```
+
+| Key | Meaning |
+|---|---|
+| `normalize` | operations in order: `strip`, `upper`, `lower`, `remove` (`characters`), `replace` (`old`, `new`), `remove_prefix`, `remove_suffix`, `add_prefix`, `add_suffix` (`text`), `zero_pad` (`length`) |
+| `pattern` | form of the whole code; its named groups are components |
+| `components` | more components, each found by an expression |
+| `length`, `charset`, `checksum` | more checks; `charset`: `digits`, `letters`, `alphanumeric`; `checksum`: `gs1`, `luhn`, `mod97` |
+| `searchable`, `facet` | components found by their value alone, and the one that groups values well |
+| `sensitive` | `true` for a private code: prefixes, wildcards and ranges find nothing |
+
+A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+`; other slow expressions exist, so accept definitions only from people you trust. Values are limited to 256 characters.
+
+## Tutorial 2: a warehouse location
+
+`WH-01 A-123` is site 01, aisle A, rack 123. Register the definition to use it by name, in every mapping:
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder, get_registry
+
+location = (
+    StructuredAnalyzerBuilder("warehouse_location", "Warehouse location")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"WH(?P<site>\d{2})(?P<aisle>[A-Z])(?P<rack>\d{3})")
+    .facet("site")
+    .definition()
+)
+get_registry().define(location)
+```
+
+```python
+from whoosh_modern.datasets.mapping import FieldMapping
+
+FieldMapping("loc", role="text", analyzer="warehouse_location")
+FieldMapping("loc", target="loc_site", role="keyword", analyzer="warehouse_location", component="site")
+```
+
+The second field is a facet by site.
+
+## Tutorial 3: a code with its own check letter
+
+A bin is a number and a letter computed from it. That rule needs a class:
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, ValidationResult
+
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("number",)
+    letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
+
+    def normalize(self, value):
+        return value.strip().upper().replace("-", "")
+
+    def validate(self, value):
+        text = self.normalize(value)
+        if not text[:-1].isdigit():
+            return ValidationResult.invalid("format")
+        if self.letters[int(text[:-1]) % 23] != text[-1]:
+            return ValidationResult.invalid("check_digit")
+        return ValidationResult.ok()
+
+    def extract(self, value):
+        return {"number": self.normalize(value)[:-1]}
+```
+
+Override only what you need. Put codes in errors, never the value: it may be private. If a method raises, the value is indexed as it is and the log names the analyzer.
+
+## Share it as a package
+
+```toml
+[project.entry-points."whoosh_ng.plugins.analyzers"]
+warehouse = "my_package:plugin"
+```
+
+```python
+from whoosh_modern.analysis.structured import AnalyzerPlugin
+
+plugin = AnalyzerPlugin(
+    name="warehouse",
+    version="1.0.0",
+    analyzers=(location, BinAnalyzer),  # definitions and classes
+    min_version="8.0",
+)
+```
+
+Installing a package does not run it. Name the plugins to load, in the code or in the environment:
+
+```python
+from whoosh_modern.analysis.structured import get_registry, installed_plugins, load_plugins
+
+installed_plugins()  # names and versions, nothing is imported
+load_plugins(get_registry(), ["warehouse"])
+```
+
+```bash
+WHOOSH_NG_ANALYZER_PLUGINS=warehouse,other   # or "all"
+```
+
+A plugin is added whole or not at all, and never replaces an analyzer that exists. A complete package is in [`examples/whoosh-ng-analyzer-warehouse`](https://github.com/dorel14/whoosh-ng/tree/dev/examples/whoosh-ng-analyzer-warehouse).
+
+:::note Versions
+An index keeps its analyzer with the version it was made with. If the first number of `version` changes, opening the index logs a warning: change it when existing indexes must be rebuilt.
+:::
+
+
 ## DOCUMENT: Data Source Manager
 
 # Data source contract and connector registry
@@ -28945,6 +29100,178 @@ The provider itself does **not** intercept Whoosh's internal segment reads. Thos
 - [Middleware Guide](middleware-pipeline.md) — Pipeline hooks and provider adapters
 
 
+## DOCUMENT: Structured Identifiers
+
+# Structured identifiers
+
+An e-mail address, a phone number or an EAN is one value with parts, not a sentence. A text analyzer cuts it in the wrong places, and a number loses its zeros. The analyzers of `whoosh_modern.analysis.structured` keep the value, give it a canonical form, extract its parts and check it.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import EmailAnalyzer, GTINAnalyzer, PhoneNumberAnalyzer
+
+schema = Schema(
+    email=TEXT(analyzer=EmailAnalyzer(), phrase=False, stored=True),
+    ean=TEXT(analyzer=GTINAnalyzer(), phrase=False, stored=True),
+    phone=TEXT(analyzer=PhoneNumberAnalyzer(region="FR"), phrase=False, stored=True),
+)
+
+result = EmailAnalyzer().analyze("John.Doe+Shop@Example.COM")
+result.raw                     # "John.Doe+Shop@Example.COM"
+result.normalized              # "John.Doe+Shop@example.com"
+result.components["domain"]    # "example.com"
+result.validation.status       # "valid"
+```
+
+## Analyzers
+
+| Name | Class | Canonical form | Components (indexed in bold) |
+|---|---|---|---|
+| `email` | `EmailAnalyzer` | Domain in lower case; dots and `+tag` kept | **local**, **domain**, user, tag |
+| `url` | `URLAnalyzer` | RFC 3986 equivalences, no password | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
+| `phone` | `PhoneNumberAnalyzer(region=...)` | E.164: `+33612345678` | country_code, region, **national**, extension |
+| `gtin` | `GTINAnalyzer(canonical=...)` | Digits alone, zeros kept | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 digits, without `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
+| `uuid` | `UUIDAnalyzer` | Lower case, with hyphens | version |
+| `ip` | `IPAddressAnalyzer` | Shortest form | version, scope |
+| `postal_code` | `PostalCodeAnalyzer(country=...)` | No space, upper case, zeros kept | country, area |
+
+`phone` needs `pip install "whoosh-ng[phone]"`. Without `region`, only numbers that start with `+` are understood.
+
+### Companies, people and products
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `siren` | | 9 digits | |
+| `siret` | | 14 digits | **siren**, nic |
+| `vat` | `country` of the numbers written without one | `FR40303265045` | country, **national_number** (in France, the SIREN) |
+| `iban` | | without spaces | country, bank_code |
+| `nir` | `components` | without spaces | on request: sex, birth_year, birth_month, department |
+| `isbn` | | 13 digits | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 characters | country, registrant, year, designation |
+| `vin` | | 17 characters | wmi, vds, **vis** (the last eight) |
+| `sku` | `separators`, `names` of the parts | `VISM620` | **parts**, or your names |
+
+The VAT check digits are verified for Belgium, Denmark, France, Germany, Italy, Luxembourg, Poland and Portugal. Elsewhere only the form is, with the warning `format_only`. No service is called, so an identifier that is valid may not exist.
+
+:::warning Private data
+`iban` and `nir` are *sensitive*: they are found whole, never by a prefix, a wildcard or a component, and a dataset leaves them out until you choose otherwise. The French social security number (NIR) tells the sex, date and place of birth of a person, and French law restricts its use: check that you may process it before you index it. A field that is *stored* still shows its value in the results.
+:::
+
+### Customs and international trade
+
+| Name | Options | Canonical form | Components |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` by default) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 characters | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Customs codes** start with the six digits of the Harmonized System, the same everywhere. The European Union adds two (Combined Nomenclature), then two (TARIC), then additional codes. `1806` finds every product of this heading, `1806 10` every one of the subheading. For another tariff, `region="US"` for example, codes have up to 14 digits and the whole is `national_code`.
+- **Incoterms**: the eleven rules of 2020, and those of former editions (`DAT`, `DDU`...) with the warning `former_rule`. `DAT` with `2020` is `partial`: this rule is not in that edition. The place is searched word by word, without accents.
+- **MRN**: a wrong check digit gives `partial` and not `invalid`, as not all customs systems compute it in the same way.
+- Whether a code exists in this year's tariff is not checked.
+
+## What a search finds
+
+- **The identifier, however it is written.** `06 12 34 56 78` and `+33612345678` find each other, and so do a UPC of 12 digits and the same EAN of 13. With a plain `QueryParser`, put quotes around a value that holds spaces.
+- **A part of it.** `example.com` finds the addresses of this domain. A complete address finds this address only. `components=["domain"]` chooses what is indexed, `components=[]` indexes the canonical form alone.
+- **A wrong value, as it was written.** Validation never stops an indexing and never corrects: an EAN with a wrong check digit is found by its own digits.
+
+Case does not matter in a search. The parameters of a URL are not indexed, because they often hold keys or personal data.
+
+## Validation
+
+`result.validation` holds a `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) and codes: `check_digit`, `length`, `no_scheme`, `no_region`... It tells the form, not that the address or the product exists. No network call is made. The value never appears in an error, a log or the `repr` of a result.
+
+## GS1-128 barcodes
+
+`gs1` reads the content of GS1-128 (formerly EAN-128), GS1 DataMatrix and GS1 QR codes, as printed with parentheses or as sent by a scanner (`]C1`, and the separator `GS` or its usual writings, `<GS>`, `{GS}`, `[FNC1]`). Pictures are not decoded.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- All 232 Application Identifiers of the GS1 dictionary are known, with their lengths, characters, check digits and dates. `extra=("91 N..10 pallet_position",)` adds yours.
+- `(10)LOT26A` finds the lot and not a serial number of the same text. Several elements must all be there, in any order. Products, pallets, lots, serial numbers, orders and expiration dates are also found by their value alone.
+- A wrong element does not hide the others: the status is `partial`, and the warning names it (`check_digit:01`).
+
+## In a dataset
+
+`analyze()` recognizes these types from the values of a column, and from its name when the values are not enough: `FieldReport.logical_type`. The proposed mapping then keeps the values as text, even when a file shows them as numbers, and adds a facet when several rows share a domain or a department:
+
+```python
+from whoosh_modern.datasets.propose import file_ref, propose_dataset
+
+dataset = propose_dataset("clients", file_ref("clients.csv"))
+# ean  -> text, analyzer "gtin"          mail        -> text, analyzer "email"
+# tel  -> text, analyzer "phone"         mail_domain -> keyword, component "domain"
+```
+
+`detect_identifier(values, name)` gives the same answer for a list of values, or `None`. Postal codes need a column name that says so, and national phone numbers too: digits alone prove nothing. Countries are tried in the order of `COUNTRIES`, France first; Studio lets you change the country.
+
+`parse_query()` and Studio also look for a whole query as an identifier: `06 12 34 56 78` needs no quotes there.
+
+## Choose how to search
+
+When the application knows what it is given, `StructuredQuery` says how to look for it:
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Finds | Score |
+|---|---|---|
+| `exact` | the value as it is, never rewritten: a valid identifier is found in its canonical form only | 4 |
+| `normalized` (default) | the identifier, whatever its writing | 3 |
+| `component` | the documents that have this part | 1 |
+| `partial` | terms that start with these characters, or with `match="suffix"` or `"contains"`, end with or hold them; three characters at least, never on a sensitive identifier | 0.5 |
+
+With several modes, a document counts once, with its best score; `weights={"component": 2}` changes the scores. `exact` and `normalized` find nothing for a value that is not a complete identifier. An analyzer that checks nothing, such as `sku` without names, cannot tell a part from a whole.
+
+A preset limits the detection to what an application holds: `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Presets: `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+An analyzer costs from 6 to 20 µs per value, and about 70 µs for a GS1-128 barcode of six elements or a phone number, against 4 to 8 µs for the standard text analyzer. Measure yours with `python -m benchmark.bench_identifiers`.
+
+## Your own identifiers
+
+[Custom identifiers](custom-identifiers.md) shows how to describe one without code, and how to share analyzers as a package. In short:
+
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("aisle",)            # components to index
+
+    def normalize(self, value):
+        return value.strip().upper().replace(" ", "")
+
+    def extract(self, value):
+        return {"aisle": self.normalize(value)[:3]}
+
+get_registry().register(BinAnalyzer)
+```
+
+Everything else has a default. `get_registry().create("phone", {"region": "FR"})` builds an analyzer from a configuration. An index keeps the analyzer it was made with; the class must be importable to open it.
+
+
 ## DOCUMENT: Studio Evaluation
 
 # Evaluating search quality in Studio
@@ -29168,7 +29495,7 @@ whoosh-ng-studio --workspace my-data
 **Datasets > Nouveau dataset** turns a file into a searchable index, on one page:
 
 1. **File**: drop a CSV, TSV, JSON, JSON Lines or Parquet file (500 MB at most), or name a file of a `--source-root` directory. The separator, the encoding (UTF-8, UTF-16 or Windows-1252) and the decimal comma are detected; the date format is a setting, since `03/04/2026` has two readings.
-2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
+2. **Fields**: Studio reads 1,000 rows and proposes what each field is for: text, values (a facet), number, date, true/false, shown only, or left out. Change what does not fit. E-mail and web addresses, phone numbers, EANs, postal codes, UUIDs and IP addresses are recognized: they stay text, keep their zeros and are [found however they are written](./structured-identifiers.md). A box adds a facet on the domain or the department, and the country of phone numbers and postal codes can be changed. **Identifier**: each row needs one. Studio proposes the key of the table, a unique column, or else the smallest group of two or three columns that are unique together, such as order and line; the document is then called `1001|2`. It says how many of the rows read share an identifier or have none, and you choose the columns in the end.
 3. **Name**: choose the language of the texts if you want "chaises" to find "chaise" and accents to be optional, then **Créer et indexer**.
 
 What was not indexed as written is said at the end: rows refused, rows that share an identifier (the last one is kept), and values that could not be read. Such a value is left out, its row is kept. If the creation fails, nothing is kept and the name stays free.
@@ -49251,6 +49578,161 @@ triées. Un fichier CSV ne montre pas les suppressions : aucune n'est signalée.
 - [Sources de données](../examples/data-sources.md) — exemples pour chaque source
 
 
+## DOCUMENT (FR): Custom Identifiers
+
+# Identifiants personnalisés et plugins d'analyseurs
+
+Votre entreprise a ses propres codes : références produit, emplacements d'entrepôt, numéros de contrat. Ils se cherchent comme les [identifiants que whoosh-NG connaît](structured-identifiers.md), de trois façons :
+
+| Vous avez | Utilisez |
+|---|---|
+| un code de forme fixe | une définition, sans écrire d'analyseur |
+| une règle qu'une définition ne sait pas dire | une classe |
+| plusieurs applications qui en ont besoin | un paquet |
+
+## Tutoriel 1 : une référence produit
+
+`VIS-M6-20` s'écrit aussi `vis m6 20`. On cherche la référence entière, ou la famille.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder
+
+reference = (
+    StructuredAnalyzerBuilder("product_reference", "Référence produit")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"(?P<family>[A-Z]{3})(?P<diameter>M\d{1,2})(?P<length>\d{2,3})")
+    .search_by("family")
+    .facet("family")
+    .build()
+)
+reference.analyze("vis m6 20").components
+# {'family': 'VIS', 'diameter': 'M6', 'length': '20'}
+
+schema = Schema(reference=TEXT(analyzer=reference, phrase=False, stored=True))
+```
+
+La même définition est du simple JSON, pour un fichier de configuration ou le mapping d'un dataset (analyseur `custom`, option `definition`). Rien n'y est exécuté :
+
+```json
+{
+  "name": "product_reference",
+  "normalize": [{"op": "strip"}, {"op": "upper"}, {"op": "remove", "characters": " -"}],
+  "pattern": "(?P<family>[A-Z]{3})(?P<diameter>M\\d{1,2})(?P<length>\\d{2,3})",
+  "searchable": ["family"],
+  "facet": "family"
+}
+```
+
+| Clé | Rôle |
+|---|---|
+| `normalize` | opérations dans l'ordre : `strip`, `upper`, `lower`, `remove` (`characters`), `replace` (`old`, `new`), `remove_prefix`, `remove_suffix`, `add_prefix`, `add_suffix` (`text`), `zero_pad` (`length`) |
+| `pattern` | forme du code entier ; ses groupes nommés sont des composants |
+| `components` | d'autres composants, trouvés chacun par une expression |
+| `length`, `charset`, `checksum` | d'autres contrôles ; `charset` : `digits`, `letters`, `alphanumeric` ; `checksum` : `gs1`, `luhn`, `mod97` |
+| `searchable`, `facet` | composants trouvés par leur seule valeur, et celui qui regroupe bien les valeurs |
+| `sensitive` | `true` pour un code privé : préfixes, jokers et intervalles ne trouvent rien |
+
+Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ; il en existe d'autres lentes, donc n'acceptez de définitions que de personnes de confiance. Les valeurs sont limitées à 256 caractères.
+
+## Tutoriel 2 : un emplacement d'entrepôt
+
+`WH-01 A-123` est le site 01, l'allée A, le rack 123. Enregistrez la définition pour l'utiliser par son nom, dans tous les mappings :
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzerBuilder, get_registry
+
+location = (
+    StructuredAnalyzerBuilder("warehouse_location", "Emplacement")
+    .strip()
+    .uppercase()
+    .remove(" -")
+    .pattern(r"WH(?P<site>\d{2})(?P<aisle>[A-Z])(?P<rack>\d{3})")
+    .facet("site")
+    .definition()
+)
+get_registry().define(location)
+```
+
+```python
+from whoosh_modern.datasets.mapping import FieldMapping
+
+FieldMapping("loc", role="text", analyzer="warehouse_location")
+FieldMapping("loc", target="loc_site", role="keyword", analyzer="warehouse_location", component="site")
+```
+
+Le second champ est une facette par site.
+
+## Tutoriel 3 : un code avec sa propre lettre de contrôle
+
+Un bac est un numéro et une lettre calculée à partir de lui. Cette règle demande une classe :
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, ValidationResult
+
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("number",)
+    letters = "ABCDEFGHJKLMNPRSTUVWXYZ"
+
+    def normalize(self, value):
+        return value.strip().upper().replace("-", "")
+
+    def validate(self, value):
+        text = self.normalize(value)
+        if not text[:-1].isdigit():
+            return ValidationResult.invalid("format")
+        if self.letters[int(text[:-1]) % 23] != text[-1]:
+            return ValidationResult.invalid("check_digit")
+        return ValidationResult.ok()
+
+    def extract(self, value):
+        return {"number": self.normalize(value)[:-1]}
+```
+
+Ne redéfinissez que le nécessaire. Mettez des codes dans les erreurs, jamais la valeur : elle peut être privée. Si une méthode lève une exception, la valeur est indexée telle quelle et le journal nomme l'analyseur.
+
+## Le partager dans un paquet
+
+```toml
+[project.entry-points."whoosh_ng.plugins.analyzers"]
+warehouse = "my_package:plugin"
+```
+
+```python
+from whoosh_modern.analysis.structured import AnalyzerPlugin
+
+plugin = AnalyzerPlugin(
+    name="warehouse",
+    version="1.0.0",
+    analyzers=(location, BinAnalyzer),  # définitions et classes
+    min_version="8.0",
+)
+```
+
+Installer un paquet ne l'exécute pas. Nommez les plugins à charger, dans le code ou dans l'environnement :
+
+```python
+from whoosh_modern.analysis.structured import get_registry, installed_plugins, load_plugins
+
+installed_plugins()  # noms et versions, rien n'est importé
+load_plugins(get_registry(), ["warehouse"])
+```
+
+```bash
+WHOOSH_NG_ANALYZER_PLUGINS=warehouse,other   # ou "all"
+```
+
+Un plugin est ajouté en entier ou pas du tout, et ne remplace jamais un analyseur existant. Un paquet complet se trouve dans [`examples/whoosh-ng-analyzer-warehouse`](https://github.com/dorel14/whoosh-ng/tree/dev/examples/whoosh-ng-analyzer-warehouse).
+
+:::note Versions
+Un index garde son analyseur avec la version qui l'a créé. Si le premier nombre de `version` change, l'ouverture de l'index écrit un avertissement : changez-le quand les index existants doivent être reconstruits.
+:::
+
+
 ## DOCUMENT (FR): Data Source Manager
 
 # Contrat des sources et registre de connecteurs
@@ -56945,6 +57427,178 @@ Le provider ne **n'intercepte pas** les lectures internes de segments de Whoosh.
 - [Guide Middleware](middleware-pipeline.md) — Pipeline hooks et adaptateurs de providers
 
 
+## DOCUMENT (FR): Structured Identifiers
+
+# Identifiants structurés
+
+Une adresse e-mail, un numéro de téléphone ou un EAN est une valeur en plusieurs parties, pas une phrase. Un analyseur de texte la coupe au mauvais endroit, et un nombre perd ses zéros. Les analyseurs de `whoosh_modern.analysis.structured` gardent la valeur, lui donnent une forme canonique, en extraient les parties et la vérifient.
+
+```python
+from whoosh.fields import TEXT, Schema
+from whoosh_modern.analysis.structured import EmailAnalyzer, GTINAnalyzer, PhoneNumberAnalyzer
+
+schema = Schema(
+    email=TEXT(analyzer=EmailAnalyzer(), phrase=False, stored=True),
+    ean=TEXT(analyzer=GTINAnalyzer(), phrase=False, stored=True),
+    telephone=TEXT(analyzer=PhoneNumberAnalyzer(region="FR"), phrase=False, stored=True),
+)
+
+result = EmailAnalyzer().analyze("John.Doe+Shop@Example.COM")
+result.raw                     # "John.Doe+Shop@Example.COM"
+result.normalized              # "John.Doe+Shop@example.com"
+result.components["domain"]    # "example.com"
+result.validation.status       # "valid"
+```
+
+## Analyseurs
+
+| Nom | Classe | Forme canonique | Composants (indexés en gras) |
+|---|---|---|---|
+| `email` | `EmailAnalyzer` | Domaine en minuscules ; points et `+tag` gardés | **local**, **domain**, user, tag |
+| `url` | `URLAnalyzer` | Équivalences de la RFC 3986, sans mot de passe | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
+| `phone` | `PhoneNumberAnalyzer(region=...)` | E.164 : `+33612345678` | country_code, region, **national**, extension |
+| `gtin` | `GTINAnalyzer(canonical=...)` | Chiffres seuls, zéros gardés | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 chiffres, sans `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
+| `uuid` | `UUIDAnalyzer` | Minuscules, avec tirets | version |
+| `ip` | `IPAddressAnalyzer` | Forme la plus courte | version, scope |
+| `postal_code` | `PostalCodeAnalyzer(country=...)` | Sans espace, majuscules, zéros gardés | country, area |
+
+`phone` demande `pip install "whoosh-ng[phone]"`. Sans `region`, seuls les numéros qui commencent par `+` sont compris.
+
+### Entreprises, personnes et produits
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `siren` | | 9 chiffres | |
+| `siret` | | 14 chiffres | **siren**, nic |
+| `vat` | `country` des numéros écrits sans pays | `FR40303265045` | country, **national_number** (en France, le SIREN) |
+| `iban` | | sans espaces | country, bank_code |
+| `nir` | `components` | sans espaces | sur demande : sex, birth_year, birth_month, department |
+| `isbn` | | 13 chiffres | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 caractères | country, registrant, year, designation |
+| `vin` | | 17 caractères | wmi, vds, **vis** (les huit derniers) |
+| `sku` | `separators`, `names` des parties | `VISM620` | **parts**, ou vos noms |
+
+La clé du numéro de TVA est vérifiée pour l'Allemagne, la Belgique, le Danemark, la France, l'Italie, le Luxembourg, la Pologne et le Portugal. Ailleurs, seule la forme l'est, avec l'avertissement `format_only`. Aucun service n'est appelé : un identifiant valide peut ne pas exister.
+
+:::warning Données privées
+`iban` et `nir` sont *sensibles* : ils se trouvent entiers, jamais par un préfixe, un joker ou un composant, et un dataset les laisse de côté tant que vous ne choisissez pas autrement. Le numéro de sécurité sociale (NIR) dit le sexe, la date et le lieu de naissance d'une personne, et la loi française encadre son usage : vérifiez que vous avez le droit de le traiter avant de l'indexer. Un champ *stocké* montre toujours sa valeur dans les résultats.
+:::
+
+### Douane et commerce international
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` par défaut) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 caractères | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Codes douaniers** : ils commencent par les six chiffres du Système harmonisé (SH), les mêmes partout. L'Union européenne en ajoute deux (nomenclature combinée, NC), puis deux (TARIC), puis des codes additionnels. `1806` trouve tous les produits de cette position, `1806 10` tous ceux de la sous-position. Pour un autre tarif, `region="US"` par exemple, les codes ont jusqu'à 14 chiffres et l'ensemble est `national_code`.
+- **Incoterms** : les onze règles de 2020, et celles des anciennes éditions (`DAT`, `DDU`...) avec l'avertissement `former_rule`. `DAT` avec `2020` est `partial` : cette règle n'est pas dans cette édition. Le lieu se cherche mot par mot, sans accents.
+- **MRN** : une clé fausse donne `partial` et non `invalid`, car tous les systèmes douaniers ne la calculent pas de la même façon.
+- L'existence d'un code dans le tarif de l'année n'est pas vérifiée.
+
+## Ce que trouve une recherche
+
+- **L'identifiant, quelle que soit son écriture.** `06 12 34 56 78` et `+33612345678` se trouvent l'un l'autre, tout comme un UPC de 12 chiffres et le même EAN de 13. Avec un `QueryParser` seul, mettez entre guillemets une valeur qui contient des espaces.
+- **Une de ses parties.** `example.com` trouve les adresses de ce domaine. Une adresse complète ne trouve que cette adresse. `components=["domain"]` choisit ce qui est indexé, `components=[]` n'indexe que la forme canonique.
+- **Une valeur fausse, telle qu'elle est écrite.** La validation n'arrête jamais une indexation et ne corrige jamais : un EAN dont la clé est fausse se trouve par ses propres chiffres.
+
+La casse ne compte pas dans une recherche. Les paramètres d'une URL ne sont pas indexés, car ils contiennent souvent des clés ou des données personnelles.
+
+## Validation
+
+`result.validation` contient un `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) et des codes : `check_digit`, `length`, `no_scheme`, `no_region`... Elle juge la forme, pas l'existence de l'adresse ou du produit. Aucun appel réseau n'est fait. La valeur n'apparaît jamais dans une erreur, un journal ou le `repr` d'un résultat.
+
+## Codes-barres GS1-128
+
+`gs1` lit le contenu des codes GS1-128 (anciennement EAN-128), GS1 DataMatrix et GS1 QR, tel qu'il est imprimé avec des parenthèses ou envoyé par une douchette (`]C1`, et le séparateur `GS` ou ses écritures habituelles, `<GS>`, `{GS}`, `[FNC1]`). Les images ne sont pas décodées.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- Les 232 identifiants d'application (AI) du dictionnaire GS1 sont connus, avec leurs longueurs, caractères, clés et dates. `extra=("91 N..10 pallet_position",)` ajoute les vôtres.
+- `(10)LOT26A` trouve le lot, et pas un numéro de série de même texte. Plusieurs éléments doivent tous être présents, dans n'importe quel ordre. Produits, palettes, lots, numéros de série, commandes et dates limites se trouvent aussi par leur seule valeur.
+- Un élément faux ne cache pas les autres : le statut est `partial`, et l'avertissement le nomme (`check_digit:01`).
+
+## Dans un dataset
+
+`analyze()` reconnaît ces types d'après les valeurs d'une colonne, et d'après son nom quand les valeurs ne suffisent pas : `FieldReport.logical_type`. Le mapping proposé garde alors les valeurs en texte, même quand un fichier les montre comme des nombres, et ajoute une facette quand plusieurs lignes partagent un domaine ou un département :
+
+```python
+from whoosh_modern.datasets.propose import file_ref, propose_dataset
+
+dataset = propose_dataset("clients", file_ref("clients.csv"))
+# ean  -> text, analyseur "gtin"         mail        -> text, analyseur "email"
+# tel  -> text, analyseur "phone"        mail_domain -> keyword, composant "domain"
+```
+
+`detect_identifier(values, name)` donne la même réponse pour une liste de valeurs, ou `None`. Les codes postaux demandent un nom de colonne explicite, et les téléphones nationaux aussi : des chiffres seuls ne prouvent rien. Les pays sont essayés dans l'ordre de `COUNTRIES`, la France d'abord ; Studio permet de changer le pays.
+
+`parse_query()` et Studio cherchent aussi la requête entière comme un identifiant : `06 12 34 56 78` s'y tape sans guillemets.
+
+## Choisir comment chercher
+
+Quand l'application sait ce qu'on lui donne, `StructuredQuery` dit comment le chercher :
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Trouve | Score |
+|---|---|---|
+| `exact` | la valeur telle quelle, jamais réécrite : un identifiant valide se trouve sous sa seule forme canonique | 4 |
+| `normalized` (par défaut) | l'identifiant, quelle que soit son écriture | 3 |
+| `component` | les documents qui ont cette partie | 1 |
+| `partial` | les termes qui commencent par ces caractères, ou avec `match="suffix"` ou `"contains"`, finissent par eux ou les contiennent ; trois caractères au moins, jamais sur un identifiant sensible | 0,5 |
+
+Avec plusieurs modes, un document compte une fois, avec son meilleur score ; `weights={"component": 2}` change les scores. `exact` et `normalized` ne trouvent rien pour une valeur qui n'est pas un identifiant complet. Un analyseur qui ne vérifie rien, comme `sku` sans noms, ne sait pas distinguer une partie d'un tout.
+
+Un préréglage limite la détection à ce que contient une application : `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Préréglages : `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+Un analyseur coûte de 6 à 20 µs par valeur, et environ 70 µs pour un code GS1-128 de six éléments ou un téléphone, contre 4 à 8 µs pour l'analyseur de texte standard. Mesurez les vôtres avec `python -m benchmark.bench_identifiers`.
+
+## Vos propres identifiants
+
+[Identifiants personnalisés](custom-identifiers.md) montre comment en décrire un sans code, et comment partager des analyseurs dans un paquet. En bref :
+
+
+```python
+from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry
+
+class BinAnalyzer(StructuredAnalyzer):
+    name = "warehouse_bin"
+    searchable = ("aisle",)            # composants à indexer
+
+    def normalize(self, value):
+        return value.strip().upper().replace(" ", "")
+
+    def extract(self, value):
+        return {"aisle": self.normalize(value)[:3]}
+
+get_registry().register(BinAnalyzer)
+```
+
+Tout le reste a une valeur par défaut. `get_registry().create("phone", {"region": "FR"})` construit un analyseur à partir d'une configuration. Un index garde l'analyseur avec lequel il a été créé ; la classe doit pouvoir être importée pour l'ouvrir.
+
+
 ## DOCUMENT (FR): Studio Evaluation
 
 # Évaluer la qualité de recherche dans Studio
@@ -57186,7 +57840,7 @@ whoosh-ng-studio --workspace mes-donnees
 **Datasets > Nouveau dataset** transforme un fichier en index, sur une seule page :
 
 1. **Fichier** : déposez un fichier CSV, TSV, JSON, JSON Lines ou Parquet (500 Mo au plus), ou indiquez un fichier d'un dossier `--source-root`. Le séparateur, l'encodage (UTF-8, UTF-16 ou Windows-1252) et la virgule décimale sont détectés ; le format des dates est un réglage, car `03/04/2026` se lit de deux façons.
-2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
+2. **Champs** : Studio lit 1 000 lignes et propose l'usage de chaque champ : texte, valeurs (une facette), nombre, date, vrai/faux, affiché seulement, ou ignoré. Changez ce qui ne va pas. Les adresses e-mail et web, téléphones, EAN, codes postaux, UUID et adresses IP sont reconnus : ils restent du texte, gardent leurs zéros et se [retrouvent quelle que soit leur écriture](./structured-identifiers.md). Une case ajoute une facette par domaine ou par département, et le pays des téléphones et codes postaux se change. **Identifiant** : chaque ligne en a besoin d'un. Studio propose la clé de la table, une colonne unique, ou sinon le plus petit groupe de deux ou trois colonnes uniques ensemble, comme commande et ligne ; le document s'appelle alors `1001|2`. Il indique combien de lignes lues partagent un identifiant ou n'en ont pas, et vous gardez le dernier mot.
 3. **Nom** : choisissez la langue des textes si « chaises » doit trouver « chaise » et si les accents doivent être facultatifs, puis **Créer et indexer**.
 
 Ce qui n'a pas été indexé tel quel est dit à la fin : lignes refusées, lignes de même identifiant (la dernière est gardée) et valeurs illisibles. Une telle valeur est laissée de côté, sa ligne est gardée. Si la création échoue, rien n'est gardé et le nom reste libre.
