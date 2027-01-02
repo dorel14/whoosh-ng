@@ -172,3 +172,16 @@ def test_store(tmp_path: Path, caplog) -> None:
     assert not registry.has("location")
     assert store.get("location") is None
     assert not list((tmp_path / "codes").glob("*.part"))
+
+
+def test_a_definition_that_cannot_be_written_changes_nothing(tmp_path: Path) -> None:
+    (tmp_path / "codes").write_text("a file, not a directory")
+    registry = StructuredAnalyzerRegistry()
+    store = DefinitionStore(tmp_path / "codes", registry)
+    with pytest.raises(OSError, match="codes"):
+        store.save({"name": "location"})
+    assert not registry.has("location")
+    registry.define({"name": "location"})
+    with pytest.raises(OSError, match="codes"):
+        store.save({"name": "location", "label": "x"})
+    assert registry.definition("location") == {"name": "location", "normalize": [{"op": "strip"}]}

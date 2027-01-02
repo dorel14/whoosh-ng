@@ -92,15 +92,23 @@ class DefinitionStore:
         Raises:
             AnalyzerConfigError: If it is wrong.
             AnalyzerConflictError: If its name is that of another analyzer.
+            OSError: If it cannot be written; nothing changes then.
         """
+        before = self.registry.definition(str(definition.get("name")))
         self._define(definition)
         checked = self.registry.definition(definition["name"])
         assert checked is not None
-        self.directory.mkdir(parents=True, exist_ok=True)
         path = self.directory / f"{checked['name']}.json"
         part = path.with_suffix(f".{uuid.uuid4().hex}.part")
-        part.write_text(json.dumps(checked, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(part, path)  # never half a file
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+            part.write_text(json.dumps(checked, indent=2, ensure_ascii=False), encoding="utf-8")
+            os.replace(part, path)  # never half a file
+        except OSError:  # the registry says what the directory holds
+            self.registry.unregister(checked["name"])
+            if before is not None:
+                self.registry.define(before)
+            raise
         return checked
 
     def delete(self, name: str) -> None:

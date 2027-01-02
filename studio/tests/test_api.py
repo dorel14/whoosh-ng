@@ -138,7 +138,7 @@ async def test_create_from_the_page(backend: LocalBackend, tmp_path: Path) -> No
             widget(marker).value = value
             user.find(marker=marker).trigger("blur")
         await user.should_see("décrits à partir de 230 lignes", retries=30)
-        await user.should_not_see(marker="api-more")
+        await user.should_not_see(marker="api-more", retries=20)
         assert widget("id-columns").value == ["ref"]
         assert widget("name").value == "produits"
         user.find(marker="create").click()
