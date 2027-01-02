@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-__all__ = ["gs1_check_digit", "is_digits", "iso7064_mod97", "luhn_check_digit"]
+__all__ = [
+    "gs1_check_digit",
+    "is_digits",
+    "iso6346_check_digit",
+    "iso7064_mod97",
+    "luhn_check_digit",
+]
 
 
 def is_digits(text: str) -> bool:
@@ -40,3 +46,23 @@ def iso7064_mod97(text: str) -> int:
         text: Digits and ASCII letters.
     """
     return int("".join(str(int(char, 36)) for char in text)) % 97
+
+
+#: Value of each character: letters follow the digits and skip the multiples of 11.
+_ISO6346 = {
+    char: value
+    for char, value in zip(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        (n for n in range(39) if n % 11 or not n),
+        strict=True,
+    )
+}
+
+
+def iso6346_check_digit(text: str) -> int:
+    """Return the check digit of a container number, or of a customs declaration.
+
+    Args:
+        text: Digits and capitals, without the check digit.
+    """
+    return sum(_ISO6346[c] * 2**n for n, c in enumerate(text)) % 11 % 10

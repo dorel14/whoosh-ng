@@ -16,7 +16,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from whoosh_modern.analysis.structured.base import StructuredAnalyzer
-from whoosh_modern.analysis.structured.registry import StructuredAnalyzerRegistry, get_registry
+from whoosh_modern.analysis.structured.registry import (
+    AnalyzerConfigError,
+    StructuredAnalyzerRegistry,
+    get_registry,
+)
 from whoosh_modern.analysis.structured.results import ValidationStatus
 
 __all__ = ["COUNTRIES", "Detection", "detect_identifier"]
@@ -38,6 +42,20 @@ COUNTRIES: tuple[str, ...] = (
 )
 
 _GLANCE = 20  # values checked first
+#: Types that a check protects, with the values needed to trust it without a name.
+_CHECKED = {
+    "iban": 1,
+    "nir": 3,
+    "container": 2,
+    "mrn": 3,
+    "incoterm": 3,
+    "siret": 5,
+    "isbn": 5,
+    "issn": 5,
+    "vat": 5,
+    "siren": 5,
+    "vin": 5,
+}
 _SHARE = 0.9  # of the values that must be valid
 _NAMED_SHARE = 0.6  # when the name of the column says the type
 _NAMES = {
@@ -50,6 +68,23 @@ _NAMES = {
     "postal_code": r"cp|code ?postal|codepostal|postal|postal ?code|postcode|zip|zip ?code|plz",
     "ip": r"ip|ip ?address|adresse ?ip",
     "uuid": r"uuid|guid",
+    "isbn": r"isbn|isbn ?1[03]",
+    "issn": r"issn",
+    "isrc": r"isrc",
+    "vin": r"vin|chassis|numero ?serie ?vehicule",
+    "iban": r"iban|rib",
+    "nir": r"nir|secu|securite ?sociale",
+    "siren": r"siren",
+    "siret": r"siret",
+    "vat": r"tva|vat|tax ?id|ust ?id ?nr",
+    "eori": r"eori",
+    "mrn": r"mrn|declaration",
+    "container": r"container|conteneur|ctr",
+    "incoterm": r"incoterms?",
+    "customs_code": (
+        r"douanes?|douaniere?|nomenclatures?|taric|customs|commodity|tariff"
+        r"|hs|sh|nc|ngp|hts"
+    ),
 }
 
 
@@ -126,6 +161,23 @@ def detect_identifier(
     for kind in ("email", "uuid", "ip"):
         if known.has(kind) and (detection := found(kind)):
             return detection
+    for kind, least in _CHECKED.items():
+        # A check digit that is right on enough values is no accident. Otherwise
+        # the name of the column must say what they are.
+        enough = len(texts) >= least and (kind != "vat" or all(t[:2].isalpha() for t in texts))
+        if known.has(kind) and (enough or _is_named(name, kind)) and (detection := found(kind)):
+            return detection
+    for kind in ("isrc", "eori", "customs_code"):  # these have a form only
+        if known.has(kind) and _is_named(name, kind) and (detection := found(kind)):
+            return detection
+    if known.has("vat") and _is_named(name, "vat"):
+        for country in countries:
+            try:
+                detection = found("vat", country=country)
+            except AnalyzerConfigError:  # no VAT number there
+                continue
+            if detection:
+                return detection
     if known.has("url"):
         # "readme.md" has the form of a host: a bare name needs a hint.
         bare = _is_named(name, "url") or all(t.lower().startswith("www.") for t in texts)
@@ -164,7 +216,7 @@ def detect_identifier(
 
 def _facet(analyzer: StructuredAnalyzer, texts: Sequence[str]) -> str | None:
     """Return the facet of ``analyzer`` if its values are shared in the sample."""
-    if not analyzer.facet:
+    if not analyzer.facet or analyzer.sensitive:
         return None
     parts = [analyzer.extract(text).get(analyzer.facet) for text in texts]
     parts = [part for part in parts if part is not None]

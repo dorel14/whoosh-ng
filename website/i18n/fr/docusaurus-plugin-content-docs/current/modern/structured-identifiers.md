@@ -40,6 +40,42 @@ result.validation.status       # "valid"
 
 `phone` demande `pip install "whoosh-ng[phone]"`. Sans `region`, seuls les numéros qui commencent par `+` sont compris.
 
+### Entreprises, personnes et produits
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `siren` | | 9 chiffres | |
+| `siret` | | 14 chiffres | **siren**, nic |
+| `vat` | `country` des numéros écrits sans pays | `FR40303265045` | country, **national_number** (en France, le SIREN) |
+| `iban` | | sans espaces | country, bank_code |
+| `nir` | `components` | sans espaces | sur demande : sex, birth_year, birth_month, department |
+| `isbn` | | 13 chiffres | **isbn10** |
+| `issn` | | `0378-5955` | |
+| `isrc` | | 12 caractères | country, registrant, year, designation |
+| `vin` | | 17 caractères | wmi, vds, **vis** (les huit derniers) |
+| `sku` | `separators`, `names` des parties | `VISM620` | **parts**, ou vos noms |
+
+La clé du numéro de TVA est vérifiée pour l'Allemagne, la Belgique, le Danemark, la France, l'Italie, le Luxembourg, la Pologne et le Portugal. Ailleurs, seule la forme l'est, avec l'avertissement `format_only`. Aucun service n'est appelé : un identifiant valide peut ne pas exister.
+
+:::warning Données privées
+`iban` et `nir` sont *sensibles* : ils se trouvent entiers, jamais par un préfixe, un joker ou un composant, et un dataset les laisse de côté tant que vous ne choisissez pas autrement. Le numéro de sécurité sociale (NIR) dit le sexe, la date et le lieu de naissance d'une personne, et la loi française encadre son usage : vérifiez que vous avez le droit de le traiter avant de l'indexer. Un champ *stocké* montre toujours sa valeur dans les résultats.
+:::
+
+### Douane et commerce international
+
+| Nom | Options | Forme canonique | Composants |
+|---|---|---|---|
+| `incoterm` | | `FCA Rouen` | **rule**, place, version, group (`any`, `sea`) |
+| `customs_code` | `region` (`EU` par défaut) | `1806101500` | chapter, **heading**, **subheading**, **cn**, **taric**, additional_code |
+| `eori` | | `FR73282932000074` | country, **national_number** |
+| `mrn` | | 18 caractères | year, country, reference |
+| `container` | | `CSQU3054383` | owner, category, **serial**, check_digit |
+
+- **Codes douaniers** : ils commencent par les six chiffres du Système harmonisé (SH), les mêmes partout. L'Union européenne en ajoute deux (nomenclature combinée, NC), puis deux (TARIC), puis des codes additionnels. `1806` trouve tous les produits de cette position, `1806 10` tous ceux de la sous-position. Pour un autre tarif, `region="US"` par exemple, les codes ont jusqu'à 14 chiffres et l'ensemble est `national_code`.
+- **Incoterms** : les onze règles de 2020, et celles des anciennes éditions (`DAT`, `DDU`...) avec l'avertissement `former_rule`. `DAT` avec `2020` est `partial` : cette règle n'est pas dans cette édition. Le lieu se cherche mot par mot, sans accents.
+- **MRN** : une clé fausse donne `partial` et non `invalid`, car tous les systèmes douaniers ne la calculent pas de la même façon.
+- L'existence d'un code dans le tarif de l'année n'est pas vérifiée.
+
 ## Ce que trouve une recherche
 
 - **L'identifiant, quelle que soit son écriture.** `06 12 34 56 78` et `+33612345678` se trouvent l'un l'autre, tout comme un UPC de 12 chiffres et le même EAN de 13. Avec un `QueryParser` seul, mettez entre guillemets une valeur qui contient des espaces.

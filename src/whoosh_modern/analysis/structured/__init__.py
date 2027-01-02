@@ -16,6 +16,13 @@ found as it was written.
 
 from whoosh_modern.analysis.structured.base import StructuredAnalyzer
 from whoosh_modern.analysis.structured.codes import GTINAnalyzer, PostalCodeAnalyzer, UUIDAnalyzer
+from whoosh_modern.analysis.structured.company import (
+    IBANAnalyzer,
+    NIRAnalyzer,
+    SIRENAnalyzer,
+    SIRETAnalyzer,
+    VATAnalyzer,
+)
 from whoosh_modern.analysis.structured.custom import CustomAnalyzer, StructuredAnalyzerBuilder
 from whoosh_modern.analysis.structured.detect import Detection, detect_identifier
 from whoosh_modern.analysis.structured.gs1 import (
@@ -43,8 +50,37 @@ from whoosh_modern.analysis.structured.results import (
     ValidationResult,
     ValidationStatus,
 )
+from whoosh_modern.analysis.structured.trade import (
+    ContainerAnalyzer,
+    CustomsCodeAnalyzer,
+    EORIAnalyzer,
+    IncotermAnalyzer,
+    MRNAnalyzer,
+)
+from whoosh_modern.analysis.structured.works import (
+    ISBNAnalyzer,
+    ISRCAnalyzer,
+    ISSNAnalyzer,
+    SKUAnalyzer,
+    VINAnalyzer,
+)
 
 __all__ = [
+    "ContainerAnalyzer",
+    "CustomsCodeAnalyzer",
+    "EORIAnalyzer",
+    "IncotermAnalyzer",
+    "MRNAnalyzer",
+    "IBANAnalyzer",
+    "NIRAnalyzer",
+    "SIRENAnalyzer",
+    "SIRETAnalyzer",
+    "VATAnalyzer",
+    "ISBNAnalyzer",
+    "ISRCAnalyzer",
+    "ISSNAnalyzer",
+    "SKUAnalyzer",
+    "VINAnalyzer",
     "AnalyzerPlugin",
     "CustomAnalyzer",
     "PluginError",
