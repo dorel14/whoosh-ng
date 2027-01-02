@@ -168,6 +168,15 @@ body.body--dark .codehilite .m, body.body--dark .codehilite .mi, body.body--dark
 .wng-example:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
 
 /* Champs d'un nouveau dataset : champ, exemples, utilisation, nom */
+.wng-parts { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(150px, 1fr) minmax(140px, 1fr) auto auto; gap: var(--space-2) var(--space-4); align-items: center; width: 100%; }
+.wng-part { display: contents; }
+.wng-steps { display: grid; grid-template-columns: minmax(190px, 1fr) minmax(0, 2fr) auto; gap: var(--space-2) var(--space-4); align-items: center; width: 100%; }
+@media (max-width: 1023px) {
+  .wng-parts { grid-template-columns: 1fr; }
+  .wng-parts > .label { display: none; }
+  .wng-part { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-bottom: var(--space-3); border-bottom: 1px solid var(--border); }
+  .wng-steps { grid-template-columns: minmax(0, 1fr) auto; }
+}
 .wng-fields { display: grid; grid-template-columns: minmax(140px, 1fr) minmax(0, 1.4fr) 190px minmax(140px, 1fr); gap: var(--space-2) var(--space-4); align-items: center; width: 100%; }
 @media (max-width: 1023px) {
   .wng-fields { grid-template-columns: 1fr; }

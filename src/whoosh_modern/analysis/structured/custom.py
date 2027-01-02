@@ -20,7 +20,9 @@ Example::
 
 from __future__ import annotations
 
+import importlib
 import json
+import math
 import re
 from collections.abc import Callable, Iterable, Mapping
 from functools import lru_cache
@@ -92,6 +94,10 @@ _KEYS = {
     "facet",
     "sensitive",
 }
+#: The parser of the regular expressions of Python: reading them by hand misses cases.
+_sre: Any = importlib.import_module("re._parser")
+#: Most ways to match a value: three open-ended repetitions.
+_MAX_WAYS = (MAX_CUSTOM_LENGTH + 1) ** 3
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,63}\Z")
 
 
@@ -100,43 +106,54 @@ def _compiled(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern)
 
 
-def _expression(pattern: Any, what: str) -> re.Pattern[str]:
-    """Return a regular expression, or refuse it with a clear message."""
+def _expression(pattern: Any, what: str, *, anywhere: bool = False) -> re.Pattern[str]:
+    """Return a regular expression, or refuse it with a clear message.
+
+    Args:
+        pattern: The expression.
+        what: What it is for, in the message.
+        anywhere: Whether it is searched in the value, and so tried at each position.
+    """
     if not isinstance(pattern, str) or not pattern or len(pattern) > 1000:
         raise ValueError(f"{what}: a regular expression is needed")
     try:
         compiled = _compiled(pattern)
-    except re.error as exc:
+        ways = _ways(_sre.parse(pattern))
+    except (re.error, RecursionError, OverflowError) as exc:
         raise ValueError(f"{what}: {exc}") from exc
-    if _repeats_repetition(pattern):
-        raise ValueError(f"{what}: a repetition inside a repetition, such as (a+)+, can never end")
+    if ways * (MAX_CUSTOM_LENGTH if anywhere else 1) > _MAX_WAYS:
+        raise ValueError(f"{what}: too many ways to match, give lengths such as {{1,10}}")
     return compiled
 
 
-def _repeats_repetition(pattern: str) -> bool:
-    """Return whether an open-ended repetition contains another one.
+def _ways(tree: Any) -> float:
+    """Return a bound on the ways an expression can match a value.
 
-    Groups are followed by their parentheses; characters in a class or after
-    a backslash do not count.
+    The engine of Python tries them one after the other when a value does not
+    match: ``(a+)+`` never ends on 40 characters. A repetition has one way per
+    length, a choice the sum of its branches, and a sequence their product.
     """
-    text = re.sub(r"\\.", "x", pattern, flags=re.DOTALL)
-    text = re.sub(r"\[\^?\]?[^\]]*\]", "x", text)
-    open_ended = re.compile(r"[*+]|\{\d*,\}")
-    stack = [False]
-    position = 0
-    while position < len(text):
-        char = text[position]
-        if char == "(":
-            stack.append(False)
-        elif char == ")" and len(stack) > 1:
-            inner = stack.pop()
-            if inner and open_ended.match(text, position + 1):
-                return True
-            stack[-1] = stack[-1] or inner
-        elif open_ended.match(text, position):
-            stack[-1] = True
-        position += 1
-    return False
+    total = 1.0
+    for operation, argument in tree:
+        name = str(operation)
+        if name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            low, high, inner = argument
+            high = min(int(high), MAX_CUSTOM_LENGTH)
+            one = _ways(inner)
+            if one > 1 and high * math.log2(one) > 64:
+                return math.inf
+            total *= max(high - min(int(low), high) + 1, 1) * one**high
+        elif name == "SUBPATTERN":
+            total *= _ways(argument[-1])
+        elif name == "ATOMIC_GROUP":
+            total *= _ways(argument)
+        elif name in ("ASSERT", "ASSERT_NOT"):
+            total *= _ways(argument[1])
+        elif name == "BRANCH":
+            total *= sum(_ways(branch) for branch in argument[1])
+        elif name == "GROUPREF_EXISTS":
+            total *= _ways(argument[1]) + (_ways(argument[2]) if argument[2] else 1)
+    return total
 
 
 def check_definition(definition: Mapping[str, Any]) -> dict[str, Any]:
@@ -159,7 +176,7 @@ def check_definition(definition: Mapping[str, Any]) -> dict[str, Any]:
     if "pattern" in data:
         names += _expression(data["pattern"], "pattern").groupindex
     for name, pattern in data.get("components", {}).items():
-        _expression(pattern, f"component {name!r}")
+        _expression(pattern, f"component {name!r}", anywhere=True)
         names.append(name)
     for name in (*data.get("searchable", ()), *filter(None, [data.get("facet")])):
         if name not in names:

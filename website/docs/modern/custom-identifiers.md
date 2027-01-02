@@ -58,7 +58,7 @@ The same definition is plain JSON, for a configuration file or the mapping of a 
 | `searchable`, `facet` | components found by their value alone, and the one that groups values well |
 | `sensitive` | `true` for a private code: prefixes, wildcards and ranges find nothing |
 
-A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+`; other slow expressions exist, so accept definitions only from people you trust. Values are limited to 256 characters.
+A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+` or four open-ended repetitions: give lengths, `[A-Z]{1,10}` instead of `[A-Z]+`. Values are limited to 256 characters.
 
 ## Tutorial 2: a warehouse location
 
@@ -117,6 +117,21 @@ class BinAnalyzer(StructuredAnalyzer):
 ```
 
 Override only what you need. Put codes in errors, never the value: it may be private. If a method raises, the value is indexed as it is and the log names the analyzer.
+
+## From examples, and from Studio
+
+`sketch_from_examples()` proposes the form of a code from some values, part by part; it is what [Search Studio](studio.md#describe-your-own-codes) shows in its simple form. A `DefinitionStore` keeps the definitions in a directory, and registers them:
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Warehouse location"))
+
+store.load()  # at the start of an application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
 
 ## Share it as a package
 

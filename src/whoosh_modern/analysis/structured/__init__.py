@@ -52,6 +52,13 @@ from whoosh_modern.analysis.structured.results import (
     ValidationResult,
     ValidationStatus,
 )
+from whoosh_modern.analysis.structured.sketch import (
+    CodePart,
+    CodeSketch,
+    sketch_from_definition,
+    sketch_from_examples,
+)
+from whoosh_modern.analysis.structured.store import DefinitionStore
 from whoosh_modern.analysis.structured.trade import (
     ContainerAnalyzer,
     CustomsCodeAnalyzer,
@@ -68,6 +75,11 @@ from whoosh_modern.analysis.structured.works import (
 )
 
 __all__ = [
+    "CodePart",
+    "CodeSketch",
+    "DefinitionStore",
+    "sketch_from_definition",
+    "sketch_from_examples",
     "PRESETS",
     "SearchMode",
     "StructuredQuery",

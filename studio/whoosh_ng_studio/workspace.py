@@ -9,6 +9,7 @@ things are stored::
       datasets/      one JSON definition per dataset
       indexes/NAME/  the index of dataset NAME, one directory per version
       files/         uploaded files, one directory each
+      codes/         descriptions of the codes of the company, one JSON file each
       jobs/  checkpoints/  state of the synchronizations
 """
 
@@ -25,6 +26,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from whoosh.index import Index, create_in, exists_in, open_dir
+from whoosh_modern.analysis.structured import DefinitionStore
 from whoosh_modern.data_sources.checkpoint import FileCheckpointStore
 from whoosh_modern.data_sources.contract import close_source
 from whoosh_modern.data_sources.errors import NoUsableKeyError
@@ -99,6 +101,8 @@ class Workspace:
         self.directory = Path(directory).resolve()
         self.source_roots = tuple(Path(root) for root in source_roots)
         self.max_upload = max_upload
+        self.codes = DefinitionStore(self.directory / "codes")
+        self.codes.load()  # before the datasets, whose fields name them
         self.datasets = FileDatasetStore(self.directory / "datasets")
         self._open: dict[Path, Index] = {}
         self.sync = SyncManager(
@@ -135,6 +139,14 @@ class Workspace:
         for dataset in self.datasets.list():
             if exists_in(self._index_dir(dataset)):
                 yield dataset.name, self._index(dataset)
+
+    def code_users(self, name: str) -> list[str]:
+        """Return the datasets that have a field read as the code ``name``."""
+        return [
+            dataset.name
+            for dataset in self.datasets.list()
+            if any(field.analyzer == name for field in dataset.mapping.fields)
+        ]
 
     # -- files ---------------------------------------------------------------------
 

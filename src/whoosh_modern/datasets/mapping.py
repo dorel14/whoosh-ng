@@ -490,7 +490,7 @@ class MappingSpec:
             if fr.logical_type is None or not is_identifier(fr.logical_type):
                 continue
             whole = identifier_field(mappings[position], fr.logical_type, fr.logical_options)
-            if get_registry().get(fr.logical_type).sensitive:
+            if get_registry().is_sensitive(fr.logical_type):
                 # Private: in the index only if the user says so.
                 mappings[position] = replace(mappings[position], role="exclude", options={})
                 continue
