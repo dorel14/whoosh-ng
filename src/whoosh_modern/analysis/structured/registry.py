@@ -42,6 +42,7 @@ class StructuredAnalyzerRegistry:
                 PostalCodeAnalyzer,
                 UUIDAnalyzer,
             )
+            from whoosh_modern.analysis.structured.gs1 import GS1Analyzer, SSCCAnalyzer
             from whoosh_modern.analysis.structured.net import (
                 EmailAnalyzer,
                 IPAddressAnalyzer,
@@ -51,8 +52,10 @@ class StructuredAnalyzerRegistry:
 
             for cls in (
                 EmailAnalyzer,
+                GS1Analyzer,
                 GTINAnalyzer,
                 IPAddressAnalyzer,
+                SSCCAnalyzer,
                 PhoneNumberAnalyzer,
                 PostalCodeAnalyzer,
                 URLAnalyzer,

@@ -32,6 +32,8 @@ result.validation.status       # "valid"
 | `url` | `URLAnalyzer` | RFC 3986 equivalences, no password | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
 | `phone` | `PhoneNumberAnalyzer(region=...)` | E.164: `+33612345678` | country_code, region, **national**, extension |
 | `gtin` | `GTINAnalyzer(canonical=...)` | Digits alone, zeros kept | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 digits, without `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
 | `uuid` | `UUIDAnalyzer` | Lower case, with hyphens | version |
 | `ip` | `IPAddressAnalyzer` | Shortest form | version, scope |
 | `postal_code` | `PostalCodeAnalyzer(country=...)` | No space, upper case, zeros kept | country, area |
@@ -49,6 +51,25 @@ Case does not matter in a search. The parameters of a URL are not indexed, becau
 ## Validation
 
 `result.validation` holds a `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) and codes: `check_digit`, `length`, `no_scheme`, `no_region`... It tells the form, not that the address or the product exists. No network call is made. The value never appears in an error, a log or the `repr` of a result.
+
+## GS1-128 barcodes
+
+`gs1` reads the content of GS1-128 (formerly EAN-128), GS1 DataMatrix and GS1 QR codes, as printed with parentheses or as sent by a scanner (`]C1`, and the separator `GS` or its usual writings, `<GS>`, `{GS}`, `[FNC1]`). Pictures are not decoded.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- All 232 Application Identifiers of the GS1 dictionary are known, with their lengths, characters, check digits and dates. `extra=("91 N..10 pallet_position",)` adds yours.
+- `(10)LOT26A` finds the lot and not a serial number of the same text. Several elements must all be there, in any order. Products, pallets, lots, serial numbers, orders and expiration dates are also found by their value alone.
+- A wrong element does not hide the others: the status is `partial`, and the warning names it (`check_digit:01`).
 
 ## In a dataset
 

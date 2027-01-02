@@ -32,6 +32,8 @@ result.validation.status       # "valid"
 | `url` | `URLAnalyzer` | Équivalences de la RFC 3986, sans mot de passe | scheme, **host**, **domain**, subdomain, port, **path**, query, fragment, user |
 | `phone` | `PhoneNumberAnalyzer(region=...)` | E.164 : `+33612345678` | country_code, region, **national**, extension |
 | `gtin` | `GTINAnalyzer(canonical=...)` | Chiffres seuls, zéros gardés | format, gtin14, check_digit |
+| `sscc` | `SSCCAnalyzer(company_prefix_length=...)` | 18 chiffres, sans `(00)` | extension_digit, company_prefix, serial_reference, check_digit |
+| `gs1` | `GS1Analyzer(extra=...)` | `(01)...(10)...` | **gtin**, **sscc**, **lot**, **serial**, **expiration_date**, **order_number**... |
 | `uuid` | `UUIDAnalyzer` | Minuscules, avec tirets | version |
 | `ip` | `IPAddressAnalyzer` | Forme la plus courte | version, scope |
 | `postal_code` | `PostalCodeAnalyzer(country=...)` | Sans espace, majuscules, zéros gardés | country, area |
@@ -49,6 +51,25 @@ La casse ne compte pas dans une recherche. Les paramètres d'une URL ne sont pas
 ## Validation
 
 `result.validation` contient un `status` (`valid`, `invalid`, `partial`, `unknown`, `not_applicable`) et des codes : `check_digit`, `length`, `no_scheme`, `no_region`... Elle juge la forme, pas l'existence de l'adresse ou du produit. Aucun appel réseau n'est fait. La valeur n'apparaît jamais dans une erreur, un journal ou le `repr` d'un résultat.
+
+## Codes-barres GS1-128
+
+`gs1` lit le contenu des codes GS1-128 (anciennement EAN-128), GS1 DataMatrix et GS1 QR, tel qu'il est imprimé avec des parenthèses ou envoyé par une douchette (`]C1`, et le séparateur `GS` ou ses écritures habituelles, `<GS>`, `{GS}`, `[FNC1]`). Les images ne sont pas décodées.
+
+```python
+from whoosh_modern.analysis.structured import GS1Analyzer, parse_gs1
+
+for element in parse_gs1("(01)03017620422003(10)LOT26A(17)261231(3102)001250"):
+    print(element.ai, element.name, element.data, element.error)
+# 01 gtin 03017620422003
+# 10 lot LOT26A
+# 17 expiration_date 2026-12-31
+# 3102 net_weight_kg 12.50
+```
+
+- Les 232 identifiants d'application (AI) du dictionnaire GS1 sont connus, avec leurs longueurs, caractères, clés et dates. `extra=("91 N..10 pallet_position",)` ajoute les vôtres.
+- `(10)LOT26A` trouve le lot, et pas un numéro de série de même texte. Plusieurs éléments doivent tous être présents, dans n'importe quel ordre. Produits, palettes, lots, numéros de série, commandes et dates limites se trouvent aussi par leur seule valeur.
+- Un élément faux ne cache pas les autres : le statut est `partial`, et l'avertissement le nomme (`check_digit:01`).
 
 ## Dans un dataset
 

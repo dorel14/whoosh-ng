@@ -58,6 +58,8 @@ IDENTIFIERS = {
     "phone": "Téléphone",
     "gtin": "Code produit (EAN)",
     "postal_code": "Code postal",
+    "sscc": "Palette (SSCC)",
+    "gs1": "Code-barres GS1-128",
     "uuid": "UUID",
     "ip": "Adresse IP",
 }
