@@ -21,7 +21,7 @@ from typing import Any, Literal
 from whoosh.fields import TEXT, Schema
 from whoosh.qparser import MultifieldParser, OrGroup
 from whoosh.query import Or, Term, Wildcard
-from whoosh_modern.analysis.structured.base import StructuredAnalyzer
+from whoosh_modern.analysis.structured.base import MAX_LENGTH, StructuredAnalyzer
 
 __all__ = [
     "QueryLimits",
@@ -104,7 +104,7 @@ def _identifier_terms(text: str, schema: Schema, fields: Sequence[str]) -> list[
     in ``https://``: a text that is, as a whole, a valid phone number or URL is
     also looked up as such.
     """
-    if text.isalnum():
+    if text.isalnum() or len(text) > MAX_LENGTH:
         return []  # one word: the parser gives it whole to the analyzer
     terms = []
     for name in fields:
