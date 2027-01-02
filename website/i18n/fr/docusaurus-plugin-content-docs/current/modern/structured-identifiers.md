@@ -123,7 +123,36 @@ dataset = propose_dataset("clients", file_ref("clients.csv"))
 
 `parse_query()` et Studio cherchent aussi la requête entière comme un identifiant : `06 12 34 56 78` s'y tape sans guillemets.
 
+## Choisir comment chercher
+
+Quand l'application sait ce qu'on lui donne, `StructuredQuery` dit comment le chercher :
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Trouve | Score |
+|---|---|---|
+| `exact` | la valeur telle quelle, jamais réécrite : un identifiant valide se trouve sous sa seule forme canonique | 4 |
+| `normalized` (par défaut) | l'identifiant, quelle que soit son écriture | 3 |
+| `component` | les documents qui ont cette partie | 1 |
+| `partial` | les termes qui commencent par ces caractères, ou avec `match="suffix"` ou `"contains"`, finissent par eux ou les contiennent ; trois caractères au moins, jamais sur un identifiant sensible | 0,5 |
+
+Avec plusieurs modes, un document compte une fois, avec son meilleur score ; `weights={"component": 2}` change les scores. `exact` et `normalized` ne trouvent rien pour une valeur qui n'est pas un identifiant complet. Un analyseur qui ne vérifie rien, comme `sku` sans noms, ne sait pas distinguer une partie d'un tout.
+
+Un préréglage limite la détection à ce que contient une application : `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Préréglages : `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+Un analyseur coûte de 6 à 20 µs par valeur, et environ 70 µs pour un code GS1-128 de six éléments ou un téléphone, contre 4 à 8 µs pour l'analyseur de texte standard. Mesurez les vôtres avec `python -m benchmark.bench_identifiers`.
+
 ## Vos propres identifiants
+
+[Identifiants personnalisés](custom-identifiers.md) montre comment en décrire un sans code, et comment partager des analyseurs dans un paquet. En bref :
+
 
 ```python
 from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry

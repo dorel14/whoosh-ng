@@ -12,11 +12,23 @@ from whoosh_modern.analysis.structured.base import StructuredAnalyzer
 from whoosh_modern.analysis.structured.plugins import installed_plugins, load_from_environment
 
 __all__ = [
+    "PRESETS",
     "AnalyzerConfigError",
     "AnalyzerConflictError",
     "StructuredAnalyzerRegistry",
     "get_registry",
 ]
+
+
+#: Identifiers that usually come together, by kind of application.
+PRESETS: dict[str, tuple[str, ...]] = {
+    "catalog": ("gtin", "sku", "isbn", "issn", "isrc", "url"),
+    "contacts": ("email", "phone", "postal_code", "siren", "siret", "vat", "url"),
+    "logistics": ("gs1", "gtin", "sku", "sscc", "container", "postal_code"),
+    "trade": ("container", "customs_code", "eori", "incoterm", "mrn", "gtin", "vat"),
+    "vehicles": ("vin", "phone", "postal_code"),
+    "technical": ("email", "ip", "url", "uuid"),
+}
 
 
 class AnalyzerConflictError(ValueError):
@@ -102,6 +114,23 @@ class StructuredAnalyzerRegistry:
                 UUIDAnalyzer,
             ):
                 self.register(cls)
+
+    @classmethod
+    def preset(cls, name: str) -> StructuredAnalyzerRegistry:
+        """Return a registry that holds the analyzers of one of :data:`PRESETS`.
+
+        With it, :func:`~whoosh_modern.analysis.structured.detect_identifier`
+        proposes only what such an application holds.
+
+        Raises:
+            AnalyzerConfigError: If the preset is unknown.
+        """
+        if name not in PRESETS:
+            raise AnalyzerConfigError(f"unknown preset {name!r}, known: {', '.join(PRESETS)}")
+        every, found = cls(), cls(builtins=False)
+        for analyzer in PRESETS[name]:
+            found.register(every.get(analyzer))
+        return found
 
     def register(self, analyzer: type[StructuredAnalyzer], *, replace: bool = False) -> None:
         """Add an analyzer class under its ``name``.

@@ -123,7 +123,36 @@ dataset = propose_dataset("clients", file_ref("clients.csv"))
 
 `parse_query()` and Studio also look for a whole query as an identifier: `06 12 34 56 78` needs no quotes there.
 
+## Choose how to search
+
+When the application knows what it is given, `StructuredQuery` says how to look for it:
+
+```python
+from whoosh_modern.analysis.structured import StructuredQuery
+
+StructuredQuery("phone", "06 12 34 56 78").build(schema)
+StructuredQuery("email", "acme.fr", mode="component").build(schema)
+StructuredQuery("sku", "VIS-M", mode="partial").build(schema)
+StructuredQuery("sku", "VISM620", mode=["exact", "normalized", "component"]).build(schema)
+```
+
+| Mode | Finds | Score |
+|---|---|---|
+| `exact` | the value as it is, never rewritten: a valid identifier is found in its canonical form only | 4 |
+| `normalized` (default) | the identifier, whatever its writing | 3 |
+| `component` | the documents that have this part | 1 |
+| `partial` | terms that start with these characters, or with `match="suffix"` or `"contains"`, end with or hold them; three characters at least, never on a sensitive identifier | 0.5 |
+
+With several modes, a document counts once, with its best score; `weights={"component": 2}` changes the scores. `exact` and `normalized` find nothing for a value that is not a complete identifier. An analyzer that checks nothing, such as `sku` without names, cannot tell a part from a whole.
+
+A preset limits the detection to what an application holds: `detect_identifier(values, name, registry=StructuredAnalyzerRegistry.preset("trade"))`. Presets: `catalog`, `contacts`, `logistics`, `trade`, `vehicles`, `technical`.
+
+An analyzer costs from 6 to 20 µs per value, and about 70 µs for a GS1-128 barcode of six elements or a phone number, against 4 to 8 µs for the standard text analyzer. Measure yours with `python -m benchmark.bench_identifiers`.
+
 ## Your own identifiers
+
+[Custom identifiers](custom-identifiers.md) shows how to describe one without code, and how to share analyzers as a package. In short:
+
 
 ```python
 from whoosh_modern.analysis.structured import StructuredAnalyzer, get_registry
