@@ -46,6 +46,10 @@ class StructuredAnalyzer(Analyzer):
     searchable: ClassVar[tuple[str, ...]] = ()
     #: Component that groups values well in a facet (the domain of an address).
     facet: ClassVar[str] = ""
+    #: Whether the identifier says something private (social security, bank
+    #: account). Its components are not indexed unless asked for, it is not
+    #: proposed by itself for an index, and no search finds it by a part.
+    sensitive: ClassVar[bool] = False
 
     def __init__(self, *, components: Iterable[str] | None = None) -> None:
         self.components: tuple[str, ...] = (
@@ -169,6 +173,24 @@ class StructuredAnalyzer(Analyzer):
                     token.endchar = start_char + first + length
                 yield token
             start_char += len(text) + 1
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Keep the version with the index that stores the analyzer."""
+        return {**self.__dict__, "_saved_version": self.version}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore the analyzer; say so if its rules changed since."""
+        state = dict(state)
+        saved = str(state.pop("_saved_version", self.version))
+        self.__dict__.update(state)
+        if saved.split(".")[0] != self.version.split(".")[0]:
+            logger.warning(
+                "This index was made with analyzer %r %s, version %s is installed: "
+                "rebuild the index if searches miss documents",
+                self.name,
+                saved,
+                self.version,
+            )
 
     def __repr__(self) -> str:
         options = ", ".join(f"{k}={v!r}" for k, v in sorted(self.__dict__.items()))

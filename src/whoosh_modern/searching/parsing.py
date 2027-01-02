@@ -20,7 +20,7 @@ from typing import Any, Literal
 
 from whoosh.fields import TEXT, Schema
 from whoosh.qparser import MultifieldParser, OrGroup
-from whoosh.query import And, Or, Term, Wildcard
+from whoosh.query import And, MultiTerm, NullQuery, Or, Term, Wildcard
 from whoosh_modern.analysis.structured.base import MAX_LENGTH, StructuredAnalyzer
 
 __all__ = [
@@ -114,6 +114,23 @@ def _identifier_queries(text: str, schema: Schema, fields: Sequence[str]) -> lis
     return terms
 
 
+def _without_partial_search(query: Any, schema: Schema) -> Any:
+    """Drop the prefixes, wildcards and ranges over sensitive identifiers."""
+    private = {
+        name
+        for name in schema.names()
+        if getattr(getattr(schema[name], "analyzer", None), "sensitive", False)
+    }
+    if not private:
+        return query
+
+    def drop(part: Any) -> Any:
+        partial = isinstance(part, MultiTerm) and part.field() in private
+        return NullQuery if partial else part
+
+    return query.accept(drop).normalize()
+
+
 def parse_query(
     query: Any,
     schema: Schema,
@@ -125,7 +142,8 @@ def parse_query(
     """Parse ``query`` when it is a string; return query objects unchanged.
 
     A string that is, as a whole, a valid identifier of a searched field (a
-    phone number with its spaces, a URL) also finds this identifier.
+    phone number with its spaces, a URL) also finds this identifier. Prefixes,
+    wildcards and ranges find nothing in the fields of sensitive identifiers.
 
     Args:
         query: A query string or a ``whoosh.query.Query``.
@@ -157,6 +175,7 @@ def parse_query(
         query = MultifieldParser(names or ["content"], schema, **kwargs).parse(query)
         if identifiers:
             query = Or([*identifiers, query]).normalize()
+        query = _without_partial_search(query, schema)
     if limits is not None:
         check_query(query, limits)
     return query
