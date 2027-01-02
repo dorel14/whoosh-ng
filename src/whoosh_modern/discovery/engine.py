@@ -19,6 +19,7 @@ from itertools import islice
 from typing import Any, cast
 
 from whoosh.fields import Schema
+from whoosh_modern.analysis.structured.detect import detect_identifier
 from whoosh_modern.data_sources.sql_introspection import ColumnInfo, TableInfo
 from whoosh_modern.discovery.keys import find_keys
 from whoosh_modern.discovery.report import FieldReport, Provenance, SchemaReport
@@ -35,6 +36,8 @@ MAX_DISTINCT = 10_000
 MAX_EXAMPLES = 3
 MAX_EXAMPLE_LENGTH = 40
 _SCHEMA_ROWS = 100  # rows kept to build the suggested Whoosh schema
+_LOGICAL_LENGTH = 2000  # of a value kept for this
+_LOGICAL_VALUES = 200  # distinct values kept to recognize a type of identifier
 _KEY_ROWS = 1000  # rows kept to look for a key of several fields
 _TEXT_MEAN_LENGTH = 30  # mean length from which a string is free text
 
@@ -134,6 +137,7 @@ class _Stats:
     examples: list[str] = field(default_factory=list)
     text_chars: int = 0
     text_count: int = 0
+    values: list[str] = field(default_factory=list)  # never part of the report
 
     def add(self, value: Any) -> None:
         """Account for one non-null value."""
@@ -151,6 +155,8 @@ class _Stats:
                 self.distinct.add(key)
                 if len(self.examples) < MAX_EXAMPLES:
                     self.examples.append(_example(value))
+                if kind in ("string", "int") and len(self.values) < _LOGICAL_VALUES:
+                    self.values.append(str(value)[:_LOGICAL_LENGTH])
             else:
                 self.bounded = True
 
@@ -343,6 +349,9 @@ def _field_report(
     prov["roles"] = Provenance.INFERRED
     prov["suggested_type"] = Provenance.INFERRED
     role_t = tuple(roles)
+    logical = detect_identifier(st.values, name) if normalized in ("string", "int") else None
+    if logical is not None:
+        prov["logical_type"] = Provenance.INFERRED if logical.named else Provenance.ESTIMATED
     return FieldReport(
         name=name,
         source_type=column.type if column is not None else None,
@@ -356,6 +365,9 @@ def _field_report(
         is_id_candidate=is_id,
         suggested_type=_suggest(normalized, role_t, is_id),
         provenance=prov,
+        logical_type=logical.type if logical else None,
+        logical_options=dict(logical.options) if logical else {},
+        logical_facet=logical.facet if logical else None,
     )
 
 

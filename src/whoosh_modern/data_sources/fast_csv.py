@@ -258,6 +258,10 @@ def _as_naive(dt: datetime) -> datetime:
     return dt.astimezone(UTC).replace(tzinfo=None) if dt.tzinfo else dt
 
 
+#: A code rather than a number: ``01000``.
+_LEADING_ZERO = re.compile(r"\s*0\d+\s*\Z")
+
+
 class FastCSVSource:
     """High-performance CSV data source using csv.reader.
 
@@ -709,8 +713,11 @@ class FastCSVSource:
             Column name -> ``bool``, ``int``, ``float``, ``date``,
             ``datetime`` or ``str``. A column without any value is ``str``.
             The kind that reads the most values wins, if it leaves out no
-            more than ``type_tolerance`` of them.
+            more than ``type_tolerance`` of them. One value with a leading
+            zero (``01000``) is enough to make the column text, whatever the
+            tolerance: it is a code, and a number would lose the zero.
         """
+        codes: set[str] = set()
         matches: dict[str, dict[str, int]] = {}
         seen: dict[str, int] = {}
         for doc in docs:
@@ -719,6 +726,8 @@ class FastCSVSource:
                 if value is None or value == "":
                     continue
                 seen[name] = seen.get(name, 0) + 1
+                if _LEADING_ZERO.match(value):
+                    codes.add(name)
                 for kind in self._kinds_of(value):
                     counts[kind] = counts.get(kind, 0) + 1
         kinds = {}
@@ -726,6 +735,8 @@ class FastCSVSource:
             # max() keeps the first of equals: the most precise kind.
             best = max(_KIND_ORDER, key=lambda kind: counts.get(kind, 0))
             needed = seen.get(name, 0) * (1 - self.options.type_tolerance)
+            if name in codes and best in ("int", "float"):
+                best = "str"
             kinds[name] = best if counts.get(best, 0) >= max(needed, 1) else "str"
         return kinds
 
@@ -761,6 +772,8 @@ class FastCSVSource:
                         raise ValueError(value)
                     doc[name] = value.lower() == "true"
                 elif kind == "int":
+                    if self.options.on_bad_value == "keep" and _LEADING_ZERO.match(value):
+                        continue  # a code found after the sample: keep its zero
                     doc[name] = int(self._number(value) or value)
                 elif kind == "float":
                     doc[name] = float(self._number(value) or value)

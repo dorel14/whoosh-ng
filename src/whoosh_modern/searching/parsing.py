@@ -20,7 +20,8 @@ from typing import Any, Literal
 
 from whoosh.fields import TEXT, Schema
 from whoosh.qparser import MultifieldParser, OrGroup
-from whoosh.query import Wildcard
+from whoosh.query import Or, Term, Wildcard
+from whoosh_modern.analysis.structured.base import MAX_LENGTH, StructuredAnalyzer
 
 __all__ = [
     "QueryLimits",
@@ -96,6 +97,23 @@ def default_search_fields(schema: Schema) -> list[str]:
     return [name for name in names if schema[name].indexed]
 
 
+def _identifier_terms(text: str, schema: Schema, fields: Sequence[str]) -> list[Term]:
+    """Return the terms that find ``text`` as one identifier, in the fields that hold some.
+
+    The query syntax cuts ``06 12 34 56 78`` into five words and sees a prefix
+    in ``https://``: a text that is, as a whole, a valid phone number or URL is
+    also looked up as such.
+    """
+    if text.isalnum() or len(text) > MAX_LENGTH:
+        return []  # one word: the parser gives it whole to the analyzer
+    terms = []
+    for name in fields:
+        analyzer = getattr(schema[name], "analyzer", None) if name in schema else None
+        if isinstance(analyzer, StructuredAnalyzer) and analyzer.validate(text).valid:
+            terms += [Term(name, token.text) for token in analyzer(text, mode="query")]
+    return terms
+
+
 def parse_query(
     query: Any,
     schema: Schema,
@@ -105,6 +123,9 @@ def parse_query(
     limits: QueryLimits | None = None,
 ) -> Any:
     """Parse ``query`` when it is a string; return query objects unchanged.
+
+    A string that is, as a whole, a valid identifier of a searched field (a
+    phone number with its spaces, a URL) also finds this identifier.
 
     Args:
         query: A query string or a ``whoosh.query.Query``.
@@ -132,7 +153,10 @@ def parse_query(
     if isinstance(query, str):
         names = list(fields) if fields else default_search_fields(schema)
         kwargs: dict[str, Any] = {"group": OrGroup} if group == "or" else {}
+        identifiers = _identifier_terms(query, schema, names)
         query = MultifieldParser(names or ["content"], schema, **kwargs).parse(query)
+        if identifiers:
+            query = Or([*identifiers, query]).normalize()
     if limits is not None:
         check_query(query, limits)
     return query

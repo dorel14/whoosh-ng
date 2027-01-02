@@ -23,7 +23,7 @@ from urllib.parse import quote, unquote
 from whoosh_modern.data_sources.contract import close_source
 from whoosh_modern.data_sources.registry import ConnectorRegistry, get_registry
 from whoosh_modern.datasets.dataset import Dataset, DatasetError, SourceRef
-from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec, composed_id
+from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec, composed_id, is_identifier
 from whoosh_modern.discovery import SchemaReport, analyze
 
 __all__ = [
@@ -190,7 +190,9 @@ def set_role(mapping: FieldMapping, role: str, kind: str) -> FieldMapping:
         convert=convert,
         options=options,
         required=role == "id",
-        analyzer=mapping.analyzer if role == "text" else None,
+        analyzer=None if role != "text" or is_identifier(mapping.analyzer) else mapping.analyzer,
+        analyzer_options={},
+        component="",
     )
 
 
@@ -212,13 +214,20 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
         kept: The mapping of a dataset.
     """
     found = {field.source for field in proposed.fields if not field.parts}
-    known = {f.source: f for f in kept.fields if not f.parts or found.issuperset(f.parts)}
+    known = {f.source: f for f in kept.fields if not f.parts and not f.component}
+    known |= {f.source: f for f in kept.fields if f.parts and found.issuperset(f.parts)}
     composed = [f for f in known.values() if f.parts]
+    facets = [f for f in kept.fields if f.component and f.source in found]
     taken = {f.target for f in known.values() if f.parts or f.source in found}
+    taken |= {f.target for f in facets}
     has_id = any(f.role == "id" for f in known.values() if f.parts or f.source in found)
     fields = []
     for field in proposed.fields:
         if field.parts and has_id:
+            continue
+        if field.component:
+            if field.source not in known:
+                facets.append(replace(field, target=_field_name(field.target, taken)))
             continue
         old = known.get(field.source)
         if old is None:
@@ -229,7 +238,7 @@ def keep_choices(proposed: MappingSpec, kept: MappingSpec) -> MappingSpec:
             # The file now holds decimals: an integer field would lose them.
             old = replace(old, convert="float", options={**old.options, "numtype": "float"})
         fields.append(old or field)
-    return MappingSpec((*fields, *(f for f in composed if f not in fields)))
+    return MappingSpec((*fields, *facets, *(f for f in composed if f not in fields)))
 
 
 def preview_source(ref: SourceRef, *, registry: ConnectorRegistry | None = None) -> SourcePreview:
@@ -267,8 +276,11 @@ def preview_source(ref: SourceRef, *, registry: ConnectorRegistry | None = None)
     key = report.key_candidates[0] if report.key_candidates else ()
     fields = [
         replace(
-            set_role(field, field.role, report.field(field.source).normalized_type),
-            target=_field_name(field.source, taken),
+            field
+            if is_identifier(field.analyzer)
+            else set_role(field, field.role, report.field(field.source).normalized_type),
+            required=field.role == "id",
+            target=_field_name(field.target, taken),
         )
         for field in MappingSpec.from_report(report, key if len(key) == 1 else ()).fields
     ]

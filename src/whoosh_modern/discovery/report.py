@@ -74,10 +74,15 @@ class FieldReport:
         roles: Candidate roles from :data:`ROLES`, most likely first.
         is_id_candidate: Whether the field can identify a row.
         suggested_type: Name of the suggested Whoosh field class.
+        logical_type: Type of identifier the values are (``email``, ``gtin``,
+            ``phone``...), a name of
+            :mod:`whoosh_modern.analysis.structured`, or ``None``.
+        logical_options: Options of this analyzer (``{"region": "FR"}``).
+        logical_facet: Component of the identifier worth a facet, or ``None``.
         provenance: Attribute name -> :class:`Provenance` for
             ``source_type``, ``normalized_type``, ``nullable``, ``null_rate``,
-            ``distinct_estimate``, ``examples``, ``roles``, ``is_id_candidate``
-            and ``suggested_type``.
+            ``distinct_estimate``, ``examples``, ``roles``,
+            ``is_id_candidate``, ``suggested_type`` and ``logical_type``.
     """
 
     name: str
@@ -92,6 +97,9 @@ class FieldReport:
     is_id_candidate: bool = False
     suggested_type: str = "STORED"
     provenance: dict[str, Provenance] = field(default_factory=dict)
+    logical_type: str | None = None
+    logical_options: dict[str, Any] = field(default_factory=dict)
+    logical_facet: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable view of the field."""
@@ -108,6 +116,9 @@ class FieldReport:
             "is_id_candidate": self.is_id_candidate,
             "suggested_type": self.suggested_type,
             "provenance": {k: v.value for k, v in self.provenance.items()},
+            "logical_type": self.logical_type,
+            "logical_options": dict(self.logical_options),
+            "logical_facet": self.logical_facet,
         }
 
     @classmethod
@@ -133,6 +144,9 @@ class FieldReport:
             is_id_candidate=bool(data.get("is_id_candidate", False)),
             suggested_type=data.get("suggested_type", "STORED"),
             provenance={k: Provenance(v) for k, v in data.get("provenance", {}).items()},
+            logical_type=data.get("logical_type"),
+            logical_options=dict(data.get("logical_options") or {}),
+            logical_facet=data.get("logical_facet"),
         )
 
 

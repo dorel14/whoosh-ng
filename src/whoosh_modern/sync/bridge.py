@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from whoosh_modern.analysis.structured.registry import get_registry
 from whoosh_modern.data_sources.changes import Change as SourceChange
 from whoosh_modern.datasets.mapping import FieldMapping, MappingSpec, compose_id
 from whoosh_modern.indexing.changes import Change as IndexChange
@@ -49,6 +50,11 @@ class DocumentMapper:
             spec = fm.field_spec()
             if spec is not None:
                 self._items.append((fm, spec))
+        self._extractors = {
+            fm.target: get_registry().create(fm.analyzer, fm.analyzer_options)
+            for fm, _ in self._items
+            if fm.component and fm.analyzer
+        }
         self._id_items = [(fm, spec) for fm, spec in self._items if fm.target == id_field]
 
     def _convert(self, fm: FieldMapping, spec: FieldSpec, value: Any) -> tuple[bool, Any]:
@@ -81,6 +87,13 @@ class DocumentMapper:
                 continue
             if fm.role == "id" and fm.convert is None:
                 value = str(value)  # an ID field indexes text, never an int
+            if fm.component:
+                value = self._extractors[fm.target].extract(str(value)).get(fm.component)
+                if value is None:  # not a valid identifier: it has no such part
+                    continue
+                if isinstance(value, list | tuple):
+                    value = ",".join(map(str, value))
+                value = str(value)
             keep, converted = self._convert(fm, spec, value)
             if keep and converted is not None:
                 doc[fm.target] = converted

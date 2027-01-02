@@ -147,6 +147,7 @@ class PostalCodeAnalyzer(StructuredAnalyzer):
     """
 
     name: ClassVar[str] = "postal_code"
+    facet: ClassVar[str] = "area"
 
     def __init__(self, *, country: str = "FR", components: Iterable[str] | None = None) -> None:
         super().__init__(components=components)

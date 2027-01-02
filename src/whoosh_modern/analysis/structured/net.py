@@ -74,6 +74,7 @@ class EmailAnalyzer(StructuredAnalyzer):
 
     name: ClassVar[str] = "email"
     searchable: ClassVar[tuple[str, ...]] = ("domain", "local")
+    facet: ClassVar[str] = "domain"
 
     @staticmethod
     def _split(value: str) -> tuple[str, str]:
@@ -137,6 +138,7 @@ class URLAnalyzer(StructuredAnalyzer):
 
     name: ClassVar[str] = "url"
     searchable: ClassVar[tuple[str, ...]] = ("host", "domain", "path")
+    facet: ClassVar[str] = "domain"
 
     def __init__(
         self,
