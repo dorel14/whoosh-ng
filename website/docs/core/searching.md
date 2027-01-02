@@ -239,6 +239,8 @@ mask_q = Term("draft", True)
 results = searcher.search(query, mask=mask_q)
 ```
 
+A filter that leaves less than half of the index is used inside the search, which jumps from one allowed document to the next: the fewer it leaves, the faster the search. It is fastest when the documents it keeps were indexed together. A searcher remembers its last 32 filter queries. A filter does not change the scores: BM25F counts the words of the whole index.
+
 `filter` and `mask` take a query, a `Results` object or a collection of document numbers. Only `None` means "no filter": an empty `filter` (empty set, or a query or results matching nothing) returns no document, so a visibility rule that allows nothing stays closed. An empty `mask` excludes nothing.
 
 ## Collapsing

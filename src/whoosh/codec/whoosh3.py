@@ -1184,6 +1184,14 @@ class W3LeafMatcher(LeafMatcher):
         if i == self._blocklength:
             self._next_block()
 
+    def block_last_id(self):
+        return self._maxid
+
+    def skip_to_block(self, id):
+        # Read the headers only, neither the ids nor the weights
+        while not self._atend and id > self._maxid:
+            self._next_block()
+
     def skip_to_quality(self, minquality):
         # Skip blocks until we find one that might exceed the given minimum
         # quality

@@ -75,6 +75,17 @@ class Results:
         self._total = None
         self._char_cache = {}
 
+    @property
+    def filtered_count(self):
+        """The number of matching documents that a filter or a mask left out.
+
+        It may search again to count them.
+
+        :raises AttributeError: if the search had neither.
+        """
+
+        return self.collector.filtered_count  # type: ignore[attr-defined]
+
     def __repr__(self):
         return f"<Top {len(self.top_n)} Results for {self.q!r} runtime={self.runtime}>"
 

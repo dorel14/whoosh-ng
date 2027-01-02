@@ -60,6 +60,9 @@ class BlockList(ListMatcher):
     def block_quality(self) -> float:
         return self._weights[self._i]
 
+    def block_last_id(self) -> int:
+        return self.id()
+
     def skip_to_quality(self, minquality: float) -> int:
         skipped = 0
         while self._i < len(self._ids) and self._weights[self._i] <= minquality:
@@ -1040,9 +1043,14 @@ class TestConstantScoreWrapper:
         assert ids_of(m) == A
         c = ConstantScoreWrapperMatcher(lm(A, WA), score=3.0).copy()
         assert c.score() == 3.0
-        r = ConstantScoreWrapperMatcher(lm(A, WA), score=3.0).replace(1000)
+        # The scores of the child say nothing of the constant
+        r = ConstantScoreWrapperMatcher(bl(A, WA), score=8.0).replace(7)
         assert isinstance(r, ConstantScoreWrapperMatcher)
-        assert r.score() == 3.0
+        assert r.score() == 8.0
+        assert r.skip_to_quality(7.0) == 0
+        assert r.skip_to_quality(8.0) == 1
+        assert not r.is_active()
+        assert ConstantScoreWrapperMatcher(bl(A, WA), score=3.0).replace(1000) is NullMatcher
 
 
 class TestSingleTermMatcher:
