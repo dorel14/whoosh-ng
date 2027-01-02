@@ -6010,7 +6010,7 @@ Return collected metrics.
 class whoosh.middleware.base.CompressionMiddleware
 ```
 
-Mark documents for compression at backend level.
+Sets `_compressed = True` on documents. It compresses nothing by itself.
 
 ---
 
@@ -6020,7 +6020,9 @@ Mark documents for compression at backend level.
 class whoosh.middleware.base.EncryptionMiddleware
 ```
 
-Mark documents for encryption at backend level.
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ---
 
@@ -8865,7 +8867,7 @@ objects.
 | `sqlite` (once `whoosh.backends.sqlite` is imported) | `SQLiteBackend` | Stores the index in a SQLite database. Incomplete: `add_field`, `remove_field`, `delete_by_term` and `delete_by_query` raise `NotImplementedError` |
 | `lmdb` | `LmdbBackend` | LMDB-based backend (needs the `lmdb` extra) |
 
-`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies a pluggable cipher; it is not a `Backend`. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
+`whoosh.backends.encryption` also provides `KeyProvider` and `EncryptedStorage`, a thin wrapper that applies the cipher you give it (AES-GCM from a cryptography library, for example; there is none by default); it is not a `Backend`, and `create_in` and `open_dir` do not use it. To protect an index at rest, encrypt the volume that holds it. There is no in-memory backend: for tests, use `RamStorage` from `whoosh.filedb.filestore`.
 
 ## File Backend (Default)
 
@@ -24730,8 +24732,8 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 
 | Class                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
-| `CompressionMiddleware` | `before_index`    | Marks documents with `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marks documents with `_encrypted = True`  |
+| `CompressionMiddleware` | `before_index`    | Only sets `_compressed = True`, compresses nothing |
+| `EncryptionMiddleware`  | `before_index`    | Deprecated: only sets `_encrypted = True`, **encrypts nothing** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Tracks indexed docs and search count |
 
 ### Observability (`whoosh.middleware.metrics`)
@@ -25062,14 +25064,9 @@ embedding = EmbeddingMiddleware(
 
 ### EncryptionMiddleware
 
-Marks documents for encryption at the backend level:
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Sets document["_encrypted"] = True
-```
+:::danger Deprecated: it encrypts nothing
+It sets `_encrypted = True` on documents, which no part of whoosh-NG reads, and will be removed in 9.0. To protect an index at rest, encrypt the volume that holds it.
+:::
 
 ## MiddlewareChain
 
@@ -37848,7 +37845,7 @@ my_analyzer = RegexTokenizer() | LowercaseFilter() | StopFilter()
 | `sqlite` (après import de `whoosh.backends.sqlite`) | `SQLiteBackend` | Stocke l'index dans une base SQLite. Incomplet : `add_field`, `remove_field`, `delete_by_term` et `delete_by_query` lèvent `NotImplementedError` |
 | `lmdb` | `LmdbBackend` | Backend LMDB (nécessite l'extra `lmdb`) |
 
-`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique un chiffrement enfichable ; ce n'est pas un `Backend`. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
+`whoosh.backends.encryption` fournit aussi `KeyProvider` et `EncryptedStorage`, un wrapper léger qui applique le chiffrement que vous lui donnez (AES-GCM d'une bibliothèque de cryptographie, par exemple ; il n'y en a aucun par défaut) ; ce n'est pas un `Backend`, et `create_in` et `open_dir` ne s'en servent pas. Pour protéger un index au repos, chiffrez le volume qui le contient. Il n'existe pas de backend en mémoire : pour les tests, utilisez `RamStorage` de `whoosh.filedb.filestore`.
 
 ## Backend Fichier (défaut)
 
@@ -53094,7 +53091,7 @@ searcher = apply_middleware_to_searcher(ix.searcher())
 | Classe                  | Hooks              | Description                              |
 |------------------------|--------------------|------------------------------------------|
 | `CompressionMiddleware` | `before_index`    | Marque les documents avec `_compressed = True` |
-| `EncryptionMiddleware`  | `before_index`    | Marque les documents avec `_encrypted = True`  |
+| `EncryptionMiddleware`  | `before_index`    | Obsolète : met seulement `_encrypted = True`, **ne chiffre rien** |
 | `MetricsMiddleware`     | `after_index`, `after_search` | Compte les documents indexés et les recherches |
 
 ### Observabilité (`whoosh.middleware.metrics`)
@@ -53420,14 +53417,9 @@ compression = CompressionMiddleware()
 
 ### EncryptionMiddleware
 
-Marque les documents pour le chiffrement au niveau du backend :
-
-```python
-from whoosh.middleware import EncryptionMiddleware
-
-encryption = EncryptionMiddleware()
-# Définit document["_encrypted"] = True
-```
+:::danger Obsolète : il ne chiffre rien
+Il met `_encrypted = True` sur les documents, ce que rien ne lit dans whoosh-NG, et sera retiré en 9.0. Pour protéger un index au repos, chiffrez le volume qui le contient.
+:::
 
 ## MiddlewareChain
 
