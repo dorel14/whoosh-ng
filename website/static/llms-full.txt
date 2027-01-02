@@ -21351,7 +21351,7 @@ The same definition is plain JSON, for a configuration file or the mapping of a 
 | `searchable`, `facet` | components found by their value alone, and the one that groups values well |
 | `sensitive` | `true` for a private code: prefixes, wildcards and ranges find nothing |
 
-A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+`; other slow expressions exist, so accept definitions only from people you trust. Values are limited to 256 characters.
+A wrong definition is refused when it is read, with the reason. So is an expression that could run for ever, such as `(a+)+` or four open-ended repetitions: give lengths, `[A-Z]{1,10}` instead of `[A-Z]+`. Values are limited to 256 characters.
 
 ## Tutorial 2: a warehouse location
 
@@ -21410,6 +21410,21 @@ class BinAnalyzer(StructuredAnalyzer):
 ```
 
 Override only what you need. Put codes in errors, never the value: it may be private. If a method raises, the value is indexed as it is and the log names the analyzer.
+
+## From examples, and from Studio
+
+`sketch_from_examples()` proposes the form of a code from some values, part by part; it is what [Search Studio](studio.md#describe-your-own-codes) shows in its simple form. A `DefinitionStore` keeps the definitions in a directory, and registers them:
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Warehouse location"))
+
+store.load()  # at the start of an application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
 
 ## Share it as a package
 
@@ -29531,6 +29546,17 @@ Studio reads the first response with a `GET` request, then shows:
 - **Pagination**: a link to the next page or a cursor is recognised. A page number or an offset cannot be guessed: choose it, and give the names that the API uses (`page`, `size`, `offset`, `limit`...). Studio warns when the API announces more documents than what is read.
 
 Nested objects become fields of their own (`brand.name` is called `brand_name`). The API is read in full at each synchronization; documents that disappeared from it stay in the index until **Enregistrer et réindexer**.
+
+### Describe your own codes
+
+Product references, warehouse locations, batch numbers: **Codes métier** describes them once, and Studio then recognizes them in your data. In a new dataset, **Décrire un nouveau code…**, at the end of the uses of a field, does the same with the values of the column. A workspace is needed.
+
+- **Simple**: paste some examples. Studio proposes the parts (fixed text, digits, letters, lengths); name them, say which ones can be searched alone, and choose a facet.
+- **Expert**: the cleaning steps in order, the regular expression of the whole code, more parts with their own expression, lengths, characters, check digit, and the JSON to copy or paste. An expression that could block the search is refused.
+
+Both write the same description, and the examples are tried at every change. One that says more than the simple form can show stays in expert. An index keeps the description it was made with: after a change, change and index its dataset again. A code that a dataset uses cannot be deleted.
+
+The descriptions are JSON files in `codes/` of the workspace. An application loads them with [`DefinitionStore`](custom-identifiers.md#from-examples-and-from-studio).
 
 ### Change or delete a dataset
 
@@ -49635,7 +49661,7 @@ La même définition est du simple JSON, pour un fichier de configuration ou le 
 | `searchable`, `facet` | composants trouvés par leur seule valeur, et celui qui regroupe bien les valeurs |
 | `sensitive` | `true` pour un code privé : préfixes, jokers et intervalles ne trouvent rien |
 
-Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ; il en existe d'autres lentes, donc n'acceptez de définitions que de personnes de confiance. Les valeurs sont limitées à 256 caractères.
+Une définition fausse est refusée à la lecture, avec la raison. De même pour une expression qui pourrait ne jamais finir, comme `(a+)+` ou quatre répétitions sans limite : donnez des longueurs, `[A-Z]{1,10}` au lieu de `[A-Z]+`. Les valeurs sont limitées à 256 caractères.
 
 ## Tutoriel 2 : un emplacement d'entrepôt
 
@@ -49694,6 +49720,21 @@ class BinAnalyzer(StructuredAnalyzer):
 ```
 
 Ne redéfinissez que le nécessaire. Mettez des codes dans les erreurs, jamais la valeur : elle peut être privée. Si une méthode lève une exception, la valeur est indexée telle quelle et le journal nomme l'analyseur.
+
+## Depuis des exemples, et depuis Studio
+
+`sketch_from_examples()` propose la forme d'un code à partir de quelques valeurs, partie par partie ; c'est ce que [Search Studio](studio.md#décrire-vos-propres-codes) montre dans son mode simple. Un `DefinitionStore` garde les définitions dans un dossier, et les enregistre :
+
+```python
+from whoosh_modern.analysis.structured import DefinitionStore, get_registry, sketch_from_examples
+
+sketch = sketch_from_examples(["WH-01 A-123", "WH-02 B-007", "WH-01 C-040"])
+store = DefinitionStore("workspace/codes")
+store.save(sketch.definition("warehouse_location", "Emplacement"))
+
+store.load()  # au démarrage d'une application
+get_registry().create("warehouse_location").validate("wh 02 b-007").valid  # True
+```
 
 ## Le partager dans un paquet
 
@@ -57876,6 +57917,17 @@ Studio lit la première réponse avec une requête `GET`, puis affiche :
 - **Pagination** : un lien vers la page suivante ou un curseur est reconnu. Un numéro de page ou un décalage ne se devine pas : choisissez-le, et donnez les noms que l'API utilise (`page`, `size`, `offset`, `limit`...). Studio prévient quand l'API annonce plus de documents que ce qui est lu.
 
 Les objets imbriqués deviennent des champs (`brand.name` s'appelle `brand_name`). L'API est lue en entier à chaque synchronisation ; les documents qui en ont disparu restent dans l'index jusqu'à **Enregistrer et réindexer**.
+
+### Décrire vos propres codes
+
+Références produit, emplacements d'entrepôt, numéros de lot : **Codes métier** les décrit une fois, et Studio les reconnaît ensuite dans vos données. Dans un nouveau dataset, **Décrire un nouveau code…**, à la fin des utilisations d'un champ, fait de même avec les valeurs de la colonne. Il faut un espace de travail (`--workspace`).
+
+- **Simple** : collez quelques exemples. Studio propose les parties (texte fixe, chiffres, lettres, longueurs) ; nommez-les, dites lesquelles se cherchent seules et choisissez une facette.
+- **Expert** : les étapes de nettoyage dans l'ordre, l'expression régulière de tout le code, d'autres parties avec leur propre expression, longueurs, caractères, clé de contrôle, et le JSON à copier ou à coller. Une expression qui pourrait bloquer la recherche est refusée.
+
+Les deux écrivent la même description, et les exemples sont essayés à chaque changement. Une description qui va plus loin que le mode simple reste en expert. Un index garde la description avec laquelle il a été créé : après un changement, modifiez et réindexez son dataset. Un code utilisé par un dataset ne peut pas être supprimé.
+
+Les descriptions sont des fichiers JSON dans le dossier `codes/` de l'espace de travail. Une application les charge avec [`DefinitionStore`](custom-identifiers.md#depuis-des-exemples-et-depuis-studio).
 
 ### Modifier ou supprimer un dataset
 
