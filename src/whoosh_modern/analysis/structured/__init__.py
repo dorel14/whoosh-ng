@@ -39,7 +39,9 @@ from whoosh_modern.analysis.structured.plugins import (
     installed_plugins,
     load_plugins,
 )
+from whoosh_modern.analysis.structured.query import SearchMode, StructuredQuery
 from whoosh_modern.analysis.structured.registry import (
+    PRESETS,
     AnalyzerConfigError,
     AnalyzerConflictError,
     StructuredAnalyzerRegistry,
@@ -66,6 +68,9 @@ from whoosh_modern.analysis.structured.works import (
 )
 
 __all__ = [
+    "PRESETS",
+    "SearchMode",
+    "StructuredQuery",
     "ContainerAnalyzer",
     "CustomsCodeAnalyzer",
     "EORIAnalyzer",
