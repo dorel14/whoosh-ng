@@ -84,6 +84,7 @@ const sidebars: SidebarsConfig = {
         items: [
           'modern/linguistics',
           'modern/structured-identifiers',
+          'modern/custom-identifiers',
           'modern/stemming-providers',
           'modern/synonyms',
         ],

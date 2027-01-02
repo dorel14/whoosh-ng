@@ -315,6 +315,7 @@ def test_a_minimal_analyzer() -> None:
 def test_registry() -> None:
     registry = get_registry()
     assert registry.list() == (
+        "custom",
         "email",
         "gs1",
         "gtin",
